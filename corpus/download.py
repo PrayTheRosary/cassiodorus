@@ -38,7 +38,7 @@ USER_AGENT = "clear-eyes-corpus/0.1 (OCR research corpus of public-domain books;
 DTA_BULK = "https://www.deutschestextarchiv.de/media/download/dta_komplett_2026-02-10.zip"
 DTA_ZIP = HERE / "sources" / "dta" / "dta_komplett_2026-02-10.zip"
 DTA_IMAGE = "https://www.deutschestextarchiv.de/media/images/{id}/{id}_{n:04d}_1600px.jpg"
-MIN_INTERVAL = {"api": 1.0, "file": 0.5}  # seconds between requests of each kind
+MIN_INTERVAL = {"api": 2.0, "file": 0.5}  # seconds between requests of each kind
 SPLIT_ORDER = {"dev": 0, "test": 1, "train": 2}
 _last: dict[str, float] = defaultdict(float)
 
