@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 from ..core.pages import map_pages
-from ..core.run import RunEnv, add_flag, stage
-from ..model import Book, Box, Region, RegionType
+from ..core.run import RunEnv, stage, with_flags
+from ..engines.base import for_book
+from ..model import Book, Box, Flag, Region, RegionType
 
 log = logging.getLogger(__name__)
 
@@ -14,19 +16,23 @@ log = logging.getLogger(__name__)
 @stage(2, "layout", "1")
 def find_regions(book: Book, env: RunEnv) -> Book:
     analyzers = [a for a in env.tools.layout if a.kind in env.profile.allowed and a.available()]
-    if analyzers and hasattr(analyzers[0], "prepare"):  # book-level decisions before the pages
+    if not analyzers:  # whole page as one region: it will fall back to an image
+        pages = [replace(page, regions=[Region(f"p{page.index:04d}-r0", RegionType.UNKNOWN,
+                                               Box(0, 0, page.width, page.height), reading_order=0)])
+                 for page in book.pages]
+        return with_flags(replace(book, pages=pages),
+                          Flag(-1, "layout skipped: no layout analyzer chosen; pages kept whole"))
+    analyzer, notes = analyzers[0], []
+    if hasattr(analyzer, "probe"):  # book-level decisions before the pages
         log.info("layout: probing the book (typeface, languages, models)")
-        for note in analyzers[0].prepare(book, env.workspace):
-            log.info("layout: %s", note)
-            add_flag(book, -1, note)
-    if analyzers:
-        regions = map_pages(env.workers, "layout", book.pages, lambda page: analyzers[0].analyze(page, env.workspace))
-        for page, found in zip(book.pages, regions):
-            page.regions = found
-    else:  # whole page as one region: it will fall back to an image
-        for page in book.pages:
-            page.regions = [Region(f"p{page.index:04d}-r0", RegionType.UNKNOWN, Box(0, 0, page.width, page.height),
-                                   reading_order=0)]
-    if not analyzers:
-        add_flag(book, -1, "layout skipped: no layout analyzer chosen; pages kept whole")
-    return book
+        decisions, notes = analyzer.probe(book, env.workspace)
+        if decisions is not None:
+            book = replace(book, decisions=decisions, languages=book.languages or list(decisions.languages))
+        analyzer = for_book(analyzer, decisions)
+    if hasattr(analyzer, "prepare_pages"):
+        notes = notes + analyzer.prepare_pages(book.pages, env.workspace)
+    for note in notes:
+        log.info("layout: %s", note)
+    regions = map_pages(env.workers, "layout", book.pages, lambda page: analyzer.analyze(page, env.workspace))
+    pages = [replace(page, regions=found) for page, found in zip(book.pages, regions)]
+    return with_flags(replace(book, pages=pages), *(Flag(-1, note) for note in notes))

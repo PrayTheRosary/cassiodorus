@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from collections.abc import Callable
 from typing import Protocol
 
 from .core.paths import MODELS as REPO_MODELS
@@ -55,8 +56,8 @@ class ScriptTagger(Protocol):
     def region_script(self, page: Page, region: Region, workspace: Workspace) -> str | None:
         """Before reading: the region's main script, so it reaches a recognizer for it."""
 
-    def tag_words(self, page: Page, region: Region, workspace: Workspace) -> None:
-        """After reading: set Word.script on each word from its pixels."""
+    def tag_words(self, page: Page, region: Region, workspace: Workspace) -> Region:
+        """After reading: the region with each word's script (Word.script) estimated from its pixels."""
 
 
 class StructureAnalyzer(Protocol):
@@ -64,7 +65,7 @@ class StructureAnalyzer(Protocol):
 
     name: str
 
-    def analyze(self, book: Book, workspace: Workspace) -> None: ...
+    def analyze(self, book: Book, workspace: Workspace) -> Book: ...
 
 
 class Cropper(Protocol):
@@ -83,7 +84,7 @@ class Toolkit:
     script_tagger: ScriptTagger | None = None
     recognizers: list[Recognizer] = field(default_factory=list)
     judge: Judge | None = None
-    typography: TypographyParts | None = None
+    typography: Callable[[], TypographyParts] | None = None  # fresh font-loop parts for each run
     structure: StructureAnalyzer | None = None
     cropper: Cropper | None = None
     options: dict[str, str] = field(default_factory=dict)
@@ -94,8 +95,8 @@ class Toolkit:
             if x is None:
                 return "-"
             if isinstance(x, list):
-                return ",".join(getattr(i, "name", type(i).__name__) for i in x)
-            return getattr(x, "name", type(x).__name__)
+                return ",".join(names(i) for i in x)
+            return getattr(x, "name", None) or getattr(x, "__name__", None) or type(x).__name__
         slots = (self.page_extractor, self.preprocessor, self.layout, self.script_tagger, self.recognizers,
                  self.judge, self.typography, self.structure, self.cropper)
         return "|".join(names(x) for x in slots) + "|" + ",".join(f"{k}={v}" for k, v in sorted(self.options.items()))
@@ -150,36 +151,36 @@ def default_toolkit(**options: str) -> Toolkit:
     """
     from .preprocess.opencv import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
     from .ingest.sources import SourceExtractor
-    from .engines.tesseract import TesseractLayout, TesseractRecognizer, TesseractSession
+    from .engines.tesseract import TesseractConfig, TesseractLayout, TesseractRecognizer
     from .structure.furniture import FurnitureRules
 
     options = _with_fine_tuned(options)
-    session = TesseractSession(image=options.get("tesseract_image", "gray"),
-                               mode=options.get("tesseract_models", "lang+script"),
-                               fraktur=options.get("tesseract_fraktur", "Fraktur"),
-                               latin=options.get("tesseract_latin", "Latin"),
-                               frk=options.get("tesseract_frk", "1") == "1",
-                               tessdata=options.get("tessdata", ""))
+    config = TesseractConfig(image=options.get("tesseract_image", "gray"),
+                             mode=options.get("tesseract_models", "lang+script"),
+                             fraktur=options.get("tesseract_fraktur", "Fraktur"),
+                             latin=options.get("tesseract_latin", "Latin"),
+                             frk=options.get("tesseract_frk", "1") == "1",
+                             tessdata=options.get("tessdata", ""))
     scripts = ("Latn", "Latf", "Grek", "Cyrl", "Hebr")
     if options.get("engine") == "kraken":
         from .engines.kraken import KrakenLayout, KrakenRecognizer
 
-        kraken = KrakenLayout(session, options.get("kraken_device", "cuda:0"))
+        kraken = KrakenLayout(config, options.get("kraken_device", "cuda:0"))
         layout, recognizers = [kraken], [KrakenRecognizer(kraken, s) for s in scripts]
     else:
-        layout, recognizers = [TesseractLayout(session)], [TesseractRecognizer(session, s) for s in scripts]
+        layout, recognizers = [TesseractLayout(config)], [TesseractRecognizer(config, s) for s in scripts]
         if options.get("second_reader") == "kraken":
             from .engines.kraken import SecondReader
 
             device = options.get("kraken_device", "cuda:0")
             models = {k: options[o] for k, o in (("Latn", "kraken_latn"), ("Latf", "kraken_latf")) if options.get(o)}
-            recognizers = [SecondReader(r, session, device, models) if r.script in ("Latn", "Latf") else r
+            recognizers = [SecondReader(r, device, models) if r.script in ("Latn", "Latf") else r
                            for r in recognizers]
     typography = None
     if options.get("glyphs") == "1":
         from .typography.glyphs import glyph_parts
 
-        typography = glyph_parts()
+        typography = glyph_parts
     return Toolkit(
         page_extractor=SourceExtractor(),
         preprocessor=OpenCvPreprocessor(float(options.get("target_letter", 0)),

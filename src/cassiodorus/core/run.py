@@ -14,7 +14,7 @@ import functools
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -101,9 +101,11 @@ class BookRef:
         return self.book
 
 
-def add_flag(book: Book, page: int, reason: str, region_id: str = "") -> None:
-    log.debug("flag p%s %s: %s", page, region_id, reason)
-    book.flags.append(Flag(page, reason, region_id))
+def with_flags(book: Book, *flags: Flag) -> Book:
+    """The book with these flags added after its own."""
+    for f in flags:
+        log.debug("flag p%s %s: %s", f.page, f.region_id, f.reason)
+    return replace(book, flags=[*book.flags, *flags])
 
 
 def stage(number: int, name: str, version: str):

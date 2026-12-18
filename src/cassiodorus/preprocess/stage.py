@@ -2,23 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ..core.pages import map_pages
-from ..core.run import RunEnv, add_flag, stage
-from ..model import Book
+from ..core.run import RunEnv, stage, with_flags
+from ..model import Book, Flag
 
 
 @stage(1, "preprocess", "1")
 def clean_pages(book: Book, env: RunEnv) -> Book:
     pre = env.tools.preprocessor
     if pre is None:
-        for page in book.pages:
-            page.images.gray = page.images.gray or page.images.master
-            page.images.bilevel = page.images.bilevel or page.images.master
-        add_flag(book, -1, "preprocessing skipped: no preprocessor chosen")
-        return book
+        pages = [replace(page, images=replace(page.images, gray=page.images.gray or page.images.master,
+                                              bilevel=page.images.bilevel or page.images.master))
+                 for page in book.pages]
+        return with_flags(replace(book, pages=pages), Flag(-1, "preprocessing skipped: no preprocessor chosen"))
     processed = map_pages(env.workers, "preprocess", book.pages, lambda page: pre.process(page, env.workspace))
-    pages = [out for outs in processed for out in outs]
-    for i, page in enumerate(pages):
-        page.index = i
-    book.pages = pages
-    return book
+    pages = [replace(page, index=i) for i, page in enumerate(out for outs in processed for out in outs)]
+    return replace(book, pages=pages)

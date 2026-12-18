@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 import socket
 from pathlib import Path
 
@@ -96,10 +97,10 @@ class FakeTagger:
     def region_script(self, page: Page, region: Region, workspace: Workspace) -> str | None:
         return None
 
-    def tag_words(self, page: Page, region: Region, workspace: Workspace) -> None:
-        for line in region.lines:
-            for word in line.words:
-                word.script = self.scripts.get(word.text, word.script)
+    def tag_words(self, page: Page, region: Region, workspace: Workspace) -> Region:
+        lines = [replace(line, words=[replace(w, script=self.scripts.get(w.text, w.script)) for w in line.words])
+                 for line in region.lines]
+        return replace(region, lines=lines)
 
 
 class FakeCropper:

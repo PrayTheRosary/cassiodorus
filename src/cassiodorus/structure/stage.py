@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from ..core.run import RunEnv, add_flag, stage
-from ..model import Book
+from ..core.run import RunEnv, stage, with_flags
+from ..model import Book, Flag
 
 
 @stage(5, "structure", "1")
 def mark_structure(book: Book, env: RunEnv) -> Book:
     if env.tools.structure is None:
-        add_flag(book, -1, "structure skipped: no structure analyzer chosen")
-        return book
-    env.tools.structure.analyze(book, env.workspace)
-    return book
+        return with_flags(book, Flag(-1, "structure skipped: no structure analyzer chosen"))
+    return env.tools.structure.analyze(book, env.workspace)

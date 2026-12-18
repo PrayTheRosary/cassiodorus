@@ -82,7 +82,8 @@ class FurnitureTest(unittest.TestCase):
         number = _line(11, 300 + 70 * 10 + 60, "[96]", x=800)
         region = Region("r0", RegionType.TEXT, Box(100, 160, 1500, 1500), [header] + body + [number], reading_order=0)
         page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
-        self.assertEqual(mark_furniture(page), 2)
+        page, moved = mark_furniture(page)
+        self.assertEqual(moved, 2)
         types = [(r.type, len(r.lines)) for r in page.regions]
         self.assertEqual(types, [(RegionType.RUNNING_HEADER, 1), (RegionType.TEXT, 10), (RegionType.PAGE_NUMBER, 1)])
 
@@ -91,7 +92,7 @@ class FurnitureTest(unittest.TestCase):
         title = _line(0, 160, "Erstes Kapitel")
         region = Region("r0", RegionType.TEXT, Box(100, 160, 1500, 1500), [title] + body, reading_order=0)
         page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
-        self.assertEqual(mark_furniture(page), 0)
+        self.assertEqual(mark_furniture(page)[1], 0)
 
     def test_spaced_header_number_stays_with_header(self):
         body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
@@ -100,7 +101,7 @@ class FurnitureTest(unittest.TestCase):
                                                      Word("Poggenpuhls.", Box(1050, 160, 480, 50))])
         region = Region("r0", RegionType.TEXT, Box(100, 160, 2300, 1000), [header] + body, reading_order=0)
         page = Page(0, 2500, 3000, 300.0, PageImages("m.png"), regions=[region])
-        mark_furniture(page)
+        page, _ = mark_furniture(page)
         self.assertEqual([(r.type, r.lines[0].text) for r in page.regions][0], (RegionType.RUNNING_HEADER, "12 Die Poggenpuhls."))
 
     def test_headers_below_the_top_band_of_a_wide_margined_scan(self):
@@ -112,9 +113,10 @@ class FurnitureTest(unittest.TestCase):
         for text, kind in [("— 100 —", RegionType.PAGE_NUMBER), ("LES PHARES.", RegionType.RUNNING_HEADER),
                            ("Kumen. 197 Laban.", RegionType.RUNNING_HEADER)]:
             p = page(text)
-            self.assertEqual(mark_furniture(p), 0)  # 700 is past 12% of 5300
+            self.assertEqual(mark_furniture(p)[1], 0)  # 700 is past 12% of 5300
             p = page(text)
-            self.assertEqual(mark_furniture(p, top=850, capitals=True), 1)
+            p, moved = mark_furniture(p, top=850, capitals=True)
+            self.assertEqual(moved, 1)
             self.assertEqual(p.regions[0].type, kind)
 
     def test_margin_line_numbers(self):
@@ -122,7 +124,8 @@ class FurnitureTest(unittest.TestCase):
         alone = _line(20, 300 + 70 * 4, "255", x=2500)
         region = Region("r0", RegionType.TEXT, Box(100, 300, 1700, 800), body + [alone], reading_order=0)
         page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
-        self.assertEqual(mark_furniture(page), 1)
+        page, moved = mark_furniture(page)
+        self.assertEqual(moved, 1)
         self.assertEqual([r.type for r in page.regions].count(RegionType.LINE_NUMBER), 1)
         self.assertNotIn("255", " ".join(ln.text for r in page.regions if r.type == RegionType.TEXT for ln in r.lines))
 
@@ -204,14 +207,14 @@ class ModelAlphabetTest(unittest.TestCase):
 
 
 class DecisionsTest(unittest.TestCase):
-    def test_a_session_reads_with_the_books_decisions(self):
-        """The probe's choices travel in the book: a reading stage in a new process uses them."""
-        from cassiodorus.engines.tesseract import TesseractRecognizer, TesseractSession
+    def test_a_recognizer_reads_with_the_books_decisions(self):
+        """The probe's choices travel in the book: a reader bound to them uses the book's model."""
+        from cassiodorus.engines.base import for_book
+        from cassiodorus.engines.tesseract import TesseractConfig, TesseractRecognizer
         from cassiodorus.model import Decisions
 
-        session = TesseractSession()
-        recognizer = TesseractRecognizer(session, "Latf")
+        recognizer = TesseractRecognizer(TesseractConfig(), "Latf")
         self.assertEqual(recognizer.model, "Fraktur")
-        session.adopt(Decisions("Latf", ["de"], {"Latf": "Fraktur_ce4+frk"}, [3, 4], {"Fraktur": 0.2}))
-        self.assertEqual((session.book_script, recognizer.model), ("Latf", "Fraktur_ce4+frk"))
-        self.assertEqual(session.probe.languages, ("de",))
+        bound = for_book(recognizer, Decisions("Latf", ["de"], {"Latf": "Fraktur_ce4+frk"}, [3, 4], {"Fraktur": 0.2}))
+        self.assertEqual((bound.model, recognizer.model), ("Fraktur_ce4+frk", "Fraktur"))
+        self.assertEqual(for_book(recognizer, None).model, "Fraktur")

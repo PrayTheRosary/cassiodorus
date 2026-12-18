@@ -119,10 +119,10 @@ def _words_box(words: list) -> Box:
     return Box(x0, y0, max(w.box.right for w in words) - x0, max(w.box.bottom for w in words) - y0)
 
 
-def _split_line_numbers(regions: list[Region], skip: set[str]) -> list[str]:
+def _split_line_numbers(regions: list[Region], skip: set[str]) -> tuple[list[Region], list[str]]:
     """Numbers at either end of a text line (not in skip), set off by at least NUMBER_GAP line heights,
-    become lines of their own (in the same region); returns their ids."""
-    found = []
+    become lines of their own (in the same region); returns the regions and the new lines' ids."""
+    found, regions_out = [], []
     for region in regions:
         out = []
         for ln in region.lines:
@@ -140,8 +140,8 @@ def _split_line_numbers(regions: list[Region], skip: set[str]) -> list[str]:
             num = replace(ln, id=f"{ln.id}-n", box=_words_box(number), words=number, baseline=None)
             out += [replace(ln, box=_words_box(rest), words=rest), num]
             found.append(num.id)
-        region.lines = out
-    return found
+        regions_out.append(replace(region, lines=out) if len(out) != len(region.lines) else region)
+    return regions_out, found
 
 
 def _margin_numbers(lines: list[Line]) -> list[str]:
@@ -178,18 +178,21 @@ def _capital_headers(book: Book) -> bool:
     return hits >= max(2, CAPITAL_PAGES * len(pages))
 
 
-def mark_furniture(page: Page, top: float | None = None, capitals: bool = False) -> int:
-    """Move furniture lines into regions of their own, typed; returns how many lines were moved. top:
-    where the book's pages usually begin (`book_top`); capitals: the book's headers are in capitals."""
+def mark_furniture(page: Page, top: float | None = None, capitals: bool = False) -> tuple[Page, int]:
+    """The page with furniture lines moved into regions of their own, typed; and how many lines were moved.
+    top: where the book's pages usually begin (`book_top`); capitals: the book's headers are in capitals."""
     text_regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None]
     found = _furniture_lines([ln for r in text_regions for ln in r.lines], page.height, top, capitals)
     # line numbers only among the other lines: a header's page number is set off by a wide gap too
-    split = _split_line_numbers(text_regions, set(found))
+    text_regions, split = _split_line_numbers(text_regions, set(found))
+    if split:
+        by_id = {r.id: r for r in text_regions}
+        page = replace(page, regions=[by_id.get(r.id, r) for r in page.regions])
     lines = [ln for r in text_regions for ln in r.lines]
     numbers = split + _margin_numbers([ln for ln in lines if ln.id not in found and ln.id not in split])
     found.update((i, RegionType.LINE_NUMBER) for i in numbers)
     if not found:
-        return 0
+        return page, 0
     new_regions: list[Region] = []
     for region in page.regions:
         moved = [ln for ln in region.lines if ln.id in found]
@@ -201,18 +204,15 @@ def mark_furniture(page: Page, top: float | None = None, capitals: bool = False)
                                     confidence=region.confidence, provenance=list(region.provenance)))
                   for j, ln in enumerate(moved)]
         if kept:
-            region.lines = kept
-            pieces.append((kept[0].box.y, region))
+            pieces.append((kept[0].box.y, replace(region, lines=kept)))
         new_regions.extend(r for _, r in sorted(pieces, key=lambda p: p[0]))
     middle = median(ln.box.y for ln in lines)  # furniture above the text block's middle opens the page
     ordered = sorted(new_regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
     top = sorted((r for r in ordered if r.type in FURNITURE and r.box.y < middle), key=lambda r: r.box.y)
     bottom = sorted((r for r in ordered if r.type in FURNITURE and r.box.y >= middle), key=lambda r: r.box.y)
     rest = [r for r in ordered if r.type not in FURNITURE]
-    page.regions = top + rest + bottom
-    for i, r in enumerate(page.regions):
-        r.reading_order = i
-    return len(found)
+    regions = [replace(r, reading_order=i) for i, r in enumerate(top + rest + bottom)]
+    return replace(page, regions=regions), len(found)
 
 
 class FurnitureRules:
@@ -220,7 +220,6 @@ class FurnitureRules:
 
     name = "furniture-rules"
 
-    def analyze(self, book: Book, workspace: Workspace) -> None:
+    def analyze(self, book: Book, workspace: Workspace) -> Book:
         top, capitals = book_top(book), _capital_headers(book)
-        for page in book.pages:
-            mark_furniture(page, top, capitals)
+        return replace(book, pages=[mark_furniture(page, top, capitals)[0] for page in book.pages])

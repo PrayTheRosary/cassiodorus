@@ -2,9 +2,9 @@
 
 Kraken runs as a separate program from its own environment (.venv-kraken: Python 3.12, PyTorch for
 ROCm), like Tesseract. Loading a model and the GPU takes seconds, so the whole book is read in one
-Kraken run during prepare(); analyze() and recognize() then only parse that run's ALTO files.
+Kraken run (KrakenLayout.prepare_pages); analyze() and recognize() then only parse that run's ALTO files.
 
-The typeface comes from the Tesseract book probe (the same session), which picks the Kraken model:
+The typeface comes from the Tesseract book probe, which picks the Kraken model:
 KRAKEN_MODELS maps a script to a model file under models/kraken/.
 """
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import atexit
 import difflib
+import functools
 import json
 import logging
 import os
@@ -19,16 +20,17 @@ import subprocess
 import threading
 import unicodedata
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..core.paths import MODELS as REPO_MODELS, ROOT
 from .base import RegionRead
 from ..core.config import BackendKind
 from ..core.gpu import gpu_env
-from ..model import Baseline, Book, Box, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
+from ..model import Baseline, Book, Box, Decisions, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from ..core.workspace import Workspace
 from ..text.lexicon import known, lexicon
-from .tesseract import LANGUAGE_MODELS, TesseractLayout, TesseractSession
+from .tesseract import LANGUAGE_MODELS, TesseractConfig, TesseractRecognizer, book_script, probe_book
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +71,17 @@ def _line(el: ET.Element, line_id: str) -> Line | None:
 
 def parse_alto(path: Path, prefix: str) -> list[tuple[Box, list[Line]]]:
     """Text blocks in Kraken's reading order: (box, lines). Lines outside any block form their own block."""
-    root = ET.parse(path).getroot()
+    return _parse_alto(ET.parse(path).getroot(), prefix)
+
+
+@functools.lru_cache(maxsize=64)
+def _alto_blocks(data: bytes, prefix: str) -> dict[str, tuple[Box, list[Line]]]:
+    """A page's Kraken read: region id -> (box, lines). Parsed once per page: layout and every region's
+    recognizer ask for the same page."""
+    return {f"{prefix}-r{order}": block for order, block in enumerate(_parse_alto(ET.fromstring(data), prefix))}
+
+
+def _parse_alto(root: ET.Element, prefix: str) -> list[tuple[Box, list[Line]]]:
     blocks = []
     space = root.find(f".//{ALTO}PrintSpace")
     if space is None:
@@ -91,40 +103,41 @@ def _mean_confidence(lines: list[Line]) -> float:
     return sum(n * c for n, c in chars) / total if total else 0.0
 
 
+@dataclass(frozen=True)
 class KrakenLayout:
     """Tesseract's book probe for the typeface, then Kraken segmentation and recognition of every page."""
 
+    config: TesseractConfig = TesseractConfig()
+    device: str = "cuda:0"
+    decisions: Decisions | None = None
     kind = BackendKind.LOCAL
     name = "kraken-layout"
 
-    def __init__(self, session: TesseractSession, device: str = "cuda:0"):
-        self.session, self.device = session, device
-        self.probe = TesseractLayout(session)
-        self.page_reads: dict[str, dict[str, tuple[Box, list[Line]]]] = {}
-        self.model = ""
+    @property
+    def model(self) -> str:
+        return KRAKEN_MODELS.get(book_script(self.decisions), KRAKEN_MODELS["Latn"])
 
     def available(self) -> bool:
         return KRAKEN.exists()
 
+    def probe(self, book: Book, workspace: Workspace) -> tuple[Decisions | None, list[str]]:
+        return probe_book(self.config, book, workspace)
+
+    def for_book(self, decisions: Decisions | None) -> KrakenLayout:
+        return replace(self, decisions=decisions)
+
     def _alto(self, page: Page, workspace: Workspace) -> Path:
-        model = self.model or KRAKEN_MODELS.get(self.session.book_script, KRAKEN_MODELS["Latn"])
-        return workspace.page_dir(page.index) / f"kraken-{Path(model).stem}.xml"
+        return workspace.page_dir(page.index) / f"kraken-{Path(self.model).stem}.xml"
 
     def page_blocks(self, page: Page, workspace: Workspace) -> dict[str, tuple[Box, list[Line]]]:
-        """The page's blocks as Kraken read them in prepare(): region id -> (box, lines); rebuilt from the
-        page's ALTO file when a stage runs in another process."""
-        if page.images.gray not in self.page_reads:
-            prefix = f"p{page.index:04d}"
-            self.page_reads[page.images.gray] = {
-                f"{prefix}-r{order}": (box, lines)
-                for order, (box, lines) in enumerate(parse_alto(self._alto(page, workspace), prefix))}
-        return self.page_reads[page.images.gray]
+        """The page's blocks as Kraken read them in prepare_pages(): region id -> (box, lines)."""
+        return _alto_blocks(self._alto(page, workspace).read_bytes(), f"p{page.index:04d}")
 
-    def prepare(self, book: Book, workspace: Workspace) -> list[str]:
-        notes = self.probe.prepare(book, workspace)
-        script = self.session.book_script
-        self.model = KRAKEN_MODELS.get(script, KRAKEN_MODELS["Latn"])
-        todo = [p for p in book.pages if not self._alto(p, workspace).exists()]
+    def prepare_pages(self, pages: list[Page], workspace: Workspace) -> list[str]:
+        """Read every page not read yet in one Kraken run (loading the model and the GPU takes seconds);
+        each page's read is kept as an ALTO file named after the model."""
+        script = book_script(self.decisions)
+        todo = [p for p in pages if not self._alto(p, workspace).exists()]
         if todo:
             pairs = [a for p in todo for a in ("-i", str(workspace.abs(p.images.gray)), str(self._alto(p, workspace)))]
             device, env = gpu_env(self.device, {**os.environ, "OMP_NUM_THREADS": "2"})
@@ -132,25 +145,36 @@ class KrakenLayout:
                                    str(MODELS / self.model)], capture_output=True, text=True, env=env)
             if done.returncode != 0:
                 raise RuntimeError(f"kraken failed: {done.stderr.strip()[-500:]}")
-        return notes + [f"kraken model {self.model} for script {script}"]
+        return [f"kraken model {self.model} for script {script}"]
 
     def analyze(self, page: Page, workspace: Workspace) -> list[Region]:
-        return [Region(region_id, RegionType.TEXT, box, reading_order=order, script=self.session.book_script)
+        script = book_script(self.decisions)
+        return [Region(region_id, RegionType.TEXT, box, reading_order=order, script=script)
                 for order, (region_id, (box, _)) in enumerate(self.page_blocks(page, workspace).items())]
 
 
+@dataclass(frozen=True)
 class KrakenRecognizer:
-    """Returns the lines Kraken read during prepare(); it reads nothing on its own."""
+    """Returns the lines Kraken read in the layout's prepare_pages(); it reads nothing on its own."""
 
+    layout: KrakenLayout
+    script: str
     kind = BackendKind.LOCAL
     region_types = TEXT_REGIONS | {RegionType.UNKNOWN}
 
-    def __init__(self, layout: KrakenLayout, script: str):
-        self.layout, self.script, self.scripts = layout, script, frozenset({script})
-        self.name = f"kraken-{script}"
+    @property
+    def name(self) -> str:
+        return f"kraken-{self.script}"
+
+    @property
+    def scripts(self) -> frozenset[str]:
+        return frozenset({self.script})
 
     def available(self) -> bool:
         return self.layout.available()
+
+    def for_book(self, decisions: Decisions | None) -> KrakenRecognizer:
+        return replace(self, layout=self.layout.for_book(decisions))
 
     def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead:
         _, lines = self.layout.page_blocks(page, workspace).get(region.id, (None, []))
@@ -268,22 +292,35 @@ def merge_words(first: Line, other: Line, lexicons: list[frozenset[str]]) -> tup
     return Line(first.id, first.box, out, first.baseline, first.direction, first.script, first.line_end), taken
 
 
+@dataclass(frozen=True)
 class SecondReader:
     """Wraps a recognizer: Kraken re-reads each of its lines; where the readings differ, the words with
     more dictionary words (known minus unknown, in the book's languages) are kept; ties keep the first."""
 
+    primary: TesseractRecognizer
+    device: str = "cuda:0"
+    models: dict[str, str] = field(default_factory=dict)  # script -> model file under models/kraken/,
+    # replacing KRAKEN_MODELS' choice
+    decisions: Decisions | None = None
     kind = BackendKind.LOCAL
 
-    def __init__(self, primary, session: TesseractSession, device: str = "cuda:0",
-                 models: dict[str, str] | None = None):
-        """models: script -> model file under models/kraken/, replacing KRAKEN_MODELS' choice."""
-        self.primary, self.session, self.device = primary, session, device
-        self.models = models or {}
-        self.region_types, self.scripts = primary.region_types, primary.scripts
-        self.name = f"{primary.name}+kraken"
+    @property
+    def name(self) -> str:
+        return f"{self.primary.name}+kraken"
+
+    @property
+    def region_types(self) -> frozenset[RegionType]:
+        return self.primary.region_types
+
+    @property
+    def scripts(self) -> frozenset[str]:
+        return self.primary.scripts
 
     def available(self) -> bool:
         return self.primary.available() and KRAKEN.exists()
+
+    def for_book(self, decisions: Decisions | None) -> SecondReader:
+        return replace(self, primary=self.primary.for_book(decisions), decisions=decisions)
 
     def _model(self, script: str) -> str:
         return {**KRAKEN_MODELS, **self.models}.get(script, self.models.get("Latn", KRAKEN_MODELS["Latn"]))
@@ -295,14 +332,14 @@ class SecondReader:
         first = self.primary.recognize(page, region, workspace)
         if not first.lines:
             return first
-        languages = self.session.probe.languages if self.session.probe else ()
+        languages = tuple(self.decisions.languages) if self.decisions else ()
         lexicons = [lexicon(LANGUAGE_MODELS[lang]) for lang in languages if lang in LANGUAGE_MODELS]
         if not any(lexicons):
             return first
-        script = region.script or self.session.book_script or "Latn"
+        script = region.script or book_script(self.decisions) or "Latn"
         if set(languages) & SKIP_LANGUAGES.get(script, set()):
             return first
-        others = self._reader(script).read(self.session.image_path(page, workspace), first.lines)
+        others = self._reader(script).read(self.primary.config.image_path(page, workspace), first.lines)
         chosen, switched = [], 0
         for ln in first.lines:
             other = others.get(ln.id)

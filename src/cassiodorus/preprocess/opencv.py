@@ -11,6 +11,7 @@ Spread splitting, dewarping and edge cropping are not done yet (see the README's
 
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cv2
@@ -109,26 +110,26 @@ def _write_if_changed(path: Path, image: np.ndarray) -> None:
     path.write_bytes(data)
 
 
+@dataclass(frozen=True)
 class OpenCvPreprocessor:
+    target_letter: float = TARGET_LETTER
+    min_rotation: float = MIN_ROTATION
+    flatten_spread: float = FLATTEN_SPREAD
     name = "opencv-scale-deskew-sauvola"
 
-    def __init__(self, target_letter: float = TARGET_LETTER, min_rotation: float = MIN_ROTATION,
-                 flatten_spread: float = FLATTEN_SPREAD):
-        self.target_letter = target_letter
-        self.min_rotation = min_rotation
-        self.flatten_spread = flatten_spread
-
     def process(self, page: Page, workspace: Workspace) -> list[Page]:
+        """The page with cleaned images: written beside its master, under names fixed by the page."""
         master = workspace.abs(page.images.master)
         gray = cv2.imread(str(master), cv2.IMREAD_GRAYSCALE)
         if gray is None:
             raise RuntimeError(f"OpenCV could not read {master}")
+        dpi = page.dpi
         if self.target_letter:
             letters = letter_height(gray)
             if letters and letters < self.target_letter:
                 factor = min(self.target_letter / letters, MAX_SCALE)
                 gray = cv2.resize(gray, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
-                page.dpi *= factor
+                dpi *= factor
         angle = estimate_skew(gray)
         if abs(angle) >= self.min_rotation:
             gray = rotate(gray, angle)
@@ -136,8 +137,7 @@ class OpenCvPreprocessor:
             gray = flatten(gray)
         out = master.parent
         _write_if_changed(out / "gray.png", gray)
-        _write_if_changed(out / "bilevel.png", sauvola(gray, page.dpi))
-        page.images.gray = workspace.rel(out / "gray.png")
-        page.images.bilevel = workspace.rel(out / "bilevel.png")
-        page.height, page.width = gray.shape
-        return [page]
+        _write_if_changed(out / "bilevel.png", sauvola(gray, dpi))
+        images = replace(page.images, gray=workspace.rel(out / "gray.png"), bilevel=workspace.rel(out / "bilevel.png"))
+        height, width = gray.shape
+        return [replace(page, images=images, width=width, height=height, dpi=dpi)]

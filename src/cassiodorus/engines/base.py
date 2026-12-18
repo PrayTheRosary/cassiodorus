@@ -7,11 +7,13 @@ return the same RegionRead, so the router can try them in turn and the judge can
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import Protocol, TypeVar, runtime_checkable
 
 from ..core.config import BackendKind
-from ..model import Line, Notation, Page, Provenance, Region, RegionType, Word
+from ..model import Decisions, Line, Notation, Page, Provenance, Region, RegionType, Word
 from ..core.workspace import Workspace
+
+T = TypeVar("T")
 
 
 @dataclass
@@ -34,8 +36,11 @@ class LayoutAnalyzer(Protocol):
 
     def analyze(self, page: Page, workspace: Workspace) -> list[Region]: ...
 
-    # Optional: `prepare(book, workspace) -> list[str]` runs once before the pages, for book-level
-    # decisions (typeface, language, model); the strings it returns become report flags.
+    # Optional, for analyzers that decide how the book is read:
+    # `probe(book, workspace) -> (Decisions | None, notes)` runs once before the pages (typeface,
+    #   languages, models); the notes become report flags;
+    # `for_book(decisions) -> analyzer` the analyzer bound to those decisions;
+    # `prepare_pages(pages, workspace) -> notes` reads all pages at once before analyze() (Kraken).
 
 
 @runtime_checkable
@@ -53,6 +58,15 @@ class Recognizer(Protocol):
 
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
         """Read these words again as `script`: one Word back per word given, same order and boxes."""
+
+    # Optional: `for_book(decisions) -> recognizer`, the recognizer bound to the book probe's decisions.
+
+
+def for_book(tool: T, decisions: Decisions | None) -> T:
+    """The tool bound to the book probe's decisions (script, languages, models); tools that do not read
+    with them are returned as they are."""
+    bind = getattr(tool, "for_book", None)
+    return bind(decisions) if bind is not None else tool
 
 
 @runtime_checkable

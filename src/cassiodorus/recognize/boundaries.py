@@ -1,7 +1,7 @@
 """Script boundaries: which writing system, and which form of Latin, each word is in.
 
 Stage 3 makes the first estimate, so each word reaches a recognizer for its script. The typography
-loop re-decides every word on every pass with the rebuilt fonts as evidence (typography.py) and sends
+loop re-decides every word on every pass with the rebuilt fonts as evidence (typography/) and sends
 the words whose script changed back here to be read again.
 
 Without a script tagger, the first estimate comes from the recognized characters alone. That catches
@@ -13,9 +13,10 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import replace
 
 from .router import Router
-from ..model import Book, Line, Page, Region, WordRef
+from ..model import Page, Region, Word
 from ..text.scripts import Support, mixed_scripts, script_info, text_script, to_script
 from ..core.workspace import Workspace
 
@@ -30,87 +31,78 @@ def _majority(codes: Iterable[str | None]) -> str | None:
     return counted.most_common(1)[0][0] if counted else None
 
 
-def _resolve_lookalikes(line: Line, index: int) -> bool:
-    """Rewrite a word that mixes look-alike letters from two scripts into its own script."""
-    word = line.words[index]
-    if not word.script or not mixed_scripts(word.text):
-        return False
-    fixed = to_script(word.text, word.script)
+def _relabel_word(word: Word, inherited: str | None) -> tuple[Word, bool]:
+    """The word with a script (from its letters where the tagger left none) and look-alike letters from
+    another script rewritten into its own; and whether letters were rewritten."""
+    script = word.script
+    if script is None:
+        from_text = text_script(word.text)
+        keep = from_text is None or (inherited is not None and _compatible(from_text, inherited))
+        script = inherited if keep else from_text
+        word = replace(word, script=script)
+    if not script or not mixed_scripts(word.text):
+        return word, False
+    fixed = to_script(word.text, script)
     if fixed == word.text:
-        return False
-    word.text = fixed
-    for glyph in word.glyphs:
-        glyph.text = to_script(glyph.text, word.script)
-    return True
+        return word, False
+    return replace(word, text=fixed, glyphs=[replace(g, text=to_script(g.text, script)) for g in word.glyphs]), True
 
 
-def label_from_text(region: Region) -> list[str]:
-    """Fill in scripts the tagger left empty, resolve look-alike letters, set line and region scripts.
-
-    Returns notes for the quality report.
-    """
-    notes = []
+def label_from_text(region: Region) -> tuple[Region, list[str]]:
+    """The region with scripts the tagger left empty filled in, look-alike letters resolved, and line and
+    region scripts set; and notes for the quality report."""
+    notes, lines = [], []
     for line in region.lines:
         inherited = line.script or region.script
+        words = []
         for i, word in enumerate(line.words):
-            if word.script is None:
-                from_text = text_script(word.text)
-                keep = from_text is None or (inherited is not None and _compatible(from_text, inherited))
-                word.script = inherited if keep else from_text
-            if _resolve_lookalikes(line, i):
+            word, fixed = _relabel_word(word, inherited)
+            if fixed:
                 notes.append(f"{line.id} word {i}: look-alike letters set to {word.script}")
-        line.script = _majority(w.script for w in line.words) or inherited
-    region.script = region.script or _majority(line.script for line in region.lines)
-    return notes
+            words.append(word)
+        lines.append(replace(line, words=words, script=_majority(w.script for w in words) or inherited))
+    return replace(region, lines=lines, script=region.script or _majority(ln.script for ln in lines)), notes
 
 
-def misread_scripts(router: Router, backend: str, region: Region) -> list[tuple[Line, int]]:
-    """Words labelled with a script the backend that read them does not read."""
-    return [(line, i) for line in region.lines for i, w in enumerate(line.words)
+def misread_scripts(router: Router, backend: str, region: Region) -> list[tuple[int, int]]:
+    """(line index, word index) of words labelled with a script the backend that read them does not read."""
+    return [(li, wi) for li, line in enumerate(region.lines) for wi, w in enumerate(line.words)
             if w.script and not router.reads_script(backend, w.script)]
 
 
-def reread_words(router: Router, page: Page, region: Region, targets: list[tuple[Line, int]],
-                 workspace: Workspace) -> tuple[int, list[str]]:
-    """Read the target words again with a recognizer for each one's script.
+def reread_words(router: Router, page: Page, region: Region, targets: list[tuple[int, int]],
+                 workspace: Workspace) -> tuple[dict[tuple[int, int], Word], int, list[str]]:
+    """Read the target words (line index, word index) again with a recognizer for each one's script.
 
-    Returns how many words' text changed, and notes for the quality report.
+    Returns the new words by position, how many words' text changed, and notes for the quality report.
     """
-    changed, notes = 0, []
-    by_script: dict[str, list[tuple[Line, int]]] = {}
-    for line, i in targets:
-        by_script.setdefault(line.words[i].script or "", []).append((line, i))
+    changed, notes, new_words = 0, [], {}
+    by_script: dict[str, list[tuple[int, int]]] = {}
+    for li, wi in targets:
+        by_script.setdefault(region.lines[li].words[wi].script or "", []).append((li, wi))
     for script, group in by_script.items():
         support = script_info(script).support
         if support != Support.FULL:
             notes.append(f"{len(group)} word(s) in {script} ({support.value}) kept as first read")
             continue
-        routed = router.reread(page, region, [line.words[i] for line, i in group], script, workspace)
+        routed = router.reread(page, region, [region.lines[li].words[wi] for li, wi in group], script, workspace)
         if routed is None:
             notes.append(f"{len(group)} word(s) in {script}: no recognizer read them well; kept as first read")
             continue
-        for (line, i), new in zip(group, routed.words):
-            old = line.words[i]
-            new.script, new.language = script, new.language or old.language
-            new.style_id = new.style_id or old.style_id
+        for (li, wi), new in zip(group, routed.words):
+            old = region.lines[li].words[wi]
+            new = replace(new, script=script, language=new.language or old.language,
+                          style_id=new.style_id or old.style_id)
             changed += new.text != old.text
-            line.words[i] = new
-    return changed, notes
+            new_words[li, wi] = new
+    return new_words, changed, notes
 
 
-def reread_refs(router: Router, book: Book, refs: list[WordRef], workspace: Workspace) -> tuple[int, list[str]]:
-    """reread_words for words named by reference, as the typography loop names them."""
-    where = {(page.index, line.id): (page, region, line)
-             for page in book.pages for region in page.regions for line in region.lines}
-    grouped: dict[tuple[int, str], list[tuple[Line, int]]] = {}
-    for ref in refs:
-        page, region, line = where[(ref.page, ref.line_id)]
-        grouped.setdefault((page.index, region.id), []).append((line, ref.index))
-    changed, notes = 0, []
-    regions = {(page.index, region.id): (page, region) for page in book.pages for region in page.regions}
-    for key, targets in grouped.items():
-        page, region = regions[key]
-        n, more = reread_words(router, page, region, targets, workspace)
-        changed += n
-        notes += more
-    return changed, notes
+def with_words(region: Region, new_words: dict[tuple[int, int], Word]) -> Region:
+    """The region with the words at these (line index, word index) positions replaced."""
+    if not new_words:
+        return region
+    touched = {li for li, _ in new_words}
+    lines = [replace(line, words=[new_words.get((li, wi), w) for wi, w in enumerate(line.words)])
+             if li in touched else line for li, line in enumerate(region.lines)]
+    return replace(region, lines=lines)

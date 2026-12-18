@@ -205,8 +205,9 @@ class RecognizeTest(unittest.TestCase):
         book = Book("b", "s.pdf", "0" * 64, pages=[page])
         env = RunEnv(Workspace(Path(tempfile.mkdtemp())), get_profile("local"),
                      Toolkit(recognizers=recognizers, script_tagger=tagger))
-        read_text.__wrapped__(book, env)
-        return page.regions[0], book
+        out = read_text.__wrapped__(book, env)
+        self.assertEqual(book.pages[0].regions[0].lines, [])  # the stage's input is left as it was
+        return out.pages[0].regions[0], out
 
     def test_fraktur_word_is_reread_by_a_fraktur_recognizer(self):
         antiqua = FakeRecognizer("antiqua", BackendKind.LOCAL, 0.95, lines=[["Der", "Gotf", "ist"]])
@@ -412,6 +413,22 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual([(o.number, o.status) for o in later], [(n, "ran") for n in range(3, 8)])
         too_late = run_pipeline(tmp / "in.pdf", tmp / "w2", get_profile("local"), tools, first=3)
         self.assertEqual([o.status for o in too_late], ["blocked"])
+
+    def test_stages_leave_their_input_as_it_was(self):
+        from cassiodorus.core.run import RunEnv
+        from cassiodorus.core.workspace import Workspace
+        from cassiodorus.model import book_to_dict, load_book
+        from cassiodorus.pipeline import STAGES
+
+        work, outcomes = self.run_fake("local", [FakeRecognizer("local", BackendKind.LOCAL, 0.95)])
+        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()],
+                        recognizers=[FakeRecognizer("local", BackendKind.LOCAL, 0.95)], cropper=FakeCropper())
+        env = RunEnv(Workspace(work), get_profile("local"), tools)
+        for before, stage in zip(STAGES, STAGES[1:]):
+            book = load_book(work / "stages" / f"{before.number:02d}-{before.name}" / "book.json")
+            snapshot = book_to_dict(book)
+            stage.__wrapped__(book, env)
+            self.assertEqual(book_to_dict(book), snapshot, stage.name)
 
     def test_local_profile_blocks_network_inside_stages(self):
         with self.assertRaises(NetworkBlocked):

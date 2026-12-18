@@ -7,74 +7,73 @@ typography loop revisits every one of these decisions.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 from ..core.pages import map_pages
-from ..core.run import RunEnv, add_flag, stage
+from ..core.run import RunEnv, stage, with_flags
 from ..core.workspace import Workspace
 from ..model import TEXT_REGIONS, Book, Flag, Page, Region, RegionType
 from ..text.scripts import Support, script_info
-from .boundaries import label_from_text, misread_scripts, reread_words
+from ..engines.base import for_book
+from .boundaries import label_from_text, misread_scripts, reread_words, with_words
 from .router import Router
 
 log = logging.getLogger(__name__)
 
 
-def adopt_decisions(book: Book, env: RunEnv) -> None:
-    """Hand the book's probe decisions to every tool session that reads with them."""
-    tools = [*env.tools.layout, *env.tools.recognizers]
-    sessions = {id(s): s for t in tools for s in (getattr(t, "session", None),) if s is not None}
-    for session in sessions.values():
-        session.adopt(book.decisions)
+def readers(book: Book, env: RunEnv) -> Router:
+    """The run's recognizers bound to the book probe's decisions, behind the router."""
+    return Router([for_book(r, book.decisions) for r in env.tools.recognizers], env.profile, env.tools.judge)
 
 
-def _fall_back(flags: list[Flag], page: Page, region: Region, reason: str) -> None:
-    region.fallback_reason = reason
-    region.fallback_image = region.fallback_image or ""  # "" = crop pending; stage 6 fills the path
-    flags.append(Flag(page.index, f"image fallback: {reason}", region.id))
+def _fall_back(page: Page, region: Region, reason: str) -> tuple[Region, list[Flag]]:
+    # fallback_image "" = crop pending; stage 6 fills the path
+    region = replace(region, fallback_reason=reason, fallback_image=region.fallback_image or "")
+    return region, [Flag(page.index, f"image fallback: {reason}", region.id)]
 
 
-def _read_page(router: Router, tagger, page: Page, workspace: Workspace) -> list[Flag]:
-    flags: list[Flag] = []
+def _read_region(router: Router, tagger, page: Page, region: Region, workspace: Workspace) -> tuple[Region, list[Flag]]:
+    if region.type in (RegionType.FIGURE, RegionType.TABLE):
+        return region, []  # figures are assets; tables wait for their own recognizer
+    if tagger is not None and region.type in TEXT_REGIONS and region.script is None:
+        region = replace(region, script=tagger.region_script(page, region, workspace))
+    if region.type in TEXT_REGIONS and region.script:
+        support = script_info(region.script).support
+        if support != Support.FULL:
+            return _fall_back(page, region, f"script {region.script} is {support.value}")
+    routed = router.read(page, region, workspace)
+    if routed is None:
+        return _fall_back(page, region, "no backend read it with enough confidence")
+    read = routed.read
+    region = replace(region, lines=read.lines, notation=read.notation, confidence=read.confidence,
+                     provenance=[*region.provenance, read.provenance])
+    if region.type not in TEXT_REGIONS:
+        return region, []
+    if tagger is not None:
+        region = tagger.tag_words(page, region, workspace)
+    region, notes = label_from_text(region)
+    targets = misread_scripts(router, read.provenance.backend, region)
+    if targets:
+        new_words, _, more = reread_words(router, page, region, targets, workspace)
+        region, notes = with_words(region, new_words), notes + more
+    return region, [Flag(page.index, note, region.id) for note in notes]
+
+
+def _read_page(router: Router, tagger, page: Page, workspace: Workspace) -> tuple[Page, list[Flag]]:
+    regions, flags = [], []
     for region in page.regions:
-        if region.type in (RegionType.FIGURE, RegionType.TABLE):
-            continue  # figures are assets; tables wait for their own recognizer
-        if tagger is not None and region.type in TEXT_REGIONS and region.script is None:
-            region.script = tagger.region_script(page, region, workspace)
-        if region.type in TEXT_REGIONS and region.script:
-            support = script_info(region.script).support
-            if support != Support.FULL:
-                _fall_back(flags, page, region, f"script {region.script} is {support.value}")
-                continue
-        routed = router.read(page, region, workspace)
-        if routed is None:
-            _fall_back(flags, page, region, "no backend read it with enough confidence")
-            continue
-        read = routed.read
-        region.lines, region.notation, region.confidence = read.lines, read.notation, read.confidence
-        region.provenance.append(read.provenance)
-        if region.type not in TEXT_REGIONS:
-            continue
-        if tagger is not None:
-            tagger.tag_words(page, region, workspace)
-        notes = label_from_text(region)
-        targets = misread_scripts(router, read.provenance.backend, region)
-        if targets:
-            notes += reread_words(router, page, region, targets, workspace)[1]
-        flags.extend(Flag(page.index, note, region.id) for note in notes)
-    return flags
+        region, region_flags = _read_region(router, tagger, page, region, workspace)
+        regions.append(region)
+        flags += region_flags
+    return replace(page, regions=regions), flags
 
 
 @stage(3, "recognize", "2")
 def read_text(book: Book, env: RunEnv) -> Book:
-    adopt_decisions(book, env)
-    router = Router(env.tools.recognizers, env.profile, env.tools.judge)
+    router = readers(book, env)
     tagger = env.tools.script_tagger
-    flags = map_pages(env.workers, "recognize", book.pages,
-                      lambda page: _read_page(router, tagger, page, env.workspace))
-    for page_flags in flags:  # in page order, so the output does not depend on thread timing
-        for f in page_flags:
-            log.debug("flag p%s %s: %s", f.page, f.region_id, f.reason)
-        book.flags.extend(page_flags)
+    read = map_pages(env.workers, "recognize", book.pages, lambda page: _read_page(router, tagger, page, env.workspace))
+    flags = [f for _, page_flags in read for f in page_flags]  # in page order, whatever order pages finished in
     if tagger is None:
-        add_flag(book, -1, "no script tagger chosen: first script estimate from recognized text only")
-    return book
+        flags.append(Flag(-1, "no script tagger chosen: first script estimate from recognized text only"))
+    return with_flags(replace(book, pages=[page for page, _ in read]), *flags)
