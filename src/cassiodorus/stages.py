@@ -7,7 +7,7 @@ always reaches the output stage. The only exception is ingest, which has nothing
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Protocol
 
 from .backends import Router
@@ -166,7 +166,9 @@ class Typography:
                                LabelPolicy(profile.relabel_margin, profile.min_style_support), reread)
         out = ctx.workspace.stage_dir(self.number, self.name) / "loop.json"
         out.write_text(json.dumps({"stopped_because": report.stopped_because,
-                                   "passes": [p.__dict__ for p in report.passes]}, indent=1))
+                                   "passes": [asdict(p) for p in report.passes],
+                                   "corrections": getattr(parts.corrector, "changes", [])},
+                                  indent=1, ensure_ascii=False))
 
 
 class Structure:
