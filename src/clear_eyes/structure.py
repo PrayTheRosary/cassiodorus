@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from statistics import median
 
-from .model import TEXT_REGIONS, Book, Line, Page, Region, RegionType
+from .model import FURNITURE, TEXT_REGIONS, Book, Line, Page, Region, RegionType
 from .workspace import Workspace
 
 NUMBER = re.compile(r"^[\[\(\-–—*.\s]*(\d{1,4}|[ivxlcdmIVXLCDM]{1,8})[\]\)\-–—*.\s]*$")
@@ -91,13 +91,14 @@ def mark_furniture(page: Page) -> int:
             region.lines = kept
             pieces.append((kept[0].box.y, region))
         new_regions.extend(r for _, r in sorted(pieces, key=lambda p: p[0]))
+    middle = median(ln.box.y for ln in lines)  # furniture above the text block's middle opens the page
     ordered = sorted(new_regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
-    top = [r for r in ordered if r.type in (RegionType.RUNNING_HEADER,) or
-           (r.type == RegionType.PAGE_NUMBER and r.box.y < page.height / 2)]
-    rest = [r for r in ordered if r not in top]
-    for i, r in enumerate(top + rest):
+    top = sorted((r for r in ordered if r.type in FURNITURE and r.box.y < middle), key=lambda r: r.box.y)
+    bottom = sorted((r for r in ordered if r.type in FURNITURE and r.box.y >= middle), key=lambda r: r.box.y)
+    rest = [r for r in ordered if r.type not in FURNITURE]
+    page.regions = top + rest + bottom
+    for i, r in enumerate(page.regions):
         r.reading_order = i
-    page.regions = top + rest
     return len(found)
 
 
