@@ -152,6 +152,7 @@ def wikisource_pages(wiki: str, index_title: str) -> list[dict]:
 
 
 GOLD_SAMPLE = 12  # pages per dev/test book
+TRAIN_IMAGES = 60  # pages fetched per train book when its scan is separate page images (they come slowly)
 MIN_GOLD_CHARS = 300  # skip near-empty pages (blank, plates, half-titles)
 
 
@@ -224,9 +225,10 @@ def get_wikisource(row: dict) -> Path:
     pages = wikisource_pages(wiki, index_title)
     try:
         url = wikisource_scan_url(wiki, index_title, row)
-    except RuntimeError:  # an index of separate page images, one file per Page:
+    except RuntimeError:  # an index of separate page images, one file per Page: only the pages used
         scan = book / "images"
-        get_page_images(wiki, pages, scan)
+        wanted = sample_pages(pages) if row["split"] in ("dev", "test") else sample_pages(pages, TRAIN_IMAGES)
+        get_page_images(wiki, wanted, scan)
     else:
         ext = Path(urllib.parse.urlsplit(url).path).suffix.lower() or ".bin"
         scan = book / f"scan{ext}"

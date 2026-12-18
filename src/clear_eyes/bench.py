@@ -78,6 +78,9 @@ def _load_wikitext(directory: Path, k: int) -> dict[int, PageGold]:
     rows = [json.loads(line) for line in (directory / "pages.jsonl").open()]
     texts = {r["n"]: wikitext_to_text(r["wikitext"]) for r in rows if r.get("quality") in (3, 4)}
     usable = sorted(n for n, t in texts.items() if len(t) >= MIN_BODY_CHARS)
+    if (directory / "images").is_dir():  # separate page images, fetched for a sample of pages only
+        have = {int(f.stem) for f in (directory / "images").iterdir() if f.stem.isdigit()}
+        usable = [n for n in usable if n in have]
     return {n: PageGold(texts[n], "") for n in _even_sample(usable, k)}
 
 

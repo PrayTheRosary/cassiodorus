@@ -257,11 +257,15 @@ class TesseractLayout:
             best = max(guesses, key=lambda m: guesses[m].rate)
         script = "Latn" if best == "Latin" else "Latf"
         if not guesses[best].languages:  # neither Latin read is language: try other scripts
+            # a model writes its own script whatever the page shows, and a garbled read can hit a short
+            # function word now and then; so another script must also be read with more confidence
+            floor = self._probe_confidence(pages, best, workspace)
             for model, code in NON_LATIN_PROBES.items():
                 text = self._probe_text(pages, model, workspace)
                 guesses[model] = identify(text)
-                if guesses[model].rate > guesses[best].rate and text_script(text) == code:
-                    best, script = model, code
+                if (guesses[model].rate > guesses[best].rate and text_script(text) == code
+                        and (conf := self._probe_confidence(pages, model, workspace)) > floor):
+                    best, script, floor = model, code, conf
         langs = guesses[best].languages
         model = book_model(script, langs, self.session.mode, self.session.fraktur, self.session.latin, self.session.frk)
         self.session.book_script = script

@@ -22,15 +22,27 @@ PITCH = 1.25  # furniture sits at least this many normal line pitches from the t
 SHORT = 0.6  # furniture has at most this share of a median line's characters
 MAX_TOP, MAX_BOTTOM = 2, 2  # furniture lines considered at each edge
 TOP_BAND = 0.12  # running headers start in this top share of the page; chapter openings sit lower
+TOP_SLACK = 0.02  # ...or at most this share of the page below where the book's pages usually begin
+CAPITALS = 0.8  # a top line with this share of capital letters is a running header
+MID_NUMBER = re.compile(r"\w[.,;:)]\s+\d{1,4}\s+\W*\w")  # a page number between two guide words
 LINE_NUMBER = re.compile(r"^\d{1,4}$")  # a verse or line count printed in the margin
 NUMBER_GAP = 2.5  # ...set off from its line's text by at least this many line heights
 
 
+def _capitals(text: str) -> bool:
+    letters = [c for c in text if c.isalpha()]
+    return len(letters) >= 4 and sum(c.isupper() for c in letters) >= CAPITALS * len(letters)
+
+
 def _kind_at_top(text: str) -> RegionType | None:
-    """Page number, header with a page number, or None: other short top lines may be chapter titles."""
+    """Page number; a header with a page number at an end, or between dictionary guide words
+    ("Gomorrah. 136 Hagoth."); a header in capitals; or None: other short top lines may be chapter
+    titles."""
     if NUMBER.match(text):
         return RegionType.PAGE_NUMBER
-    return RegionType.RUNNING_HEADER if EDGE_NUMBER.search(text) else None
+    if EDGE_NUMBER.search(text) or MID_NUMBER.search(text) or _capitals(text):
+        return RegionType.RUNNING_HEADER
+    return None
 
 
 def _kind_at_bottom(text: str) -> RegionType:
@@ -42,11 +54,12 @@ def _kind_at_bottom(text: str) -> RegionType:
     return RegionType.SIGNATURE_MARK
 
 
-def _furniture_lines(lines: list[Line], page_height: int) -> dict[str, RegionType]:
+def _furniture_lines(lines: list[Line], page_height: int, book_top: float | None = None) -> dict[str, RegionType]:
     """Line id -> furniture type, for the lines at the page's top and bottom edges.
 
     At each edge, furniture is the shortest run of short lines (at most MAX_TOP or MAX_BOTTOM) set off
-    from the text block by at least PITCH normal line pitches (top to top).
+    from the text block by at least PITCH normal line pitches (top to top). A top run must start in the
+    page's TOP_BAND, or near book_top, where the book's pages usually begin (scans with wide margins).
     """
     if len(lines) < 4:
         return {}
@@ -58,7 +71,10 @@ def _furniture_lines(lines: list[Line], page_height: int) -> dict[str, RegionTyp
     found: dict[str, RegionType] = {}
     for k in range(MAX_TOP):
         run, nxt = by_y[:k + 1], by_y[k + 1]
-        if run[0].box.y > TOP_BAND * page_height:
+        top = TOP_BAND * page_height
+        if book_top is not None:
+            top = max(top, book_top + TOP_SLACK * page_height)
+        if run[0].box.y > top:
             break
         # a header with its page number at one end may be as long as a text line
         if not all(len(ln.text) <= SHORT * chars or EDGE_NUMBER.search(ln.text) for ln in run):
@@ -119,10 +135,21 @@ def _margin_numbers(lines: list[Line]) -> list[str]:
             and (ln.box.x >= right - height or ln.box.right <= left + height)]
 
 
-def mark_furniture(page: Page) -> int:
-    """Move furniture lines into regions of their own, typed; returns how many lines were moved."""
+def _text_lines(page: Page) -> list[Line]:
+    return [ln for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None for ln in r.lines]
+
+
+def book_top(book: Book) -> float | None:
+    """Where the book's pages usually begin: the median top of the first line, over pages with text."""
+    tops = [min(ln.box.y for ln in lines) for page in book.pages if len(lines := _text_lines(page)) >= 4]
+    return median(tops) if len(tops) >= 3 else None
+
+
+def mark_furniture(page: Page, top: float | None = None) -> int:
+    """Move furniture lines into regions of their own, typed; returns how many lines were moved. top:
+    where the book's pages usually begin (`book_top`)."""
     text_regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None]
-    found = _furniture_lines([ln for r in text_regions for ln in r.lines], page.height)
+    found = _furniture_lines([ln for r in text_regions for ln in r.lines], page.height, top)
     # line numbers only among the other lines: a header's page number is set off by a wide gap too
     split = _split_line_numbers(text_regions, set(found))
     lines = [ln for r in text_regions for ln in r.lines]
@@ -161,5 +188,6 @@ class FurnitureRules:
     name = "furniture-rules"
 
     def analyze(self, book: Book, workspace: Workspace) -> None:
+        top = book_top(book)
         for page in book.pages:
-            mark_furniture(page)
+            mark_furniture(page, top)

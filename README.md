@@ -54,7 +54,7 @@ from `https://download.pytorch.org/whl/rocm6.4` and `kraken==7.3`.
 `corpus/milestone1.csv` lists the 421 approved milestone-1 books (split per book into train, dev and
 test). `python3 -I corpus/download.py` fetches scans and gold transcriptions into `corpus/data/`
 (git-ignored): Wikisource scans with every page's wikitext, plus rendered gold for a sample of 12 pages
-per dev/test book; DTA page images with the TEI transcription from DTA's public bulk download.
+per dev/test book (an index made of separate page images is saved as `images/NNNN.<ext>`); DTA page images with the TEI transcription from DTA's public bulk download.
 
 `corpus/excluded.csv` lists books whose gold cannot measure the pipeline (scan and transcription
 numbered differently; newspapers transcribed only in part), with the reason; the benchmark skips them.
@@ -84,10 +84,11 @@ wikitext (`gold.wikitext_to_text`), DTA train books through a 60-page sample.
 - **adjusted**: transcription conventions are removed from both sides first (`ADJUSTMENTS`): long s,
   r rotunda, Fraktur ͤ-umlauts, ligature characters, line-end hyphens (the word is joined), dash and
   quote variants, ellipsis, spaces before punctuation, invisible characters. Spelling, case and
-  letters still count. "Perfect" means an adjusted error count of 0.
+  letters still count. Small capitals transcribed in capitals on one side and in mixed case on the
+  other (KNOWLES / Knowles) count as equal. "Perfect" means an adjusted error count of 0.
 
 Body text (running text and footnotes) and page furniture (running headers, page numbers, catchwords,
-signature marks) are scored separately: gold sources record furniture inconsistently. A word split
+signature marks, verse and line numbers in the margin) are scored separately: gold sources record furniture inconsistently. A word split
 across a page break is counted where each part is printed (`bench.split_word_adjust`). We iterate on
 the dev split and score the test split only at checkpoints.
 
@@ -102,7 +103,7 @@ the dev split and score the test split only at checkpoints.
 | `src/clear_eyes/adapters/` | Wrappers around external tools: sources (Poppler, DjVuLibre), preprocess (OpenCV), Tesseract (with the book probe), Kraken |
 | `src/clear_eyes/language.py` | Language identification from function words |
 | `src/clear_eyes/training/` | Training lines from gold pages; Tesseract fine-tuning |
-| `src/clear_eyes/structure.py` | Stage 5 rules: page furniture |
+| `src/clear_eyes/structure.py` | Stage 5 rules: page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
 | `src/clear_eyes/backends/` | Recognizer, layout and judge interfaces; router; remote-result cache |
 | `src/clear_eyes/typography.py` | Font-loop control flow: each pass re-decides word styles and scripts, then rebuilds fonts |
 | `src/clear_eyes/boundaries.py` | Script boundaries: first estimate from text, look-alike letters, re-reading words in a new script |
@@ -119,8 +120,7 @@ the dev split and score the test split only at checkpoints.
   script tagger.
 - Badly degraded scans (Pataky's lexicon: bloated print where e, a, u, n merge) need context: choosing
   among Tesseract's alternative letters to make dictionary words.
-- Small capitals are read as lower case; layout sometimes merges two lines on low-resolution scans and
-  keeps only one.
+- Layout sometimes merges two lines on low-resolution scans and keeps only one.
+- Fraktur quotation marks (» «) are often read as a space or as ".
 - Preprocessing does not yet split spreads, dewarp or crop page edges.
 - Typography loop, judge and cropper slots are empty; output fonts are the placeholder.
-- Wikisource indexes whose scans are separate page images (no single file) are not downloaded yet.

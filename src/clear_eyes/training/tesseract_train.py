@@ -139,11 +139,23 @@ def _run(cmd: list[str], log: Path, done_when: str = "") -> None:
         raise RuntimeError(f"{cmd[0]} failed; see {log}")
 
 
+def _addable(c: str) -> bool:
+    """Latin letters, and the signs printed alongside them (§, ½, ·): punctuation, symbols and number
+    forms from Latin-1 and the general punctuation, currency and number-form blocks. Not combining marks
+    (a model reads ä whole) and not letters of other scripts (Greek in a German text belongs to its own
+    model)."""
+    if unicodedata.category(c).startswith("M"):
+        return False
+    if unicodedata.name(c, "").startswith("LATIN "):
+        return True
+    signs = 0xA0 <= ord(c) <= 0xFF or 0x2000 <= ord(c) <= 0x20CF or 0x2150 <= ord(c) <= 0x218F
+    return signs and unicodedata.category(c)[0] in "PSN"
+
+
 def _new_characters(texts: list[str], chars: set[str], min_count: int) -> list[str]:
-    """Characters of the base model's script (Latin letters) the gold uses at least min_count times that
-    the model lacks; letters of other scripts (Greek in a German text) belong to their own models."""
+    """Characters the gold uses at least min_count times that the model lacks and may learn (`_addable`)."""
     counts = Counter(c for t in texts for c in unicodedata.normalize("NFC", t) if c not in chars and not c.isspace())
-    return sorted(c for c, n in counts.items() if n >= min_count and unicodedata.name(c, "").startswith("LATIN ")
+    return sorted(c for c, n in counts.items() if n >= min_count and _addable(c)
                   and not any(s in chars for s in SUBSTITUTES.get(c, ())))
 
 

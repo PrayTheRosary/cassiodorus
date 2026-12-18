@@ -103,6 +103,20 @@ class FurnitureTest(unittest.TestCase):
         mark_furniture(page)
         self.assertEqual([(r.type, r.lines[0].text) for r in page.regions][0], (RegionType.RUNNING_HEADER, "12 Die Poggenpuhls."))
 
+    def test_headers_below_the_top_band_of_a_wide_margined_scan(self):
+        def page(top_line: str) -> Page:
+            body = [_line(i + 1, 850 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
+            region = Region("r0", RegionType.TEXT, Box(100, 700, 2400, 1500), [_line(0, 700, top_line, x=900)] + body,
+                            reading_order=0)
+            return Page(0, 2500, 5300, 300.0, PageImages("m.png"), regions=[region])
+        for text, kind in [("— 100 —", RegionType.PAGE_NUMBER), ("LES PHARES.", RegionType.RUNNING_HEADER),
+                           ("Kumen. 197 Laban.", RegionType.RUNNING_HEADER)]:
+            p = page(text)
+            self.assertEqual(mark_furniture(p), 0)  # 700 is past 12% of 5300
+            p = page(text)
+            self.assertEqual(mark_furniture(p, top=850), 1)
+            self.assertEqual(p.regions[0].type, kind)
+
     def test_margin_line_numbers(self):
         body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
         alone = _line(20, 300 + 70 * 4, "255", x=2500)
