@@ -10,6 +10,8 @@ KRAKEN_MODELS maps a script to a model file under models/kraken/.
 
 from __future__ import annotations
 
+import difflib
+import json
 import os
 import subprocess
 import unicodedata
@@ -20,7 +22,8 @@ from ..backends.base import RegionRead
 from ..config import BackendKind
 from ..model import Baseline, Book, Box, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from ..workspace import Workspace
-from .tesseract import TesseractLayout, TesseractSession
+from ..lexicon import known, lexicon
+from .tesseract import LANGUAGE_MODELS, TesseractLayout, TesseractSession
 
 KRAKEN = Path(__file__).resolve().parents[3] / ".venv-kraken" / "bin" / "kraken"
 MODELS = Path(__file__).resolve().parents[3] / "models" / "kraken"
@@ -142,3 +145,130 @@ class KrakenRecognizer:
 
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
         return words  # word-level re-reading is not offered by this adapter yet
+
+
+WORKER = Path(__file__).resolve().parent / "kraken_worker.py"
+
+
+class KrakenLineReader:
+    """A Kraken worker process for one model: reads given lines of a page image."""
+
+    def __init__(self, model: str, device: str):
+        self.model, self.device = model, device
+        self._proc: subprocess.Popen | None = None
+
+    def _start(self) -> subprocess.Popen:
+        env = {**os.environ, "OMP_NUM_THREADS": "2"}
+        proc = subprocess.Popen([str(KRAKEN.with_name("python")), "-I", str(WORKER), str(MODELS / self.model), self.device],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                env=env)
+        if not json.loads(proc.stdout.readline() or "{}").get("ready"):
+            raise RuntimeError(f"kraken worker for {self.model} did not start")
+        return proc
+
+    def read(self, image: Path, lines: list[Line]) -> dict[str, Line]:
+        if self._proc is None or self._proc.poll() is not None:
+            self._proc = self._start()
+        job = {"image": str(image), "lines": [_kraken_line(ln) for ln in lines]}
+        self._proc.stdin.write(json.dumps(job) + "\n")
+        self._proc.stdin.flush()
+        reply = json.loads(self._proc.stdout.readline() or '{"error": "worker ended"}')
+        if "error" in reply:
+            raise RuntimeError(f"kraken worker: {reply['error']}")
+        by_id = {ln.id: ln for ln in lines}
+        return {i: _from_kraken(by_id[i], r) for i, r in reply["lines"].items() if i in by_id}
+
+
+def _kraken_line(ln: Line) -> dict:
+    b = ln.box
+    if ln.baseline and len(ln.baseline.points) >= 2:
+        base = [list(p) for p in ln.baseline.points]
+    else:
+        y = b.bottom - b.h // 5
+        base = [[b.x, y], [b.right, y]]
+    return {"id": ln.id, "baseline": base, "boundary": [[b.x, b.y], [b.right, b.y], [b.right, b.bottom], [b.x, b.bottom]]}
+
+
+def _from_kraken(original: Line, r: dict) -> Line:
+    """The line with Kraken's words: split at spaces, glyph boxes from Kraken's character cuts."""
+    words, chars = [], list(zip(r["text"], r["confidences"], r["boxes"]))
+    run: list = []
+    for item in chars + [(" ", 1.0, None)]:
+        if item[0] != " ":
+            run.append(item)
+            continue
+        if run:
+            glyphs = [Glyph(c, Box(x0, y0, max(x1 - x0, 1), max(y1 - y0, 1)), conf) for c, conf, (x0, y0, x1, y1) in run]
+            x0, y0 = min(g.box.x for g in glyphs), min(g.box.y for g in glyphs)
+            x1, y1 = max(g.box.right for g in glyphs), max(g.box.bottom for g in glyphs)
+            words.append(Word(_nfc("".join(c for c, _, _ in run)), Box(x0, y0, x1 - x0, y1 - y0),
+                              sum(g.confidence for g in glyphs) / len(glyphs), glyphs=glyphs))
+            run = []
+    return Line(original.id, original.box, words, original.baseline, original.direction, original.script, original.line_end)
+
+
+def _plausibility(text: str, lexicons: list[frozenset[str]]) -> int:
+    hits, total = known(text, lexicons)
+    return hits - (total - hits)
+
+
+def merge_words(first: Line, other: Line, lexicons: list[frozenset[str]]) -> tuple[Line, int]:
+    """First's words, except where the two readings differ and other's words there are more plausible
+    (dictionary words; ties keep first). Returns the line and the number of words taken from other."""
+    a, b = first.words, other.words
+    matcher = difflib.SequenceMatcher(None, [w.text for w in a], [w.text for w in b], autojunk=False)
+    out, taken = [], 0
+    for op, i0, i1, j0, j1 in matcher.get_opcodes():
+        mine, theirs = a[i0:i1], b[j0:j1]
+        if op != "equal" and theirs and _plausibility(" ".join(w.text for w in theirs), lexicons) > \
+                _plausibility(" ".join(w.text for w in mine), lexicons):
+            out.extend(theirs)
+            taken += len(theirs)
+        else:
+            out.extend(mine)
+    return Line(first.id, first.box, out, first.baseline, first.direction, first.script, first.line_end), taken
+
+
+class SecondReader:
+    """Wraps a recognizer: Kraken re-reads each of its lines; where the readings differ, the words with
+    more dictionary words (known minus unknown, in the book's languages) are kept; ties keep the first."""
+
+    kind = BackendKind.LOCAL
+
+    def __init__(self, primary, session: TesseractSession, device: str = "cuda:0"):
+        self.primary, self.session, self.device = primary, session, device
+        self.region_types, self.scripts = primary.region_types, primary.scripts
+        self.name = f"{primary.name}+kraken"
+        self.readers: dict[str, KrakenLineReader] = {}
+
+    def available(self) -> bool:
+        return self.primary.available() and KRAKEN.exists()
+
+    def _reader(self, script: str) -> KrakenLineReader:
+        model = KRAKEN_MODELS.get(script, KRAKEN_MODELS["Latn"])
+        if model not in self.readers:
+            self.readers[model] = KrakenLineReader(model, self.device)
+        return self.readers[model]
+
+    def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead:
+        first = self.primary.recognize(page, region, workspace)
+        if not first.lines:
+            return first
+        languages = self.session.probe.languages if self.session.probe else ()
+        lexicons = [lexicon(LANGUAGE_MODELS[lang]) for lang in languages if lang in LANGUAGE_MODELS]
+        if not any(lexicons):
+            return first
+        script = region.script or self.session.book_script or "Latn"
+        others = self._reader(script).read(self.session.image_path(page, workspace), first.lines)
+        chosen, switched = [], 0
+        for ln in first.lines:
+            other = others.get(ln.id)
+            merged, taken = merge_words(ln, other, lexicons) if other is not None else (ln, 0)
+            chosen.append(merged)
+            switched += taken
+        provenance = Provenance("recognize", self.name, model=f"{self.primary.model}+{KRAKEN_MODELS.get(script, '')} "
+                                f"({switched} words from kraken)")
+        return RegionRead(region.id, first.confidence, provenance, lines=chosen)
+
+    def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
+        return self.primary.reread(page, region, words, script, workspace)

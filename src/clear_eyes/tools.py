@@ -131,7 +131,9 @@ def default_toolkit(**options: str) -> Toolkit:
     tesseract_frk = 1|0: add frk to the Fraktur model for German;
     target_letter = median letter height in pixels that small print is scaled up to (0 = off);
     tessdata = folder of Tesseract models to use instead of the system ones;
-    engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface).
+    engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface);
+    second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading
+      (dictionary words, lexicon.py) is kept; kraken_device = cuda:0 | cpu.
     """
     from .adapters.preprocess import OpenCvPreprocessor
     from .adapters.sources import SourceExtractor
@@ -153,6 +155,11 @@ def default_toolkit(**options: str) -> Toolkit:
         layout, recognizers = [kraken], [KrakenRecognizer(kraken, s) for s in scripts]
     else:
         layout, recognizers = [TesseractLayout(session)], [TesseractRecognizer(session, s) for s in scripts]
+        if options.get("second_reader") == "kraken":
+            from .adapters.kraken import SecondReader
+
+            device = options.get("kraken_device", "cuda:0")
+            recognizers = [SecondReader(r, session, device) if r.script in ("Latn", "Latf") else r for r in recognizers]
     return Toolkit(
         page_extractor=SourceExtractor(),
         preprocessor=OpenCvPreprocessor(float(options.get("target_letter", 0))),

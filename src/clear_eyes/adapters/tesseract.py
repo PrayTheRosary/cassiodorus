@@ -121,6 +121,7 @@ NON_LATIN_PROBES = {"ell": "Grek", "rus": "Cyrl", "heb": "Hebr"}
 #   script: the script model only;  lang: the language models;  lang+script: both (slower, wider charset)
 MODEL_MODES = ("script", "lang", "lang+script")
 PROBE_POSITIONS = (0.35, 0.5, 0.65)  # where in the book the probe pages are taken from
+FRAKTUR_LEAD = 0.05  # Fraktur when the Fraktur model's mean word confidence leads Latin's by more than this
 
 
 def pick_model(spec: str, languages: tuple[str, ...]) -> str:
@@ -234,6 +235,11 @@ class TesseractLayout:
     def _probe_text(self, pages: list[Page], model: str, workspace: Workspace) -> str:
         return "\n".join(_page_text(self.session.hocr(self.session.image_path(p, workspace), model, 3)) for p in pages)
 
+    def _probe_confidence(self, pages: list[Page], model: str, workspace: Workspace) -> float:
+        hocr = [self.session.hocr(self.session.image_path(p, workspace), model, 3) for p in pages]
+        lines = [ln for h in hocr for _, _, ls in parse_hocr(h, "probe") for ln in ls]
+        return _mean_confidence(lines)
+
     def prepare(self, book: Book, workspace: Workspace) -> list[str]:
         """Book probe: decide the book's script, languages and Tesseract model. Returns notes for the report."""
         if not book.pages:
@@ -242,7 +248,13 @@ class TesseractLayout:
         pages = [book.pages[i] for i in picks]
         guesses: dict[str, LanguageGuess] = {m: identify(self._probe_text(pages, m, workspace))
                                              for m in ("Latin", "Fraktur")}
-        best = max(guesses, key=lambda m: guesses[m].rate)
+        # Typeface from the models' mean word confidence: function words cannot tell, since each model
+        # reads the other typeface well enough (dev: Fraktur books +0.10 to +0.18 for the Fraktur model,
+        # Antiqua books -0.01 to -0.08).
+        lead = self._probe_confidence(pages, "Fraktur", workspace) - self._probe_confidence(pages, "Latin", workspace)
+        best = "Fraktur" if lead > FRAKTUR_LEAD and guesses["Fraktur"].languages else "Latin"
+        if not guesses[best].languages:
+            best = max(guesses, key=lambda m: guesses[m].rate)
         script = "Latn" if best == "Latin" else "Latf"
         if not guesses[best].languages:  # neither Latin read is language: try other scripts
             for model, code in NON_LATIN_PROBES.items():
@@ -259,7 +271,8 @@ class TesseractLayout:
             book.languages = list(langs)
         rates = ", ".join(f"{m} {g.rate:.2f}" for m, g in guesses.items())
         return [f"book probe on pages {', '.join(str(i) for i in picks)}: script {script}, "
-                f"languages {', '.join(langs) or 'none recognized'}, model {model} (function-word rates: {rates})"]
+                f"languages {', '.join(langs) or 'none recognized'}, model {model} (function-word rates: {rates}; "
+                f"Fraktur confidence lead {lead:+.3f})"]
 
     def analyze(self, page: Page, workspace: Workspace) -> list[Region]:
         image = self.session.image_path(page, workspace)
@@ -298,7 +311,7 @@ class TesseractRecognizer:
     def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead:
         image = self.session.image_path(page, workspace)
         cached = self.session.page_reads.get((str(image), self.model), {}).get(region.id)
-        if cached is None:
+        if not cached:  # not read with the page, or the page read found no lines in it: read the block alone
             hocr, dx, dy = self.session.read_crop(page, region.box, self.model, 6, region.id, workspace)
             cached = [ln for _, _, lines in parse_hocr(hocr, f"{region.id}-{self.model}", dx, dy) for ln in lines]
         return RegionRead(region.id, _mean_confidence(cached), self._provenance(), lines=cached)
