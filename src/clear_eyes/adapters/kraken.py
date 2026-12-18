@@ -29,6 +29,9 @@ from .tesseract import LANGUAGE_MODELS, TesseractLayout, TesseractSession
 KRAKEN = Path(__file__).resolve().parents[3] / ".venv-kraken" / "bin" / "kraken"
 MODELS = Path(__file__).resolve().parents[3] / "models" / "kraken"
 KRAKEN_MODELS = {"Latn": "catmus-print-large.mlmodel", "Latf": "austriannewspapers.mlmodel"}
+# Languages whose books the second reader leaves alone, per script: measured worse on dev (CATMuS lacks
+# Polish letters; Romanian 2.35% -> 2.91%).
+SKIP_LANGUAGES = {"Latn": {"pl", "ro"}}
 ALTO = "{http://www.loc.gov/standards/alto/ns-v4#}"
 
 
@@ -281,6 +284,8 @@ class SecondReader:
         if not any(lexicons):
             return first
         script = region.script or self.session.book_script or "Latn"
+        if set(languages) & SKIP_LANGUAGES.get(script, set()):
+            return first
         others = self._reader(script).read(self.session.image_path(page, workspace), first.lines)
         chosen, switched = [], 0
         for ln in first.lines:

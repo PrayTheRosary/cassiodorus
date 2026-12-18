@@ -21,7 +21,11 @@ recognition model for the whole book (e.g.
 Optionally (`--set second_reader=kraken`) Kraken re-reads every Latin-script line Tesseract found,
 and where the two readings differ, the one with more dictionary words is kept (`lexicon.py`: word
 lists extracted from Tesseract's language models). `--set kraken_latn=<file>` (or `kraken_latf`)
-picks another model under `models/kraken/`, such as our fine-tuned `catmus-ce1.mlmodel`.
+picks another model under `models/kraken/`. It skips Polish and Romanian books, where it made
+results worse. Measured on dev (Dec 2026): Antiqua strata 1.330% -> 1.301%, Fraktur 2.503% -> 2.491%, a
+small gain for a GPU and about twice the run time, so it stays off by default. Our fine-tuned Kraken
+models (`catmus-ce1.mlmodel`, `frk-ce1.mlmodel`) did worse as second readers than the stock ones
+(1.397%, 2.593%), probably because they learned the same errors as Tesseract.
 
 ```
 uv run clear-eyes run SOURCE --work WORKDIR [--profile local] [--from N] [--to N]
