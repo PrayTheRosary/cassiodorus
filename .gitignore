@@ -12,3 +12,4 @@ runs/
 corpus/.cache/
 models/
 corpus/lines/
+.venv-kraken/

@@ -4,14 +4,26 @@ Turns scanned book PDFs into a page-for-page LuaLaTeX edition, extracted images,
 OpenType versions of the book's typefaces, with no human in the loop.
 
 Status: first working pipeline. Stages 0-3 and 5 run with real tools (Poppler, DjVuLibre, OpenCV,
-scikit-image, Tesseract), scored against gold transcriptions with `clear-eyes bench`. The typography
-loop, the judge and the cropper are still empty slots (see "Open items").
+scikit-image, Tesseract; Kraken as an option), scored against gold transcriptions with
+`clear-eyes bench`. The typography loop, the judge and the cropper are still empty slots (see "Open
+items").
+
+Before layout, a book probe reads three pages with Tesseract's Latin and Fraktur models and identifies
+the typeface and languages from function words (`language.py`); that choice picks the recognition
+model for the whole book (e.g. `deu+Latin`, `Fraktur+frk`).
 
 ```
 uv run clear-eyes run SOURCE --work WORKDIR [--profile local] [--from N] [--to N]
     # SOURCE: a PDF, a DjVu file, or a folder of page images
 uv run clear-eyes bench --name RUN [--split dev] [--strata de-fraktur,en] [--books N] [--pages 12] [--set KEY=VALUE]
     # scores the pipeline on gold pages of downloaded corpus books; results in runs/bench/RUN/
+    # --same-as RUN: exactly RUN's books, to compare variants while downloads continue
+    # --set options: target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
+    #   tesseract_models=script|lang|lang+script, engine=kraken
+uv run clear-eyes lines --out corpus/lines/NAME [--pages 40]
+    # training lines (crop + gold text) from train-split DTA books, aligned to the OCR lines
+uv run clear-eyes train-tess --lines corpus/lines/NAME --base models/tessdata_best/Fraktur.traineddata --name NEW
+    # fine-tunes a Tesseract float model on those lines; writes models/tessdata_mixed/NEW.traineddata
 uv run clear-eyes stages            # the eight stages
 uv run clear-eyes profiles          # local / hybrid / max-quality
 PYTHONPATH=src:tests .venv/bin/python -m unittest discover -s tests
@@ -20,6 +32,15 @@ PYTHONPATH=src:tests .venv/bin/python -m unittest discover -s tests
 System programs used (installed with apt): `tesseract-ocr` with the `script-latn` and `script-frak`
 models, `poppler-utils`, `djvulibre-bin`, `potrace`, `fontforge`, LuaLaTeX from TeX Live.
 Python packages are in `pyproject.toml` (`uv sync`).
+
+Models (git-ignored, under `models/`): `tessdata_best/` holds Tesseract's float models from the
+tessdata_best repository (needed for fine-tuning); `tessdata_mixed/` is the system tessdata with those
+and our fine-tuned models on top. `kraken/` holds Kraken recognition models from Zenodo (CATMuS-Print
+Large, CC-BY 4.0; Austrian Newspapers Fraktur, CC-BY-SA 4.0).
+
+Kraken runs from its own environment, `.venv-kraken` (Python 3.12, PyTorch for ROCm 6.4, git-ignored):
+`uv venv --python 3.12 .venv-kraken`, then install `torch==2.9.1+rocm6.4 torchvision==0.24.1+rocm6.4`
+from `https://download.pytorch.org/whl/rocm6.4` and `kraken==7.3`.
 
 ## Corpus
 
@@ -51,7 +72,9 @@ the dev split and score the test split only at checkpoints.
 | `src/clear_eyes/stages.py` | The eight stages; each degrades with a flag when its tool slot is empty |
 | `src/clear_eyes/pipeline.py` | Stage runner; a stage's cache key covers its input, profile, code and tools |
 | `src/clear_eyes/tools.py` | Tool slots (`Toolkit`), their interfaces, and `default_toolkit` (the approved tools) |
-| `src/clear_eyes/adapters/` | Wrappers around external tools: sources (Poppler, DjVuLibre), preprocess (OpenCV), Tesseract |
+| `src/clear_eyes/adapters/` | Wrappers around external tools: sources (Poppler, DjVuLibre), preprocess (OpenCV), Tesseract (with the book probe), Kraken |
+| `src/clear_eyes/language.py` | Language identification from function words |
+| `src/clear_eyes/training/` | Training lines from gold pages; Tesseract fine-tuning |
 | `src/clear_eyes/structure.py` | Stage 5 rules: page furniture |
 | `src/clear_eyes/backends/` | Recognizer, layout and judge interfaces; router; remote-result cache |
 | `src/clear_eyes/typography.py` | Font-loop control flow: each pass re-decides word styles and scripts, then rebuilds fonts |
@@ -65,8 +88,10 @@ the dev split and score the test split only at checkpoints.
 
 ## Open items
 
-- Typeface (Antiqua/Fraktur) is chosen per region by Tesseract confidence, which barely separates the
-  two; a real script tagger is next.
+- Typeface is chosen once per book by the probe; books that mix Antiqua and Fraktur need a per-region
+  script tagger.
+- Small capitals are read as lower case; layout sometimes merges two lines on low-resolution scans and
+  keeps only one.
 - Preprocessing does not yet split spreads, dewarp or crop page edges.
 - Typography loop, judge and cropper slots are empty; output fonts are the placeholder.
 - Wikisource indexes whose scans are separate page images (no single file) are not downloaded yet.

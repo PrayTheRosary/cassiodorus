@@ -108,7 +108,8 @@ def default_toolkit(**options: str) -> Toolkit:
     tesseract_models = script | lang | lang+script (see adapters.tesseract.book_model);
     tesseract_fraktur = the Tesseract model for Fraktur books (Fraktur, frk, Fraktur+frk, ...);
     target_letter = median letter height in pixels that small print is scaled up to (0 = off);
-    tessdata = folder of Tesseract models to use instead of the system ones.
+    tessdata = folder of Tesseract models to use instead of the system ones;
+    engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface).
     """
     from .adapters.preprocess import OpenCvPreprocessor
     from .adapters.sources import SourceExtractor
@@ -119,11 +120,19 @@ def default_toolkit(**options: str) -> Toolkit:
                                mode=options.get("tesseract_models", "lang+script"),
                                fraktur=options.get("tesseract_fraktur", "Fraktur"),
                                tessdata=options.get("tessdata", ""))
+    scripts = ("Latn", "Latf", "Grek", "Cyrl", "Hebr")
+    if options.get("engine") == "kraken":
+        from .adapters.kraken import KrakenLayout, KrakenRecognizer
+
+        kraken = KrakenLayout(session, options.get("kraken_device", "cuda:0"))
+        layout, recognizers = [kraken], [KrakenRecognizer(kraken, s) for s in scripts]
+    else:
+        layout, recognizers = [TesseractLayout(session)], [TesseractRecognizer(session, s) for s in scripts]
     return Toolkit(
         page_extractor=SourceExtractor(),
         preprocessor=OpenCvPreprocessor(float(options.get("target_letter", 0))),
-        layout=[TesseractLayout(session)],
-        recognizers=[TesseractRecognizer(session, script) for script in ("Latn", "Latf", "Grek", "Cyrl", "Hebr")],
+        layout=layout,
+        recognizers=recognizers,
         structure=FurnitureRules(),
         options=dict(options),
     )
