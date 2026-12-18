@@ -178,3 +178,26 @@ class LettersTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModelAlphabetTest(unittest.TestCase):
+    def test_letters_the_book_uses_and_the_model_lacks(self):
+        from cassiodorus.adapters.tesseract import missing_letters
+
+        text = "Ecclesiæ quǽsumus ætérnæ glóriam " * 20 + "þ"  # þ: once, noise
+        lacking = missing_letters(text, frozenset("abcdefghijklmnopqrstuvwxyzEéóǽ"))
+        self.assertEqual(lacking, ["æ"])
+
+    def test_a_language_model_without_the_books_letters_is_dropped(self):
+        import shutil
+        from pathlib import Path
+
+        from cassiodorus.adapters.tesseract import SYSTEM_TESSDATA, complete_models
+
+        if shutil.which("combine_tessdata") is None or not (SYSTEM_TESSDATA / "lat.traineddata").exists():
+            self.skipTest("Tesseract's lat model or combine_tessdata missing")
+        latin = "Contra persecutores Ecclesiæ. Per Dóminum. Allelúja, allelúja. " * 10
+        model, notes = complete_models("lat+Latin", latin)
+        self.assertEqual(model, "Latin")
+        self.assertIn("æ", notes[0])
+        self.assertEqual(complete_models("lat+Latin", "Dominus vobiscum. " * 10)[0], "lat+Latin")

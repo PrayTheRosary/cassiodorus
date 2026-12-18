@@ -18,8 +18,11 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -158,6 +161,60 @@ def book_model(script: str, languages: tuple[str, ...], mode: str, fraktur: str 
     return "+".join(langs + [script_model])
 
 
+ALPHABETS = Path(__file__).resolve().parents[3] / "models" / "alphabets"
+SYSTEM_TESSDATA = Path("/usr/share/tesseract-ocr/5/tessdata")
+MISSING_LETTER_SHARE = 0.001  # a letter the book uses this often (of all letters read)...
+MISSING_LETTER_COUNT = 3  # ...and at least this many times must be in every model the book is read with
+
+
+def model_alphabet(name: str, tessdata: str = "") -> frozenset[str]:
+    """The characters a Tesseract model can write (its LSTM unicharset); empty if the model is not found.
+    Kept in models/alphabets/, keyed by the model file's size and time."""
+    path = (Path(tessdata) if tessdata else SYSTEM_TESSDATA) / f"{name}.traineddata"
+    if not path.exists():
+        return frozenset()
+    real = path.resolve()
+    stat = real.stat()
+    key = hashlib.sha256(f"{real}|{stat.st_size}|{stat.st_mtime_ns}".encode()).hexdigest()[:12]
+    cached = ALPHABETS / f"{name}-{key}.txt"
+    if not cached.exists():
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / f"{name}."
+            subprocess.run(["combine_tessdata", "-u", str(real), str(prefix)], capture_output=True, check=True)
+            lines = Path(f"{prefix}lstm-unicharset").read_text(encoding="utf-8").splitlines()[1:]
+        ALPHABETS.mkdir(parents=True, exist_ok=True)
+        cached.write_text("\n".join(ln.split(" ", 1)[0] for ln in lines if ln.strip()), encoding="utf-8")
+    return frozenset(cached.read_text(encoding="utf-8").splitlines())
+
+
+def missing_letters(text: str, alphabet: frozenset[str]) -> list[str]:
+    """Letters `text` uses often (MISSING_LETTER_SHARE, MISSING_LETTER_COUNT) that `alphabet` lacks."""
+    letters = Counter(ch for ch in unicodedata.normalize("NFC", text) if ch.isalpha())
+    total = sum(letters.values())
+    return sorted(ch for ch, n in letters.items()
+                  if n >= MISSING_LETTER_COUNT and n >= MISSING_LETTER_SHARE * total and ch not in alphabet)
+
+
+def complete_models(model: str, script_text: str, tessdata: str = "") -> tuple[str, list[str]]:
+    """Drop from a combined -l value each language model that lacks letters the script model reads often
+    in the book (Tesseract's lat has no æ, œ or ú, which liturgical Latin is full of; read with it, æ
+    comes out as "se"). Returns the -l value and a note per model dropped."""
+    parts = model.split("+")
+    if len(parts) < 2:
+        return model, []
+    keep, notes = [], []
+    for part in parts:
+        if part in LANGUAGE_MODELS.values():
+            alphabet = model_alphabet(part, tessdata)
+            missing = missing_letters(script_text, alphabet) if alphabet else []
+            if missing:
+                notes.append(f"language model {part} dropped: it cannot write {' '.join(missing)}, "
+                             "which the book uses")
+                continue
+        keep.append(part)
+    return "+".join(keep), notes
+
+
 @dataclass
 class ProbeResult:
     script: str
@@ -293,13 +350,16 @@ class TesseractLayout:
                     best, script, floor = model, code, conf
         langs = guesses[best].languages
         model = book_model(script, langs, self.session.mode, self.session.fraktur, self.session.latin, self.session.frk)
+        script_model = model.split("+")[-1]
+        model, dropped = complete_models(model, self._probe_text(pages, script_model, workspace),
+                                         self.session.tessdata)
         self.session.book_script = script
         self.session.models[script] = model
         self.session.probe = ProbeResult(script, langs, model, {m: round(g.rate, 3) for m, g in guesses.items()})
         if langs and not book.languages:
             book.languages = list(langs)
         rates = ", ".join(f"{m} {g.rate:.2f}" for m, g in guesses.items())
-        return [f"book probe on pages {', '.join(str(i) for i in picks)}: script {script}, "
+        return dropped + [f"book probe on pages {', '.join(str(i) for i in picks)}: script {script}, "
                 f"languages {', '.join(langs) or 'none recognized'}, model {model} (function-word rates: {rates}; "
                 f"Fraktur confidence lead {lead:+.3f})"]
 
