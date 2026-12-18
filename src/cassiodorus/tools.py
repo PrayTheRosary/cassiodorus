@@ -137,6 +137,8 @@ def default_toolkit(**options: str) -> Toolkit:
       (FINE_TUNED), unless tessdata is set;
     tesseract_frk = 1|0: add frk to the Fraktur model for German;
     target_letter = median letter height in pixels that small print is scaled up to (0 = off);
+    min_rotation = degrees of skew below which a page is not rotated; flatten_spread = background
+      brightness spread (gray levels) above which uneven lighting is evened out;
     tessdata = folder of Tesseract models to use instead of the system ones;
     engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface);
     second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading
@@ -145,7 +147,7 @@ def default_toolkit(**options: str) -> Toolkit:
     glyphs = 1: stage 4 cuts and clusters glyphs by shape and corrects letters its nearest neighbours by
       shape agree are another letter, where that makes a dictionary word (adapters/glyphs.py).
     """
-    from .adapters.preprocess import OpenCvPreprocessor
+    from .adapters.preprocess import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
     from .adapters.sources import SourceExtractor
     from .adapters.tesseract import TesseractLayout, TesseractRecognizer, TesseractSession
     from .structure import FurnitureRules
@@ -179,7 +181,9 @@ def default_toolkit(**options: str) -> Toolkit:
         typography = glyph_parts()
     return Toolkit(
         page_extractor=SourceExtractor(),
-        preprocessor=OpenCvPreprocessor(float(options.get("target_letter", 0))),
+        preprocessor=OpenCvPreprocessor(float(options.get("target_letter", 0)),
+                                        float(options.get("min_rotation", MIN_ROTATION)),
+                                        float(options.get("flatten_spread", FLATTEN_SPREAD))),
         layout=layout,
         recognizers=recognizers,
         structure=FurnitureRules(),

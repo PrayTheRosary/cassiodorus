@@ -23,6 +23,9 @@ from ..workspace import Workspace
 MAX_SKEW_DEG = 4.0
 TARGET_LETTER = 0  # median letter height to scale up to, in pixels; 0 = never scale (see OpenCvPreprocessor)
 MAX_SCALE = 3.0
+MIN_ROTATION = 0.2  # degrees of skew below which the page is not rotated: smaller skew drifts a few pixels
+# across a column, which Tesseract absorbs, while rotating resamples every pixel (Missale sample: 0.05° rotations
+# cost 1 to 4 points of CER)
 FLATTEN_SPREAD = 40  # gray levels of background variation above which the lighting is evened out (dev:
 # one photographed Vietnamese book at 68; all other books 34 or less)
 
@@ -72,13 +75,13 @@ def _background(gray: np.ndarray) -> np.ndarray:
     return cv2.morphologyEx(small, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
 
 
-def uneven(gray: np.ndarray) -> bool:
+def uneven(gray: np.ndarray, spread: float = FLATTEN_SPREAD) -> bool:
     """Whether the paper's brightness varies by more than FLATTEN_SPREAD gray levels across the central
     80% of the page (5th to 95th percentile): a photographed page under uneven light."""
     bg = _background(gray)
     h, w = bg.shape
     middle = bg[h // 10: h * 9 // 10, w // 10: w * 9 // 10]
-    return float(np.percentile(middle, 95) - np.percentile(middle, 5)) > FLATTEN_SPREAD
+    return float(np.percentile(middle, 95) - np.percentile(middle, 5)) > spread
 
 
 def flatten(gray: np.ndarray) -> np.ndarray:
@@ -109,8 +112,11 @@ def _write_if_changed(path: Path, image: np.ndarray) -> None:
 class OpenCvPreprocessor:
     name = "opencv-scale-deskew-sauvola"
 
-    def __init__(self, target_letter: float = TARGET_LETTER):
+    def __init__(self, target_letter: float = TARGET_LETTER, min_rotation: float = MIN_ROTATION,
+                 flatten_spread: float = FLATTEN_SPREAD):
         self.target_letter = target_letter
+        self.min_rotation = min_rotation
+        self.flatten_spread = flatten_spread
 
     def process(self, page: Page, workspace: Workspace) -> list[Page]:
         master = workspace.abs(page.images.master)
@@ -124,9 +130,9 @@ class OpenCvPreprocessor:
                 gray = cv2.resize(gray, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
                 page.dpi *= factor
         angle = estimate_skew(gray)
-        if abs(angle) >= 0.05:
+        if abs(angle) >= self.min_rotation:
             gray = rotate(gray, angle)
-        if uneven(gray):  # Tesseract's own global threshold loses text at the dark side of such pages
+        if uneven(gray, self.flatten_spread):  # Tesseract's own global threshold loses text at the dark side of such pages
             gray = flatten(gray)
         out = master.parent
         _write_if_changed(out / "gray.png", gray)
