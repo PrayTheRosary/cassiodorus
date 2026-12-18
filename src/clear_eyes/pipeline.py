@@ -1,13 +1,15 @@
 """Run the stages in order, resuming from cached stage outputs.
 
 A stage is skipped when its manifest shows the same input (hash of the previous stage's book.json),
-the same stage version and the same profile. Under a profile without network access, every stage
+the same stage version, the same profile and the same code: a fingerprint of the package's source and
+the toolkit's tool names and options, so any change to the pipeline reruns what it could affect. Under a profile without network access, every stage
 runs inside the network guard.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +27,16 @@ class StageOutcome:
     name: str
     status: str  # "ran" | "cached" | "blocked"
     detail: str = ""
+
+
+def code_fingerprint(tools: Toolkit) -> str:
+    """Hash of every module in the package plus the toolkit's description."""
+    h = hashlib.sha256()
+    package = Path(__file__).resolve().parent
+    for f in sorted(package.rglob("*.py")):
+        h.update(str(f.relative_to(package)).encode() + b"\0" + f.read_bytes())
+    h.update(tools.describe().encode())
+    return h.hexdigest()[:16]
 
 
 def _book_path(ws: Workspace, stage: Stage) -> Path:
@@ -45,6 +57,7 @@ def _input(ws: Workspace, index: int) -> tuple[Book, str]:
 def run_pipeline(source: Path, work_dir: Path, profile: Profile, tools: Toolkit,
                  first: int = 0, last: int = len(STAGES) - 1, force: bool = False) -> list[StageOutcome]:
     ws = create_workspace(work_dir, source)
+    run_key = f"{profile.name}|{code_fingerprint(tools)}"
     outcomes: list[StageOutcome] = []
     for index in range(first, last + 1):
         stage = STAGES[index]
@@ -53,7 +66,7 @@ def run_pipeline(source: Path, work_dir: Path, profile: Profile, tools: Toolkit,
         except MissingTool as e:
             outcomes.append(StageOutcome(stage.number, stage.name, "blocked", str(e)))
             break
-        wanted = StageManifest(stage.name, stage.version, input_hash, profile.name, "")
+        wanted = StageManifest(stage.name, stage.version, input_hash, run_key, "")
         cached = ws.read_manifest(stage.number, stage.name)
         out_path = _book_path(ws, stage)
         if not force and cached is not None and cached.matches(wanted) and out_path.exists():
@@ -68,6 +81,6 @@ def run_pipeline(source: Path, work_dir: Path, profile: Profile, tools: Toolkit,
             break
         dump_book(book, out_path)
         ws.write_manifest(stage.number, stage.name, StageManifest(
-            stage.name, stage.version, input_hash, profile.name, sha256_file(out_path)))
+            stage.name, stage.version, input_hash, run_key, sha256_file(out_path)))
         outcomes.append(StageOutcome(stage.number, stage.name, "ran"))
     return outcomes

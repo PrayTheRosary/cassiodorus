@@ -85,6 +85,19 @@ class Toolkit:
     typography: TypographyParts | None = None
     structure: StructureAnalyzer | None = None
     cropper: Cropper | None = None
+    options: dict[str, str] = field(default_factory=dict)
+
+    def describe(self) -> str:
+        """Tool names per slot and the options: part of the cache key of every stage."""
+        def names(x) -> str:
+            if x is None:
+                return "-"
+            if isinstance(x, list):
+                return ",".join(getattr(i, "name", type(i).__name__) for i in x)
+            return getattr(x, "name", type(x).__name__)
+        slots = (self.page_extractor, self.preprocessor, self.layout, self.script_tagger, self.recognizers,
+                 self.judge, self.typography, self.structure, self.cropper)
+        return "|".join(names(x) for x in slots) + "|" + ",".join(f"{k}={v}" for k, v in sorted(self.options.items()))
 
 
 def default_toolkit(**options: str) -> Toolkit:
@@ -106,4 +119,5 @@ def default_toolkit(**options: str) -> Toolkit:
         recognizers=[TesseractRecognizer(session, "Latin", frozenset({"Latn"})),
                      TesseractRecognizer(session, "Fraktur", frozenset({"Latf"}))],
         structure=FurnitureRules(),
+        options=dict(options),
     )
