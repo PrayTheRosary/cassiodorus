@@ -25,12 +25,21 @@ _SKIP_CLASSES = ("prp-page-qualityheader", "mw-editsection", "reference-text-hid
 _VOID = {"br", "hr", "img", "meta", "link", "input", "wbr", "col", "area", "base", "source"}
 
 
+_SMALL_CAPS_CLASSES = {"smallcaps", "small-caps", "sc", "wst-sc"}
+
+
+def _caps(text: str) -> str:
+    """What small capitals print as: capitals (ß has no capital form in this period's type)."""
+    return "".join(c if c == "ß" else c.upper() for c in text)
+
+
 class _HtmlText(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.out: list[str] = []
         self.skip_depth = 0
-        self.stack: list[bool] = []  # per open element: does it start a skipped subtree?
+        self.caps_depth = 0
+        self.stack: list[tuple[bool, bool]] = []  # per open element: (starts a skipped subtree, sets small caps)
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -38,13 +47,14 @@ class _HtmlText(HTMLParser):
         style = (a.get("style") or "").replace(" ", "").lower()
         skip = (any(c in cls.split() for c in _SKIP_CLASSES) or "display:none" in style
                 or tag in ("style", "script"))
+        caps = "font-variant:small-caps" in style or bool(_SMALL_CAPS_CLASSES & set(cls.split()))
         if tag in _BLOCK:
             self.out.append("\n")
         if tag in _VOID:
             return
-        self.stack.append(skip)
-        if skip:
-            self.skip_depth += 1
+        self.stack.append((skip, caps))
+        self.skip_depth += skip
+        self.caps_depth += caps
 
     def handle_endtag(self, tag):
         if tag in _VOID:
@@ -52,16 +62,21 @@ class _HtmlText(HTMLParser):
         if tag in _BLOCK:
             self.out.append("\n")
         if self.stack:
-            if self.stack.pop():
-                self.skip_depth -= 1
+            skip, caps = self.stack.pop()
+            self.skip_depth -= skip
+            self.caps_depth -= caps
 
     def handle_data(self, data):
         if not self.skip_depth:
-            self.out.append(data)
+            self.out.append(_caps(data) if self.caps_depth else data)
 
 
 def html_to_text(html: str) -> str:
-    """Visible text of rendered wiki HTML: one line per block or <br>, inline runs joined."""
+    """Visible text of rendered wiki HTML: one line per block or <br>, inline runs joined.
+
+    Small capitals come out as capitals: the transcription stores them as lower case with a style,
+    but the page prints capitals, and that is what a reader (and OCR) sees.
+    """
     parser = _HtmlText()
     parser.feed(html)
     parser.close()

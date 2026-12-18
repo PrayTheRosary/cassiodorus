@@ -53,7 +53,8 @@ def _furniture_lines(lines: list[Line]) -> dict[str, RegionType]:
     found: dict[str, RegionType] = {}
     for k in range(MAX_TOP):
         run, nxt = by_y[:k + 1], by_y[k + 1]
-        if not all(len(ln.text) <= SHORT * chars for ln in run):
+        # a header with its page number at one end may be as long as a text line
+        if not all(len(ln.text) <= SHORT * chars or EDGE_NUMBER.search(ln.text) for ln in run):
             break
         if nxt.box.y - max(ln.box.y for ln in run) >= PITCH * pitch:
             kinds = {ln.id: _kind_at_top(ln.text) for ln in run}
