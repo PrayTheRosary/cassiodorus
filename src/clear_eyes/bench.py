@@ -360,5 +360,31 @@ def run_bench(corpus: Path, run_dir: Path, split: str, strata: set[str] | None, 
     return header + summary
 
 
+def _page_scores(run_dir: Path) -> dict[tuple[str, int], dict]:
+    rows = (json.loads(line) for line in (run_dir / "results.jsonl").open())
+    return {(r["book"], r["page"]): r for r in rows if "error" not in r}
+
+
+def compare_runs(a_dir: Path, b_dir: Path) -> str:
+    """Adjusted CER of two runs, per book and in total, on the pages both scored."""
+    a, b = _page_scores(a_dir), _page_scores(b_dir)
+    common = sorted(a.keys() & b.keys())
+    books: dict[str, list[tuple[str, int]]] = defaultdict(list)
+    for key in common:
+        books[key[0]].append(key)
+    lines = [f"| book | pages | {a_dir.name} | {b_dir.name} |", "| --- | --- | --- | --- |"]
+
+    def row(name: str, keys: list[tuple[str, int]]) -> None:
+        chars = sum(a[k]["body"]["chars"] for k in keys)
+        ea, eb = sum(a[k]["body"]["errors"] for k in keys), sum(b[k]["body"]["errors"] for k in keys)
+        lines.append(f"| {name} | {len(keys)} | {_rate(ea, chars)} | {_rate(eb, chars)} |")
+
+    for book in sorted(books):
+        row(book[:60], books[book])
+    core = [k for k in common if a[k]["role"] == "core"]
+    row("**core**", core)
+    return "\n".join(lines)
+
+
 def default_workers() -> int:
     return max(1, (os.cpu_count() or 2) - 2)

@@ -100,13 +100,34 @@ class Toolkit:
         return "|".join(names(x) for x in slots) + "|" + ",".join(f"{k}={v}" for k, v in sorted(self.options.items()))
 
 
+MODELS = Path(__file__).resolve().parents[2] / "models" / "tessdata_mixed"
+# Our fine-tuned Tesseract models, used when present (built with `clear-eyes train-tess`; git-ignored).
+# Latin_ce is trained on German Antiqua only: better for German and English on dev, slightly worse for
+# French, Danish, Polish and Catalan, so it serves German books until other languages have training lines.
+FINE_TUNED = {"tesseract_fraktur": ("Fraktur_ce", "Fraktur_ce"), "tesseract_latin": ("Latin_ce", "de:Latin_ce,*:Latin")}
+
+
+def _with_fine_tuned(options: dict[str, str]) -> dict[str, str]:
+    """Options with our fine-tuned models filled in where present and not set; the result goes into the
+    toolkit description, so the stage cache tells the variants apart."""
+    out = dict(options)
+    found = {key: spec for key, (name, spec) in FINE_TUNED.items() if (MODELS / f"{name}.traineddata").exists()}
+    if found and "tessdata" not in out:
+        out["tessdata"] = str(MODELS)
+        for key, spec in found.items():
+            out.setdefault(key, spec)
+    return out
+
+
 def default_toolkit(**options: str) -> Toolkit:
     """The approved tools wired into their slots: Poppler/DjVuLibre, OpenCV, Tesseract (Latin, then Fraktur).
 
     Empty slots (script tagger, judge, typography, cropper) degrade as each stage describes.
     Options (strings, for benchmark variants): tesseract_image = gray | bilevel;
     tesseract_models = script | lang | lang+script (see adapters.tesseract.book_model);
-    tesseract_fraktur, tesseract_latin = the Tesseract script models for Fraktur and Antiqua books;
+    tesseract_fraktur, tesseract_latin = the Tesseract script models for Fraktur and Antiqua books, one
+      name or per language ("de:Latin_ce,*:Latin"); our fine-tuned models are the default when present
+      (FINE_TUNED), unless tessdata is set;
     tesseract_frk = 1|0: add frk to the Fraktur model for German;
     target_letter = median letter height in pixels that small print is scaled up to (0 = off);
     tessdata = folder of Tesseract models to use instead of the system ones;
@@ -117,6 +138,7 @@ def default_toolkit(**options: str) -> Toolkit:
     from .adapters.tesseract import TesseractLayout, TesseractRecognizer, TesseractSession
     from .structure import FurnitureRules
 
+    options = _with_fine_tuned(options)
     session = TesseractSession(image=options.get("tesseract_image", "gray"),
                                mode=options.get("tesseract_models", "lang+script"),
                                fraktur=options.get("tesseract_fraktur", "Fraktur"),

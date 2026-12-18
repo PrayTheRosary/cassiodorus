@@ -123,15 +123,24 @@ MODEL_MODES = ("script", "lang", "lang+script")
 PROBE_POSITIONS = (0.35, 0.5, 0.65)  # where in the book the probe pages are taken from
 
 
+def pick_model(spec: str, languages: tuple[str, ...]) -> str:
+    """A script model from a spec: "Model", or per language "de:Latin_ce,*:Latin" (first listed language
+    of the book that has an entry; * for the rest)."""
+    if ":" not in spec:
+        return spec
+    table = dict(item.split(":", 1) for item in spec.split(","))
+    return next((table[lang] for lang in languages if lang in table), table.get("*", ""))
+
+
 def book_model(script: str, languages: tuple[str, ...], mode: str, fraktur: str = "Fraktur", latin: str = "Latin",
                frk: bool = True) -> str:
     """Tesseract -l value for a book. Fraktur books keep the Fraktur script model (plus frk for German):
     the language models for German, Danish etc. are trained on Antiqua. fraktur and latin name the script
-    models to use (e.g. our fine-tuned ones)."""
+    models to use (e.g. our fine-tuned ones), as pick_model specs."""
     if script == "Latf":
         # frk (German Fraktur) alongside the script model: 1.7% vs 3.0% adjusted CER on dev German Fraktur
-        return fraktur + ("+frk" if frk and "de" in languages else "")
-    script_model = latin if script == "Latn" else SCRIPT_MODELS.get(script, latin)
+        return pick_model(fraktur, languages) + ("+frk" if frk and "de" in languages else "")
+    script_model = pick_model(latin, languages) if script == "Latn" else SCRIPT_MODELS.get(script, "Latin")
     langs = [LANGUAGE_MODELS[lang] for lang in languages if lang in LANGUAGE_MODELS]
     if mode == "script" or not langs:
         return script_model

@@ -56,6 +56,13 @@ def _cmd_train_tess(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_compare(args: argparse.Namespace) -> int:
+    from .bench import compare_runs
+
+    print(compare_runs(Path(args.runs) / args.a, Path(args.runs) / args.b))
+    return 0
+
+
 def _cmd_stages(_args: argparse.Namespace) -> int:
     for s in STAGES:
         print(f"{s.number} {s.name} (v{s.version})")
@@ -111,6 +118,11 @@ def _parser() -> argparse.ArgumentParser:
     tt.add_argument("--typeface", default="", help="only lines from books of this typeface (Fraktur, Antiqua)")
     tt.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     tt.set_defaults(func=_cmd_train_tess)
+    cmp_ = sub.add_parser("compare", help="compare two bench runs per book on the pages both scored")
+    cmp_.add_argument("a")
+    cmp_.add_argument("b")
+    cmp_.add_argument("--runs", default="runs/bench")
+    cmp_.set_defaults(func=_cmd_compare)
     sub.add_parser("stages", help="list the stages").set_defaults(func=_cmd_stages)
     sub.add_parser("profiles", help="list the run profiles").set_defaults(func=_cmd_profiles)
     return ap
