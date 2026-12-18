@@ -22,7 +22,7 @@ from clear_eyes.pipeline import run_pipeline
 from clear_eyes.scripts import graphemes, mixed_scripts, text_script, to_script
 from clear_eyes.stages import Context, Recognize
 from clear_eyes.tools import Toolkit
-from clear_eyes.typography import LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
+from clear_eyes.typography import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
 from clear_eyes.workspace import Workspace
 
 from fakes import FakeCropper, FakeExtractor, FakeLayout, FakeRecognizer, FakeTagger, make_line
@@ -119,8 +119,14 @@ class Labeler:
 
 
 class Glyphs:
-    def assign(self, book, ws):
-        return 3
+    """Clusters that keep moving glyphs for the first `unsettled` passes."""
+
+    def __init__(self, unsettled: int = 0):
+        self.unsettled, self.seen = unsettled, []
+
+    def refine(self, book, fonts, matches, iteration, ws):
+        self.seen.append((iteration, len(fonts), len(matches)))
+        return ClusterChanges(3, moved=2 if iteration <= self.unsettled else 0)
 
 
 class Builder:
@@ -149,9 +155,9 @@ class ScriptedCorrector:
 
 
 class FontLoopTest(unittest.TestCase):
-    def loop(self, scores, corrections, labeler=None, reread=None):
+    def loop(self, scores, corrections, labeler=None, reread=None, glyphs=None):
         comparer = ScriptedComparer(scores)
-        parts = TypographyParts(labeler or Labeler(), Glyphs(), Builder(), comparer,
+        parts = TypographyParts(labeler or Labeler(), glyphs or Glyphs(), Builder(), comparer,
                                 ScriptedCorrector(comparer, corrections))
         book = sample_book()
         return book, run_font_loop(book, Workspace(Path(tempfile.mkdtemp())), parts, 10, 0.002, POLICY, reread)
@@ -164,7 +170,15 @@ class FontLoopTest(unittest.TestCase):
 
     def test_stops_when_stable(self):
         _, report = self.loop([0.7], corrections=0)
-        self.assertEqual((len(report.passes), report.stopped_because), (1, "stable: no labels or text changed"))
+        self.assertEqual((len(report.passes), report.stopped_because), (1, "stable: no labels, clusters or text changed"))
+
+    def test_cluster_refinement_keeps_the_loop_going_and_sees_the_previous_pass(self):
+        glyphs = Glyphs(unsettled=2)
+        _, report = self.loop([0.7, 0.7, 0.7], corrections=0, glyphs=glyphs)
+        self.assertEqual([p.clusters.moved for p in report.passes], [2, 2, 0])
+        self.assertEqual(report.stopped_because, "stable: no labels, clusters or text changed")
+        # pass 1 seeds from labels alone; later passes get the previous fonts and line matches
+        self.assertEqual([(i, f > 0, m > 0) for i, f, m in glyphs.seen], [(1, False, False), (2, True, True), (3, True, True)])
 
     def test_relabelled_words_are_reread_and_keep_the_loop_going(self):
         moved = [WordRef(0, "l0", 1)]
@@ -177,7 +191,7 @@ class FontLoopTest(unittest.TestCase):
         _, report = self.loop([0.8, 0.8, 0.8], corrections=0, labeler=labeler, reread=reread)
         # passes 1 and 2 relabel a word, so neither a zero-gain nor a no-correction pass may stop the loop
         self.assertEqual([p.rescripted for p in report.passes], [1, 1, 0])
-        self.assertEqual(report.stopped_because, "stable: no labels or text changed")
+        self.assertEqual(report.stopped_because, "stable: no labels, clusters or text changed")
         self.assertEqual(asked, [moved, moved])
         self.assertEqual(labeler.seen_fonts, [0, 1, 1])  # first pass has no fonts; later passes use the last ones
 

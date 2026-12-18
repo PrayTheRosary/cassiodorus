@@ -5,12 +5,17 @@ Each pass:
    style change inside a word; the first pass starts from stage 3's labels, later passes use the
    fonts the previous pass built;
 2. read again the words whose script changed, with a recognizer for the new script;
-3. group glyph images into clusters, one per distinct printed shape;
+3. refine the glyph clusters, one per distinct printed shape: the first pass seeds them from stage 3's
+   labels and styles; later passes take the previous pass's fonts as prototypes and its line matches
+   as a map of where the fit is poor, and reassign glyphs to their best prototype, split clusters
+   holding two shapes, merge clusters whose prototypes converged, re-cut glyphs that are touching or
+   broken, and set aside outliers (blots, damage) so they do not blur a prototype;
 4. build one OpenType font per style from its clusters (merged shapes, traced outlines, metrics);
 5. re-set every line in the rebuilt fonts and compare it with the scan;
 6. correct glyphs whose image disagrees with their label (e.g. a cluster member that matches 'e' better).
 
-Stopping: once a pass changes no labels, the loop ends when it also corrected nothing or when the mean
+Stopping: once a pass changes no labels and no cluster membership, the loop ends when it also
+corrected nothing or when the mean
 match improved by less than the profile's minimum gain; otherwise it runs to the iteration cap. The
 control flow lives here; the parts that touch pixels and font files are protocols, so they can be
 chosen (and swapped) after the tool review.
@@ -58,9 +63,26 @@ class BoundaryLabeler(Protocol):
         """
 
 
+@dataclass
+class ClusterChanges:
+    clusters: int  # clusters after this pass
+    moved: int = 0  # glyphs reassigned to another cluster
+    split: int = 0
+    merged: int = 0
+    recut: int = 0  # glyphs whose cut was changed (touching or broken letters)
+    set_aside: int = 0  # outliers kept out of every prototype
+
+    @property
+    def changed(self) -> int:
+        return self.moved + self.split + self.merged + self.recut
+
+
 class GlyphClusterer(Protocol):
-    def assign(self, book: Book, workspace: Workspace) -> int:
-        """Set Glyph.cluster_id on every glyph; return the number of clusters."""
+    def refine(self, book: Book, fonts: list[Font], matches: list[LineMatch], iteration: int,
+               workspace: Workspace) -> ClusterChanges:
+        """Set Glyph.cluster_id on every glyph. Pass 1 (no fonts yet) seeds clusters from the labels and
+        styles; later passes improve the previous clusters, using the previous fonts' glyphs as
+        prototypes and the previous matches to find where they fit the scan poorly."""
 
 
 class FontBuilder(Protocol):
@@ -94,7 +116,7 @@ class PassStats:
     restyled: int
     rescripted: int
     reread_changed: int
-    clusters: int
+    clusters: ClusterChanges
     mean_match: float
     corrections: int
 
@@ -125,10 +147,11 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
         return report
     previous: float | None = None
     fonts: list[Font] = []
+    matches: list[LineMatch] = []
     for iteration in range(1, max_iterations + 1):
         labels = parts.labeler.assign(book, fonts, policy, workspace)
         reread_changed = reread(labels.rescripted) if reread and labels.rescripted else 0
-        clusters = parts.glyphs.assign(book, workspace)
+        clusters = parts.glyphs.refine(book, fonts, matches, iteration, workspace)
         fonts = [parts.fonts.build(book, style, iteration, workspace) for style in labels.styles]
         for style, font in zip(labels.styles, fonts):
             style.font_id = font.id
@@ -139,9 +162,9 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
         stats = PassStats(iteration, len(labels.styles), labels.restyled, len(labels.rescripted), reread_changed,
                           clusters, mean, corrections)
         report.passes.append(stats)
-        if stats.relabelled == 0:
+        if stats.relabelled == 0 and clusters.changed == 0:
             if corrections == 0:
-                report.stopped_because = "stable: no labels or text changed"
+                report.stopped_because = "stable: no labels, clusters or text changed"
                 return report
             if previous is not None and mean - previous < min_gain:
                 report.stopped_because = f"match gain under {min_gain}"

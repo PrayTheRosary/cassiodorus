@@ -119,7 +119,7 @@ the dev split and score the test split only at checkpoints.
 | `src/clear_eyes/training/` | Training lines from gold pages; Tesseract fine-tuning |
 | `src/clear_eyes/structure.py` | Stage 5 rules: page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
 | `src/clear_eyes/backends/` | Recognizer, layout and judge interfaces; router; remote-result cache |
-| `src/clear_eyes/typography.py` | Font-loop control flow: each pass re-decides word styles and scripts, then rebuilds fonts |
+| `src/clear_eyes/typography.py` | Font-loop control flow: each pass re-decides word styles and scripts, refines the glyph clusters against the previous pass's fonts and line matches, then rebuilds fonts |
 | `src/clear_eyes/boundaries.py` | Script boundaries: first estimate from text, look-alike letters, re-reading words in a new script |
 | `src/clear_eyes/emit/` | ALTO 4, page-for-page LuaLaTeX, quality report |
 | `src/clear_eyes/scripts.py` | Script plugins (support level, direction, LaTeX language) |
