@@ -14,9 +14,11 @@ comes back with glyph boxes and confidences.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import shutil
 import subprocess
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,6 +31,8 @@ from ..config import BackendKind
 from ..model import Baseline, Book, Box, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from ..scripts import text_script
 from ..workspace import Workspace
+
+log = logging.getLogger(__name__)
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
 CROP_MARGIN = 12  # pixels around a region crop: Tesseract misreads letters touching the edge
@@ -196,14 +200,20 @@ class TesseractSession:
         models = f"-{hashlib.sha256(self.tessdata.encode()).hexdigest()[:8]}" if self.tessdata else ""
         cached = image.with_name(f"{image.stem}.tess-{model}{models}-psm{psm}.hocr")
         if cached.exists() and cached.stat().st_mtime >= image.stat().st_mtime:
+            log.debug("tesseract %s -l %s psm %d: cached", image.name, model, psm)
             return cached.read_text()
+        start = time.monotonic()
         env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
         where = ["--tessdata-dir", str(Path(self.tessdata).resolve())] if self.tessdata else []
         done = subprocess.run(["tesseract", str(image), "stdout", *where, "-l", model, "--psm", str(psm),
                                "-c", "hocr_char_boxes=1", "hocr"], capture_output=True, text=True, env=env)
         if done.returncode != 0:
             raise RuntimeError(f"tesseract failed on {image.name}: {done.stderr.strip()[:300]}")
-        cached.write_text(done.stdout)
+        partial = cached.with_name(cached.name + ".part")  # a run stopped mid-write leaves no cut-off cache
+        partial.write_text(done.stdout)
+        os.replace(partial, cached)
+        log.debug("tesseract %s -l %s psm %d: %.1f s", image.parent.name + "/" + image.name, model, psm,
+                  time.monotonic() - start)
         return done.stdout
 
     def read_crop(self, page: Page, box: Box, model: str, psm: int, tag: str,

@@ -72,7 +72,15 @@ same stage version, the same profile and the same code. "Same code" is a fingerp
 source plus the toolkit's tools and options, so any pipeline change reruns exactly the stages it
 could affect. The benchmark, command line, scoring, gold and training modules are left out of the
 fingerprint because they cannot change stage output. Tesseract's hOCR is cached per page image, model
-and page-segmentation mode, so a rerun that changes only later stages does not read again.
+and page-segmentation mode, so a rerun that changes only later stages does not read again. Page
+images are rewritten only when their bytes change, so even a rerun of preprocessing keeps those reads.
+
+Stages 1-3 work on several pages at once (`--workers`, default: the CPUs the process may use, less
+two). They use threads, since Tesseract and OpenCV do their work outside Python. Each page's flags
+are collected and added in page order, so the output is the same with one worker or many. `-v` logs
+each stage, the book probe's decision and page progress with an estimate of the time left; `-vv`
+also logs every Tesseract call and flag. The benchmark runs books in parallel instead, one page at a
+time within each book, and gives each worker its share of the CPUs for numerical threads.
 
 Profiles (`cassiodorus profiles`) decide which backends may run and how cautious the pipeline is:
 

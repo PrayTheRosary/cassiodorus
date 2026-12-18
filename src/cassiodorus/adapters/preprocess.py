@@ -11,6 +11,8 @@ Spread splitting, dewarping and edge cropping are not done yet (see the README's
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import cv2
 import numpy as np
 from skimage.filters import threshold_sauvola
@@ -92,6 +94,18 @@ def sauvola(gray: np.ndarray, dpi: float) -> np.ndarray:
     return np.where(gray > t, 255, 0).astype(np.uint8)
 
 
+def _write_if_changed(path: Path, image: np.ndarray) -> None:
+    """Write a PNG only when its bytes differ: an unchanged file keeps its time, so the Tesseract reads
+    cached beside it (valid while newer than the image) are reused when a stage reruns."""
+    ok, encoded = cv2.imencode(".png", image)
+    if not ok:
+        raise RuntimeError(f"OpenCV could not encode {path.name}")
+    data = encoded.tobytes()
+    if path.exists() and path.stat().st_size == len(data) and path.read_bytes() == data:
+        return
+    path.write_bytes(data)
+
+
 class OpenCvPreprocessor:
     name = "opencv-scale-deskew-sauvola"
 
@@ -115,8 +129,8 @@ class OpenCvPreprocessor:
         if uneven(gray):  # Tesseract's own global threshold loses text at the dark side of such pages
             gray = flatten(gray)
         out = master.parent
-        cv2.imwrite(str(out / "gray.png"), gray)
-        cv2.imwrite(str(out / "bilevel.png"), sauvola(gray, page.dpi))
+        _write_if_changed(out / "gray.png", gray)
+        _write_if_changed(out / "bilevel.png", sauvola(gray, page.dpi))
         page.images.gray = workspace.rel(out / "gray.png")
         page.images.bilevel = workspace.rel(out / "bilevel.png")
         page.height, page.width = gray.shape

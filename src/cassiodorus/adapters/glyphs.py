@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 
+import logging
 import unicodedata
 
 import cv2
@@ -32,6 +33,8 @@ from ..model import TEXT_REGIONS, Book, Box, Font, Line, Page, TextStyle
 from ..typography import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts
 from ..workspace import Workspace
 from .tesseract import LANGUAGE_MODELS
+
+log = logging.getLogger(__name__)
 
 CUT_H, CUT_W = 32, 40  # cut-framed shape for clusters and re-cuts: line height -> 32 rows
 SHARP = 48  # centred shape for neighbours: line height -> 48 rows, 48 columns
@@ -394,7 +397,9 @@ class NeighbourCorrector:
                 g.label = top
                 labels[r] = top
                 self.changes.append((g.page, before, word.text, top))
+                log.debug("glyphs: p%d %r -> %r", g.page, before, word.text)
                 changed += 1
+        log.info("glyphs: %d letters corrected among %d glyphs", changed, len(rows))
         return changed
 
 

@@ -13,8 +13,10 @@ from __future__ import annotations
 import atexit
 import difflib
 import json
+import logging
 import os
 import subprocess
+import threading
 import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -26,6 +28,8 @@ from ..model import Baseline, Book, Box, Glyph, Line, Page, Provenance, Region, 
 from ..workspace import Workspace
 from ..lexicon import known, lexicon
 from .tesseract import LANGUAGE_MODELS, TesseractLayout, TesseractSession
+
+log = logging.getLogger(__name__)
 
 KRAKEN = Path(__file__).resolve().parents[3] / ".venv-kraken" / "bin" / "kraken"
 MODELS = Path(__file__).resolve().parents[3] / "models" / "kraken"
@@ -161,6 +165,7 @@ class KrakenLineReader:
     def __init__(self, model: str, device: str):
         self.model, self.device = model, device
         self._proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()  # one request at a time over the pipe, whichever page thread asks
 
     def _start(self) -> subprocess.Popen:
         device, env = gpu_env(self.device, {**os.environ, "OMP_NUM_THREADS": "2"})
@@ -172,12 +177,14 @@ class KrakenLineReader:
         return proc
 
     def read(self, image: Path, lines: list[Line]) -> dict[str, Line]:
-        if self._proc is None or self._proc.poll() is not None:
-            self._proc = self._start()
         job = {"image": str(image), "lines": [_kraken_line(ln) for ln in lines]}
-        self._proc.stdin.write(json.dumps(job) + "\n")
-        self._proc.stdin.flush()
-        reply = json.loads(self._proc.stdout.readline() or '{"error": "worker ended"}')
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None:
+                log.info("kraken: starting a worker for %s on %s", self.model, self.device)
+                self._proc = self._start()
+            self._proc.stdin.write(json.dumps(job) + "\n")
+            self._proc.stdin.flush()
+            reply = json.loads(self._proc.stdout.readline() or '{"error": "worker ended"}')
         if "error" in reply:
             raise RuntimeError(f"kraken worker: {reply['error']}")
         by_id = {ln.id: ln for ln in lines}
@@ -185,6 +192,7 @@ class KrakenLineReader:
 
 
 _READERS: dict[tuple[str, str], KrakenLineReader] = {}
+_READERS_LOCK = threading.Lock()
 
 
 def _close_readers() -> None:
@@ -196,11 +204,12 @@ def _close_readers() -> None:
 def line_reader(model: str, device: str) -> KrakenLineReader:
     """The process's one reader for a model: every book's toolkit shares it, so worker processes do not
     pile up (each holds GPU queues; too many hung the GPU)."""
-    if not _READERS:
-        atexit.register(_close_readers)
-    if (model, device) not in _READERS:
-        _READERS[model, device] = KrakenLineReader(model, device)
-    return _READERS[model, device]
+    with _READERS_LOCK:
+        if not _READERS:
+            atexit.register(_close_readers)
+        if (model, device) not in _READERS:
+            _READERS[model, device] = KrakenLineReader(model, device)
+        return _READERS[model, device]
 
 
 def _kraken_line(ln: Line) -> dict:

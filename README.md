@@ -32,8 +32,9 @@ models (`catmus-ce1.mlmodel`, `frk-ce1.mlmodel`) did worse as second readers tha
 (1.397%, 2.593%), probably because they learned the same errors as Tesseract.
 
 ```
-uv run cassiodorus run SOURCE --work WORKDIR [--profile local] [--from N] [--to N]
+uv run cassiodorus run SOURCE --work WORKDIR [--profile local] [--from N] [--to N] [--workers N] [-v|-vv]
     # SOURCE: a PDF, a DjVu file, or a folder of page images
+    # --workers: pages read at once (default: usable CPUs less two); -v: progress; -vv: every tool call
 uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--books N] [--pages 12] [--set KEY=VALUE]
     # scores the pipeline on gold pages of downloaded corpus books; results in runs/bench/RUN/
     # --same-as RUN: exactly RUN's books, to compare variants while downloads continue

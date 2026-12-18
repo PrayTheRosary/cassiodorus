@@ -13,3 +13,4 @@ corpus/.cache/
 models/
 corpus/lines/
 .venv-kraken/
+test/

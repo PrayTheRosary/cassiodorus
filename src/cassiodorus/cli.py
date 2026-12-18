@@ -6,6 +6,7 @@ SOURCE is a PDF, a DjVu file, or a folder of page images.
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 from pathlib import Path
@@ -32,12 +33,21 @@ def _share_threads(workers: int) -> None:
         os.environ.setdefault(var, share)
 
 
+def _logging(verbosity: int) -> None:
+    """Warnings only by default; -v: progress (stages, pages, the book probe); -vv: every tool call and flag."""
+    level = logging.WARNING if verbosity <= 0 else logging.INFO if verbosity == 1 else logging.DEBUG
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+                        datefmt="%H:%M:%S")
+    logging.getLogger("cassiodorus").setLevel(level)
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     if not Path(args.source).exists():
         print(f"cassiodorus: no such source: {args.source}", file=sys.stderr)
         return 2
-    outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile), default_toolkit(),
-                            first=args.first, last=args.last, force=args.force)
+    options = dict(kv.split("=", 1) for kv in args.set)
+    outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile), default_toolkit(**options),
+                            first=args.first, last=args.last, force=args.force, workers=args.workers)
     for o in outcomes:
         print(f"{o.number} {o.name:11} {o.status}{': ' + o.detail if o.detail else ''}")
     return 1 if any(o.status == "blocked" for o in outcomes) else 0
@@ -97,17 +107,27 @@ def _cmd_profiles(_args: argparse.Namespace) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("-v", "--verbose", action="count", default=0,
+                        help="-v: progress of stages and pages; -vv: also every tool call and flag")
     ap = argparse.ArgumentParser(prog="cassiodorus")
     sub = ap.add_subparsers(dest="command", required=True)
-    run = sub.add_parser("run", help="convert one book")
+
+    def add(name: str, **kw) -> argparse.ArgumentParser:
+        return sub.add_parser(name, parents=[common], **kw)  # every command takes -v
+
+    run = add("run", help="convert one book")
     run.add_argument("source", help="a PDF, a DjVu file, or a folder of page images")
     run.add_argument("--work", required=True, help="working directory for this book")
     run.add_argument("--profile", default="local", choices=sorted(PROFILES))
     run.add_argument("--from", dest="first", type=int, default=0)
     run.add_argument("--to", dest="last", type=int, default=len(STAGES) - 1)
     run.add_argument("--force", action="store_true", help="re-run stages even when cached")
+    run.add_argument("--workers", type=int, default=max(1, _cpus() - 2),
+                     help="pages read at once (default: the CPUs this process may use, less two)")
+    run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="toolkit option")
     run.set_defaults(func=_cmd_run)
-    bench = sub.add_parser("bench", help="score the pipeline on gold pages of corpus books")
+    bench = add("bench", help="score the pipeline on gold pages of corpus books")
     bench.add_argument("--name", required=True, help="run name: results go to RUNS/NAME")
     bench.add_argument("--split", default="dev", choices=["dev", "test", "train"])
     bench.add_argument("--strata", default="", help="comma-separated strata (default: all)")
@@ -119,7 +139,7 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--corpus", default="corpus")
     bench.add_argument("--runs", default="runs/bench")
     bench.set_defaults(func=_cmd_bench)
-    lines = sub.add_parser("lines", help="cut training lines (image + gold text) from train-split books (DTA, Wikisource)")
+    lines = add("lines", help="cut training lines (image + gold text) from train-split books (DTA, Wikisource)")
     lines.add_argument("--out", required=True)
     lines.add_argument("--strata", default="")
     lines.add_argument("--pages", type=int, default=40, help="pages per book")
@@ -127,7 +147,7 @@ def _parser() -> argparse.ArgumentParser:
     lines.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="toolkit option")
     lines.add_argument("--corpus", default="corpus")
     lines.set_defaults(func=_cmd_lines)
-    tt = sub.add_parser("train-tess", help="fine-tune a Tesseract model on line pairs from `lines`")
+    tt = add("train-tess", help="fine-tune a Tesseract model on line pairs from `lines`")
     tt.add_argument("--lines", required=True, help="output folders of `cassiodorus lines`, comma-separated")
     tt.add_argument("--max-cer", type=float, default=0.25, help="leave out lines whose OCR and gold disagree more")
     tt.add_argument("--per-book", type=int, default=0, help="at most this many lines from one book (0 = all)")
@@ -141,18 +161,19 @@ def _parser() -> argparse.ArgumentParser:
     tt.add_argument("--typeface", default="", help="only lines from books of this typeface (Fraktur, Antiqua; !Fraktur = all others)")
     tt.add_argument("--workers", type=int, default=max(1, _cpus() - 2))
     tt.set_defaults(func=_cmd_train_tess)
-    cmp_ = sub.add_parser("compare", help="compare two bench runs per book on the pages both scored")
+    cmp_ = add("compare", help="compare two bench runs per book on the pages both scored")
     cmp_.add_argument("a")
     cmp_.add_argument("b")
     cmp_.add_argument("--runs", default="runs/bench")
     cmp_.set_defaults(func=_cmd_compare)
-    sub.add_parser("stages", help="list the stages").set_defaults(func=_cmd_stages)
-    sub.add_parser("profiles", help="list the run profiles").set_defaults(func=_cmd_profiles)
+    add("stages", help="list the stages").set_defaults(func=_cmd_stages)
+    add("profiles", help="list the run profiles").set_defaults(func=_cmd_profiles)
     return ap
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    _logging(args.verbose)
     return args.func(args)
 
 

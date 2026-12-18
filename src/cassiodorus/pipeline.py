@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +21,9 @@ from .netguard import no_network
 from .stages import STAGES, Context, MissingTool, Stage
 from .tools import Toolkit
 from .workspace import StageManifest, Workspace, create_workspace, sha256_file, sha256_source
+
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -60,8 +65,11 @@ def _input(ws: Workspace, index: int) -> tuple[Book, str]:
 
 
 def run_pipeline(source: Path, work_dir: Path, profile: Profile, tools: Toolkit,
-                 first: int = 0, last: int = len(STAGES) - 1, force: bool = False) -> list[StageOutcome]:
+                 first: int = 0, last: int = len(STAGES) - 1, force: bool = False,
+                 workers: int = 1) -> list[StageOutcome]:
+    """Run stages first..last on `source` in `work_dir`; `workers` pages at once in page-by-page stages."""
     ws = create_workspace(work_dir, source)
+    log.info("book %s, work folder %s, profile %s, %d page workers", source.name, work_dir, profile.name, workers)
     run_key = f"{profile.name}|{code_fingerprint(tools)}"
     outcomes: list[StageOutcome] = []
     for index in range(first, last + 1):
@@ -70,20 +78,27 @@ def run_pipeline(source: Path, work_dir: Path, profile: Profile, tools: Toolkit,
             book, input_hash = _input(ws, index)
         except MissingTool as e:
             outcomes.append(StageOutcome(stage.number, stage.name, "blocked", str(e)))
+            log.warning("stage %d %s blocked: %s", stage.number, stage.name, e)
             break
         wanted = StageManifest(stage.name, stage.version, input_hash, run_key, "")
         cached = ws.read_manifest(stage.number, stage.name)
         out_path = _book_path(ws, stage)
         if not force and cached is not None and cached.matches(wanted) and out_path.exists():
             outcomes.append(StageOutcome(stage.number, stage.name, "cached"))
+            log.info("stage %d %s: unchanged, cached result reused", stage.number, stage.name)
             continue
         guard = no_network() if not profile.allow_network else contextlib.nullcontext()
+        log.info("stage %d %s: running%s", stage.number, stage.name,
+                 f" on {len(book.pages)} pages" if book.pages else "")
+        start = time.monotonic()
         try:
             with guard:
-                stage.run(Context(book, ws, profile, tools))
+                stage.run(Context(book, ws, profile, tools, workers))
         except MissingTool as e:
             outcomes.append(StageOutcome(stage.number, stage.name, "blocked", str(e)))
+            log.warning("stage %d %s blocked: %s", stage.number, stage.name, e)
             break
+        log.info("stage %d %s: done in %.1f s", stage.number, stage.name, time.monotonic() - start)
         dump_book(book, out_path)
         ws.write_manifest(stage.number, stage.name, StageManifest(
             stage.name, stage.version, input_hash, run_key, sha256_file(out_path)))
