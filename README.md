@@ -8,6 +8,10 @@ scikit-image, Tesseract; Kraken as an option), scored against gold transcription
 `cassiodorus bench`. The typography loop, the judge and the cropper are still empty slots (see "Open
 items").
 
+Documentation: [docs/pipeline.md](docs/pipeline.md) walks through the eight stages, the tools at
+each, caching and profiles; [docs/dependencies.md](docs/dependencies.md) lists every package, program,
+model and data source with its version and license.
+
 Before layout, a book probe reads three pages with Tesseract's Latin and Fraktur models. The typeface
 is Fraktur when the Fraktur model's mean word confidence leads by more than 0.05 (function words
 cannot tell: each model reads the other typeface well enough); the languages come from function

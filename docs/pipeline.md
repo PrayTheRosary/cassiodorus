@@ -1,0 +1,241 @@
+# The Cassiodorus pipeline
+
+Cassiodorus turns a scanned book (PDF, DjVu, or a folder of page images) into a page-for-page LuaLaTeX
+edition, ALTO XML, extracted images and rebuilt fonts, with no human in the loop. This page describes
+how a book moves through the pipeline, which tool does what at each stage, and what is finished.
+Licenses of every tool and model are in [dependencies.md](dependencies.md); commands, training and
+scoring are in the [README](../README.md).
+
+Status, December 2026: stages 0-3, 5 and 7 run with real tools. Stage 4 (the typography loop) has
+its control flow, but none of the parts that do its work, and stage 6 has no cropper yet. On the
+dev split the adjusted character error rate is about 0.5% on clean Antiqua, 2.5% on Fraktur and 4.6%
+over all milestone-1 books.
+
+## At a glance
+
+| # | Stage | Input → output | Tools | State |
+| --- | --- | --- | --- | --- |
+| 0 | Ingest | source file → one master image per page | Poppler (`pdfimages`, `pdftoppm`, `pdfinfo`), DjVuLibre (`ddjvu`, `djvused`, `djvudump`), Pillow | working |
+| 1 | Preprocess | master → gray and black-and-white page images, deskewed | OpenCV, NumPy, scikit-image | working; no spread split, dewarp or edge crop yet |
+| 2 | Layout | page images → regions and lines; book probe picks typeface, language and model | Tesseract (or Kraken with `engine=kraken`) | working |
+| 3 | Recognize | regions → words with glyph boxes, confidences and scripts | Tesseract; Kraken as optional second reader; lexicons from Tesseract's models | working |
+| 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | planned: OpenCV, potrace, fontTools, FontForge | control flow only; skipped with a flag |
+| 5 | Structure | regions and lines → page furniture marked (headers, page numbers, line numbers) | rules in `structure.py` | furniture only |
+| 6 | Assets | figures and fallback regions → cropped images | cropper slot | empty; flagged |
+| 7 | Emit | document model → ALTO 4, LuaLaTeX, quality report | Python's ElementTree (ALTO), LuaLaTeX with polyglossia and FreeSerif (output only) | working; text set in a placeholder font |
+
+```
+source.pdf / .djvu / images
+        │  0 ingest
+        ▼
+ pages/NNNN/master.tif ──1 preprocess──▶ gray.png, bilevel.png
+        │  2 layout (book probe first: typeface, language, Tesseract model)
+        ▼
+ regions + lines ──3 recognize──▶ words, glyph boxes, scripts
+        │  4 typography (font loop: styles ⇄ glyph clusters ⇄ fonts ⇄ re-set and compare)
+        ▼
+ styled, corrected text ──5 structure──▶ furniture marked ──6 assets──▶ crops
+        │  7 emit
+        ▼
+ out/alto/*.xml   out/latex/book.tex   out/images/   out/fonts/   out/report/report.json
+```
+
+## The document model
+
+Every stage reads and writes one document model (`src/cassiodorus/model/`, MODEL_VERSION 2), saved
+as `stages/NN-name/book.json` after each stage. A book holds pages; a page holds regions (text,
+heading, footnote, figure, table, furniture, line numbers); a text region holds lines; a line holds
+words; a word holds glyphs. Every level carries its box on the page, and words and glyphs carry a
+confidence. Words also carry a script (ISO 15924, with Latf for Fraktur), a language and a text style;
+glyphs carry the cluster they belong to once the typography loop has run. Coordinates refer to the
+preprocessed page, not the master.
+
+A stage that has no tool for its slot does not fail: it leaves the model as it found it and adds a
+flag that says what was skipped, and the flag reaches the quality report.
+
+## Running, caching and profiles
+
+`cassiodorus run SOURCE --work DIR` creates a working folder:
+
+```
+DIR/
+  source.pdf | source.djvu | source/   the input, never modified
+  pages/0000/                          master.tif, gray.png, bilevel.png, cached Tesseract hOCR
+  stages/NN-name/book.json             the document model after stage NN
+  stages/NN-name/manifest.json         what the stage ran on
+  cache/remote/                        results of remote backends, keyed by content
+  out/alto, out/latex, out/images, out/fonts, out/report
+```
+
+A stage is skipped when its manifest shows the same input (the previous stage's `book.json`), the
+same stage version, the same profile and the same code. "Same code" is a fingerprint of the package
+source plus the toolkit's tools and options, so any pipeline change reruns exactly the stages it
+could affect. The benchmark, command line, scoring, gold and training modules are left out of the
+fingerprint because they cannot change stage output. Tesseract's hOCR is cached per page image, model
+and page-segmentation mode, so a rerun that changes only later stages does not read again.
+
+Profiles (`cassiodorus profiles`) decide which backends may run and how cautious the pipeline is:
+
+| Profile | Backends | Retry on next backend below | Keep as image below | Font-loop passes |
+| --- | --- | --- | --- | --- |
+| `local` | local only, network blocked | 0.90 | 0.60 | up to 5 |
+| `hybrid` | local, rented GPU, API | 0.90 | 0.60 | up to 5 |
+| `max-quality` | local, rented GPU, API | 0.98 | 0.50 | up to 10 |
+
+Only `local` is used today: no API backend is approved. Under `local`, every stage runs inside a
+network guard.
+
+Tools are wired into slots by `tools.default_toolkit`. Variants for experiments are passed as
+options (`--set key=value` on `bench`), for example `second_reader=kraken`, `engine=kraken`,
+`target_letter=28` or `tesseract_models=script`. Options are part of the cache key.
+
+## Stage 0: Ingest
+
+`adapters/sources.py` turns the source into one master image per page, at native resolution where
+possible. When a PDF page is exactly one image, `pdfimages` copies it out unchanged; otherwise
+`pdftoppm` renders the page at 400 dpi. DjVu pages are decoded with `ddjvu`, with `djvused` and
+`djvudump` supplying page sizes and resolution. A folder of images is taken in name order. Every
+tool runs as a separate program; nothing is linked into this process.
+
+## Stage 1: Preprocess
+
+`adapters/preprocess.py` makes the gray and black-and-white copies that later stages read:
+
+1. **Grayscale and scale.** Small print on low-resolution scans is enlarged until letters reach the
+   target height (`target_letter`, off by default); Tesseract reads best at about 20-40 pixels.
+2. **Deskew.** The rotation that makes the row profile of the ink sharpest.
+3. **Even out lighting.** When the paper's brightness varies by more than 40 gray levels across the
+   central 80% of the page (a photographed page under uneven light), the page is divided by its
+   background, estimated with a morphological closing at quarter size.
+4. **Binarize.** Sauvola thresholding (scikit-image) makes the black-and-white copy, in the gray
+   copy's frame.
+
+The master is kept untouched. Spreads (two pages in one image) are not split yet, curved pages are
+not dewarped, and dark scan edges are not cropped.
+
+## Stage 2: Layout, and the book probe
+
+Before any page is laid out, the **book probe** (`TesseractLayout.prepare` in `adapters/tesseract.py`)
+decides once for the whole book which Tesseract model to use:
+
+1. Pages at 35%, 50% and 65% of the book are read with Tesseract's Latin and Fraktur script models.
+2. The book is Fraktur when the Fraktur read's mean word confidence leads by more than 0.05.
+   Function words cannot decide this, since each model reads the other typeface well enough.
+3. Languages come from function-word rates (`language.py`), or for Vietnamese from its distinctive
+   letters (ơ ư đ and the stacked tone marks).
+4. If no language is found, the Vietnamese model is tried. It wins only if it finds a language, reads
+   more function words, and its confidence beats both the Latin read and 0.5.
+5. If there is still no language, the Greek, Cyrillic and Hebrew models are tried. One wins only with
+   a higher function-word rate, text that is really in its script, and a higher confidence than the
+   best read so far.
+
+The result picks the model per book: a language model plus a script model (`deu+Latin_ce`), a
+script model alone (`Latin_vi` for Vietnamese), or Fraktur with `frk` for German. Our fine-tuned
+models (`tools.FINE_TUNED`) are used whenever they are present in `models/tessdata_mixed`.
+
+Layout itself is one full-page Tesseract run per page (page segmentation mode 3). It gives regions,
+lines, baselines and text in one pass, shared with stage 3 through a `TesseractSession`. With
+`engine=kraken`, Kraken's baseline segmenter does layout instead; the probe still picks the typeface.
+
+## Stage 3: Recognize
+
+For each region, the router (`backends/router.py`) asks the recognizers its profile allows, in the
+order local, rented GPU, API. It moves on only while the best confidence is under the profile's
+retry threshold. A region whose best reading stays under the keep-as-image threshold is not
+transcribed: it is cropped as an image and flagged. Regions in a script the pipeline does not yet
+fully support are treated the same way.
+
+Tesseract's hOCR output gives every word its glyph boxes and confidences. Because every word carries
+its own script, a script change can happen mid-line (`boundaries.py`):
+
+1. Each word gets a first script estimate from its recognized letters, taking into account letters
+   that look alike across scripts (Latin o and Greek ο, for example).
+2. Words labelled with a script their recognizer does not read are read again from a crop by one
+   that does.
+
+Without a script tagger (the slot is empty), a Cyrillic word that a Latin-only model read as Latin
+letters is not caught here; the typography loop is meant to catch it, since it will match no Latin
+font well.
+
+**Second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
+Tesseract found, using CATMuS-Print Large for Antiqua and Austrian Newspapers for Fraktur. Where the
+two readings differ, the one with more dictionary words wins. The dictionaries (`lexicon.py`) are word
+lists extracted from Tesseract's own language models. Kraken runs in its own Python environment, one
+worker process per model per pipeline worker, and its results go back over a pipe. It skips Polish and
+Romanian books, where it made results worse. It is off by default: on dev it gains only 2-3% of the
+error rate for about twice the run time.
+
+## Stage 4: Typography (the font loop)
+
+Status: `typography.py` holds the loop's control flow, tested with stand-in parts; the parts
+themselves are not built, so the stage skips with a flag and the output uses a placeholder font.
+
+Each pass of the loop:
+
+1. **Re-decides word styles and scripts.** Each word gets a typeface, size, italic, bold and small
+   caps, and a style may change inside a word. Pass 1 starts from stage 3's labels; later passes use
+   the fonts the previous pass built. A word changes label only when another fits better by a margin.
+   It is judged against fonts built without its own glyphs, so a font cannot simply confirm its own
+   errors.
+2. **Re-reads words whose script changed** with a recognizer for the new script.
+3. **Refines the glyph clusters**, one cluster per distinct printed shape. Pass 1 seeds the clusters
+   from the labels. Later passes use the previous fonts' glyphs as prototypes, and the previous
+   comparison with the scan to see where the fit is poor. They can:
+   - move glyphs to the prototype that fits them best;
+   - split clusters that hold two shapes, and merge clusters whose prototypes have converged;
+   - re-cut touching or broken letters;
+   - set aside outliers (blots, damage).
+4. **Builds one OpenType font per style** from the clusters: merged shapes, outlines traced with
+   potrace, metrics, kerning and mark anchors, written with fontTools.
+5. **Re-sets every line** in the rebuilt fonts at its measured position and compares it with the scan.
+6. **Corrects glyphs** whose image fits another cluster better than its label (a "c" that is
+   really an "e").
+
+The loop stops when a pass changes no labels and no clusters and corrects nothing, or when the
+match with the scan improves by less than the profile's minimum gain. Otherwise it stops at the
+pass limit.
+
+Early measurements for the clustering step: Tesseract's glyph boxes are roughly right but drift at
+ligatures and some letter pairs, and on worn scans letters both touch and break. Clusters therefore
+have to be cut from the image with the help of the prototypes, not taken from the boxes. On a French
+dev book, shape alone finds most of Tesseract's letter misreads, but it also flags many correct
+glyphs.
+
+## Stage 5: Structure
+
+`structure.py` marks page furniture so it is kept out of the running text. Lines are first grouped
+into rows. A short row set off above the text near where the book's pages usually begin is marked as
+either:
+
+- a **page number**, when it is a number;
+- a **running header**, when it holds a page number at one end or between dictionary guide words,
+  or when it is in capitals in a book where at least 30% of pages begin with a short line in
+  capitals.
+
+At most two rows at the top and two at the bottom are considered. Numbers standing alone in the margin
+beside the text are verse or line numbers. Paragraphs, headings, footnote links and line-end hyphens
+are not yet analyzed.
+
+## Stage 6: Assets
+
+Figures, and regions kept as images, are to be cropped from the page into `out/images/`. The cropper
+slot is empty: these regions are flagged and keep an empty image reference.
+
+## Stage 7: Emit
+
+- **ALTO 4** (`emit/alto.py`): one XML file per page with regions, lines, words, glyphs, confidences
+  and the processing record.
+- **LuaLaTeX** (`emit/latex_page.py`): one PDF page per scanned page at the same size. Each line is
+  placed at its measured baseline and stretched to its measured width, so line breaks match the scan
+  and the text stays selectable. Font, size, language and direction switch wherever a word or part of
+  a word does: directions use LuaTeX's `\textdir`, languages use polyglossia. Until rebuilt fonts
+  exist, text is set in FreeSerif. Figures and image fallbacks are placed at their boxes. The `.tex`
+  file is written but not compiled by the pipeline.
+- **Quality report** (`emit/report.py`): every flag raised along the way, per page and region.
+
+## Measuring
+
+`cassiodorus bench` runs stages 0-5 on gold pages of corpus books and scores body text and page
+furniture separately with strict and adjusted character error rates; "perfect" means zero adjusted
+errors. Work happens on the dev split; the test split is scored only at checkpoints. See the README's
+Corpus, Training and Scoring sections.
