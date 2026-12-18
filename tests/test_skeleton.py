@@ -329,6 +329,36 @@ class WriterTest(unittest.TestCase):
             self.assertIn("minus", first.split())  # the scan's first page is the PDF's first page
 
 
+    def test_latex_one_size_per_block_from_x_height(self):
+        """Lines of a block share the size its letters' x-height gives, whatever their box heights; a
+        heading with letters enough of another size keeps its own."""
+        from cassiodorus.emit.latex_page import XHEIGHT_EM, _line_sizes
+        from cassiodorus.model import Region, RegionType
+
+        def line(line_id: str, text: str, x_height: int, box_h: int):
+            ln = make_line(line_id, [text], 100, 100)
+            for g in ln.words[0].glyphs:
+                g.box = Box(g.box.x, g.box.y, g.box.w, x_height)
+            ln.box = Box(ln.box.x, ln.box.y, ln.box.w, box_h)
+            return ln
+
+        body = [line("a", "comes", 20, 60), line("b", "nunc", 20, 30), line("c", "sumus", 20, 140)]
+        heading = line("h", "commemoratio", 30, 70)
+        sizes = _line_sizes(Region("r", RegionType.TEXT, Box(0, 0, 900, 500), body + [heading]), 72.0)
+        self.assertAlmostEqual(sizes["a"], 20 / XHEIGHT_EM, places=2)
+        self.assertEqual(sizes["a"], sizes["b"])
+        self.assertEqual(sizes["b"], sizes["c"])
+        self.assertAlmostEqual(sizes["h"], 30 / XHEIGHT_EM, places=2)
+
+    def test_latex_places_each_word_at_its_box(self):
+        book = sample_book()
+        with tempfile.TemporaryDirectory() as d:
+            tex = book_to_latex(book, Path(d))
+        line = next(l for l in tex.splitlines() if "Hello" in l)
+        self.assertIn("\\cew{", line)
+        self.assertNotIn("fill", line)
+
+
 class PipelineTest(unittest.TestCase):
     def run_fake(self, profile: str, recognizers):
         tmp = Path(tempfile.mkdtemp())

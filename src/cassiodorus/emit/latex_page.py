@@ -1,8 +1,9 @@
 """Page-for-page LuaLaTeX: every scanned page becomes one PDF page of the same size.
 
-Each text line is placed at its measured baseline and stretched to its measured width (stretchable
-interword spaces), so line breaks match the scan exactly and the text stays selectable. Figures and
-fallback regions are placed as images at their measured boxes.
+Each text line is placed at its measured baseline, and each word at its measured left edge, scaled
+horizontally to its measured width, so words stand where they stand in the scan and the text stays
+selectable. The font size comes from the x-height of the letters, one size per block (see _line_sizes).
+Figures and fallback regions are placed as images at their measured boxes.
 
 Inside a line, the font, size, language and direction switch wherever a word (or part of a word)
 changes style, language or script. Directions use LuaTeX's own \\textdir, so no bidi package is
@@ -12,6 +13,7 @@ Until rebuilt fonts exist, text is set in FreeSerif (in TeX Live), which covers 
 
 from __future__ import annotations
 
+import statistics
 from pathlib import Path
 
 from ..model import TEXT_REGIONS, Book, Direction, Line, Page, Region, TextStyle, Word
@@ -19,6 +21,11 @@ from ..scripts import POLYGLOSSIA, script_info
 from .runs import style_runs
 
 PLACEHOLDER_FONT = "FreeSerif"
+XHEIGHT_EM = 0.46  # FreeSerif: ink height of x-height letters per em (x 0.45, round letters 0.47)
+XHEIGHT_LETTERS = frozenset("acemnorsuvwxz")
+MIN_XHEIGHT_SAMPLES = 3  # letters a line needs before its x-height counts
+OWN_SIZE_SAMPLES = 8  # letters a line needs before it may differ from its block's size...
+OWN_SIZE_CHANGE = 0.2  # ...by more than this share
 
 _TEX_ESCAPES = {"\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "$": r"\$", "&": r"\&", "#": r"\#",
                 "^": r"\textasciicircum{}", "_": r"\_", "%": r"\%", "~": r"\textasciitilde{}"}
@@ -71,33 +78,70 @@ def _run_tex(key: tuple[str, float | None, str, Direction], text: str, line_dir:
     return f"{{{turn}{body}}}" if turn or (face and not lang) else body
 
 
-def _line(page: Page, line: Line, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
-    dpi = page.dpi
-    if not line.words:
-        return ""
-    # Each piece of text with its switches (font, size, language, direction); joined by "" inside a word.
-    pieces: list[tuple[tuple[str, float | None, str, Direction], str, str]] = []
-    for i, word in enumerate(line.words):
-        lang = _language(word)
-        direction = script_info(word.script).direction if word.script else line.direction
-        for j, run in enumerate(style_runs(word)):
-            style = styles.get(run.style_id or "")
-            key = (font_cmds.get(run.style_id or "", ""), style.size_pt if style else None, lang, direction)
-            pieces.append((key, tex_escape(run.text), " " if i and not j else ""))
-    groups: list[tuple[tuple, str, str]] = []  # (key, text, joiner before the group)
-    for key, text, joiner in pieces:
-        if groups and groups[-1][0] == key:
-            groups[-1] = (key, groups[-1][1] + joiner + text, groups[-1][2])
+def _x_heights(line: Line) -> list[int]:
+    """Ink heights of the line's x-height letters (a c e m n o r s u v w x z, unaccented), in pixels."""
+    return [g.box.h for w in line.words for g in w.glyphs if g.text in XHEIGHT_LETTERS and g.box.h > 0]
+
+
+def _line_sizes(region: Region, dpi: float) -> dict[str, float]:
+    """Font size in bp for each line of a region, from the x-height of its letters.
+
+    A block is set at one size, its lines' median, so a line without round letters or one touching a drop
+    cap is not set smaller or larger than its neighbours. A line keeps its own size only where it has
+    letters enough to show one that clearly differs (a heading inside a block). Lines of a block with no
+    measurable letters fall back to their box height."""
+    heights = {ln.id: _x_heights(ln) for ln in region.lines}
+    medians = [statistics.median(h) for h in heights.values() if len(h) >= MIN_XHEIGHT_SAMPLES]
+    block = statistics.median(medians) if medians else None
+    sizes = {}
+    for ln in region.lines:
+        h = heights[ln.id]
+        own = statistics.median(h) if len(h) >= MIN_XHEIGHT_SAMPLES else None
+        if own and (block is None or (len(h) >= OWN_SIZE_SAMPLES and abs(own - block) > OWN_SIZE_CHANGE * block)):
+            x_height = own
         else:
-            groups.append((key, text, joiner))
-    body = "".join(joiner + _run_tex(key, text, line.direction) for key, text, joiner in groups)
+            x_height = block
+        size = _bp(x_height, dpi) / XHEIGHT_EM if x_height else _bp(ln.box.h, dpi) * 0.72
+        sizes[ln.id] = max(size, 4.0)
+    return sizes
+
+
+def _word_tex(word: Word, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
+    """A word's text with a switch wherever its font, size, language or direction changes."""
+    lang = _language(word)
+    direction = script_info(word.script).direction if word.script else Direction.LTR
+    groups: list[tuple[tuple[str, float | None, str, Direction], str]] = []
+    for run in style_runs(word):
+        style = styles.get(run.style_id or "")
+        key = (font_cmds.get(run.style_id or "", ""), style.size_pt if style else None, lang, direction)
+        if groups and groups[-1][0] == key:
+            groups[-1] = (key, groups[-1][1] + tex_escape(run.text))
+        else:
+            groups.append((key, tex_escape(run.text)))
+    return "".join(_run_tex(key, text, Direction.LTR) for key, text in groups)
+
+
+def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
+    """One \\put per line at its baseline; each word at its measured left edge, scaled to its measured width.
+
+    Words are placed left to right by position whatever the line's direction; a right-to-left word turns
+    its own text direction."""
+    dpi = page.dpi
+    words = sorted((w for w in line.words if w.text), key=lambda w: w.box.x)
+    if not words:
+        return ""
     base_y = line.baseline.y_at(line.box.x) if line.baseline else line.box.bottom
-    x, y = _bp(line.box.x, dpi), _bp(page.height - base_y, dpi)
-    width = _bp(line.box.w, dpi)
-    size = max(_bp(line.box.h, dpi) * 0.72, 4.0)  # line default until the typography loop measures sizes
-    direction = r"\textdir TRT" if line.direction == Direction.RTL else ""
-    return (f"\\put({x:.2f},{y:.2f}){{\\hbox to {width:.2f}bp{{{direction}\\fontsize{{{size:.2f}bp}}"
-            f"{{{size * 1.2:.2f}bp}}\\selectfont\\spaceskip=0pt plus 1fill\\relax {body}}}}}")
+    x, y = _bp(words[0].box.x, dpi), _bp(page.height - base_y, dpi)
+    parts, cursor = [], words[0].box.x
+    for word in words:
+        gap = _bp(word.box.x - cursor, dpi)
+        if abs(gap) >= 0.01:
+            parts.append(f"\\kern{gap:.2f}bp")
+        width = max(_bp(word.box.w, dpi), 0.5)
+        parts.append(f"\\cew{{{width:.2f}bp}}{{{_word_tex(word, font_cmds, styles)}}}")
+        cursor = word.box.x + word.box.w
+    return (f"\\put({x:.2f},{y:.2f}){{\\fontsize{{{size:.2f}bp}}{{{size * 1.2:.2f}bp}}\\selectfont "
+            f"{''.join(parts)}}}")
 
 
 def _image(page: Page, region: Region, path: str | None, root: Path) -> str:
@@ -120,7 +164,8 @@ def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], r
         if region.fallback_image is not None or region.type not in TEXT_REGIONS:
             out.append(_image(page, region, region.fallback_image, root))
         else:
-            out.extend(s for s in (_line(page, line, font_cmds, styles) for line in region.lines) if s)
+            sizes = _line_sizes(region, page.dpi)
+            out.extend(s for s in (_line(page, line, sizes[line.id], font_cmds, styles) for line in region.lines) if s)
     out += ["\\end{picture}}\\vss}", "\\newpage"]
     return out
 
@@ -142,6 +187,10 @@ def book_to_latex(book: Book, workspace_root: Path) -> str:
         *([f"\\setotherlanguages{{{','.join(others)}}}"] if others else []),
         *fonts,
         "\\setlength{\\unitlength}{1bp}",
+        # \\cew{width}{word}: the word scaled horizontally to its measured width; a word with no height
+        # (an underscore) or no width is placed unscaled
+        "\\newcommand\\cew[2]{\\setbox0\\hbox{#2}\\ifdim\\wd0>0pt\\ifdim\\ht0>0pt"
+        "\\resizebox{#1}{\\height}{\\box0}\\else\\hbox to #1{\\box0\\hss}\\fi\\else\\hbox to #1{\\hss}\\fi}",
         "\\hoffset=-1in \\voffset=-1in \\oddsidemargin=0pt \\evensidemargin=0pt \\topmargin=0pt",
         "\\headheight=0pt \\headsep=0pt \\footskip=0pt \\parindent=0pt",
         "\\pagestyle{empty}",

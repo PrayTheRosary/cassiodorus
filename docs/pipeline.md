@@ -286,15 +286,18 @@ slot is empty: these regions are flagged and keep an empty image reference.
 - **ALTO 4** (`emit/alto.py`): one XML file per page with regions, lines, words, glyphs, confidences
   and the processing record.
 - **LuaLaTeX** (`emit/latex_page.py`): one PDF page per scanned page at the same size. Each line is
-  placed at its measured baseline and stretched to its measured width, so line breaks match the scan
-  and the text stays selectable. Font, size, language and direction switch wherever a word or part of
-  a word does: directions use LuaTeX's `\textdir`, languages use polyglossia. Until rebuilt fonts
-  exist, text is set in FreeSerif. Figures and image fallbacks are placed at their boxes. Each page's
-  picture sits in a box of no height, so TeX never breaks a page itself and the PDF has exactly one
-  page per scan. The `.tex` file is written but not compiled by the pipeline: compile it with
-  `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX). The 825-page Missale takes
-  under a minute. Expect underfull-box warnings for one-word lines, and overfull ones where the
-  placeholder font at the estimated size is wider than the printed line; neither stops compilation.
+  placed at its measured baseline and each word at its measured left edge, scaled horizontally to its
+  measured width, so words stand where the scan has them and the text stays selectable. The font size
+  comes from the ink height of x-height letters (a, c, e, m, n, o, ...): one size per block, the median
+  of its lines, so a line without round letters or one touching a drop cap is not set smaller or
+  larger than its neighbours; a line keeps its own size only where enough letters show one that
+  clearly differs (a heading inside a block). Sizing by line-box height, as before, set 22% of the
+  Missale's lines more than 20% off their page's size. Font, size, language and direction switch
+  wherever a word or part of a word does: directions use LuaTeX's `\textdir`, languages use
+  polyglossia. Until rebuilt fonts exist, text is set in FreeSerif. Figures and image fallbacks are
+  placed at their boxes. Each page's picture sits in a box of no height, so TeX never breaks a page
+  itself and the PDF has exactly one page per scan. The `.tex` file is written but not compiled by
+  the pipeline: compile it with `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX).
 - **Quality report** (`emit/report.py`): every flag raised along the way, per page and region.
 
 ## Measuring
