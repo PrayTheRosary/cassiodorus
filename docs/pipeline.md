@@ -165,6 +165,11 @@ worker process per model per pipeline worker, and its results go back over a pip
 Romanian books, where it made results worse. It is off by default: on dev it gains only 2-3% of the
 error rate for about twice the run time.
 
+**GPUs.** Kraken processes run on discrete GPUs only (`gpu.py`). ROCm otherwise opens every AMD GPU
+it can see, including an integrated one the desktop needs. Each GPU process is started with
+`ROCR_VISIBLE_DEVICES` naming only GPUs with at least 2 GB of their own video memory. Without one, Kraken
+runs on the CPU. Run training commands (`ketos train`) the same way, with `ROCR_VISIBLE_DEVICES` set.
+
 ## Stage 4: Typography (the font loop)
 
 Status: `typography.py` holds the loop's control flow, tested with stand-in parts; the parts

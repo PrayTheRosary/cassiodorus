@@ -21,6 +21,7 @@ from pathlib import Path
 
 from ..backends.base import RegionRead
 from ..config import BackendKind
+from ..gpu import gpu_env
 from ..model import Baseline, Book, Box, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from ..workspace import Workspace
 from ..lexicon import known, lexicon
@@ -110,8 +111,8 @@ class KrakenLayout:
         todo = [p for p in book.pages if not self._alto(p, workspace).exists()]
         if todo:
             pairs = [a for p in todo for a in ("-i", str(workspace.abs(p.images.gray)), str(self._alto(p, workspace)))]
-            env = {**os.environ, "OMP_NUM_THREADS": "2"}
-            done = subprocess.run([str(KRAKEN), "-d", self.device, *pairs, "-a", "segment", "-bl", "ocr", "-m",
+            device, env = gpu_env(self.device, {**os.environ, "OMP_NUM_THREADS": "2"})
+            done = subprocess.run([str(KRAKEN), "-d", device, *pairs, "-a", "segment", "-bl", "ocr", "-m",
                                    str(MODELS / self.model)], capture_output=True, text=True, env=env)
             if done.returncode != 0:
                 raise RuntimeError(f"kraken failed: {done.stderr.strip()[-500:]}")
@@ -162,8 +163,8 @@ class KrakenLineReader:
         self._proc: subprocess.Popen | None = None
 
     def _start(self) -> subprocess.Popen:
-        env = {**os.environ, "OMP_NUM_THREADS": "2"}
-        proc = subprocess.Popen([str(KRAKEN.with_name("python")), "-I", str(WORKER), str(MODELS / self.model), self.device],
+        device, env = gpu_env(self.device, {**os.environ, "OMP_NUM_THREADS": "2"})
+        proc = subprocess.Popen([str(KRAKEN.with_name("python")), "-I", str(WORKER), str(MODELS / self.model), device],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                                 env=env)
         if not json.loads(proc.stdout.readline() or "{}").get("ready"):
