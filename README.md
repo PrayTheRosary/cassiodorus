@@ -49,6 +49,20 @@ test). `python3 -I corpus/download.py` fetches scans and gold transcriptions int
 (git-ignored): Wikisource scans with every page's wikitext, plus rendered gold for a sample of 12 pages
 per dev/test book; DTA page images with the TEI transcription from DTA's public bulk download.
 
+`corpus/excluded.csv` lists books whose gold cannot measure the pipeline (scan and transcription
+numbered differently; newspapers transcribed only in part), with the reason; the benchmark skips them.
+It also reports, instead of scoring, any page that matches another gold page better than its own or
+whose gold covers only part of the page.
+
+## Training
+
+Recognizers are fine-tuned on the train split only. `clear-eyes lines` runs the pipeline on train
+pages, aligns its OCR lines to the gold page text and keeps line crops whose gold segment is cut at
+gold line breaks (or, for gold in paragraphs, between words with matching ends) and agrees with the
+OCR (`training/lines.py`). `clear-eyes train-tess` fine-tunes a Tesseract float model on them
+(`training/tesseract_train.py`). First result: `Fraktur_ce`, the Fraktur model fine-tuned on 10.8k
+lines from 7 DTA books, roughly halves Fraktur errors on dev (with frk alongside, which still helps).
+
 ## Scoring
 
 `src/clear_eyes/evaluation.py` defines two character error rates per page:
