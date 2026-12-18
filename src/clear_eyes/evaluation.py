@@ -70,6 +70,9 @@ ADJUSTMENTS: list[tuple[str, re.Pattern, str]] = [
     ("space after an elided apostrophe (Italian and French print: nell' immenso)",
      re.compile(r"(?<=\w')\s+(?=\w)"), ""),
     ("space after opening brackets and guillemets", re.compile(r"([(\[«‹])\s+"), "\\1"),
+    ("space on either side of double quotes and guillemets (spaced quotes in old print; » opens in German, "
+     "closes in French)", re.compile(r"\s*([\"«»‹›])\s*"), "\\1"),
+    ("spaces between asterisks (* * * as a section break or an omission)", re.compile(r"(?<=\*)\s+(?=\*)"), ""),
     ("any run of whitespace", re.compile(r"\s+"), " "),
 ]
 

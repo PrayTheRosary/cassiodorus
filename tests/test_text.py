@@ -31,8 +31,8 @@ class ScoringTest(unittest.TestCase):
             self.assertEqual(levenshtein(a, b), _dp(a, b))
 
     def test_adjust_removes_conventions_not_spelling(self):
-        self.assertEqual(adjust("Geſchichte der Ge¬\nmeinde „Ny“ uͤber ﬁnis"), 'Geschichte der Gemeinde "Ny" über finis')
-        self.assertEqual(adjust("oui ; « non »"), "oui; «non»")
+        self.assertEqual(adjust("Geſchichte der Ge¬\nmeinde „Ny“ uͤber ﬁnis"), 'Geschichte der Gemeinde"Ny"über finis')
+        self.assertEqual(adjust("oui ; « non »"), "oui;«non»")
         self.assertNotEqual(adjust("Thür"), adjust("Tür"))  # spelling still counts
 
     def test_page_score(self):
