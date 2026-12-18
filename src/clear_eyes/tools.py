@@ -104,14 +104,18 @@ MODELS = Path(__file__).resolve().parents[2] / "models" / "tessdata_mixed"
 # Our fine-tuned Tesseract models, used when present (built with `clear-eyes train-tess`; git-ignored).
 # Latin_ce is trained on German Antiqua only: better for German and English on dev, slightly worse for
 # French, Danish, Polish and Catalan, so it serves German books until other languages have training lines.
-FINE_TUNED = {"tesseract_fraktur": ("Fraktur_ce2", "Fraktur_ce2"), "tesseract_latin": ("Latin_ce", "de:Latin_ce,*:Latin")}
+# Latin_ml has the Vietnamese letters the Latin model lacks (dev Vietnamese 23.1% -> 22.2%).
+FINE_TUNED = {"tesseract_fraktur": "Fraktur_ce2", "tesseract_latin": "vi:Latin_ml,de:Latin_ce,*:Latin"}
 
 
 def _with_fine_tuned(options: dict[str, str]) -> dict[str, str]:
     """Options with our fine-tuned models filled in where present and not set; the result goes into the
     toolkit description, so the stage cache tells the variants apart."""
     out = dict(options)
-    found = {key: spec for key, (name, spec) in FINE_TUNED.items() if (MODELS / f"{name}.traineddata").exists()}
+    def present(spec: str) -> bool:  # every model a spec names
+        return all((MODELS / f"{item.split(':')[-1]}.traineddata").exists() for item in spec.split(","))
+
+    found = {key: spec for key, spec in FINE_TUNED.items() if present(spec)}
     if found and "tessdata" not in out:
         out["tessdata"] = str(MODELS)
         for key, spec in found.items():
