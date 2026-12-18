@@ -13,6 +13,7 @@ comes back with glyph boxes and confidences.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -155,6 +156,7 @@ class TesseractSession:
     image: str = "gray"  # which page image Tesseract reads: "gray" or "bilevel"
     mode: str = "lang+script"  # one of MODEL_MODES; lang+script scored best on dev (bench mode-*)
     fraktur: str = "Fraktur"  # Tesseract model for Fraktur books
+    tessdata: str = ""  # folder of .traineddata models; "" = Tesseract's own
     models: dict[str, str] = field(default_factory=lambda: dict(SCRIPT_MODELS))
     book_script: str = "Latn"
     probe: ProbeResult | None = None
@@ -172,11 +174,13 @@ class TesseractSession:
         return workspace.abs(rel)
 
     def hocr(self, image: Path, model: str, psm: int) -> str:
-        cached = image.with_name(f"{image.stem}.tess-{model}-psm{psm}.hocr")
+        models = f"-{hashlib.sha256(self.tessdata.encode()).hexdigest()[:8]}" if self.tessdata else ""
+        cached = image.with_name(f"{image.stem}.tess-{model}{models}-psm{psm}.hocr")
         if cached.exists() and cached.stat().st_mtime >= image.stat().st_mtime:
             return cached.read_text()
         env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
-        done = subprocess.run(["tesseract", str(image), "stdout", "-l", model, "--psm", str(psm),
+        where = ["--tessdata-dir", str(Path(self.tessdata).resolve())] if self.tessdata else []
+        done = subprocess.run(["tesseract", str(image), "stdout", *where, "-l", model, "--psm", str(psm),
                                "-c", "hocr_char_boxes=1", "hocr"], capture_output=True, text=True, env=env)
         if done.returncode != 0:
             raise RuntimeError(f"tesseract failed on {image.name}: {done.stderr.strip()[:300]}")

@@ -67,6 +67,8 @@ ADJUSTMENTS: list[tuple[str, re.Pattern, str]] = [
     ("double quotes", re.compile("[\u201c\u201d\u201e\u201f\u2033]"), '"'),
     ("ellipsis character", re.compile("\u2026"), "..."),
     ("space before closing punctuation (French and Catalan spacing)", re.compile(r"\s+([,.;:!?)\]»›])"), "\\1"),
+    ("space after an elided apostrophe (Italian and French print: nell' immenso)",
+     re.compile(r"(?<=\w')\s+(?=\w)"), ""),
     ("space after opening brackets and guillemets", re.compile(r"([(\[«‹])\s+"), "\\1"),
     ("any run of whitespace", re.compile(r"\s+"), " "),
 ]

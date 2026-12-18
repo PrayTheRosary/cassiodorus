@@ -106,7 +106,9 @@ def default_toolkit(**options: str) -> Toolkit:
     Empty slots (script tagger, judge, typography, cropper) degrade as each stage describes.
     Options (strings, for benchmark variants): tesseract_image = gray | bilevel;
     tesseract_models = script | lang | lang+script (see adapters.tesseract.book_model);
-    tesseract_fraktur = the Tesseract model for Fraktur books (Fraktur, frk, Fraktur+frk, ...).
+    tesseract_fraktur = the Tesseract model for Fraktur books (Fraktur, frk, Fraktur+frk, ...);
+    target_letter = median letter height in pixels that small print is scaled up to (0 = off);
+    tessdata = folder of Tesseract models to use instead of the system ones.
     """
     from .adapters.preprocess import OpenCvPreprocessor
     from .adapters.sources import SourceExtractor
@@ -115,10 +117,11 @@ def default_toolkit(**options: str) -> Toolkit:
 
     session = TesseractSession(image=options.get("tesseract_image", "gray"),
                                mode=options.get("tesseract_models", "lang+script"),
-                               fraktur=options.get("tesseract_fraktur", "Fraktur"))
+                               fraktur=options.get("tesseract_fraktur", "Fraktur"),
+                               tessdata=options.get("tessdata", ""))
     return Toolkit(
         page_extractor=SourceExtractor(),
-        preprocessor=OpenCvPreprocessor(),
+        preprocessor=OpenCvPreprocessor(float(options.get("target_letter", 0))),
         layout=[TesseractLayout(session)],
         recognizers=[TesseractRecognizer(session, script) for script in ("Latn", "Latf", "Grek", "Cyrl", "Hebr")],
         structure=FurnitureRules(),

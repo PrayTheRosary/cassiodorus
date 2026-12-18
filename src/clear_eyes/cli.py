@@ -32,8 +32,26 @@ def _cmd_bench(args: argparse.Namespace) -> int:
 
     options = dict(kv.split("=", 1) for kv in args.set)
     strata = set(args.strata.split(",")) if args.strata else None
+    same_as = Path(args.runs) / args.same_as if args.same_as else None
     print(run_bench(Path(args.corpus), Path(args.runs) / args.name, args.split, strata, args.books, args.pages,
-                    args.workers, options))
+                    args.workers, options, same_as))
+    return 0
+
+
+def _cmd_lines(args: argparse.Namespace) -> int:
+    from .training.lines import build_lines
+
+    options = dict(kv.split("=", 1) for kv in args.set)
+    strata = set(args.strata.split(",")) if args.strata else None
+    print(build_lines(Path(args.corpus), Path(args.out), "train", strata, args.pages, args.workers, options))
+    return 0
+
+
+def _cmd_train_tess(args: argparse.Namespace) -> int:
+    from .training.tesseract_train import train
+
+    model = train(Path(args.lines), Path(args.base), args.name, Path(args.models), args.iterations, args.workers)
+    print(f"wrote {model}; use it with: clear-eyes bench --set tessdata={args.models} ...")
     return 0
 
 
@@ -70,9 +88,26 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--pages", type=int, default=12, help="gold pages per book")
     bench.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     bench.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="toolkit option")
+    bench.add_argument("--same-as", default="", help="score exactly the books of this earlier run")
     bench.add_argument("--corpus", default="corpus")
     bench.add_argument("--runs", default="runs/bench")
     bench.set_defaults(func=_cmd_bench)
+    lines = sub.add_parser("lines", help="cut training lines (image + gold text) from train-split books")
+    lines.add_argument("--out", required=True)
+    lines.add_argument("--strata", default="")
+    lines.add_argument("--pages", type=int, default=40, help="pages per book")
+    lines.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    lines.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="toolkit option")
+    lines.add_argument("--corpus", default="corpus")
+    lines.set_defaults(func=_cmd_lines)
+    tt = sub.add_parser("train-tess", help="fine-tune a Tesseract model on line pairs from `lines`")
+    tt.add_argument("--lines", required=True, help="output folder of `clear-eyes lines`")
+    tt.add_argument("--base", required=True, help="float base model, e.g. models/tessdata_best/Fraktur.traineddata")
+    tt.add_argument("--name", required=True, help="name of the new model")
+    tt.add_argument("--models", default="models/tessdata_mixed", help="folder the new model is written to")
+    tt.add_argument("--iterations", type=int, default=10000)
+    tt.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    tt.set_defaults(func=_cmd_train_tess)
     sub.add_parser("stages", help="list the stages").set_defaults(func=_cmd_stages)
     sub.add_parser("profiles", help="list the run profiles").set_defaults(func=_cmd_profiles)
     return ap

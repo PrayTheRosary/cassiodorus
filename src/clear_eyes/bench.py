@@ -30,7 +30,7 @@ from .adapters.sources import extract_djvu_page, extract_pdf_page
 from .config import get_profile
 from .evaluation import PageScore, adjust, score_page, total
 from .gold import PageGold, tei_pages, wikisource_gold
-from .model import FURNITURE, TEXT_REGIONS, Page
+from .model import FURNITURE, TEXT_REGIONS, Page, load_book
 from .pipeline import run_pipeline
 from .stages import STAGES
 from .tools import default_toolkit
@@ -172,9 +172,9 @@ def _score_dict(s: PageScore) -> dict:
             "words": s.words, "word_errors": s.word_errors}
 
 
-def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[dict]:
-    """Run one book's gold pages through the pipeline and score them; one result dict per page."""
-    out = run_dir / "books" / book.key
+def run_sample(book: BenchBook, out: Path, options: dict[str, str], last: int = LAST_STAGE):
+    """Run the pipeline on the book's gold pages, in out/work. Returns (book model, page numbers, problems);
+    the model is None when a stage was blocked (the reason is the last problem)."""
     src = out / "src"
     if src.exists():
         shutil.rmtree(src)  # the sample may differ from the last run's
@@ -186,19 +186,24 @@ def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[
         except Exception as e:  # a page we cannot extract is reported, not fatal
             problems.append(f"page {n}: {e}")
             continue
-        link = src / f"{n:04d}{image.suffix}"
-        if not link.exists():
-            link.symlink_to(image.resolve())
+        (src / f"{n:04d}{image.suffix}").symlink_to(image.resolve())
         numbers.append(n)
     if not numbers:
-        return [{"book": book.key, "stratum": book.row["stratum"], "error": "; ".join(problems) or "no pages"}]
-    started = time.monotonic()
-    outcomes = run_pipeline(src, out / "work", get_profile("local"), default_toolkit(**options), last=LAST_STAGE)
+        return None, [], problems or ["no pages"]
+    outcomes = run_pipeline(src, out / "work", get_profile("local"), default_toolkit(**options), last=last)
     blocked = [o for o in outcomes if o.status == "blocked"]
     if blocked:
-        return [{"book": book.key, "stratum": book.row["stratum"], "error": blocked[0].detail}]
-    from .model import load_book  # local: keeps worker start-up light
-    final = load_book(out / "work" / "stages" / f"{LAST_STAGE:02d}-{STAGES[LAST_STAGE].name}" / "book.json")
+        return None, numbers, problems + [blocked[0].detail]
+    return load_book(out / "work" / "stages" / f"{last:02d}-{STAGES[last].name}" / "book.json"), numbers, problems
+
+
+def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[dict]:
+    """Run one book's gold pages through the pipeline and score them; one result dict per page."""
+    out = run_dir / "books" / book.key
+    started = time.monotonic()
+    final, numbers, problems = run_sample(book, out, options)
+    if final is None:
+        return [{"book": book.key, "stratum": book.row["stratum"], "error": "; ".join(problems)}]
     seconds = (time.monotonic() - started) / len(numbers)
     probe = next((f.reason for f in final.flags if f.reason.startswith("book probe")), "")
     scripts = sorted({r.script for p in final.pages for r in p.regions if r.script})
@@ -277,9 +282,15 @@ def summarize(results: list[dict]) -> str:
 
 
 def run_bench(corpus: Path, run_dir: Path, split: str, strata: set[str] | None, max_books: int, sample: int,
-              workers: int, options: dict[str, str]) -> str:
+              workers: int, options: dict[str, str], same_as: Path | None = None) -> str:
+    """Score the split's downloaded books. With same_as (another run's folder), exactly that run's books,
+    so two variants are compared on the same pages while downloads are still adding books."""
     books = find_books(corpus, split, strata, sample)[:max_books or None]
+    if same_as is not None:
+        keep = set((same_as / "books.txt").read_text().split())
+        books = [b for b in books if b.key in keep]
     run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "books.txt").write_text("".join(b.key + "\n" for b in books))
     results: list[dict] = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(bench_book, b, run_dir, options): b for b in books}

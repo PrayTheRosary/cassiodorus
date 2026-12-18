@@ -10,3 +10,5 @@ corpus/catalog/run.log
 work/
 runs/
 corpus/.cache/
+models/
+corpus/lines/

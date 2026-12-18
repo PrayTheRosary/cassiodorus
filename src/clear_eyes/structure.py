@@ -15,10 +15,12 @@ from .model import FURNITURE, TEXT_REGIONS, Book, Line, Page, Region, RegionType
 from .workspace import Workspace
 
 NUMBER = re.compile(r"^[\[\(\-–—*.\s]*(\d{1,4}|[ivxlcdmIVXLCDM]{1,8})[\]\)\-–—*.\s]*$")
-EDGE_NUMBER = re.compile(r"^\S*\d+\S*\s|\s\S*\d+\S*$")  # a header carrying its page number at one end
+# a header carrying its page number (Arabic, or Roman in front matter) at one end
+EDGE_NUMBER = re.compile(r"^\S*(\d+|\b[ivxlcIVXLC]{1,7}\b)\S*\s|\s\S*(\d+|\b[ivxlcIVXLC]{1,7}\b)\S*$")
 PITCH = 1.25  # furniture sits at least this many normal line pitches from the text block
 SHORT = 0.6  # furniture has at most this share of a median line's characters
 MAX_TOP, MAX_BOTTOM = 2, 2  # furniture lines considered at each edge
+TOP_BAND = 0.12  # running headers start in this top share of the page; chapter openings sit lower
 
 
 def _kind_at_top(text: str) -> RegionType | None:
@@ -37,7 +39,7 @@ def _kind_at_bottom(text: str) -> RegionType:
     return RegionType.SIGNATURE_MARK
 
 
-def _furniture_lines(lines: list[Line]) -> dict[str, RegionType]:
+def _furniture_lines(lines: list[Line], page_height: int) -> dict[str, RegionType]:
     """Line id -> furniture type, for the lines at the page's top and bottom edges.
 
     At each edge, furniture is the shortest run of short lines (at most MAX_TOP or MAX_BOTTOM) set off
@@ -53,6 +55,8 @@ def _furniture_lines(lines: list[Line]) -> dict[str, RegionType]:
     found: dict[str, RegionType] = {}
     for k in range(MAX_TOP):
         run, nxt = by_y[:k + 1], by_y[k + 1]
+        if run[0].box.y > TOP_BAND * page_height:
+            break
         # a header with its page number at one end may be as long as a text line
         if not all(len(ln.text) <= SHORT * chars or EDGE_NUMBER.search(ln.text) for ln in run):
             break
@@ -75,7 +79,7 @@ def mark_furniture(page: Page) -> int:
     """Move furniture lines into regions of their own, typed; returns how many lines were moved."""
     text_regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None]
     lines = [ln for r in text_regions for ln in r.lines]
-    found = _furniture_lines(lines)
+    found = _furniture_lines(lines, page.height)
     if not found:
         return 0
     new_regions: list[Region] = []
