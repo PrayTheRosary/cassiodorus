@@ -1,0 +1,223 @@
+"""The internal document model: the single source of truth every output is generated from.
+
+Each page is described twice over:
+- geometry: regions, lines, words and glyphs with boxes, baselines, styles and confidences;
+- meaning: region types, reading order, line-end hyphen kinds, and a book-level structure tree
+  (headings, paragraphs, footnotes) that refers to lines by id, so it can span pages.
+
+Page-for-page output reads the geometry; the later reflowed output reads the structure.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from .geometry import Baseline, Box
+
+MODEL_VERSION = 2
+
+
+class RegionType(StrEnum):
+    TEXT = "text"
+    HEADING = "heading"
+    FOOTNOTE = "footnote"
+    MARGINALIA = "marginalia"
+    RUNNING_HEADER = "running-header"
+    PAGE_NUMBER = "page-number"
+    CAPTION = "caption"
+    FIGURE = "figure"
+    TABLE = "table"
+    MATH = "math"
+    MUSIC = "music"
+    CHANT = "chant"
+    UNKNOWN = "unknown"
+
+
+TEXT_REGIONS = frozenset({RegionType.TEXT, RegionType.HEADING, RegionType.FOOTNOTE, RegionType.MARGINALIA,
+                          RegionType.RUNNING_HEADER, RegionType.PAGE_NUMBER, RegionType.CAPTION})
+
+
+class Direction(StrEnum):
+    LTR = "ltr"
+    RTL = "rtl"
+
+
+class LineEnd(StrEnum):
+    """What the end of a line means; decides whether a printed hyphen survives reflow."""
+
+    UNKNOWN = "unknown"
+    NONE = "none"  # line ends between words
+    WORD_BREAK = "word-break"  # printed hyphen splits a word: dropped when reflowed
+    HYPHEN = "hyphen"  # a real hyphen that happens to fall at the line end: kept
+
+
+class StructureKind(StrEnum):
+    PART = "part"
+    CHAPTER = "chapter"
+    SECTION = "section"
+    HEADING = "heading"
+    PARAGRAPH = "paragraph"
+    VERSE = "verse"
+    QUOTE = "quote"
+    LIST = "list"
+    ITEM = "item"
+    FOOTNOTE = "footnote"
+    ENTRY = "entry"  # dictionary / encyclopedia entry
+
+
+@dataclass
+class Provenance:
+    stage: str
+    backend: str
+    model: str = ""
+    version: str = ""
+    prompt_sha256: str = ""
+
+
+@dataclass
+class Glyph:
+    text: str  # one grapheme cluster: base letter plus its combining marks
+    box: Box
+    confidence: float = 1.0
+    cluster_id: str | None = None  # set by the typography loop: which glyph shape this is
+    style_id: str | None = None  # only when it differs from its word's style: a change inside a word
+
+
+@dataclass
+class Word:
+    text: str
+    box: Box
+    confidence: float = 1.0
+    style_id: str | None = None
+    glyphs: list[Glyph] = field(default_factory=list)
+    script: str | None = None  # ISO 15924, Latf for Fraktur; None = the line's script
+    language: str | None = None  # BCP 47 ("ru", "la"); None = not known
+
+
+@dataclass
+class Line:
+    id: str
+    box: Box
+    words: list[Word] = field(default_factory=list)
+    baseline: Baseline | None = None
+    direction: Direction = Direction.LTR
+    script: str | None = None  # ISO 15924; the majority of its words' scripts, None until detected
+    line_end: LineEnd = LineEnd.UNKNOWN
+
+    @property
+    def text(self) -> str:
+        return " ".join(w.text for w in self.words)
+
+
+@dataclass(frozen=True)
+class WordRef:
+    """Points at one word: the line it sits in and its position there."""
+
+    page: int
+    line_id: str
+    index: int
+
+
+@dataclass
+class Notation:
+    """Transcription of a notation region in the language its typesetter reads."""
+
+    format: str  # "latex" | "gabc" | "musicxml" | "lilypond"
+    source: str
+
+
+@dataclass
+class Region:
+    id: str
+    type: RegionType
+    box: Box
+    lines: list[Line] = field(default_factory=list)
+    reading_order: int | None = None
+    script: str | None = None
+    notation: Notation | None = None
+    confidence: float | None = None
+    # Set when no backend read the region well enough: the region is emitted as this crop of the scan.
+    fallback_image: str | None = None
+    fallback_reason: str = ""
+    provenance: list[Provenance] = field(default_factory=list)
+
+
+@dataclass
+class PageImages:
+    """Paths relative to the workspace root."""
+
+    master: str  # native-resolution image from the PDF, untouched
+    gray: str = ""  # cleaned grayscale: figure crops and glyph shapes come from here
+    bilevel: str = ""  # cleaned black-and-white: OCR input
+
+
+@dataclass
+class Page:
+    index: int  # 0-based position in the PDF
+    width: int
+    height: int
+    dpi: float
+    images: PageImages
+    label: str = ""  # printed page number, once known
+    regions: list[Region] = field(default_factory=list)
+
+    def lines(self) -> list[Line]:
+        ordered = sorted(self.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
+        return [line for r in ordered for line in r.lines]
+
+
+@dataclass
+class TextStyle:
+    id: str
+    font_id: str | None = None
+    size_pt: float | None = None
+    italic: bool = False
+    bold: bool = False
+    small_caps: bool = False
+
+
+@dataclass
+class Font:
+    id: str
+    family: str
+    style_name: str = "Regular"
+    scripts: list[str] = field(default_factory=list)
+    path: str | None = None  # built OpenType file, relative to the workspace root
+    glyph_count: int = 0
+    iteration: int = 0  # typography-loop pass that produced it
+
+
+@dataclass
+class StructureNode:
+    kind: StructureKind
+    line_ids: list[str] = field(default_factory=list)
+    level: int = 0
+    children: list[StructureNode] = field(default_factory=list)
+    id: str = ""
+    refers_to: str = ""  # e.g. a footnote marker's footnote id
+
+
+@dataclass
+class Flag:
+    """Something the quality report must show: a fallback region, a suspect glyph, a stage gap."""
+
+    page: int
+    reason: str
+    region_id: str = ""
+
+
+@dataclass
+class Book:
+    id: str
+    source_pdf: str
+    source_sha256: str
+    title: str = ""
+    year: int | None = None
+    languages: list[str] = field(default_factory=list)
+    pages: list[Page] = field(default_factory=list)
+    styles: list[TextStyle] = field(default_factory=list)
+    fonts: list[Font] = field(default_factory=list)
+    structure: list[StructureNode] = field(default_factory=list)
+    flags: list[Flag] = field(default_factory=list)
+    model_version: int = MODEL_VERSION

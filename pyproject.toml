@@ -1,0 +1,15 @@
+[project]
+name = "clear-eyes"
+version = "0.0.1"
+description = "Scanned book PDFs to page-for-page LaTeX, extracted images and rebuilt fonts"
+readme = "README.md"
+requires-python = ">=3.12"
+# Deliberately empty: every external tool waits for its cost/benefit review.
+dependencies = []
+
+[project.scripts]
+clear-eyes = "clear_eyes.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

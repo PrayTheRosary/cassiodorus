@@ -1,0 +1,3 @@
+When writing Python code, ensure that functions are organized such that a function is always defined before used within another function. Secondarily, try to place public functions at the bottom of their module, with preference for the primary entry-point of a module being at the very bottom.
+
+When using external libraries, human approval is required. Propose the tool you'd like to use and, if available, alternatives with a cost-benefit comparison.

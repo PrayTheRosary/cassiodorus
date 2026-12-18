@@ -1,0 +1,335 @@
+"""Skeleton tests: model round trip, routing, font-loop control flow, writers, and a full fake run."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from clear_eyes.backends import Router
+from clear_eyes.config import BackendKind, get_profile
+from clear_eyes.emit import book_to_latex, page_to_alto, tex_escape
+from clear_eyes.evaluation import cer, wer
+from clear_eyes.model import (
+    Book, Box, Font, Glyph, Page, PageImages, Region, RegionType, TextStyle, WordRef, book_from_dict, book_to_dict,
+)
+from clear_eyes.netguard import NetworkBlocked, no_network
+from clear_eyes.pipeline import run_pipeline
+from clear_eyes.scripts import graphemes, mixed_scripts, text_script, to_script
+from clear_eyes.stages import Context, Recognize
+from clear_eyes.tools import Toolkit
+from clear_eyes.typography import LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
+from clear_eyes.workspace import Workspace
+
+from fakes import FakeCropper, FakeExtractor, FakeLayout, FakeRecognizer, FakeTagger, make_line
+
+ALTO = "{http://www.loc.gov/standards/alto/ns-v4#}"
+
+
+def sample_book() -> Book:
+    page = Page(0, 2400, 3600, 400.0, PageImages("pages/0000/master.png"), label="12")
+    region = Region("r0", RegionType.TEXT, Box(200, 300, 2000, 200), reading_order=0, script="Latn")
+    region.lines = [make_line("l0", ["Hello", "wor-"], 200, 300), make_line("l1", ["ld", "%", "$5"], 200, 400)]
+    region.lines[0].line_end = region.lines[0].line_end.WORD_BREAK
+    page.regions = [region]
+    return Book("b1", "source.pdf", "0" * 64, pages=[page])
+
+
+class ModelTest(unittest.TestCase):
+    def test_round_trip(self):
+        book = sample_book()
+        again = book_from_dict(json.loads(json.dumps(book_to_dict(book))))
+        self.assertEqual(again, book)
+
+    def test_graphemes_keep_stacked_marks(self):
+        self.assertEqual(graphemes("Tiếng"), ["T", "i", "ế", "n", "g"])
+        self.assertEqual(graphemes("ᾧ"), ["ᾧ"])
+        self.assertEqual(len(graphemes("בְּרֵאשִׁית")), 6)  # 6 letters, points attached
+
+
+class ScriptTextTest(unittest.TestCase):
+    def test_script_from_text(self):
+        self.assertEqual([text_script(t) for t in ("Paris", "Москва", "λόγος", "שָׁלוֹם", "1850")],
+                         ["Latn", "Cyrl", "Grek", "Hebr", None])
+
+    def test_lookalikes_resolve_to_the_words_script(self):
+        latin_with_cyrillic_o = "M\u043eskva"
+        self.assertTrue(mixed_scripts(latin_with_cyrillic_o))
+        self.assertEqual(to_script(latin_with_cyrillic_o, "Latn"), "Moskva")
+        self.assertEqual(to_script("Mocквa", "Cyrl"), "Москва")
+        self.assertEqual(to_script(latin_with_cyrillic_o, "Latf"), "Moskva")  # Fraktur resolves as Latin
+        self.assertEqual(to_script("Mocква", "Latn"), "Mocквa")  # к and в have no Latin look-alike
+
+
+class EvaluationTest(unittest.TestCase):
+    def test_rates(self):
+        self.assertEqual(cer("abc", "abc"), 0.0)
+        self.assertAlmostEqual(cer("abcd", "abxd"), 0.25)
+        self.assertAlmostEqual(wer("the cat sat", "the hat sat"), 1 / 3)
+        self.assertEqual(cer("e\u0301", "é"), 0.0)  # NFC before comparing
+
+
+class RouterTest(unittest.TestCase):
+    def setUp(self):
+        self.page = Page(0, 100, 100, 300.0, PageImages("x"))
+        self.region = Region("r", RegionType.TEXT, Box(0, 0, 10, 10), script="Latn")
+        self.ws = Workspace(Path(tempfile.mkdtemp()))
+
+    def test_local_profile_never_calls_api(self):
+        local = FakeRecognizer("local", BackendKind.LOCAL, 0.5)
+        api = FakeRecognizer("api", BackendKind.API, 0.99)
+        self.assertIsNone(Router([api, local], get_profile("local")).read(self.page, self.region, self.ws))
+        self.assertEqual(api.calls, 0)
+
+    def test_escalates_only_when_unsure(self):
+        local = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
+        api = FakeRecognizer("api", BackendKind.API, 0.99)
+        routed = Router([api, local], get_profile("hybrid")).read(self.page, self.region, self.ws)
+        self.assertEqual((routed.tried, api.calls), (["local"], 0))
+        local.confidence = 0.7
+        routed = Router([api, local], get_profile("hybrid")).read(self.page, self.region, self.ws)
+        self.assertEqual(routed.tried, ["local", "api"])
+        self.assertEqual(routed.read.provenance.backend, "api")
+
+
+class NetGuardTest(unittest.TestCase):
+    def test_blocks_connections(self):
+        with no_network(), self.assertRaises(NetworkBlocked):
+            FakeRecognizer("leaky", BackendKind.LOCAL, 1.0, network=True).recognize(None, Region(
+                "r", RegionType.TEXT, Box(0, 0, 1, 1)), None)
+
+
+POLICY = LabelPolicy(margin=0.02, min_support=20)
+
+
+class Labeler:
+    """Reports the scripted word changes, one list per pass, then none."""
+
+    def __init__(self, rescripted=()):
+        self.rescripted = iter(rescripted)
+        self.seen_fonts: list[int] = []
+
+    def assign(self, book, fonts, policy, ws):
+        self.seen_fonts.append(len(fonts))
+        return Labels([TextStyle("s0")], restyled=0, rescripted=next(self.rescripted, []))
+
+
+class Glyphs:
+    def assign(self, book, ws):
+        return 3
+
+
+class Builder:
+    def build(self, book, style, iteration, ws):
+        return Font(f"f{iteration}", "Rebuilt", iteration=iteration)
+
+
+class ScriptedComparer:
+    """Returns one scripted match score per pass; the corrector advances it."""
+
+    def __init__(self, scores):
+        self.scores = iter(scores)
+        self.value = next(self.scores)
+
+    def compare(self, page, line, fonts, ws):
+        return LineMatch(line.id, self.value)
+
+
+class ScriptedCorrector:
+    def __init__(self, comparer, corrections):
+        self.comparer, self.corrections = comparer, corrections
+
+    def correct(self, book, matches, ws):
+        self.comparer.value = next(self.comparer.scores, 1.0)
+        return self.corrections
+
+
+class FontLoopTest(unittest.TestCase):
+    def loop(self, scores, corrections, labeler=None, reread=None):
+        comparer = ScriptedComparer(scores)
+        parts = TypographyParts(labeler or Labeler(), Glyphs(), Builder(), comparer,
+                                ScriptedCorrector(comparer, corrections))
+        book = sample_book()
+        return book, run_font_loop(book, Workspace(Path(tempfile.mkdtemp())), parts, 10, 0.002, POLICY, reread)
+
+    def test_stops_when_gain_is_small(self):
+        book, report = self.loop([0.80, 0.90, 0.9005], corrections=2)
+        self.assertEqual([round(p.mean_match, 4) for p in report.passes], [0.8, 0.9, 0.9005])
+        self.assertTrue(report.stopped_because.startswith("match gain"))
+        self.assertEqual((book.styles[0].font_id, book.fonts[0].iteration), ("f3", 3))
+
+    def test_stops_when_stable(self):
+        _, report = self.loop([0.7], corrections=0)
+        self.assertEqual((len(report.passes), report.stopped_because), (1, "stable: no labels or text changed"))
+
+    def test_relabelled_words_are_reread_and_keep_the_loop_going(self):
+        moved = [WordRef(0, "l0", 1)]
+        labeler, asked = Labeler([moved, moved]), []
+
+        def reread(refs):
+            asked.append(refs)
+            return len(refs)
+
+        _, report = self.loop([0.8, 0.8, 0.8], corrections=0, labeler=labeler, reread=reread)
+        # passes 1 and 2 relabel a word, so neither a zero-gain nor a no-correction pass may stop the loop
+        self.assertEqual([p.rescripted for p in report.passes], [1, 1, 0])
+        self.assertEqual(report.stopped_because, "stable: no labels or text changed")
+        self.assertEqual(asked, [moved, moved])
+        self.assertEqual(labeler.seen_fonts, [0, 1, 1])  # first pass has no fonts; later passes use the last ones
+
+
+class RecognizeTest(unittest.TestCase):
+    def run_stage(self, recognizers, tagger=None, lines=None):
+        page = Page(0, 2400, 3600, 400.0, PageImages("p.png"))
+        page.regions = [Region("r0", RegionType.TEXT, Box(200, 300, 2000, 400), reading_order=0)]
+        book = Book("b", "s.pdf", "0" * 64, pages=[page])
+        ctx = Context(book, Workspace(Path(tempfile.mkdtemp())), get_profile("local"),
+                      Toolkit(recognizers=recognizers, script_tagger=tagger))
+        Recognize().run(ctx)
+        return page.regions[0], book
+
+    def test_fraktur_word_is_reread_by_a_fraktur_recognizer(self):
+        antiqua = FakeRecognizer("antiqua", BackendKind.LOCAL, 0.95, lines=[["Der", "Gotf", "ist"]])
+        fraktur = FakeRecognizer("fraktur", BackendKind.LOCAL, 0.95, scripts=frozenset({"Latf"}),
+                                 rereads={"Gotf": "Gott"})
+        region, _ = self.run_stage([antiqua, fraktur], FakeTagger({"Gotf": "Latf"}))
+        words = region.lines[0].words
+        self.assertEqual([w.text for w in words], ["Der", "Gott", "ist"])
+        self.assertEqual([w.script for w in words], ["Latn", "Latf", "Latn"])
+        self.assertEqual(fraktur.reread_calls, [("Latf", ["Gotf"])])
+        self.assertEqual(region.lines[0].script, "Latn")
+
+    def test_design_check_word_is_kept_and_flagged(self):
+        latin = FakeRecognizer("latin", BackendKind.LOCAL, 0.95, lines=[["see", "Bop", "below"]])
+        _, book = self.run_stage([latin], FakeTagger({"Bop": "Cyrl"}))
+        self.assertTrue(any("Cyrl (design-check) kept as first read" in f.reason for f in book.flags))
+
+    def test_without_tagger_scripts_come_from_text_and_lookalikes_resolve(self):
+        multi = FakeRecognizer("multi", BackendKind.LOCAL, 0.95, scripts=frozenset({"Latn", "Cyrl"}),
+                               lines=[["from", "M\u043eskva", "to", "Москва"]])
+        region, book = self.run_stage([multi])
+        words = region.lines[0].words
+        self.assertEqual([w.text for w in words], ["from", "Moskva", "to", "Москва"])
+        self.assertEqual([w.script for w in words], ["Latn", "Latn", "Latn", "Cyrl"])
+        self.assertTrue(any("look-alike" in f.reason for f in book.flags))
+        self.assertTrue(any("no script tagger" in f.reason for f in book.flags))
+
+
+class WriterTest(unittest.TestCase):
+    def test_alto_marks_word_break_hyphen(self):
+        book = sample_book()
+        root = page_to_alto(book, book.pages[0]).getroot()
+        line = root.find(f".//{ALTO}TextLine")
+        tags = [el.tag.removeprefix(ALTO) for el in line]
+        self.assertEqual(tags, ["String", "SP", "String", "HYP"])
+        self.assertEqual(line.findall(f"{ALTO}String")[1].get("CONTENT"), "wor")
+        self.assertEqual(root.find(f".//{ALTO}MeasurementUnit").text, "pixel")
+
+    def test_tex_escape(self):
+        self.assertEqual(tex_escape("50% of $5 & #1"), r"50\% of \$5 \& \#1")
+
+    def test_alto_splits_a_word_at_a_style_change(self):
+        book = sample_book()
+        word = book.pages[0].regions[0].lines[1].words[0]  # "ld"
+        word.style_id, word.language = "roman", "en"
+        word.glyphs[1].style_id = "italic"
+        line = page_to_alto(book, book.pages[0]).getroot().findall(f".//{ALTO}TextLine")[1]
+        tags = [el.tag.removeprefix(ALTO) for el in line]
+        self.assertEqual(tags[:3], ["String", "String", "SP"])  # no space inside the word
+        first, second = line.findall(f"{ALTO}String")[:2]
+        self.assertEqual([(first.get("CONTENT"), first.get("STYLEREFS")), (second.get("CONTENT"), second.get("STYLEREFS"))],
+                         [("l", "roman"), ("d", "italic")])
+        self.assertEqual(first.get("LANG"), "en")
+
+    def mixed_book(self, fonts_dir: Path) -> Book:
+        """A roman line holding an italic word, a Russian word and a Hebrew word.
+
+        Real font files stand in for rebuilt fonts; FreeSerif stands in for a rebuilt Cyrillic face. The
+        Hebrew word has no rebuilt font yet, so it is set in the placeholder font.
+        """
+        book = sample_book()
+        for name in ("lmroman10-regular.otf", "lmroman10-italic.otf", "FreeSerif.otf"):
+            found = subprocess.run(["kpsewhich", name], capture_output=True, text=True).stdout.strip()
+            shutil.copy(found, fonts_dir / name)
+        book.fonts = [Font("roman", "LM Roman", path="lmroman10-regular.otf"),
+                      Font("italic", "LM Roman", "Italic", path="lmroman10-italic.otf"),
+                      Font("cyrillic", "Rebuilt Cyrillic", path="FreeSerif.otf")]
+        book.styles = [TextStyle("s-roman", "roman", 11.0), TextStyle("s-italic", "italic", 11.0, italic=True),
+                       TextStyle("s-cyr", "cyrillic", 11.0)]
+        line = make_line("l9", ["see", "ibid", "and", "Москва", "or", "שָׁלוֹם"], 200, 600)
+        for word in line.words:
+            word.style_id = "s-roman"
+        line.words[1].style_id = "s-italic"
+        line.words[3].script, line.words[3].language, line.words[3].style_id = "Cyrl", "ru", "s-cyr"
+        line.words[5].script, line.words[5].style_id = "Hebr", None
+        book.pages[0].regions[0].lines.append(line)
+        return book
+
+    @unittest.skipUnless(shutil.which("kpsewhich"), "TeX Live not installed")
+    def test_latex_switches_inside_a_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            tex = book_to_latex(self.mixed_book(Path(d)), Path(d))
+        line = next(l for l in tex.splitlines() if "ibid" in l)
+        self.assertIn("{\\cefontB \\fontsize{11.00bp}{13.20bp}\\selectfont ibid}", line)
+        # the rebuilt font sits inside \textlang, which would otherwise reset it to the main font
+        self.assertIn("\\textlang{russian}{\\cefontC \\fontsize{11.00bp}{13.20bp}\\selectfont Москва}", line)
+        self.assertIn("{\\textdir TRT \\textlang{hebrew}{שָׁלוֹם}}", line)
+        self.assertIn("\\setotherlanguages{hebrew,russian}", tex)
+
+    @unittest.skipUnless(shutil.which("lualatex"), "lualatex not installed")
+    def test_latex_compiles(self):
+        with tempfile.TemporaryDirectory() as d:
+            tex = Path(d) / "book.tex"
+            tex.write_text(book_to_latex(self.mixed_book(Path(d)), Path(d)))
+            r = subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error", tex.name],
+                               cwd=d, capture_output=True, text=True, timeout=300)
+            self.assertEqual(r.returncode, 0, r.stdout[-3000:])
+            self.assertTrue((Path(d) / "book.pdf").exists())
+            self.assertNotIn("Missing character", (Path(d) / "book.log").read_text(errors="replace"))
+
+
+class PipelineTest(unittest.TestCase):
+    def run_fake(self, profile: str, recognizers):
+        tmp = Path(tempfile.mkdtemp())
+        pdf = tmp / "in.pdf"
+        pdf.write_bytes(b"%PDF-1.4 stand-in")
+        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=recognizers,
+                        cropper=FakeCropper())
+        return tmp / "work", run_pipeline(pdf, tmp / "work", get_profile(profile), tools)
+
+    def test_full_run_with_fakes(self):
+        work, outcomes = self.run_fake("local", [FakeRecognizer("local", BackendKind.LOCAL, 0.95)])
+        self.assertEqual([o.status for o in outcomes], ["ran"] * 8)
+        report = json.loads((work / "out/report/report.json").read_text())
+        self.assertEqual(report["pages"], 2)
+        reasons = {r["reason"] for r in report["fallback_regions"]}
+        self.assertIn("script Grek is design-check", reasons)  # Greek falls back in milestone 1
+        self.assertTrue((work / "out/images/p0-fig.png").exists())
+        ET.parse(work / "out/alto/0000.xml")
+        self.assertIn("\\put(", (work / "out/latex/book.tex").read_text())
+
+    def test_second_run_uses_cache(self):
+        recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
+        work, _ = self.run_fake("local", [recognizer])
+        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
+                        cropper=FakeCropper())
+        outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
+        self.assertEqual({o.status for o in outcomes}, {"cached"})
+
+    def test_local_profile_blocks_network_inside_stages(self):
+        with self.assertRaises(NetworkBlocked):
+            self.run_fake("local", [FakeRecognizer("leaky", BackendKind.LOCAL, 0.95, network=True)])
+
+    def test_missing_extractor_blocks_cleanly(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "in.pdf").write_bytes(b"%PDF")
+        outcomes = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), Toolkit())
+        self.assertEqual((outcomes[0].status, len(outcomes)), ("blocked", 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

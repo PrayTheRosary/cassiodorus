@@ -1,0 +1,151 @@
+"""Stage 4's font loop: rebuild the book's fonts, use them to correct the text and its boundaries, repeat.
+
+Each pass:
+1. re-decide every word's text style (face, size, italic, bold, small caps) and script, letting a
+   style change inside a word; the first pass starts from stage 3's labels, later passes use the
+   fonts the previous pass built;
+2. read again the words whose script changed, with a recognizer for the new script;
+3. group glyph images into clusters, one per distinct printed shape;
+4. build one OpenType font per style from its clusters (merged shapes, traced outlines, metrics);
+5. re-set every line in the rebuilt fonts and compare it with the scan;
+6. correct glyphs whose image disagrees with their label (e.g. a cluster member that matches 'e' better).
+
+Stopping: once a pass changes no labels, the loop ends when it also corrected nothing or when the mean
+match improved by less than the profile's minimum gain; otherwise it runs to the iteration cap. The
+control flow lives here; the parts that touch pixels and font files are protocols, so they can be
+chosen (and swapped) after the tool review.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from .model import TEXT_REGIONS, Book, Font, Line, Page, TextStyle, WordRef
+from .workspace import Workspace
+
+
+@dataclass
+class LineMatch:
+    line_id: str
+    score: float  # 0..1 similarity between the re-rendered line and the scan
+    suspects: list[tuple[int, int]] = field(default_factory=list)  # (word index, glyph index)
+
+
+@dataclass(frozen=True)
+class LabelPolicy:
+    margin: float  # switch a word's style or script only when another wins by this much
+    min_support: int  # a style needs glyphs from this many words before it can claim a word
+
+
+@dataclass
+class Labels:
+    styles: list[TextStyle]
+    restyled: int  # words (or parts of words) whose style changed this pass
+    rescripted: list[WordRef]  # words whose script changed this pass: they are read again
+
+
+class BoundaryLabeler(Protocol):
+    def assign(self, book: Book, fonts: list[Font], policy: LabelPolicy, workspace: Workspace) -> Labels:
+        """Decide each word's style and script; set Word.style_id, Word.script, and Glyph.style_id for
+        changes inside a word.
+
+        First pass (no fonts yet): start from stage 3's labels and the words' pixels. Later passes: render
+        each word in each candidate style's font and keep the best match. Guard against self-reinforcement
+        by scoring a word against fonts built without its own glyphs, and against flip-flopping by switching
+        only when another label wins by policy.margin.
+        """
+
+
+class GlyphClusterer(Protocol):
+    def assign(self, book: Book, workspace: Workspace) -> int:
+        """Set Glyph.cluster_id on every glyph; return the number of clusters."""
+
+
+class FontBuilder(Protocol):
+    def build(self, book: Book, style: TextStyle, iteration: int, workspace: Workspace) -> Font:
+        """Merge each cluster's samples, trace outlines, measure spacing/kerning/mark anchors, write OTF."""
+
+
+class LineComparer(Protocol):
+    def compare(self, page: Page, line: Line, fonts: list[Font], workspace: Workspace) -> LineMatch:
+        """Render the line's text in the rebuilt fonts at its measured position; score it against the scan."""
+
+
+class Corrector(Protocol):
+    def correct(self, book: Book, matches: list[LineMatch], workspace: Workspace) -> int:
+        """Relabel suspect glyphs where another cluster fits the image better; return how many changed."""
+
+
+@dataclass
+class TypographyParts:
+    labeler: BoundaryLabeler
+    glyphs: GlyphClusterer
+    fonts: FontBuilder
+    comparer: LineComparer
+    corrector: Corrector
+
+
+@dataclass
+class PassStats:
+    iteration: int
+    styles: int
+    restyled: int
+    rescripted: int
+    reread_changed: int
+    clusters: int
+    mean_match: float
+    corrections: int
+
+    @property
+    def relabelled(self) -> int:
+        return self.restyled + self.rescripted
+
+
+@dataclass
+class LoopReport:
+    passes: list[PassStats] = field(default_factory=list)
+    stopped_because: str = ""
+
+
+def _text_lines(book: Book) -> list[tuple[Page, Line]]:
+    return [(page, line) for page in book.pages for region in page.regions
+            if region.type in TEXT_REGIONS and region.fallback_image is None for line in region.lines]
+
+
+def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_iterations: int,
+                  min_gain: float, policy: LabelPolicy,
+                  reread: Callable[[list[WordRef]], int] | None = None) -> LoopReport:
+    """Run the passes described above. `reread` reads the given words again and returns how many changed."""
+    report = LoopReport()
+    lines = _text_lines(book)
+    if not lines:
+        report.stopped_because = "no text lines"
+        return report
+    previous: float | None = None
+    fonts: list[Font] = []
+    for iteration in range(1, max_iterations + 1):
+        labels = parts.labeler.assign(book, fonts, policy, workspace)
+        reread_changed = reread(labels.rescripted) if reread and labels.rescripted else 0
+        clusters = parts.glyphs.assign(book, workspace)
+        fonts = [parts.fonts.build(book, style, iteration, workspace) for style in labels.styles]
+        for style, font in zip(labels.styles, fonts):
+            style.font_id = font.id
+        book.styles, book.fonts = labels.styles, fonts
+        matches = [parts.comparer.compare(page, line, fonts, workspace) for page, line in lines]
+        mean = sum(m.score for m in matches) / len(matches)
+        corrections = parts.corrector.correct(book, matches, workspace)
+        stats = PassStats(iteration, len(labels.styles), labels.restyled, len(labels.rescripted), reread_changed,
+                          clusters, mean, corrections)
+        report.passes.append(stats)
+        if stats.relabelled == 0:
+            if corrections == 0:
+                report.stopped_because = "stable: no labels or text changed"
+                return report
+            if previous is not None and mean - previous < min_gain:
+                report.stopped_because = f"match gain under {min_gain}"
+                return report
+        previous = mean
+    report.stopped_because = "iteration cap"
+    return report
