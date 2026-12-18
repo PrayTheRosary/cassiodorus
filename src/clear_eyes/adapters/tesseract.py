@@ -123,13 +123,15 @@ MODEL_MODES = ("script", "lang", "lang+script")
 PROBE_POSITIONS = (0.35, 0.5, 0.65)  # where in the book the probe pages are taken from
 
 
-def book_model(script: str, languages: tuple[str, ...], mode: str, fraktur: str = "Fraktur") -> str:
+def book_model(script: str, languages: tuple[str, ...], mode: str, fraktur: str = "Fraktur", latin: str = "Latin",
+               frk: bool = True) -> str:
     """Tesseract -l value for a book. Fraktur books keep the Fraktur script model (plus frk for German):
-    the language models for German, Danish etc. are trained on Antiqua."""
+    the language models for German, Danish etc. are trained on Antiqua. fraktur and latin name the script
+    models to use (e.g. our fine-tuned ones)."""
     if script == "Latf":
         # frk (German Fraktur) alongside the script model: 1.7% vs 3.0% adjusted CER on dev German Fraktur
-        return fraktur + ("+frk" if "de" in languages and "frk" not in fraktur else "")
-    script_model = SCRIPT_MODELS.get(script, "Latin")
+        return fraktur + ("+frk" if frk and "de" in languages else "")
+    script_model = latin if script == "Latn" else SCRIPT_MODELS.get(script, latin)
     langs = [LANGUAGE_MODELS[lang] for lang in languages if lang in LANGUAGE_MODELS]
     if mode == "script" or not langs:
         return script_model
@@ -155,7 +157,9 @@ class TesseractSession:
 
     image: str = "gray"  # which page image Tesseract reads: "gray" or "bilevel"
     mode: str = "lang+script"  # one of MODEL_MODES; lang+script scored best on dev (bench mode-*)
-    fraktur: str = "Fraktur"  # Tesseract model for Fraktur books
+    fraktur: str = "Fraktur"  # Tesseract script model for Fraktur books
+    latin: str = "Latin"  # Tesseract script model for Antiqua books
+    frk: bool = True  # add Tesseract's frk model to the Fraktur model for German
     tessdata: str = ""  # folder of .traineddata models; "" = Tesseract's own
     models: dict[str, str] = field(default_factory=lambda: dict(SCRIPT_MODELS))
     book_script: str = "Latn"
@@ -238,7 +242,7 @@ class TesseractLayout:
                 if guesses[model].rate > guesses[best].rate and text_script(text) == code:
                     best, script = model, code
         langs = guesses[best].languages
-        model = book_model(script, langs, self.session.mode, self.session.fraktur)
+        model = book_model(script, langs, self.session.mode, self.session.fraktur, self.session.latin, self.session.frk)
         self.session.book_script = script
         self.session.models[script] = model
         self.session.probe = ProbeResult(script, langs, model, {m: round(g.rate, 3) for m, g in guesses.items()})

@@ -50,7 +50,8 @@ def _cmd_lines(args: argparse.Namespace) -> int:
 def _cmd_train_tess(args: argparse.Namespace) -> int:
     from .training.tesseract_train import train
 
-    model = train(Path(args.lines), Path(args.base), args.name, Path(args.models), args.iterations, args.workers)
+    model = train(Path(args.lines), Path(args.base), args.name, Path(args.models), args.iterations, args.workers,
+                  args.learning_rate, args.typeface)
     print(f"wrote {model}; use it with: clear-eyes bench --set tessdata={args.models} ...")
     return 0
 
@@ -106,6 +107,8 @@ def _parser() -> argparse.ArgumentParser:
     tt.add_argument("--name", required=True, help="name of the new model")
     tt.add_argument("--models", default="models/tessdata_mixed", help="folder the new model is written to")
     tt.add_argument("--iterations", type=int, default=10000)
+    tt.add_argument("--learning-rate", type=float, default=0.0001)
+    tt.add_argument("--typeface", default="", help="only lines from books of this typeface (Fraktur, Antiqua)")
     tt.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     tt.set_defaults(func=_cmd_train_tess)
     sub.add_parser("stages", help="list the stages").set_defaults(func=_cmd_stages)

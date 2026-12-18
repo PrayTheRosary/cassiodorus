@@ -106,7 +106,8 @@ def default_toolkit(**options: str) -> Toolkit:
     Empty slots (script tagger, judge, typography, cropper) degrade as each stage describes.
     Options (strings, for benchmark variants): tesseract_image = gray | bilevel;
     tesseract_models = script | lang | lang+script (see adapters.tesseract.book_model);
-    tesseract_fraktur = the Tesseract model for Fraktur books (Fraktur, frk, Fraktur+frk, ...);
+    tesseract_fraktur, tesseract_latin = the Tesseract script models for Fraktur and Antiqua books;
+    tesseract_frk = 1|0: add frk to the Fraktur model for German;
     target_letter = median letter height in pixels that small print is scaled up to (0 = off);
     tessdata = folder of Tesseract models to use instead of the system ones;
     engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface).
@@ -119,6 +120,8 @@ def default_toolkit(**options: str) -> Toolkit:
     session = TesseractSession(image=options.get("tesseract_image", "gray"),
                                mode=options.get("tesseract_models", "lang+script"),
                                fraktur=options.get("tesseract_fraktur", "Fraktur"),
+                               latin=options.get("tesseract_latin", "Latin"),
+                               frk=options.get("tesseract_frk", "1") == "1",
                                tessdata=options.get("tessdata", ""))
     scripts = ("Latn", "Latf", "Grek", "Cyrl", "Hebr")
     if options.get("engine") == "kraken":

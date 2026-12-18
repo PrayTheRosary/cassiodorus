@@ -4,7 +4,7 @@ Gold transcriptions are per page; recognizers train on lines. For each training 
 reads the page (stages 0-5), its OCR lines are aligned to the page's gold text, and the gold is cut at
 the aligned line boundaries. A line is kept only when the alignment is trustworthy: its gold segment
 and OCR text agree closely (MAX_LINE_CER) and the gold records line breaks near both ends, so a
-misaligned cut never becomes training text; boxes much taller than the page's lines (two lines merged
+misaligned cut never becomes training text (nor a cut spanning two gold lines); boxes much taller than the page's lines (two lines merged
 by layout) are skipped.
 
 Gold text keeps the printed forms (long s, Fraktur umlauts); DTA's "¬" line-end mark becomes "-", the
@@ -107,7 +107,7 @@ def align_lines(lines: list[Line], gold: str, by_lines: bool = True) -> list[Lin
         if g0 is None or g1 is None or g1 <= g0:
             continue
         segment = gold[g0:g1].strip().replace("¬", "-")
-        if len(segment) < MIN_GOLD_CHARS or (not by_lines and not _ends_agree(segment, text.strip())):
+        if len(segment) < MIN_GOLD_CHARS or "\n" in segment or (not by_lines and not _ends_agree(segment, text.strip())):
             continue
         cer = levenshtein(segment, text) / len(segment)
         if cer <= MAX_LINE_CER:

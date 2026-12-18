@@ -19,6 +19,7 @@ import csv
 import difflib
 import json
 import os
+import re
 import shutil
 import time
 from collections import defaultdict
@@ -37,6 +38,9 @@ from .tools import default_toolkit
 
 GOLD_SAMPLE = 12
 MIN_BODY_CHARS = 300
+MISMATCH_CER = 0.25  # pages scoring worse than this are checked against the other gold pages
+PARTIAL = 2.0  # OCR text this many times the gold's length, holding nearly all gold words: partial gold
+MISMATCH_FIT = 0.5  # share of the OCR words (4+ letters) another gold page must contain to count as the match
 LAST_STAGE = 5  # structure: furniture is marked there
 
 
@@ -82,11 +86,14 @@ def _load_dta(directory: Path, k: int, downloaded_only: bool = False) -> tuple[d
 
 def find_books(corpus: Path, split: str, strata: set[str] | None = None, k: int = GOLD_SAMPLE,
                downloaded_only: bool = False) -> list[BenchBook]:
-    """Downloaded books of `split` that have gold pages, in list order. downloaded_only: sample DTA pages
+    """Downloaded books of `split` that have gold pages, in list order, leaving out corpus/excluded.csv
+    (books whose gold cannot measure the pipeline, with the reason). downloaded_only: sample DTA pages
     among those whose image is already here (for training lines) instead of from the whole transcription."""
     books = []
+    excluded_file = corpus / "excluded.csv"
+    excluded = {r["url"] for r in csv.DictReader(excluded_file.open())} if excluded_file.exists() else set()
     for row in csv.DictReader((corpus / "milestone1.csv").open()):
-        if row["split"] != split or (strata and row["stratum"] not in strata):
+        if row["split"] != split or (strata and row["stratum"] not in strata) or row["url"] in excluded:
             continue
         if row["source"] == "dta":
             book_id = row["url"].rstrip("/").rsplit("/", 1)[1]
@@ -206,6 +213,30 @@ def run_sample(book: BenchBook, out: Path, options: dict[str, str], last: int = 
     return load_book(out / "work" / "stages" / f"{last:02d}-{STAGES[last].name}" / "book.json"), numbers, problems
 
 
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"\w{4,}", adjust(text).lower())}
+
+
+def _gold_mismatch(book: BenchBook, n: int, body: str, all_gold: dict[int, PageGold]) -> int | None:
+    """The gold page the OCR text actually matches, when that is clearly not page n: the scan and the
+    transcription disagree on page numbering, and scoring the page would measure nothing."""
+    hyp = _words(body)
+    if len(hyp) < 20:
+        return None
+    fits = {m: len(hyp & _words(g.body)) / len(hyp) for m, g in all_gold.items()}
+    best = max(fits, key=fits.get)
+    if best != n and fits[best] >= MISMATCH_FIT and fits[best] >= 2 * fits.get(n, 0.0):
+        return best
+    return None
+
+
+def _partial_gold(gold: str, body: str) -> bool:
+    """The page holds much more text than its gold, and the gold is nearly all in it."""
+    words = _words(gold)
+    return (len(adjust(body)) > PARTIAL * len(adjust(gold)) and len(words) >= 10
+            and len(words & _words(body)) >= 0.8 * len(words))
+
+
 def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[dict]:
     """Run one book's gold pages through the pipeline and score them; one result dict per page."""
     out = run_dir / "books" / book.key
@@ -216,7 +247,7 @@ def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[
     seconds = (time.monotonic() - started) / len(numbers)
     probe = next((f.reason for f in final.flags if f.reason.startswith("book probe")), "")
     scripts = sorted({r.script for p in final.pages for r in p.regions if r.script})
-    results = []
+    results, all_gold = [], None
     (out / "pages").mkdir(exist_ok=True)
     for page, n in zip(final.pages, numbers):
         gold = book.gold[n]
@@ -225,6 +256,16 @@ def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[
         gold_body = split_word_adjust(gold.body, body, prev_g.body if prev_g else None,
                                       next_g.body if next_g else None)
         s = score_page(gold_body, body)
+        if s.cer > MISMATCH_CER:
+            if all_gold is None:
+                all_gold = tei_pages((book.directory / "tei.xml").read_bytes()) if book.source == "dta" else book.gold
+            other = _gold_mismatch(book, n, body, all_gold)
+            if other is not None:
+                problems.append(f"page {n}: the scan matches gold page {other}, not {n} (source page numbering)")
+                continue
+            if _partial_gold(gold.body, body):
+                problems.append(f"page {n}: the gold transcribes only part of the page (e.g. one article)")
+                continue
         f = score_page(gold.furniture, furniture) if gold.furniture else None
         routes = sorted({r.provenance[-1].backend for r in page.regions if r.provenance})
         results.append({

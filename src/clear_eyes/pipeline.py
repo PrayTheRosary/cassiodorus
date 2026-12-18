@@ -29,11 +29,16 @@ class StageOutcome:
     detail: str = ""
 
 
+OUTSIDE_PIPELINE = ("bench.py", "cli.py", "evaluation.py", "gold.py", "training/")  # cannot change stage output
+
+
 def code_fingerprint(tools: Toolkit) -> str:
-    """Hash of every module in the package plus the toolkit's description."""
+    """Hash of every module the stages can run, plus the toolkit's description."""
     h = hashlib.sha256()
     package = Path(__file__).resolve().parent
     for f in sorted(package.rglob("*.py")):
+        if str(f.relative_to(package)).startswith(OUTSIDE_PIPELINE):
+            continue
         h.update(str(f.relative_to(package)).encode() + b"\0" + f.read_bytes())
     h.update(tools.describe().encode())
     return h.hexdigest()[:16]

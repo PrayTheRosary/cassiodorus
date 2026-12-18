@@ -1,10 +1,11 @@
 """Fine-tune a Tesseract LSTM model on our line pairs, with Tesseract's own training programs.
 
 Steps (as tesstrain does them, without its Makefile):
-1. for each line image + gold text: a WordStr box file, then `tesseract ... lstm.train` -> .lstmf;
+1. for each line image + gold text the base model can write (dashes it lacks are mapped; lines with
+   other missing characters are left out): a WordStr box file, then `tesseract ... lstm.train` -> .lstmf,
+   in the run's own folder (the text depends on the base model);
 2. lines split by book into train and eval lists (eval books never train);
-3. `lstmtraining --continue_from` the float ("best") base model, keeping its character set: lines with
-   characters the base cannot encode are dropped by lstmtraining and counted in the log;
+3. `lstmtraining --continue_from` the float ("best") base model, keeping its character set;
 4. `lstmtraining --stop_training` writes <name>.traineddata into the model folder.
 
 Base models must be float models (tessdata_best); the system's integer models cannot continue training.
@@ -16,12 +17,14 @@ import json
 import os
 import random
 import subprocess
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
 
 EVAL_SHARE = 0.1  # share of books held out to watch training error
+SUBSTITUTES = {"–": ("—", "-"), "‒": ("—", "-"), "─": ("—", "-"), "―": ("—", "-"), "′": ("'",), "″": ('"',)}
 
 
 def _box_file(png: Path, text: str) -> None:
@@ -31,25 +34,54 @@ def _box_file(png: Path, text: str) -> None:
     png.with_suffix(".box").write_text(f"WordStr 0 0 {w} {h} 0 #{text}\n\t {w} 0 {w + 1} 1 0\n")
 
 
-def _lstmf(png: Path) -> Path | None:
-    out = png.with_suffix(".lstmf")
+def unicharset(traineddata: Path, work: Path) -> set[str]:
+    """The characters a model can output (its LSTM unicharset)."""
+    prefix = work / "base."
+    subprocess.run(["combine_tessdata", "-u", str(traineddata), str(prefix)], capture_output=True, check=True)
+    rows = (work / "base.lstm-unicharset").read_text().split("\n")[1:]
+    return {row.split(" ")[0] for row in rows if row}
+
+
+def fit_text(text: str, chars: set[str]) -> str | None:
+    """Gold text in the model's characters: dashes it lacks become the nearest one it has; None if any
+    other character is missing (such lines would only be dropped by lstmtraining)."""
+    out = []
+    for c in unicodedata.normalize("NFC", text):
+        if c not in chars and c != " ":
+            c = next((s for s in SUBSTITUTES.get(c, ()) if s in chars), None)
+            if c is None:
+                return None
+        out.append(c)
+    return "".join(out)
+
+
+def _lstmf(src: Path, text: str, dest: Path) -> Path | None:
+    """Line image + text -> .lstmf in dest (the image is linked there: tesseract wants the box beside it)."""
+    out = dest.with_suffix(".lstmf")
     if out.exists():
         return out
-    text = png.with_name(png.name.removesuffix(".png") + ".gt.txt").read_text().strip()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    png = dest.with_suffix(".png")
+    if not png.exists():
+        png.symlink_to(src.resolve())
     _box_file(png, text)
     env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
-    done = subprocess.run(["tesseract", str(png), str(png.with_suffix("")), "--psm", "13", "lstm.train"],
+    done = subprocess.run(["tesseract", str(png), str(dest), "--psm", "13", "lstm.train"],
                           capture_output=True, text=True, env=env)
     return out if done.returncode == 0 and out.exists() else None
 
 
-def make_lstmf(lines_dir: Path, workers: int) -> list[tuple[str, Path]]:
-    """(book, .lstmf path) for every line pair in lines_dir/lines.jsonl."""
+def make_lstmf(lines_dir: Path, chars: set[str], work: Path, workers: int, typeface: str = "") -> list[tuple[str, Path]]:
+    """(book, .lstmf path) for the line pairs in lines_dir/lines.jsonl that the model's characters can
+    write, optionally only those from books of one typeface."""
     records = [json.loads(ln) for ln in (lines_dir / "lines.jsonl").open()]
-    records = [r for r in records if "file" in r]
+    records = [r for r in records if "file" in r and "\n" not in r["gold"] and (not typeface or r["typeface"] == typeface)]
+    jobs = [(r, fit_text(r["gold"], chars)) for r in records]
+    jobs = [(r, t) for r, t in jobs if t]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        made = list(pool.map(lambda r: _lstmf(lines_dir / r["file"]), records))
-    return [(r["book"], m) for r, m in zip(records, made) if m is not None]
+        made = list(pool.map(lambda job: _lstmf(lines_dir / job[0]["file"], job[1],
+                                                work / "lstmf" / Path(job[0]["file"]).with_suffix("")), jobs))
+    return [(r["book"], m) for (r, _), m in zip(jobs, made) if m is not None]
 
 
 def split_lists(items: list[tuple[str, Path]], out: Path, seed: int = 0) -> tuple[Path, Path]:
@@ -74,12 +106,12 @@ def _run(cmd: list[str], log: Path) -> None:
 
 
 def train(lines_dir: Path, base: Path, name: str, out_dir: Path, iterations: int, workers: int,
-          learning_rate: float = 0.0001) -> Path:
+          learning_rate: float = 0.0001, typeface: str = "") -> Path:
     """Fine-tune `base` (a float .traineddata) on the lines; returns the new <name>.traineddata."""
     work = out_dir / f"{name}.work"
     work.mkdir(parents=True, exist_ok=True)
     log = work / "train.log"
-    items = make_lstmf(lines_dir, workers)
+    items = make_lstmf(lines_dir, unicharset(base, work), work, workers, typeface)
     if not items:
         raise RuntimeError(f"no usable lines in {lines_dir}")
     train_list, eval_list = split_lists(items, work)
