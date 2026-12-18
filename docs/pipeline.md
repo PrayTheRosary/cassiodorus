@@ -234,8 +234,32 @@ Each glyph is marked right or wrong by aligning the page's letters with gold.
   letters, 44 of them correctly (79%). The false changes are mostly capitals taken for lowercase
   ("La", "Il") and dropped accents ("où").
 
-Next: build these parts into stage 4, measure the change in CER on the dev books, and use the
-re-set-and-compare step to reject changes that make the line fit the scan worse.
+### The glyph corrector on the dev books (`--set glyphs=1`)
+
+Built into stage 4 (`adapters/glyphs.py`) with a stricter rule than the experiment: letters only, no
+change of case or accent, only a non-word may become a word, never a real word another real word, a
+word printed three times in the book counts as real, and words broken at a line-end hyphen are left
+alone. CER on 40 gold pages per dev book, against the same books without it:
+
+| Stratum | Off | On |
+| --- | --- | --- |
+| French (8 books) | 1.527% | 1.497% (every book better or unchanged) |
+| Other Antiqua (en, de, it, da, sv, pt, pl, ca, ro; 14 books changed) | 1.249% | 1.244% |
+| German Fraktur | 2.503% | 2.503% |
+
+It stays off by default. The false changes have two causes:
+
+- **The word list misses period spellings and inflected forms.** In Portuguese of 1912, "azas",
+  "emfim" and "matto" were right; the modern list rejects them. In German, adjective endings in
+  "-em" ("leckerem", "feinſtem") are missing, so "m" becomes "n" ("leckeren"). Then the "non-word to
+  word" rule offers no protection. Fix: word lists from the train split's proofread texts, per
+  language and period.
+- **Shapes are compared at a fixed size, so width is lost.** "m" and "n", "l" and "a" look alike
+  once each is scaled to the same box. Fix: compare each glyph's width and height (relative to the
+  line's letter height) with those of the letter it would become.
+
+The good changes are the ones the scan supports: "Bölkern" to "Völkern", "Nichtung" to "Richtung",
+"gefommen" to "gekommen", "f" to "ſ" in Fraktur, "protundo" to "profundo", "yous" to "vous".
 
 ## Stage 5: Structure
 
