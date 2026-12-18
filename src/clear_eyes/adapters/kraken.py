@@ -235,8 +235,11 @@ class SecondReader:
 
     kind = BackendKind.LOCAL
 
-    def __init__(self, primary, session: TesseractSession, device: str = "cuda:0"):
+    def __init__(self, primary, session: TesseractSession, device: str = "cuda:0",
+                 models: dict[str, str] | None = None):
+        """models: script -> model file under models/kraken/, replacing KRAKEN_MODELS' choice."""
         self.primary, self.session, self.device = primary, session, device
+        self.models = models or {}
         self.region_types, self.scripts = primary.region_types, primary.scripts
         self.name = f"{primary.name}+kraken"
         self.readers: dict[str, KrakenLineReader] = {}
@@ -244,8 +247,11 @@ class SecondReader:
     def available(self) -> bool:
         return self.primary.available() and KRAKEN.exists()
 
+    def _model(self, script: str) -> str:
+        return {**KRAKEN_MODELS, **self.models}.get(script, self.models.get("Latn", KRAKEN_MODELS["Latn"]))
+
     def _reader(self, script: str) -> KrakenLineReader:
-        model = KRAKEN_MODELS.get(script, KRAKEN_MODELS["Latn"])
+        model = self._model(script)
         if model not in self.readers:
             self.readers[model] = KrakenLineReader(model, self.device)
         return self.readers[model]
@@ -266,7 +272,7 @@ class SecondReader:
             merged, taken = merge_words(ln, other, lexicons) if other is not None else (ln, 0)
             chosen.append(merged)
             switched += taken
-        provenance = Provenance("recognize", self.name, model=f"{self.primary.model}+{KRAKEN_MODELS.get(script, '')} "
+        provenance = Provenance("recognize", self.name, model=f"{self.primary.model}+{self._model(script)} "
                                 f"({switched} words from kraken)")
         return RegionRead(region.id, first.confidence, provenance, lines=chosen)
 
