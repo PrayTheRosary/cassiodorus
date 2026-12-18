@@ -8,9 +8,16 @@ scikit-image, Tesseract; Kraken as an option), scored against gold transcription
 `clear-eyes bench`. The typography loop, the judge and the cropper are still empty slots (see "Open
 items").
 
-Before layout, a book probe reads three pages with Tesseract's Latin and Fraktur models and identifies
-the typeface and languages from function words (`language.py`); that choice picks the recognition
-model for the whole book (e.g. `deu+Latin`, `Fraktur+frk`).
+Before layout, a book probe reads three pages with Tesseract's Latin and Fraktur models. The typeface
+is Fraktur when the Fraktur model's mean word confidence leads by more than 0.05 (function words
+cannot tell: each model reads the other typeface well enough); the languages come from function
+words (`language.py`). That choice picks the recognition model for the whole book (e.g.
+`deu+Latin_ce`, `Fraktur_ce2+frk`). Our fine-tuned models are used when present in
+`models/tessdata_mixed` (`tools.FINE_TUNED`).
+
+Optionally (`--set second_reader=kraken`) Kraken re-reads every Latin-script line Tesseract found,
+and where the two readings differ, the one with more dictionary words is kept (`lexicon.py`: word
+lists extracted from Tesseract's language models).
 
 ```
 uv run clear-eyes run SOURCE --work WORKDIR [--profile local] [--from N] [--to N]
@@ -60,8 +67,14 @@ Recognizers are fine-tuned on the train split only. `clear-eyes lines` runs the 
 pages, aligns its OCR lines to the gold page text and keeps line crops whose gold segment is cut at
 gold line breaks (or, for gold in paragraphs, between words with matching ends) and agrees with the
 OCR (`training/lines.py`). `clear-eyes train-tess` fine-tunes a Tesseract float model on them
-(`training/tesseract_train.py`). First result: `Fraktur_ce`, the Fraktur model fine-tuned on 10.8k
-lines from 7 DTA books, roughly halves Fraktur errors on dev (with frk alongside, which still helps).
+(`training/tesseract_train.py`), optionally adding Latin letters the base model lacks (`--extend`:
+Vietnamese letters, Romanian ĭ, long s in Antiqua). Wikisource train books are used through their page
+wikitext (`gold.wikitext_to_text`), DTA train books through a 60-page sample.
+
+- `Fraktur_ce2`: the Fraktur model fine-tuned on 50k lines from 60 DTA books; roughly halves Fraktur
+  errors on dev (e.g. Höfer 2.05% → 0.75%); frk alongside still helps.
+- `Latin_ce`: the Latin model fine-tuned on German Antiqua lines; better for German and English, a
+  little worse for French, Danish, Polish and Catalan, so it serves German books only.
 
 ## Scoring
 
@@ -104,6 +117,8 @@ the dev split and score the test split only at checkpoints.
 
 - Typeface is chosen once per book by the probe; books that mix Antiqua and Fraktur need a per-region
   script tagger.
+- Badly degraded scans (Pataky's lexicon: bloated print where e, a, u, n merge) need context: choosing
+  among Tesseract's alternative letters to make dictionary words.
 - Small capitals are read as lower case; layout sometimes merges two lines on low-resolution scans and
   keeps only one.
 - Preprocessing does not yet split spreads, dewarp or crop page edges.
