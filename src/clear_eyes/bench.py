@@ -30,7 +30,7 @@ from pathlib import Path
 from .adapters.sources import extract_djvu_page, extract_pdf_page
 from .config import get_profile
 from .evaluation import PageScore, adjust, score_page, total
-from .gold import PageGold, tei_pages, wikisource_gold
+from .gold import PageGold, tei_pages, wikisource_gold, wikitext_to_text
 from .model import FURNITURE, TEXT_REGIONS, Page, load_book
 from .pipeline import run_pipeline
 from .stages import STAGES
@@ -73,6 +73,14 @@ def _downloaded(directory: Path) -> set[int]:
     return {int(p.name.rsplit("_", 2)[1]) for p in (directory / "images").glob("*_1600px.jpg")}
 
 
+def _load_wikitext(directory: Path, k: int) -> dict[int, PageGold]:
+    """Gold for train books from the proofread pages' wikitext (no rendered gold is fetched for them)."""
+    rows = [json.loads(line) for line in (directory / "pages.jsonl").open()]
+    texts = {r["n"]: wikitext_to_text(r["wikitext"]) for r in rows if r.get("quality") in (3, 4)}
+    usable = sorted(n for n, t in texts.items() if len(t) >= MIN_BODY_CHARS)
+    return {n: PageGold(texts[n], "") for n in _even_sample(usable, k)}
+
+
 def _load_dta(directory: Path, k: int, downloaded_only: bool = False) -> tuple[dict[int, PageGold], dict[int, PageGold]]:
     pages = tei_pages((directory / "tei.xml").read_bytes())
     usable = [n for n, g in pages.items() if len(g.body) >= MIN_BODY_CHARS]
@@ -108,7 +116,7 @@ def find_books(corpus: Path, split: str, strata: set[str] | None = None, k: int 
             if meta is None:
                 continue
             directory = meta.parent
-            gold = _load_wikisource(directory)
+            gold = _load_wikitext(directory, k) if split == "train" else _load_wikisource(directory)
             key = f"ws-{directory.parent.name}-{directory.name}"[:100]
             books.append(BenchBook(key, "wikisource", directory, row, gold))
     return [b for b in books if b.gold]

@@ -21,7 +21,7 @@ uv run clear-eyes bench --name RUN [--split dev] [--strata de-fraktur,en] [--boo
     # --set options: target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
     #   tesseract_models=script|lang|lang+script, engine=kraken
 uv run clear-eyes lines --out corpus/lines/NAME [--pages 40]
-    # training lines (crop + gold text) from train-split DTA books, aligned to the OCR lines
+    # training lines (crop + gold text) from train-split DTA and Wikisource books, aligned to the OCR lines
 uv run clear-eyes train-tess --lines corpus/lines/NAME --base models/tessdata_best/Fraktur.traineddata --name NEW
     # fine-tunes a Tesseract float model on those lines; writes models/tessdata_mixed/NEW.traineddata
 uv run clear-eyes stages            # the eight stages

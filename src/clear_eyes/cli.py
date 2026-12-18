@@ -100,7 +100,7 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--corpus", default="corpus")
     bench.add_argument("--runs", default="runs/bench")
     bench.set_defaults(func=_cmd_bench)
-    lines = sub.add_parser("lines", help="cut training lines (image + gold text) from train-split books")
+    lines = sub.add_parser("lines", help="cut training lines (image + gold text) from train-split books (DTA, Wikisource)")
     lines.add_argument("--out", required=True)
     lines.add_argument("--strata", default="")
     lines.add_argument("--pages", type=int, default=40, help="pages per book")

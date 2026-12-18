@@ -13,6 +13,7 @@ transcriber kept them); scoring does not depend on them except to join line-end 
 
 from __future__ import annotations
 
+import html
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -182,3 +183,45 @@ def tei_pages(xml_bytes: bytes) -> dict[int, PageGold]:
     pages = sorted({n for n, _ in walker.parts})
     return {n: PageGold(_clean(walker.parts.get((n, BODY), []) + ["\n"] + walker.parts.get((n, NOTE), [])),
                         _clean(walker.parts.get((n, FW), []))) for n in pages}
+
+
+# Raw wikitext of Wikisource pages (train books, which have no rendered gold): a plain reading good
+# enough to align OCR lines to, where lines it renders badly are rejected by the alignment check.
+_NOINCLUDE = re.compile(r"<noinclude>.*?</noinclude>", re.S)
+_REFS = re.compile(r"<ref[^>/]*/>|<ref[^>]*>.*?</ref>", re.S)
+_TABLE = re.compile(r"^\{\|.*?^\|\}", re.S | re.M)
+_TEMPLATE = re.compile(r"\{\{([^{}]*)\}\}")
+_DROP_TEMPLATES = {"rh", "running header", "rule", "nop", "dhr", "gap", "clear", "img float", "float right",
+                   "float left", "anchor", "pagenum", "page break", "ppb", "custom rule", "dotted tc line", "dtpl"}
+_LINK = re.compile(r"\[\[(?:[^|\]]*\|)?([^\]]*)\]\]")
+_EXTLINK = re.compile(r"\[(?:https?:)?//\S+\s+([^\]]*)\]")
+_TAG = re.compile(r"<[^>]+>")
+
+
+def _template(match: re.Match) -> str:
+    parts = match.group(1).split("|")
+    name = parts[0].strip().lower()
+    args = [a for a in parts[1:] if "=" not in a]
+    if name in _DROP_TEMPLATES or not args:
+        return ""
+    if name in ("hws", "hwe", "hyphenated word start", "hyphenated word end"):
+        return args[0]
+    if name in ("sc", "smallcaps", "small-caps", "asc"):
+        return _caps(args[-1])
+    return args[-1]
+
+
+def wikitext_to_text(wikitext: str) -> str:
+    """The printed body text of one Wikisource page from its wikitext (header and footer sections, notes,
+    tables and layout templates dropped; formatting templates and links reduced to their text)."""
+    text = _REFS.sub("", _NOINCLUDE.sub("", wikitext))
+    text = _TABLE.sub("", text)
+    for _ in range(5):  # nested templates, innermost first
+        text, n = _TEMPLATE.subn(_template, text)
+        if not n:
+            break
+    text = _EXTLINK.sub(r"\1", _LINK.sub(r"\1", text))
+    text = re.sub(r"<br\s*/?>", "\n", text)
+    text = html.unescape(_TAG.sub("", text)).replace("\u00a0", " ").replace("\'\'\'", "").replace("\'\'", "")
+    lines = [re.sub(r"^[:;*#]+\s*", "", ln).strip() for ln in text.split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()

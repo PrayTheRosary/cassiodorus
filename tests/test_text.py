@@ -7,7 +7,7 @@ import unittest
 
 from clear_eyes.bench import split_word_adjust
 from clear_eyes.evaluation import adjust, levenshtein, score_page
-from clear_eyes.gold import html_to_text, tei_pages, wikisource_gold
+from clear_eyes.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
 from clear_eyes.model import Box, Line, Page, PageImages, Region, RegionType, Word
 from clear_eyes.structure import mark_furniture
 from clear_eyes.training.lines import align_lines
@@ -96,6 +96,14 @@ class FurnitureTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WikitextTest(unittest.TestCase):
+    def test_page_body(self):
+        wikitext = ("<noinclude>{{rh|388|''THE MONTHLY.''|}}</noinclude>{{hwe|vices|devices}}, to be "
+                    "[[w:x|hereafter]] spoken of, by 0<sup>s</sup>.2<ref>note</ref> {{sc|Smith}} and "
+                    "{{c|{{larger|TITLE}}}}<br />next<noinclude>{{smallrefs}}</noinclude>")
+        self.assertEqual(wikitext_to_text(wikitext), "vices, to be hereafter spoken of, by 0s.2 SMITH and TITLE\nnext")
 
 
 class LineAlignmentTest(unittest.TestCase):
