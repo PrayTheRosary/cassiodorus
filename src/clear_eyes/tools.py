@@ -104,20 +104,23 @@ def default_toolkit(**options: str) -> Toolkit:
     """The approved tools wired into their slots: Poppler/DjVuLibre, OpenCV, Tesseract (Latin, then Fraktur).
 
     Empty slots (script tagger, judge, typography, cropper) degrade as each stage describes.
-    Options (strings, for benchmark variants): tesseract_image = gray | bilevel.
+    Options (strings, for benchmark variants): tesseract_image = gray | bilevel;
+    tesseract_models = script | lang | lang+script (see adapters.tesseract.book_model);
+    tesseract_fraktur = the Tesseract model for Fraktur books (Fraktur, frk, Fraktur+frk, ...).
     """
     from .adapters.preprocess import OpenCvPreprocessor
     from .adapters.sources import SourceExtractor
     from .adapters.tesseract import TesseractLayout, TesseractRecognizer, TesseractSession
     from .structure import FurnitureRules
 
-    session = TesseractSession(image=options.get("tesseract_image", "gray"))
+    session = TesseractSession(image=options.get("tesseract_image", "gray"),
+                               mode=options.get("tesseract_models", "lang+script"),
+                               fraktur=options.get("tesseract_fraktur", "Fraktur"))
     return Toolkit(
         page_extractor=SourceExtractor(),
         preprocessor=OpenCvPreprocessor(),
-        layout=[TesseractLayout(session, "Latin")],
-        recognizers=[TesseractRecognizer(session, "Latin", frozenset({"Latn"})),
-                     TesseractRecognizer(session, "Fraktur", frozenset({"Latf"}))],
+        layout=[TesseractLayout(session)],
+        recognizers=[TesseractRecognizer(session, script) for script in ("Latn", "Latf", "Grek", "Cyrl", "Hebr")],
         structure=FurnitureRules(),
         options=dict(options),
     )

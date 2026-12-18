@@ -1,9 +1,14 @@
 """Layout (stage 2) and text recognition (stage 3) with the Tesseract command-line program.
 
-One full-page Tesseract run per page and model gives both the regions and their text; the layout
-analyzer and the recognizer for the same model share that run through a TesseractSession. A
-recognizer for a different model (Fraktur after Latin, say) reads each region again from a crop.
-Output is hOCR with character boxes, so every word comes back with glyph boxes and confidences.
+Before layout, a book probe reads a few pages with the Latin and the Fraktur script models and asks
+which read gives real words (language.identify): that settles the book's typeface (Latn or Latf) and
+language(s), and so the Tesseract model used for the whole book (MODEL_MODES). Greek, Cyrillic and
+Hebrew models are tried only when neither Latin read looks like any language.
+
+One full-page Tesseract run per page then gives both the regions and their text; the layout analyzer
+and the recognizer for the book's script share that run through a TesseractSession. A recognizer for
+another script reads a region again from a crop. Output is hOCR with character boxes, so every word
+comes back with glyph boxes and confidences.
 """
 
 from __future__ import annotations
@@ -18,8 +23,10 @@ from pathlib import Path
 import cv2
 
 from ..backends.base import RegionRead
+from ..language import LanguageGuess, identify
 from ..config import BackendKind
-from ..model import Baseline, Box, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
+from ..model import Baseline, Book, Box, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
+from ..scripts import text_script
 from ..workspace import Workspace
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
@@ -102,11 +109,55 @@ def _mean_confidence(lines: list[Line]) -> float:
     return sum(n * c for n, c in chars) / total if total else 0.0
 
 
+# BCP 47 language -> Tesseract language model
+LANGUAGE_MODELS = {"en": "eng", "fr": "fra", "de": "deu", "it": "ita", "es": "spa", "pt": "por", "ca": "cat",
+                   "pl": "pol", "cs": "ces", "sv": "swe", "da": "dan", "nl": "nld", "hu": "hun", "la": "lat",
+                   "ro": "ron", "vi": "vie", "el": "ell", "ru": "rus", "uk": "ukr", "he": "heb"}
+# Script -> model. Only the Latin and Fraktur script models are installed; the others use a language model.
+SCRIPT_MODELS = {"Latn": "Latin", "Latf": "Fraktur", "Grek": "ell", "Cyrl": "rus", "Hebr": "heb"}
+NON_LATIN_PROBES = {"ell": "Grek", "rus": "Cyrl", "heb": "Hebr"}
+# How the book's model is built from its script and languages:
+#   script: the script model only;  lang: the language models;  lang+script: both (slower, wider charset)
+MODEL_MODES = ("script", "lang", "lang+script")
+PROBE_POSITIONS = (0.35, 0.5, 0.65)  # where in the book the probe pages are taken from
+
+
+def book_model(script: str, languages: tuple[str, ...], mode: str, fraktur: str = "Fraktur") -> str:
+    """Tesseract -l value for a book. Fraktur books keep the Fraktur script model (plus frk for German):
+    the language models for German, Danish etc. are trained on Antiqua."""
+    if script == "Latf":
+        # frk (German Fraktur) alongside the script model: 1.7% vs 3.0% adjusted CER on dev German Fraktur
+        return fraktur + ("+frk" if "de" in languages and "frk" not in fraktur else "")
+    script_model = SCRIPT_MODELS.get(script, "Latin")
+    langs = [LANGUAGE_MODELS[lang] for lang in languages if lang in LANGUAGE_MODELS]
+    if mode == "script" or not langs:
+        return script_model
+    if mode == "lang":
+        return "+".join(langs)
+    return "+".join(langs + [script_model])
+
+
+@dataclass
+class ProbeResult:
+    script: str
+    languages: tuple[str, ...]
+    model: str
+    rates: dict[str, float]  # probe model -> function-word rate of its read
+
+
 @dataclass
 class TesseractSession:
-    """Shared by the layout analyzer and recognizers: runs Tesseract and remembers page-level reads."""
+    """Shared by the layout analyzer and recognizers: runs Tesseract and remembers page-level reads.
+
+    `models` maps a script to the Tesseract model used for it in this book; the probe sets the book's.
+    """
 
     image: str = "gray"  # which page image Tesseract reads: "gray" or "bilevel"
+    mode: str = "lang+script"  # one of MODEL_MODES; lang+script scored best on dev (bench mode-*)
+    fraktur: str = "Fraktur"  # Tesseract model for Fraktur books
+    models: dict[str, str] = field(default_factory=lambda: dict(SCRIPT_MODELS))
+    book_script: str = "Latn"
+    probe: ProbeResult | None = None
     page_reads: dict[tuple[str, str], dict[str, list[Line]]] = field(default_factory=dict)
 
     def available(self) -> bool:
@@ -147,39 +198,79 @@ class TesseractSession:
         return self.hocr(path, model, psm), x0, y0
 
 
+def _page_text(hocr: str) -> str:
+    return "\n".join(ln.text for _, _, lines in parse_hocr(hocr, "probe") for ln in lines)
+
+
 class TesseractLayout:
-    """Regions and their reading order from Tesseract's own page segmentation (psm 3)."""
+    """Book probe, then regions and their reading order from Tesseract's page segmentation (psm 3)."""
 
     kind = BackendKind.LOCAL
+    name = "tesseract-layout"
 
-    def __init__(self, session: TesseractSession, model: str = "Latin"):
-        self.session, self.model = session, model
-        self.name = f"tesseract-layout-{model}"
+    def __init__(self, session: TesseractSession):
+        self.session = session
 
     def available(self) -> bool:
         return self.session.available()
 
+    def _probe_text(self, pages: list[Page], model: str, workspace: Workspace) -> str:
+        return "\n".join(_page_text(self.session.hocr(self.session.image_path(p, workspace), model, 3)) for p in pages)
+
+    def prepare(self, book: Book, workspace: Workspace) -> list[str]:
+        """Book probe: decide the book's script, languages and Tesseract model. Returns notes for the report."""
+        if not book.pages:
+            return []
+        picks = sorted({min(int(len(book.pages) * f), len(book.pages) - 1) for f in PROBE_POSITIONS})
+        pages = [book.pages[i] for i in picks]
+        guesses: dict[str, LanguageGuess] = {m: identify(self._probe_text(pages, m, workspace))
+                                             for m in ("Latin", "Fraktur")}
+        best = max(guesses, key=lambda m: guesses[m].rate)
+        script = "Latn" if best == "Latin" else "Latf"
+        if not guesses[best].languages:  # neither Latin read is language: try other scripts
+            for model, code in NON_LATIN_PROBES.items():
+                text = self._probe_text(pages, model, workspace)
+                guesses[model] = identify(text)
+                if guesses[model].rate > guesses[best].rate and text_script(text) == code:
+                    best, script = model, code
+        langs = guesses[best].languages
+        model = book_model(script, langs, self.session.mode, self.session.fraktur)
+        self.session.book_script = script
+        self.session.models[script] = model
+        self.session.probe = ProbeResult(script, langs, model, {m: round(g.rate, 3) for m, g in guesses.items()})
+        if langs and not book.languages:
+            book.languages = list(langs)
+        rates = ", ".join(f"{m} {g.rate:.2f}" for m, g in guesses.items())
+        return [f"book probe on pages {', '.join(str(i) for i in picks)}: script {script}, "
+                f"languages {', '.join(langs) or 'none recognized'}, model {model} (function-word rates: {rates})"]
+
     def analyze(self, page: Page, workspace: Workspace) -> list[Region]:
         image = self.session.image_path(page, workspace)
+        script = self.session.book_script
+        model = self.session.models[script]
         prefix = f"p{page.index:04d}"
         regions, reads = [], {}
-        for order, (box, rtype, lines) in enumerate(parse_hocr(self.session.hocr(image, self.model, 3), prefix)):
-            region = Region(f"{prefix}-r{order}", rtype, box, reading_order=order)
+        for order, (box, rtype, lines) in enumerate(parse_hocr(self.session.hocr(image, model, 3), prefix)):
+            region = Region(f"{prefix}-r{order}", rtype, box, reading_order=order, script=script)
             regions.append(region)
             reads[region.id] = lines
-        self.session.page_reads[(str(image), self.model)] = reads
+        self.session.page_reads[(str(image), model)] = reads
         return regions
 
 
 class TesseractRecognizer:
-    """Text of one region with one Tesseract model ("Latin", "Fraktur", ...), with glyph boxes."""
+    """Text of one region in one script, with the book's Tesseract model for that script and glyph boxes."""
 
     kind = BackendKind.LOCAL
     region_types = TEXT_REGIONS | {RegionType.UNKNOWN}
 
-    def __init__(self, session: TesseractSession, model: str, scripts: frozenset[str]):
-        self.session, self.model, self.scripts = session, model, scripts
-        self.name = f"tesseract-{model}"
+    def __init__(self, session: TesseractSession, script: str):
+        self.session, self.script, self.scripts = session, script, frozenset({script})
+        self.name = f"tesseract-{script}"
+
+    @property
+    def model(self) -> str:
+        return self.session.models[self.script]
 
     def available(self) -> bool:
         return self.session.available()

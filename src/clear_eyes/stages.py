@@ -87,6 +87,9 @@ class Layout:
 
     def run(self, ctx: Context) -> None:
         analyzers = [a for a in ctx.tools.layout if a.kind in ctx.profile.allowed and a.available()]
+        if analyzers and hasattr(analyzers[0], "prepare"):  # book-level decisions before the pages
+            for note in analyzers[0].prepare(ctx.book, ctx.workspace):
+                _flag(ctx, -1, note)
         for page in ctx.book.pages:
             if analyzers:
                 page.regions = analyzers[0].analyze(page, ctx.workspace)

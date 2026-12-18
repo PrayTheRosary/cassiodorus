@@ -34,6 +34,9 @@ class LayoutAnalyzer(Protocol):
 
     def analyze(self, page: Page, workspace: Workspace) -> list[Region]: ...
 
+    # Optional: `prepare(book, workspace) -> list[str]` runs once before the pages, for book-level
+    # decisions (typeface, language, model); the strings it returns become report flags.
+
 
 @runtime_checkable
 class Recognizer(Protocol):

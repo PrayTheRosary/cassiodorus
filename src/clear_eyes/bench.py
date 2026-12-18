@@ -200,6 +200,8 @@ def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[
     from .model import load_book  # local: keeps worker start-up light
     final = load_book(out / "work" / "stages" / f"{LAST_STAGE:02d}-{STAGES[LAST_STAGE].name}" / "book.json")
     seconds = (time.monotonic() - started) / len(numbers)
+    probe = next((f.reason for f in final.flags if f.reason.startswith("book probe")), "")
+    scripts = sorted({r.script for p in final.pages for r in p.regions if r.script})
     results = []
     (out / "pages").mkdir(exist_ok=True)
     for page, n in zip(final.pages, numbers):
@@ -212,10 +214,12 @@ def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[
         f = score_page(gold.furniture, furniture) if gold.furniture else None
         routes = sorted({r.provenance[-1].backend for r in page.regions if r.provenance})
         results.append({
-            "book": book.key, "page": n, "stratum": book.row["stratum"], "language": book.row["language"],
+            "book": book.key, "page": n, "role": book.row["role"], "stratum": book.row["stratum"],
+            "language": book.row["language"],
             "typeface": book.row["typeface"], "tier": book.row["tier"], "year": book.row["year"],
             "body": _score_dict(s), "furniture": _score_dict(f) if f else None, "routes": routes,
             "fallback_regions": sum(1 for r in page.regions if r.fallback_image is not None),
+            "probe": probe, "found_scripts": scripts, "found_languages": final.languages,
             "seconds": round(seconds, 2)})
         (out / "pages" / f"{n:04d}.txt").write_text(
             f"# gold body\n{gold_body}\n\n# hypothesis body\n{body}\n\n# gold furniture\n{gold.furniture}\n\n"
@@ -240,16 +244,29 @@ def summarize(results: list[dict]) -> str:
         lines.append(f"| {name} | {len(group)} | {perfect} | {_rate(s.errors, s.chars)} | "
                      f"{_rate(s.strict_errors, s.strict_chars)} | {_rate(s.word_errors, s.words)} |")
 
-    row("all", pages)
+    core = [r for r in pages if r.get("role", "core") == "core"]
+    row("core (milestone 1)", core)
+    checks = [r for r in pages if r.get("role") == "design-check"]
+    if checks:
+        row("design checks (image fallback expected)", checks)
     for key in ("typeface", "stratum"):
         groups: dict[str, list[dict]] = defaultdict(list)
-        for r in pages:
+        for r in core if key == "typeface" else pages:
             groups[r[key] or "untagged"].append(r)
         for name in sorted(groups):
             row(f"{key}: {name}", groups[name])
-    worst = sorted(pages, key=lambda r: r["body"]["errors"] / max(r["body"]["chars"], 1), reverse=True)[:10]
+    worst = sorted(core, key=lambda r: r["body"]["errors"] / max(r["body"]["chars"], 1), reverse=True)[:10]
     lines += ["", "Worst pages:"] + [f"- {r['book']} p{r['page']}: {_rate(r['body']['errors'], r['body']['chars'])}"
                                      f" ({', '.join(r['routes'])})" for r in worst]
+    by_book = {r["book"]: r for r in pages}.values()
+    tagged = [r for r in by_book if r["typeface"] in ("Fraktur", "Antiqua")]
+    right = [r for r in tagged if ("Latf" if r["typeface"] == "Fraktur" else "Latn") in r["found_scripts"]]
+    lang_right = [r for r in by_book if r["found_languages"][:1] == [r["language"]]]
+    lines += ["", f"Book probe: typeface right in {len(right)} of {len(tagged)} tagged books; "
+                  f"language right in {len(lang_right)} of {len(by_book)} books"]
+    lines += [f"- {r['book']}: listed {r['language']} {r['typeface'] or 'untagged'}; found "
+              f"{','.join(r['found_languages']) or '?'} {','.join(r['found_scripts'])}"
+              for r in by_book if r not in lang_right or (r in tagged and r not in right)]
     furn = [r for r in pages if r["furniture"]]
     if furn:
         s = total([PageScore(**r["furniture"]) for r in furn])
