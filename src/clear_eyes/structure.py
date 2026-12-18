@@ -1,7 +1,7 @@
 """Stage 5 rules (our own code): page furniture first; headings, paragraphs and hyphens later.
 
 Furniture is what a page prints for navigation or for the binder: running headers, page numbers,
-catchwords and signature marks. They sit above or below the text block, set off by extra space, and
+catchwords, signature marks, and verse or line numbers in the margin. They sit above or below the text block, set off by extra space, and
 are short. A furniture line that layout put inside a larger region is split into a region of its own,
 so every output can keep it apart from the running text.
 """
@@ -9,9 +9,10 @@ so every output can keep it apart from the running text.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from statistics import median
 
-from .model import FURNITURE, TEXT_REGIONS, Book, Line, Page, Region, RegionType
+from .model import FURNITURE, TEXT_REGIONS, Book, Box, Line, Page, Region, RegionType
 from .workspace import Workspace
 
 NUMBER = re.compile(r"^[\[\(\-–—*.\s]*(\d{1,4}|[ivxlcdmIVXLCDM]{1,8})[\]\)\-–—*.\s]*$")
@@ -21,6 +22,8 @@ PITCH = 1.25  # furniture sits at least this many normal line pitches from the t
 SHORT = 0.6  # furniture has at most this share of a median line's characters
 MAX_TOP, MAX_BOTTOM = 2, 2  # furniture lines considered at each edge
 TOP_BAND = 0.12  # running headers start in this top share of the page; chapter openings sit lower
+LINE_NUMBER = re.compile(r"^\d{1,4}$")  # a verse or line count printed in the margin
+NUMBER_GAP = 2.5  # ...set off from its line's text by at least this many line heights
 
 
 def _kind_at_top(text: str) -> RegionType | None:
@@ -75,11 +78,52 @@ def _furniture_lines(lines: list[Line], page_height: int) -> dict[str, RegionTyp
     return found
 
 
+def _words_box(words: list) -> Box:
+    x0, y0 = min(w.box.x for w in words), min(w.box.y for w in words)
+    return Box(x0, y0, max(w.box.right for w in words) - x0, max(w.box.bottom for w in words) - y0)
+
+
+def _split_line_numbers(regions: list[Region]) -> list[str]:
+    """Numbers at either end of a text line, set off by at least NUMBER_GAP line heights, become lines
+    of their own (in the same region); returns their ids."""
+    found = []
+    for region in regions:
+        out = []
+        for ln in region.lines:
+            ws = ln.words
+            if len(ws) >= 2 and LINE_NUMBER.match(ws[-1].text) and ws[-1].box.x - ws[-2].box.right >= NUMBER_GAP * ln.box.h:
+                number, rest = [ws[-1]], ws[:-1]
+            elif len(ws) >= 2 and LINE_NUMBER.match(ws[0].text) and ws[1].box.x - ws[0].box.right >= NUMBER_GAP * ln.box.h:
+                number, rest = [ws[0]], ws[1:]
+            else:
+                out.append(ln)
+                continue
+            num = replace(ln, id=f"{ln.id}-n", box=_words_box(number), words=number, baseline=None)
+            out += [replace(ln, box=_words_box(rest), words=rest), num]
+            found.append(num.id)
+        region.lines = out
+    return found
+
+
+def _margin_numbers(lines: list[Line]) -> list[str]:
+    """Lines that are only a number and stand outside the text column (past the right edge most lines
+    reach, or before their left edge)."""
+    if len(lines) < 4:
+        return []
+    height = median(ln.box.h for ln in lines)
+    right, left = median(ln.box.right for ln in lines), median(ln.box.x for ln in lines)
+    return [ln.id for ln in lines if LINE_NUMBER.match(ln.text)
+            and (ln.box.x >= right - height or ln.box.right <= left + height)]
+
+
 def mark_furniture(page: Page) -> int:
     """Move furniture lines into regions of their own, typed; returns how many lines were moved."""
     text_regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None]
+    split = _split_line_numbers(text_regions)
     lines = [ln for r in text_regions for ln in r.lines]
-    found = _furniture_lines(lines, page.height)
+    found = _furniture_lines([ln for ln in lines if ln.id not in split], page.height)
+    numbers = split + _margin_numbers([ln for ln in lines if ln.id not in found and ln.id not in split])
+    found.update((i, RegionType.LINE_NUMBER) for i in numbers if i not in found)
     if not found:
         return 0
     new_regions: list[Region] = []

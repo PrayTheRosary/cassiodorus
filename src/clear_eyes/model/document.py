@@ -27,6 +27,7 @@ class RegionType(StrEnum):
     PAGE_NUMBER = "page-number"
     CATCHWORD = "catchword"  # first word of the next page, printed under the last line
     SIGNATURE_MARK = "signature-mark"  # binder's gathering mark at the foot ("B 2", "3*")
+    LINE_NUMBER = "line-number"  # verse or line count printed in the margin ("255")
     CAPTION = "caption"
     FIGURE = "figure"
     TABLE = "table"
@@ -38,10 +39,10 @@ class RegionType(StrEnum):
 
 TEXT_REGIONS = frozenset({RegionType.TEXT, RegionType.HEADING, RegionType.FOOTNOTE, RegionType.MARGINALIA,
                           RegionType.RUNNING_HEADER, RegionType.PAGE_NUMBER, RegionType.CAPTION,
-                          RegionType.CATCHWORD, RegionType.SIGNATURE_MARK})
+                          RegionType.CATCHWORD, RegionType.SIGNATURE_MARK, RegionType.LINE_NUMBER})
 # Page furniture: printed for the reader's navigation or the binder, not part of the running text.
 FURNITURE = frozenset({RegionType.RUNNING_HEADER, RegionType.PAGE_NUMBER, RegionType.CATCHWORD,
-                       RegionType.SIGNATURE_MARK})
+                       RegionType.SIGNATURE_MARK, RegionType.LINE_NUMBER})
 
 
 class Direction(StrEnum):

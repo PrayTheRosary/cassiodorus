@@ -93,9 +93,14 @@ class FurnitureTest(unittest.TestCase):
         page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
         self.assertEqual(mark_furniture(page), 0)
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_margin_line_numbers(self):
+        body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
+        alone = _line(20, 300 + 70 * 4, "255", x=2500)
+        region = Region("r0", RegionType.TEXT, Box(100, 300, 1700, 800), body + [alone], reading_order=0)
+        page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
+        self.assertEqual(mark_furniture(page), 1)
+        self.assertEqual([r.type for r in page.regions].count(RegionType.LINE_NUMBER), 1)
+        self.assertNotIn("255", " ".join(ln.text for r in page.regions if r.type == RegionType.TEXT for ln in r.lines))
 
 
 class WikitextTest(unittest.TestCase):
@@ -122,3 +127,17 @@ class LineAlignmentTest(unittest.TestCase):
         lines = self._lines("Erste Zeile hier", "zweite Zeile rnit Fehler", "und ein Zim-", "mer dritte Zeile.")
         self.assertEqual([p.gold for p in align_lines(lines, gold, by_lines=False)],
                          ["Erste Zeile hier", "zweite Zeile mit Fehler"])
+
+
+class SmallCapsTest(unittest.TestCase):
+    def test_capitals_and_mixed_case_match(self):
+        self.assertEqual(score_page("Knowles Not lurid. Agatha", "KNOWLES Not lurid. AGATHA").errors, 0)
+        self.assertEqual(score_page("FOSCOLO scrisse", "Foscolo scrisse").errors, 0)
+
+    def test_other_case_errors_still_count(self):
+        self.assertEqual(score_page("Knowles came", "knowles came").errors, 1)
+        self.assertGreater(score_page("Knowles", "KNOWLES").strict_errors, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

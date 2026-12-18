@@ -3,7 +3,9 @@
 Two scores per page:
 - strict: NFC code points, whitespace collapsed. Every difference from the transcription counts.
 - adjusted: both sides first pass through `adjust`, which removes differences that are transcription
-  conventions rather than reading errors (see ADJUSTMENTS). This is the score "perfect" is measured on.
+  conventions rather than reading errors (see ADJUSTMENTS), and small capitals written as capitals on
+  one side and in mixed case on the other count as the same (`small_caps`). This is the score
+  "perfect" is measured on.
 
 Pure Python. Edit distance uses the bit-parallel algorithm of Myers (1999), with Python integers as
 bit vectors, so a 3,000-character page takes milliseconds rather than seconds.
@@ -124,9 +126,26 @@ class PageScore:
         return self.errors == 0
 
 
+_WORD = re.compile(r"[^\W\d_]{2,}")
+
+
+def small_caps(reference: str, hypothesis: str) -> tuple[str, str]:
+    """Words in capitals on one side and in mixed case on the other, with the same letters, are taken
+    as small capitals transcribed two ways (KNOWLES / Knowles): both sides get the mixed-case form.
+    A word is matched against the other side's words anywhere on the page."""
+    def forms(text: str) -> dict[str, str]:
+        return {w.casefold(): w for w in _WORD.findall(text) if not w.isupper()}
+
+    def recase(text: str, other: dict[str, str]) -> str:
+        return _WORD.sub(lambda m: other.get(m.group().casefold(), m.group()) if m.group().isupper() else m.group(),
+                         text)
+
+    return recase(reference, forms(hypothesis)), recase(hypothesis, forms(reference))
+
+
 def score_page(reference: str, hypothesis: str) -> PageScore:
     ref_s, hyp_s = _strict(reference), _strict(hypothesis)
-    ref_a, hyp_a = adjust(reference), adjust(hypothesis)
+    ref_a, hyp_a = (adjust(t) for t in small_caps(reference, hypothesis))
     return PageScore(len(ref_a), levenshtein(ref_a, hyp_a), len(ref_s), levenshtein(ref_s, hyp_s),
                      len(ref_a.split()), levenshtein(ref_a.split(), hyp_a.split()))
 

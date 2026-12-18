@@ -126,12 +126,16 @@ def split_lists(items: list[tuple[str, Path]], out: Path, seed: int = 0) -> tupl
     return out / "train.txt", out / "eval.txt"
 
 
-def _run(cmd: list[str], log: Path) -> None:
+def _run(cmd: list[str], log: Path, done_when: str = "") -> None:
+    """Run a training program, its output appended to log. done_when: text whose appearance in the log
+    means success whatever the exit code (lstmtraining can exit non-zero after finishing)."""
+    start = log.stat().st_size if log.exists() else 0
     with log.open("a") as f:
         f.write("$ " + " ".join(cmd) + "\n")
         f.flush()
         done = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
-    if done.returncode != 0:
+    finished = done_when and done_when.encode() in log.read_bytes()[start:]
+    if done.returncode != 0 and not finished:
         raise RuntimeError(f"{cmd[0]} failed; see {log}")
 
 
@@ -198,7 +202,7 @@ def train(sources: list[Path], base: Path, name: str, out_dir: Path, iterations:
     _run(["lstmtraining", "--continue_from", str(base_lstm), *old, "--traineddata", str(traineddata),
           "--train_listfile", str(train_list), "--eval_listfile", str(eval_list),
           "--model_output", str(work / name), "--max_iterations", str(iterations),
-          "--learning_rate", str(learning_rate), "--target_error_rate", "0.001"], log)
+          "--learning_rate", str(learning_rate), "--target_error_rate", "0.001"], log, done_when="Finished!")
     checkpoint = work / f"{name}_checkpoint"
     result = out_dir / f"{name}.traineddata"
     _run(["lstmtraining", "--stop_training", "--continue_from", str(checkpoint), "--traineddata", str(traineddata),
