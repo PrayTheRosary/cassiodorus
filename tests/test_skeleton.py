@@ -10,20 +10,20 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from clear_eyes.backends import Router
-from clear_eyes.config import BackendKind, get_profile
-from clear_eyes.emit import book_to_latex, page_to_alto, tex_escape
-from clear_eyes.evaluation import cer, wer
-from clear_eyes.model import (
+from cassiodorus.backends import Router
+from cassiodorus.config import BackendKind, get_profile
+from cassiodorus.emit import book_to_latex, page_to_alto, tex_escape
+from cassiodorus.evaluation import cer, wer
+from cassiodorus.model import (
     Book, Box, Font, Glyph, Page, PageImages, Region, RegionType, TextStyle, WordRef, book_from_dict, book_to_dict,
 )
-from clear_eyes.netguard import NetworkBlocked, no_network
-from clear_eyes.pipeline import run_pipeline
-from clear_eyes.scripts import graphemes, mixed_scripts, text_script, to_script
-from clear_eyes.stages import Context, Recognize
-from clear_eyes.tools import Toolkit
-from clear_eyes.typography import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
-from clear_eyes.workspace import Workspace
+from cassiodorus.netguard import NetworkBlocked, no_network
+from cassiodorus.pipeline import run_pipeline
+from cassiodorus.scripts import graphemes, mixed_scripts, text_script, to_script
+from cassiodorus.stages import Context, Recognize
+from cassiodorus.tools import Toolkit
+from cassiodorus.typography import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
+from cassiodorus.workspace import Workspace
 
 from fakes import FakeCropper, FakeExtractor, FakeLayout, FakeRecognizer, FakeTagger, make_line
 

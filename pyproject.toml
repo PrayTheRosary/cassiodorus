@@ -1,5 +1,5 @@
 [project]
-name = "clear-eyes"
+name = "cassiodorus"
 version = "0.0.1"
 description = "Scanned book PDFs to page-for-page LaTeX, extracted images and rebuilt fonts"
 readme = "README.md"
@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-clear-eyes = "clear_eyes.cli:main"
+cassiodorus = "cassiodorus.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

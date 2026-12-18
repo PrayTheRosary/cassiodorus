@@ -6,11 +6,11 @@ import shutil
 import socket
 from pathlib import Path
 
-from clear_eyes.backends import RegionRead
-from clear_eyes.config import BackendKind
-from clear_eyes.model import Baseline, Box, Glyph, Line, LineEnd, Page, Provenance, Region, RegionType, Word
-from clear_eyes.tools import ExtractedPage
-from clear_eyes.workspace import Workspace
+from cassiodorus.backends import RegionRead
+from cassiodorus.config import BackendKind
+from cassiodorus.model import Baseline, Box, Glyph, Line, LineEnd, Page, Provenance, Region, RegionType, Word
+from cassiodorus.tools import ExtractedPage
+from cassiodorus.workspace import Workspace
 
 
 def make_line(line_id: str, words: list[str], x: int, y: int, end: LineEnd = LineEnd.NONE) -> Line:

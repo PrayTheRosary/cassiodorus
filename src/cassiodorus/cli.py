@@ -1,4 +1,4 @@
-"""Command line: `clear-eyes run SOURCE --work DIR [--profile local] [--from N] [--to N]`.
+"""Command line: `cassiodorus run SOURCE --work DIR [--profile local] [--from N] [--to N]`.
 
 SOURCE is a PDF, a DjVu file, or a folder of page images.
 """
@@ -18,7 +18,7 @@ from .tools import default_toolkit
 
 def _cmd_run(args: argparse.Namespace) -> int:
     if not Path(args.source).exists():
-        print(f"clear-eyes: no such source: {args.source}", file=sys.stderr)
+        print(f"cassiodorus: no such source: {args.source}", file=sys.stderr)
         return 2
     outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile), default_toolkit(),
                             first=args.first, last=args.last, force=args.force)
@@ -53,7 +53,7 @@ def _cmd_train_tess(args: argparse.Namespace) -> int:
     model = train([Path(p) for p in args.lines.split(",")], Path(args.base), args.name, Path(args.models),
                   args.iterations, args.workers, args.learning_rate, args.typeface, args.max_cer, args.per_book,
                   args.extend)
-    print(f"wrote {model}; use it with: clear-eyes bench --set tessdata={args.models} ...")
+    print(f"wrote {model}; use it with: cassiodorus bench --set tessdata={args.models} ...")
     return 0
 
 
@@ -79,7 +79,7 @@ def _cmd_profiles(_args: argparse.Namespace) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="clear-eyes")
+    ap = argparse.ArgumentParser(prog="cassiodorus")
     sub = ap.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="convert one book")
     run.add_argument("source", help="a PDF, a DjVu file, or a folder of page images")
@@ -110,7 +110,7 @@ def _parser() -> argparse.ArgumentParser:
     lines.add_argument("--corpus", default="corpus")
     lines.set_defaults(func=_cmd_lines)
     tt = sub.add_parser("train-tess", help="fine-tune a Tesseract model on line pairs from `lines`")
-    tt.add_argument("--lines", required=True, help="output folders of `clear-eyes lines`, comma-separated")
+    tt.add_argument("--lines", required=True, help="output folders of `cassiodorus lines`, comma-separated")
     tt.add_argument("--max-cer", type=float, default=0.25, help="leave out lines whose OCR and gold disagree more")
     tt.add_argument("--per-book", type=int, default=0, help="at most this many lines from one book (0 = all)")
     tt.add_argument("--extend", type=int, default=0, metavar="N",

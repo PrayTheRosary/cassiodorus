@@ -1,5 +1,5 @@
 """Kraken line recognition as a long-lived process: run by the Kraken environment's Python (python -I),
-not imported by clear-eyes. It imports nothing from clear-eyes.
+not imported by Cassiodorus. It imports nothing from Cassiodorus.
 
 Started with a model path and device, it loads the model once, then reads one JSON job per stdin line:
   {"image": path, "lines": [{"id": str, "baseline": [[x, y], ...], "boundary": [[x, y], ...]}]}

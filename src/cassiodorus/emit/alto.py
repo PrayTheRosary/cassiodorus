@@ -37,10 +37,10 @@ def _description(root: ET.Element, book: Book, page: Page) -> None:
     _sub(desc, "MeasurementUnit").text = "pixel"
     src = _sub(desc, "sourceImageInformation")
     _sub(src, "fileName").text = page.images.master
-    proc = _sub(desc, "Processing", ID="proc-clear-eyes")
+    proc = _sub(desc, "Processing", ID="proc-cassiodorus")
     _sub(proc, "processingDateTime").text = datetime.now(timezone.utc).isoformat(timespec="seconds")
     sw = _sub(proc, "processingSoftware")
-    _sub(sw, "softwareName").text = "clear-eyes"
+    _sub(sw, "softwareName").text = "Cassiodorus"
     _sub(sw, "softwareVersion").text = __version__
 
 

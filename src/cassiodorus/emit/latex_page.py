@@ -130,7 +130,7 @@ def book_to_latex(book: Book, workspace_root: Path) -> str:
     default = POLYGLOSSIA.get(book.languages[0], "english") if book.languages else "english"
     others = sorted(_languages(book) - {default})
     lines = [
-        f"% clear-eyes page-for-page edition of {book.title or book.id}",
+        f"% Cassiodorus page-for-page edition of {book.title or book.id}",
         "\\documentclass{article}",
         "\\usepackage{fontspec}",
         "\\usepackage{graphicx}",

@@ -34,7 +34,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
 LIST = HERE / "milestone1.csv"
-USER_AGENT = "clear-eyes-corpus/0.1 (OCR research corpus of public-domain books; python-urllib)"
+USER_AGENT = "cassiodorus-corpus/0.1 (OCR research corpus of public-domain books; python-urllib)"
 DTA_BULK = "https://www.deutschestextarchiv.de/media/download/dta_komplett_2026-02-10.zip"
 DTA_ZIP = HERE / "sources" / "dta" / "dta_komplett_2026-02-10.zip"
 DTA_IMAGE = "https://www.deutschestextarchiv.de/media/images/{id}/{id}_{n:04d}_1600px.jpg"

@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-USER_AGENT = "clear-eyes-catalog/0.1 (research corpus builder; python-urllib)"
+USER_AGENT = "cassiodorus-catalog/0.1 (research corpus builder; python-urllib)"
 MIN_INTERVAL = 2.0  # seconds between live requests, shared across all wikis
 YEAR_MIN, YEAR_MAX = 1850, 1930  # 1930 = latest US public-domain publication year in 2026
 

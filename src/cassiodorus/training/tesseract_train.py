@@ -199,7 +199,7 @@ def train(sources: list[Path], base: Path, name: str, out_dir: Path, iterations:
           learning_rate: float = 0.0001, typeface: str = "", max_cer: float = 1.0, per_book: int = 0,
           extend: int = 0) -> Path:
     """Fine-tune `base` (a float .traineddata) on the lines of `sources` (folders written by
-    `clear-eyes lines`); returns the new <name>.traineddata. extend: add the characters the base lacks
+    `cassiodorus lines`); returns the new <name>.traineddata. extend: add the characters the base lacks
     that occur at least this often in the gold (0 = keep the base's characters)."""
     work = out_dir / f"{name}.work"
     work.mkdir(parents=True, exist_ok=True)

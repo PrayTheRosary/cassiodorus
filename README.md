@@ -1,11 +1,11 @@
-# clear-eyes
+# Cassiodorus
 
 Turns scanned book PDFs into a page-for-page LuaLaTeX edition, extracted images, ALTO XML and rebuilt
 OpenType versions of the book's typefaces, with no human in the loop.
 
 Status: first working pipeline. Stages 0-3 and 5 run with real tools (Poppler, DjVuLibre, OpenCV,
 scikit-image, Tesseract; Kraken as an option), scored against gold transcriptions with
-`clear-eyes bench`. The typography loop, the judge and the cropper are still empty slots (see "Open
+`cassiodorus bench`. The typography loop, the judge and the cropper are still empty slots (see "Open
 items").
 
 Before layout, a book probe reads three pages with Tesseract's Latin and Fraktur models. The typeface
@@ -28,19 +28,19 @@ models (`catmus-ce1.mlmodel`, `frk-ce1.mlmodel`) did worse as second readers tha
 (1.397%, 2.593%), probably because they learned the same errors as Tesseract.
 
 ```
-uv run clear-eyes run SOURCE --work WORKDIR [--profile local] [--from N] [--to N]
+uv run cassiodorus run SOURCE --work WORKDIR [--profile local] [--from N] [--to N]
     # SOURCE: a PDF, a DjVu file, or a folder of page images
-uv run clear-eyes bench --name RUN [--split dev] [--strata de-fraktur,en] [--books N] [--pages 12] [--set KEY=VALUE]
+uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--books N] [--pages 12] [--set KEY=VALUE]
     # scores the pipeline on gold pages of downloaded corpus books; results in runs/bench/RUN/
     # --same-as RUN: exactly RUN's books, to compare variants while downloads continue
     # --set options: target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
     #   tesseract_models=script|lang|lang+script, engine=kraken
-uv run clear-eyes lines --out corpus/lines/NAME [--pages 40]
+uv run cassiodorus lines --out corpus/lines/NAME [--pages 40]
     # training lines (crop + gold text) from train-split DTA and Wikisource books, aligned to the OCR lines
-uv run clear-eyes train-tess --lines corpus/lines/NAME --base models/tessdata_best/Fraktur.traineddata --name NEW
+uv run cassiodorus train-tess --lines corpus/lines/NAME --base models/tessdata_best/Fraktur.traineddata --name NEW
     # fine-tunes a Tesseract float model on those lines; writes models/tessdata_mixed/NEW.traineddata
-uv run clear-eyes stages            # the eight stages
-uv run clear-eyes profiles          # local / hybrid / max-quality
+uv run cassiodorus stages            # the eight stages
+uv run cassiodorus profiles          # local / hybrid / max-quality
 PYTHONPATH=src:tests .venv/bin/python -m unittest discover -s tests
 ```
 
@@ -71,10 +71,10 @@ whose gold covers only part of the page.
 
 ## Training
 
-Recognizers are fine-tuned on the train split only. `clear-eyes lines` runs the pipeline on train
+Recognizers are fine-tuned on the train split only. `cassiodorus lines` runs the pipeline on train
 pages, aligns its OCR lines to the gold page text and keeps line crops whose gold segment is cut at
 gold line breaks (or, for gold in paragraphs, between words with matching ends) and agrees with the
-OCR (`training/lines.py`). `clear-eyes train-tess` fine-tunes a Tesseract float model on them
+OCR (`training/lines.py`). `cassiodorus train-tess` fine-tunes a Tesseract float model on them
 (`training/tesseract_train.py`), optionally adding characters the base model lacks (`--extend`:
 Vietnamese letters, Romanian ĭ, long s in Antiqua, and signs such as §); lines holding an added
 character are repeated ten times in the training list. Wikisource train books are used through their
@@ -95,7 +95,7 @@ accuracy 97.2%).
 
 ## Scoring
 
-`src/clear_eyes/evaluation.py` defines two character error rates per page:
+`src/cassiodorus/evaluation.py` defines two character error rates per page:
 
 - **strict**: every difference from the transcription counts (NFC, whitespace collapsed);
 - **adjusted**: transcription conventions are removed from both sides first (`ADJUSTMENTS`): long s,
@@ -114,22 +114,22 @@ the dev split and score the test split only at checkpoints.
 
 | Path | What |
 | --- | --- |
-| `src/clear_eyes/model/` | Document model (geometry + meaning) and its JSON round trip |
-| `src/clear_eyes/stages.py` | The eight stages; each degrades with a flag when its tool slot is empty |
-| `src/clear_eyes/pipeline.py` | Stage runner; a stage's cache key covers its input, profile, code and tools |
-| `src/clear_eyes/tools.py` | Tool slots (`Toolkit`), their interfaces, and `default_toolkit` (the approved tools) |
-| `src/clear_eyes/adapters/` | Wrappers around external tools: sources (Poppler, DjVuLibre), preprocess (OpenCV), Tesseract (with the book probe), Kraken |
-| `src/clear_eyes/language.py` | Language identification from function words |
-| `src/clear_eyes/training/` | Training lines from gold pages; Tesseract fine-tuning |
-| `src/clear_eyes/structure.py` | Stage 5 rules: page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
-| `src/clear_eyes/backends/` | Recognizer, layout and judge interfaces; router; remote-result cache |
-| `src/clear_eyes/typography.py` | Font-loop control flow: each pass re-decides word styles and scripts, refines the glyph clusters against the previous pass's fonts and line matches, then rebuilds fonts |
-| `src/clear_eyes/boundaries.py` | Script boundaries: first estimate from text, look-alike letters, re-reading words in a new script |
-| `src/clear_eyes/emit/` | ALTO 4, page-for-page LuaLaTeX, quality report |
-| `src/clear_eyes/scripts.py` | Script plugins (support level, direction, LaTeX language) |
-| `src/clear_eyes/gold.py` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI) |
-| `src/clear_eyes/evaluation.py` | Edit distance, strict and adjusted CER |
-| `src/clear_eyes/bench.py` | The benchmark runner |
+| `src/cassiodorus/model/` | Document model (geometry + meaning) and its JSON round trip |
+| `src/cassiodorus/stages.py` | The eight stages; each degrades with a flag when its tool slot is empty |
+| `src/cassiodorus/pipeline.py` | Stage runner; a stage's cache key covers its input, profile, code and tools |
+| `src/cassiodorus/tools.py` | Tool slots (`Toolkit`), their interfaces, and `default_toolkit` (the approved tools) |
+| `src/cassiodorus/adapters/` | Wrappers around external tools: sources (Poppler, DjVuLibre), preprocess (OpenCV), Tesseract (with the book probe), Kraken |
+| `src/cassiodorus/language.py` | Language identification from function words |
+| `src/cassiodorus/training/` | Training lines from gold pages; Tesseract fine-tuning |
+| `src/cassiodorus/structure.py` | Stage 5 rules: page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
+| `src/cassiodorus/backends/` | Recognizer, layout and judge interfaces; router; remote-result cache |
+| `src/cassiodorus/typography.py` | Font-loop control flow: each pass re-decides word styles and scripts, refines the glyph clusters against the previous pass's fonts and line matches, then rebuilds fonts |
+| `src/cassiodorus/boundaries.py` | Script boundaries: first estimate from text, look-alike letters, re-reading words in a new script |
+| `src/cassiodorus/emit/` | ALTO 4, page-for-page LuaLaTeX, quality report |
+| `src/cassiodorus/scripts.py` | Script plugins (support level, direction, LaTeX language) |
+| `src/cassiodorus/gold.py` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI) |
+| `src/cassiodorus/evaluation.py` | Edit distance, strict and adjusted CER |
+| `src/cassiodorus/bench.py` | The benchmark runner |
 | `corpus/` | Catalog, selection and download scripts for the gold-standard corpus |
 
 ## Open items

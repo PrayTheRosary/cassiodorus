@@ -5,12 +5,12 @@ from __future__ import annotations
 import random
 import unittest
 
-from clear_eyes.bench import split_word_adjust
-from clear_eyes.evaluation import adjust, levenshtein, score_page
-from clear_eyes.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
-from clear_eyes.model import Box, Line, Page, PageImages, Region, RegionType, Word
-from clear_eyes.structure import mark_furniture
-from clear_eyes.training.lines import align_lines
+from cassiodorus.bench import split_word_adjust
+from cassiodorus.evaluation import adjust, levenshtein, score_page
+from cassiodorus.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
+from cassiodorus.model import Box, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.structure import mark_furniture
+from cassiodorus.training.lines import align_lines
 
 
 def _dp(a, b) -> int:
@@ -170,7 +170,7 @@ class RomanianCommaTest(unittest.TestCase):
 
 class LettersTest(unittest.TestCase):
     def test_vietnamese_verse_by_its_letters(self):
-        from clear_eyes.language import identify
+        from cassiodorus.language import identify
         verse = "Thiếu chi thợ ở trên nhì, Gáe lò đường phối ở tà mé sông. Chảo lò thợ sắm sáng dùng."
         self.assertEqual(identify(verse).languages, ("vi",))
         self.assertEqual(identify("Pater Thisbēs. Hem! Venī mēcum, filia mea.").languages, ())
