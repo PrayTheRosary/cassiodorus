@@ -10,6 +10,7 @@ from clear_eyes.evaluation import adjust, levenshtein, score_page
 from clear_eyes.gold import html_to_text, tei_pages, wikisource_gold
 from clear_eyes.model import Box, Line, Page, PageImages, Region, RegionType, Word
 from clear_eyes.structure import mark_furniture
+from clear_eyes.training.lines import align_lines
 
 
 def _dp(a, b) -> int:
@@ -95,3 +96,21 @@ class FurnitureTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LineAlignmentTest(unittest.TestCase):
+    @staticmethod
+    def _lines(*texts):
+        return [Line(f"l{i}", Box(0, i * 10, 100, 10), [Word(t, Box(0, 0, 1, 1))]) for i, t in enumerate(texts)]
+
+    def test_gold_with_line_breaks(self):
+        gold = "Erste Zeile hier\nzweite Zei¬\nle mit Fehler\ndritte Zeile."
+        pairs = align_lines(self._lines("Erste Zeile hier", "zweite Zei-", "le rnit Fehler", "dritte Zeile,"), gold)
+        self.assertEqual([p.gold for p in pairs][:2], ["Erste Zeile hier", "zweite Zei-"])
+        self.assertIn("dritte Zeile.", [p.gold for p in pairs])
+
+    def test_gold_in_paragraphs_drops_hyphenated_lines(self):
+        gold = "Erste Zeile hier zweite Zeile mit Fehler und ein Zimmer dritte Zeile."
+        lines = self._lines("Erste Zeile hier", "zweite Zeile rnit Fehler", "und ein Zim-", "mer dritte Zeile.")
+        self.assertEqual([p.gold for p in align_lines(lines, gold, by_lines=False)],
+                         ["Erste Zeile hier", "zweite Zeile mit Fehler"])

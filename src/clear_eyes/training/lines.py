@@ -76,20 +76,38 @@ def _snap(gold: str, pos: int) -> int | None:
     return best
 
 
-def align_lines(lines: list[Line], gold: str) -> list[LinePair]:
-    """Cut page gold at the OCR line boundaries; keep pairs whose cut lands on gold line breaks and agrees."""
+def _snap_word(gold: str, pos: int) -> int | None:
+    """The word boundary nearest pos (within SNAP), as the position of the next word's first letter."""
+    for d in range(SNAP + 1):
+        for q in (pos - d, pos + d):
+            if q == 0 or q == len(gold) or (0 < q < len(gold) and gold[q - 1].isspace() and not gold[q].isspace()):
+                return q
+    return None
+
+
+def _ends_agree(segment: str, text: str, k: int = 3) -> bool:
+    return segment[:k] == text[:k] and segment[-k:] == text[-k:]
+
+
+def align_lines(lines: list[Line], gold: str, by_lines: bool = True) -> list[LinePair]:
+    """Cut page gold at the OCR line boundaries and keep the pairs that agree.
+
+    by_lines: the gold records printed line breaks, and a cut must land on one. Otherwise (gold in
+    paragraphs) a cut must land between words and both ends of the line must read the same in OCR and
+    gold, which drops lines ending in a hyphenated word (the gold joins it) and any shifted cut."""
     texts = [ln.text for ln in lines]
     ocr = "\n".join(texts)
     mapping = _position_map(ocr, gold)
+    snap = _snap if by_lines else _snap_word
     pairs, start = [], 0
     for ln, text in zip(lines, texts):
         end = start + len(text)
-        g0, g1 = _snap(gold, mapping[start]), _snap(gold, mapping[min(end + 1, len(ocr))])
+        g0, g1 = snap(gold, mapping[start]), snap(gold, mapping[min(end + 1, len(ocr))])
         start = end + 1
         if g0 is None or g1 is None or g1 <= g0:
             continue
         segment = gold[g0:g1].strip().replace("¬", "-")
-        if len(segment) < MIN_GOLD_CHARS:
+        if len(segment) < MIN_GOLD_CHARS or (not by_lines and not _ends_agree(segment, text.strip())):
             continue
         cer = levenshtein(segment, text) / len(segment)
         if cer <= MAX_LINE_CER:
@@ -114,15 +132,14 @@ def book_lines(book: BenchBook, out_dir: Path, options: dict[str, str]) -> list[
     records = []
     for page, n in zip(final.pages, numbers):
         gold = book.gold[n].body
-        if not has_line_breaks(gold):
-            continue
+        by_lines = has_line_breaks(gold)
         image = cv2.imread(str(work / "work" / page.images.gray), cv2.IMREAD_GRAYSCALE)
         h, w = image.shape
         body = _body_lines(page)
         if not body:
             continue
         tall = MAX_HEIGHT * median(ln.box.h for ln in body)
-        for pair in align_lines(body, gold):
+        for pair in align_lines(body, gold, by_lines):
             b = pair.line.box
             if b.h > tall:
                 continue
