@@ -16,6 +16,22 @@ from .stages import STAGES
 from .tools import default_toolkit
 
 
+THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+
+
+def _cpus() -> int:
+    """CPUs this process may use (fewer than the machine's when pinned with taskset)."""
+    return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
+
+
+def _share_threads(workers: int) -> None:
+    """Each worker process gets its share of the CPUs for numerical and OpenMP threads; otherwise every
+    worker's maths uses all of them and the machine is oversubscribed. Set before any pool starts."""
+    share = str(max(1, _cpus() // max(1, workers)))
+    for var in THREAD_VARS:
+        os.environ.setdefault(var, share)
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     if not Path(args.source).exists():
         print(f"cassiodorus: no such source: {args.source}", file=sys.stderr)
@@ -28,6 +44,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_bench(args: argparse.Namespace) -> int:
+    _share_threads(args.workers)  # before numpy is imported
     from .bench import run_bench  # imports the tool adapters; keep plain commands fast
 
     options = dict(kv.split("=", 1) for kv in args.set)
@@ -39,6 +56,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
 
 
 def _cmd_lines(args: argparse.Namespace) -> int:
+    _share_threads(args.workers)  # before numpy is imported
     from .training.lines import build_lines
 
     options = dict(kv.split("=", 1) for kv in args.set)
@@ -95,7 +113,7 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--strata", default="", help="comma-separated strata (default: all)")
     bench.add_argument("--books", type=int, default=0, help="at most this many books (0 = all)")
     bench.add_argument("--pages", type=int, default=12, help="gold pages per book")
-    bench.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    bench.add_argument("--workers", type=int, default=max(1, _cpus() - 2))
     bench.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="toolkit option")
     bench.add_argument("--same-as", default="", help="score exactly the books of this earlier run")
     bench.add_argument("--corpus", default="corpus")
@@ -105,7 +123,7 @@ def _parser() -> argparse.ArgumentParser:
     lines.add_argument("--out", required=True)
     lines.add_argument("--strata", default="")
     lines.add_argument("--pages", type=int, default=40, help="pages per book")
-    lines.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    lines.add_argument("--workers", type=int, default=max(1, _cpus() - 2))
     lines.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="toolkit option")
     lines.add_argument("--corpus", default="corpus")
     lines.set_defaults(func=_cmd_lines)
@@ -121,7 +139,7 @@ def _parser() -> argparse.ArgumentParser:
     tt.add_argument("--iterations", type=int, default=10000)
     tt.add_argument("--learning-rate", type=float, default=0.0001)
     tt.add_argument("--typeface", default="", help="only lines from books of this typeface (Fraktur, Antiqua; !Fraktur = all others)")
-    tt.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    tt.add_argument("--workers", type=int, default=max(1, _cpus() - 2))
     tt.set_defaults(func=_cmd_train_tess)
     cmp_ = sub.add_parser("compare", help="compare two bench runs per book on the pages both scored")
     cmp_.add_argument("a")
