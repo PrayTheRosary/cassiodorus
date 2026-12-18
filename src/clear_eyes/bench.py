@@ -131,6 +131,11 @@ def _page_image(book: BenchBook, n: int) -> Path:
         return found[0]
     meta = json.loads((book.directory / "meta.json").read_text())
     scan = book.directory / meta["scan_file"]
+    if scan.is_dir():  # an index of separate page images
+        found = sorted(scan.glob(f"{n:04d}.*"))
+        if not found:
+            raise RuntimeError("no image for this page")
+        return found[0]
     dest = book.directory / "pages" / f"{n:04d}"
     found = sorted(dest.glob("master.*")) if dest.exists() else []
     if found:

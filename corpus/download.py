@@ -38,7 +38,8 @@ USER_AGENT = "clear-eyes-corpus/0.1 (OCR research corpus of public-domain books;
 DTA_BULK = "https://www.deutschestextarchiv.de/media/download/dta_komplett_2026-02-10.zip"
 DTA_ZIP = HERE / "sources" / "dta" / "dta_komplett_2026-02-10.zip"
 DTA_IMAGE = "https://www.deutschestextarchiv.de/media/images/{id}/{id}_{n:04d}_1600px.jpg"
-MIN_INTERVAL = {"api": 2.0, "file": 0.5}  # seconds between requests of each kind
+MIN_INTERVAL = {"api": 2.0, "file": 0.5, "image": 3.0}  # seconds between requests of each kind
+# ("image": Wikisource page images, many small files from Wikimedia's upload server)
 SPLIT_ORDER = {"dev": 0, "test": 1, "train": 2}
 _last: dict[str, float] = defaultdict(float)
 
@@ -60,7 +61,7 @@ def fetch(url: str, kind: str = "file", data: bytes | None = None) -> bytes:
         except urllib.error.HTTPError as e:
             if e.code in (403, 404, 410):
                 raise
-            delay = int(e.headers.get("Retry-After") or 0) or 15 * (attempt + 1)
+            delay = max(int(e.headers.get("Retry-After") or 0), 30 * 2 ** attempt if e.code == 429 else 15 * (attempt + 1))
             log(f"  HTTP {e.code}; sleeping {delay}s")
             time.sleep(delay)
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
@@ -194,17 +195,43 @@ def get_wikisource_gold(book: Path, wiki: str) -> int:
     return fetched
 
 
+def get_page_images(wiki: str, pages: list[dict], dest: Path) -> None:
+    """For an index made of separate images: each Page:<name> shows File:<name>; saved as NNNN<ext>."""
+    if not pages:
+        raise RuntimeError("index has no pages")
+    for start in range(0, len(pages), 50):
+        batch = pages[start:start + 50]
+        files = {"File:" + p["title"].split(":", 1)[1]: p["n"] for p in batch}
+        got = api(wiki, action="query", titles="|".join(files), prop="imageinfo", iiprop="url")["query"]
+        renamed = {r["to"]: r["from"] for r in got.get("normalized", [])}
+        for info in got["pages"]:
+            n = files.get(renamed.get(info["title"], info["title"]))
+            if n is None or not info.get("imageinfo"):
+                continue
+            url = info["imageinfo"][0]["url"]
+            image = dest / f"{n:04d}{Path(urllib.parse.urlsplit(url).path).suffix.lower()}"
+            if not image.exists():
+                save(image, fetch(url, "image"))
+    if not dest.exists():
+        raise RuntimeError("no page images found")
+
+
 def get_wikisource(row: dict) -> Path:
     wiki, index_title = wikisource_index(row)
     book = DATA / "wikisource" / wiki / slug(index_title.split(":", 1)[1])
     if (book / "meta.json").exists():
         return book
-    url = wikisource_scan_url(wiki, index_title, row)
-    ext = Path(urllib.parse.urlsplit(url).path).suffix.lower() or ".bin"
-    scan = book / f"scan{ext}"
-    if not scan.exists():
-        save(scan, fetch(url))
     pages = wikisource_pages(wiki, index_title)
+    try:
+        url = wikisource_scan_url(wiki, index_title, row)
+    except RuntimeError:  # an index of separate page images, one file per Page:
+        scan = book / "images"
+        get_page_images(wiki, pages, scan)
+    else:
+        ext = Path(urllib.parse.urlsplit(url).path).suffix.lower() or ".bin"
+        scan = book / f"scan{ext}"
+        if not scan.exists():
+            save(scan, fetch(url))
     save(book / "pages.jsonl", "".join(json.dumps(p, ensure_ascii=False) + "\n" for p in pages).encode())
     if row["split"] in ("dev", "test"):
         get_wikisource_gold(book, wiki)
