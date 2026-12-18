@@ -104,8 +104,10 @@ MODELS = Path(__file__).resolve().parents[2] / "models" / "tessdata_mixed"
 # Our fine-tuned Tesseract models, used when present (built with `clear-eyes train-tess`; git-ignored).
 # Latin_ce is trained on German Antiqua only: better for German and English on dev, slightly worse for
 # French, Danish, Polish and Catalan, so it serves German books until other languages have training lines.
-# Latin_ml has the Vietnamese letters the Latin model lacks (dev Vietnamese 23.1% -> 22.2%).
-FINE_TUNED = {"tesseract_fraktur": "Fraktur_ce2", "tesseract_latin": "vi:Latin_ml,de:Latin_ce,*:Latin"}
+# Latin_vi, fine-tuned from Latin_ml on Vietnamese lines, reads Vietnamese best alone (dev 22.2% ->
+# 17.8%); with Tesseract's vie model beside it, 21.7%.
+FINE_TUNED = {"tesseract_fraktur": "Fraktur_ce2", "tesseract_latin": "vi:Latin_vi,de:Latin_ce,*:Latin"}
+FINE_TUNED_MODES = "vi:script,*:lang+script"  # tesseract_models with the fine-tuned models
 
 
 def _with_fine_tuned(options: dict[str, str]) -> dict[str, str]:
@@ -120,6 +122,7 @@ def _with_fine_tuned(options: dict[str, str]) -> dict[str, str]:
         out["tessdata"] = str(MODELS)
         for key, spec in found.items():
             out.setdefault(key, spec)
+        out.setdefault("tesseract_models", FINE_TUNED_MODES)
     return out
 
 

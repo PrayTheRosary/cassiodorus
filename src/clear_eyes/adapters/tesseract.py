@@ -138,7 +138,9 @@ def book_model(script: str, languages: tuple[str, ...], mode: str, fraktur: str 
                frk: bool = True) -> str:
     """Tesseract -l value for a book. Fraktur books keep the Fraktur script model (plus frk for German):
     the language models for German, Danish etc. are trained on Antiqua. fraktur and latin name the script
-    models to use (e.g. our fine-tuned ones), as pick_model specs."""
+    models to use (e.g. our fine-tuned ones), and mode one of MODEL_MODES, all as pick_model specs
+    ("vi:script,*:lang+script": a language whose own script model is trained needs no language model)."""
+    mode = pick_model(mode, languages) or "lang+script"
     if script == "Latf":
         # frk (German Fraktur) alongside the script model: 1.7% vs 3.0% adjusted CER on dev German Fraktur
         return pick_model(fraktur, languages) + ("+frk" if frk and "de" in languages else "")
@@ -167,7 +169,8 @@ class TesseractSession:
     """
 
     image: str = "gray"  # which page image Tesseract reads: "gray" or "bilevel"
-    mode: str = "lang+script"  # one of MODEL_MODES; lang+script scored best on dev (bench mode-*)
+    mode: str = "lang+script"  # one of MODEL_MODES, or a pick_model spec of them; lang+script scored best on
+    # dev (bench mode-*), except where our fine-tuned script model knows the language (Vietnamese)
     fraktur: str = "Fraktur"  # Tesseract script model for Fraktur books
     latin: str = "Latin"  # Tesseract script model for Antiqua books
     frk: bool = True  # add Tesseract's frk model to the Fraktur model for German
