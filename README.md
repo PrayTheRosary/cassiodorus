@@ -11,13 +11,17 @@ items").
 Before layout, a book probe reads three pages with Tesseract's Latin and Fraktur models. The typeface
 is Fraktur when the Fraktur model's mean word confidence leads by more than 0.05 (function words
 cannot tell: each model reads the other typeface well enough); the languages come from function
-words (`language.py`). That choice picks the recognition model for the whole book (e.g.
+words (`language.py`). When neither read finds a language, the Greek, Cyrillic and Hebrew models are
+tried; one wins only with a higher function-word rate and a higher mean word confidence than the
+Latin read (a garbled read of a Latin page can hit short Greek words). That choice picks the
+recognition model for the whole book (e.g.
 `deu+Latin_ce`, `Fraktur_ce2+frk`). Our fine-tuned models are used when present in
 `models/tessdata_mixed` (`tools.FINE_TUNED`).
 
 Optionally (`--set second_reader=kraken`) Kraken re-reads every Latin-script line Tesseract found,
 and where the two readings differ, the one with more dictionary words is kept (`lexicon.py`: word
-lists extracted from Tesseract's language models).
+lists extracted from Tesseract's language models). `--set kraken_latn=<file>` (or `kraken_latf`)
+picks another model under `models/kraken/`, such as our fine-tuned `catmus-ce1.mlmodel`.
 
 ```
 uv run clear-eyes run SOURCE --work WORKDIR [--profile local] [--from N] [--to N]
