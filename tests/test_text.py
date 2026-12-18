@@ -114,7 +114,7 @@ class FurnitureTest(unittest.TestCase):
             p = page(text)
             self.assertEqual(mark_furniture(p), 0)  # 700 is past 12% of 5300
             p = page(text)
-            self.assertEqual(mark_furniture(p, top=850), 1)
+            self.assertEqual(mark_furniture(p, top=850, capitals=True), 1)
             self.assertEqual(p.regions[0].type, kind)
 
     def test_margin_line_numbers(self):
