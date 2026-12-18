@@ -10,10 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from .backends import Judge, LayoutAnalyzer, Recognizer
+from .core.paths import MODELS as REPO_MODELS
+from .engines.base import Judge, LayoutAnalyzer, Recognizer
 from .model import Book, Page, Region
-from .typography import TypographyParts
-from .workspace import Workspace
+from .typography.loop import TypographyParts
+from .core.workspace import Workspace
 
 
 @dataclass
@@ -100,7 +101,7 @@ class Toolkit:
         return "|".join(names(x) for x in slots) + "|" + ",".join(f"{k}={v}" for k, v in sorted(self.options.items()))
 
 
-MODELS = Path(__file__).resolve().parents[2] / "models" / "tessdata_mixed"
+MODELS = REPO_MODELS / "tessdata_mixed"
 # Our fine-tuned Tesseract models, used when present (built with `cassiodorus train-tess`; git-ignored).
 # Latin_ce is trained on German Antiqua only: better for German and English on dev, slightly worse for
 # French, Danish, Polish and Catalan, so it serves German books until other languages have training lines.
@@ -147,10 +148,10 @@ def default_toolkit(**options: str) -> Toolkit:
     glyphs = 1: stage 4 cuts and clusters glyphs by shape and corrects letters its nearest neighbours by
       shape agree are another letter, where that makes a dictionary word (adapters/glyphs.py).
     """
-    from .adapters.preprocess import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
-    from .adapters.sources import SourceExtractor
-    from .adapters.tesseract import TesseractLayout, TesseractRecognizer, TesseractSession
-    from .structure import FurnitureRules
+    from .preprocess.opencv import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
+    from .ingest.sources import SourceExtractor
+    from .engines.tesseract import TesseractLayout, TesseractRecognizer, TesseractSession
+    from .structure.furniture import FurnitureRules
 
     options = _with_fine_tuned(options)
     session = TesseractSession(image=options.get("tesseract_image", "gray"),
@@ -161,14 +162,14 @@ def default_toolkit(**options: str) -> Toolkit:
                                tessdata=options.get("tessdata", ""))
     scripts = ("Latn", "Latf", "Grek", "Cyrl", "Hebr")
     if options.get("engine") == "kraken":
-        from .adapters.kraken import KrakenLayout, KrakenRecognizer
+        from .engines.kraken import KrakenLayout, KrakenRecognizer
 
         kraken = KrakenLayout(session, options.get("kraken_device", "cuda:0"))
         layout, recognizers = [kraken], [KrakenRecognizer(kraken, s) for s in scripts]
     else:
         layout, recognizers = [TesseractLayout(session)], [TesseractRecognizer(session, s) for s in scripts]
         if options.get("second_reader") == "kraken":
-            from .adapters.kraken import SecondReader
+            from .engines.kraken import SecondReader
 
             device = options.get("kraken_device", "cuda:0")
             models = {k: options[o] for k, o in (("Latn", "kraken_latn"), ("Latf", "kraken_latf")) if options.get(o)}
@@ -176,7 +177,7 @@ def default_toolkit(**options: str) -> Toolkit:
                            for r in recognizers]
     typography = None
     if options.get("glyphs") == "1":
-        from .adapters.glyphs import glyph_parts
+        from .typography.glyphs import glyph_parts
 
         typography = glyph_parts()
     return Toolkit(

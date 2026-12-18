@@ -17,7 +17,7 @@ import statistics
 from pathlib import Path
 
 from ..model import TEXT_REGIONS, Book, Direction, Line, Page, Region, TextStyle, Word
-from ..scripts import POLYGLOSSIA, script_info
+from ..text.scripts import POLYGLOSSIA, script_info
 from .runs import style_runs
 
 PLACEHOLDER_FONT = "FreeSerif"

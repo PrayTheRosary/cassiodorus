@@ -18,7 +18,7 @@ import numpy as np
 from skimage.filters import threshold_sauvola
 
 from ..model import Page
-from ..workspace import Workspace
+from ..core.workspace import Workspace
 
 MAX_SKEW_DEG = 4.0
 TARGET_LETTER = 0  # median letter height to scale up to, in pixels; 0 = never scale (see OpenCvPreprocessor)

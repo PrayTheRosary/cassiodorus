@@ -11,20 +11,20 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from cassiodorus.backends import Router
-from cassiodorus.config import BackendKind, get_profile
+from cassiodorus.recognize.router import Router
+from cassiodorus.core.config import BackendKind, get_profile
 from cassiodorus.emit import book_to_latex, page_to_alto, tex_escape
-from cassiodorus.evaluation import cer, wer
+from cassiodorus.evaluation.scoring import cer, wer
 from cassiodorus.model import (
     Book, Box, Font, Glyph, Page, PageImages, Region, RegionType, TextStyle, WordRef, book_from_dict, book_to_dict,
 )
-from cassiodorus.netguard import NetworkBlocked, no_network
+from cassiodorus.core.netguard import NetworkBlocked, no_network
 from cassiodorus.pipeline import run_pipeline
-from cassiodorus.scripts import graphemes, mixed_scripts, text_script, to_script
+from cassiodorus.text.scripts import graphemes, mixed_scripts, text_script, to_script
 from cassiodorus.stages import Context, Recognize
 from cassiodorus.tools import Toolkit
-from cassiodorus.typography import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
-from cassiodorus.workspace import Workspace
+from cassiodorus.typography.loop import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
+from cassiodorus.core.workspace import Workspace
 
 from fakes import FakeCropper, FakeExtractor, FakeLayout, FakeRecognizer, FakeTagger, make_line
 

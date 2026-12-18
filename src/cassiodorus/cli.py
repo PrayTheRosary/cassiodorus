@@ -11,7 +11,7 @@ import os
 import sys
 from pathlib import Path
 
-from .config import PROFILES, get_profile
+from .core.config import PROFILES, get_profile
 from .pipeline import run_pipeline
 from .stages import STAGES
 from .tools import default_toolkit
@@ -55,7 +55,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_bench(args: argparse.Namespace) -> int:
     _share_threads(args.workers)  # before numpy is imported
-    from .bench import run_bench  # imports the tool adapters; keep plain commands fast
+    from .evaluation.bench import run_bench  # imports the tool adapters; keep plain commands fast
 
     options = dict(kv.split("=", 1) for kv in args.set)
     strata = set(args.strata.split(",")) if args.strata else None
@@ -86,7 +86,7 @@ def _cmd_train_tess(args: argparse.Namespace) -> int:
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
-    from .bench import compare_runs
+    from .evaluation.bench import compare_runs
 
     print(compare_runs(Path(args.runs) / args.a, Path(args.runs) / args.b))
     return 0

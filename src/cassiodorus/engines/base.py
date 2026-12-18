@@ -9,9 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
-from ..config import BackendKind
+from ..core.config import BackendKind
 from ..model import Line, Notation, Page, Provenance, Region, RegionType, Word
-from ..workspace import Workspace
+from ..core.workspace import Workspace
 
 
 @dataclass

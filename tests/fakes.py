@@ -6,11 +6,11 @@ import shutil
 import socket
 from pathlib import Path
 
-from cassiodorus.backends import RegionRead
-from cassiodorus.config import BackendKind
+from cassiodorus.engines.base import RegionRead
+from cassiodorus.core.config import BackendKind
 from cassiodorus.model import Baseline, Box, Glyph, Line, LineEnd, Page, Provenance, Region, RegionType, Word
 from cassiodorus.tools import ExtractedPage
-from cassiodorus.workspace import Workspace
+from cassiodorus.core.workspace import Workspace
 
 
 def make_line(line_id: str, words: list[str], x: int, y: int, end: LineEnd = LineEnd.NONE) -> Line:

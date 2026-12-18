@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..workspace import sha256_bytes
+from ..core.workspace import sha256_bytes
 
 
 def cache_key(backend: str, model: str, version: str, prompt_sha256: str, crop_sha256: str) -> str:

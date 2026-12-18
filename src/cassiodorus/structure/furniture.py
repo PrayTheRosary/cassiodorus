@@ -12,8 +12,8 @@ import re
 from dataclasses import replace
 from statistics import median
 
-from .model import FURNITURE, TEXT_REGIONS, Book, Box, Line, Page, Region, RegionType
-from .workspace import Workspace
+from ..model import FURNITURE, TEXT_REGIONS, Book, Box, Line, Page, Region, RegionType
+from ..core.workspace import Workspace
 
 NUMBER = re.compile(r"^[\[\(\-–—*.\s]*(\d{1,4}|[ivxlcdmIVXLCDM]{1,8})[\]\)\-–—*.\s]*$")
 # a header carrying its page number (Arabic, or Roman in front matter) at one end

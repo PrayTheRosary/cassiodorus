@@ -14,7 +14,9 @@ import tempfile
 from functools import lru_cache
 from pathlib import Path
 
-LEXICONS = Path(__file__).resolve().parents[2] / "models" / "lexicons"
+from ..core.paths import MODELS as REPO_MODELS
+
+LEXICONS = REPO_MODELS / "lexicons"
 TESSDATA = Path("/usr/share/tesseract-ocr/5/tessdata")
 WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
 HISTORIC = str.maketrans({"ſ": "s", "ꝛ": "r"})  # printed forms the modern lists spell otherwise

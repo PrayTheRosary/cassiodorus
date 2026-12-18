@@ -14,10 +14,10 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable
 
-from .backends import Router
-from .model import Book, Line, Page, Region, WordRef
-from .scripts import Support, mixed_scripts, script_info, text_script, to_script
-from .workspace import Workspace
+from .router import Router
+from ..model import Book, Line, Page, Region, WordRef
+from ..text.scripts import Support, mixed_scripts, script_info, text_script, to_script
+from ..core.workspace import Workspace
 
 
 def _compatible(a: str, b: str) -> bool:

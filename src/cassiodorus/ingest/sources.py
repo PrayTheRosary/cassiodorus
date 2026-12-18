@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image
 
 from ..tools import ExtractedPage
-from ..workspace import Workspace
+from ..core.workspace import Workspace
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".jp2", ".bmp", ".pgm", ".ppm", ".pbm", ".webp"}
 RENDER_DPI = 400

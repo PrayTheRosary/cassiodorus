@@ -10,8 +10,8 @@ from unittest import mock
 
 import numpy as np
 
-from cassiodorus import gpu
-from cassiodorus.adapters.glyphs import _word_edges, _worth_changing
+from cassiodorus.core import gpu
+from cassiodorus.typography.glyphs import _word_edges, _worth_changing
 from cassiodorus.model import Box
 
 LEXICON = [frozenset({"vous", "toujours", "garçons", "inden", "indem", "ausschuss"})]

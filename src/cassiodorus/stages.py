@@ -14,15 +14,15 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from typing import Protocol, TypeVar
 
-from .backends import Router
-from .boundaries import label_from_text, misread_scripts, reread_refs, reread_words
-from .config import Profile
+from .recognize.router import Router
+from .recognize.boundaries import label_from_text, misread_scripts, reread_refs, reread_words
+from .core.config import Profile
 from .emit import book_to_latex, build_report, page_to_alto
 from .model import TEXT_REGIONS, Book, Box, Flag, Page, PageImages, Provenance, Region, RegionType
-from .scripts import Support, script_info
+from .text.scripts import Support, script_info
 from .tools import Toolkit
-from .typography import LabelPolicy, run_font_loop
-from .workspace import Workspace
+from .typography.loop import LabelPolicy, run_font_loop
+from .core.workspace import Workspace
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")

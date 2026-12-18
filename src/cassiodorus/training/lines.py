@@ -25,8 +25,8 @@ from statistics import median
 
 import cv2
 
-from ..bench import BenchBook, find_books, run_sample
-from ..evaluation import levenshtein
+from ..evaluation.bench import BenchBook, find_books, run_sample
+from ..evaluation.scoring import levenshtein
 from ..model import FURNITURE, TEXT_REGIONS, Line, Page
 
 MAX_LINE_CER = 0.35  # catches misaligned cuts (far higher); lines OCR misreads are the ones worth training on

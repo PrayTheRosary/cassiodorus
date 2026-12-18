@@ -15,12 +15,12 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Profile
+from .core.config import Profile
 from .model import Book, dump_book, load_book
-from .netguard import no_network
+from .core.netguard import no_network
 from .stages import STAGES, Context, MissingTool, Stage
 from .tools import Toolkit
-from .workspace import StageManifest, Workspace, create_workspace, sha256_file, sha256_source
+from .core.workspace import StageManifest, Workspace, create_workspace, sha256_file, sha256_source
 
 
 log = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ class StageOutcome:
     detail: str = ""
 
 
-OUTSIDE_PIPELINE = ("bench.py", "cli.py", "evaluation.py", "gold.py", "training/")  # cannot change stage output
+OUTSIDE_PIPELINE = ("cli.py", "evaluation/", "training/")  # cannot change stage output
 
 
 def code_fingerprint(tools: Toolkit) -> str:

@@ -21,18 +21,19 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from ..backends.base import RegionRead
-from ..config import BackendKind
-from ..gpu import gpu_env
+from ..core.paths import MODELS as REPO_MODELS, ROOT
+from .base import RegionRead
+from ..core.config import BackendKind
+from ..core.gpu import gpu_env
 from ..model import Baseline, Book, Box, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
-from ..workspace import Workspace
-from ..lexicon import known, lexicon
+from ..core.workspace import Workspace
+from ..text.lexicon import known, lexicon
 from .tesseract import LANGUAGE_MODELS, TesseractLayout, TesseractSession
 
 log = logging.getLogger(__name__)
 
-KRAKEN = Path(__file__).resolve().parents[3] / ".venv-kraken" / "bin" / "kraken"
-MODELS = Path(__file__).resolve().parents[3] / "models" / "kraken"
+KRAKEN = ROOT / ".venv-kraken" / "bin" / "kraken"
+MODELS = REPO_MODELS / "kraken"
 KRAKEN_MODELS = {"Latn": "catmus-print-large.mlmodel", "Latf": "austriannewspapers.mlmodel"}
 # Languages whose books the second reader leaves alone, per script: measured worse on dev (CATMuS lacks
 # Polish letters; Romanian 2.35% -> 2.91%).

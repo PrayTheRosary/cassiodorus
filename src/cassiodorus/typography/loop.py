@@ -27,8 +27,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from .model import TEXT_REGIONS, Book, Font, Line, Page, TextStyle, WordRef
-from .workspace import Workspace
+from ..model import TEXT_REGIONS, Book, Font, Line, Page, TextStyle, WordRef
+from ..core.workspace import Workspace
 
 
 @dataclass

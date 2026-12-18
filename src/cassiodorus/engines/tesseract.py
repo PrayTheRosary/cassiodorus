@@ -28,12 +28,13 @@ from pathlib import Path
 
 import cv2
 
-from ..backends.base import RegionRead
-from ..language import LanguageGuess, identify
-from ..config import BackendKind
+from ..core.paths import MODELS as REPO_MODELS
+from .base import RegionRead
+from ..text.language import LanguageGuess, identify
+from ..core.config import BackendKind
 from ..model import Baseline, Book, Box, Decisions, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
-from ..scripts import text_script
-from ..workspace import Workspace
+from ..text.scripts import text_script
+from ..core.workspace import Workspace
 
 log = logging.getLogger(__name__)
 
@@ -161,7 +162,7 @@ def book_model(script: str, languages: tuple[str, ...], mode: str, fraktur: str 
     return "+".join(langs + [script_model])
 
 
-ALPHABETS = Path(__file__).resolve().parents[3] / "models" / "alphabets"
+ALPHABETS = REPO_MODELS / "alphabets"
 SYSTEM_TESSDATA = Path("/usr/share/tesseract-ocr/5/tessdata")
 MISSING_LETTER_SHARE = 0.001  # a letter the book uses this often (of all letters read)...
 MISSING_LETTER_COUNT = 3  # ...and at least this many times must be in every model the book is read with

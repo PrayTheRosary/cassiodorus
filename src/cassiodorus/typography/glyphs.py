@@ -28,11 +28,11 @@ import unicodedata
 import cv2
 import numpy as np
 
-from ..lexicon import known, lexicon, words
+from ..text.lexicon import known, lexicon, words
 from ..model import TEXT_REGIONS, Book, Box, Font, Line, Page, TextStyle
-from ..typography import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts
-from ..workspace import Workspace
-from .tesseract import LANGUAGE_MODELS
+from .loop import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts
+from ..core.workspace import Workspace
+from ..engines.tesseract import LANGUAGE_MODELS
 
 log = logging.getLogger(__name__)
 

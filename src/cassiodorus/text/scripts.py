@@ -10,7 +10,7 @@ import unicodedata
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .model import Direction
+from ..model import Direction
 
 
 class Support(StrEnum):
