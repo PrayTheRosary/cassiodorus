@@ -87,7 +87,19 @@ def _related(a: str, b: str) -> bool:
 
 
 SECOND_LANGUAGE = 0.6  # a second language counts when its rate is at least this share of the first's
-MIN_RATE = 0.05  # below this the text is not read as any listed language
+MIN_RATE = 0.05  # below this the text is not read as any listed language...
+# ...unless DISTINCT_SHARE of its letters are ones only that language uses
+DISTINCT_LETTERS = {"vi": frozenset("ơưđạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ")}
+DISTINCT_SHARE = 0.03
+
+
+def _by_letters(text: str) -> str | None:
+    """A language that letters found nowhere else give away (DISTINCT_LETTERS), or None."""
+    letters = [c for c in text.lower() if c.isalpha()]
+    for lang, distinct in DISTINCT_LETTERS.items():
+        if letters and sum(c in distinct for c in letters) >= DISTINCT_SHARE * len(letters):
+            return lang
+    return None
 
 
 def identify(text: str) -> LanguageGuess:
@@ -96,6 +108,8 @@ def identify(text: str) -> LanguageGuess:
     top_lang, top = ranked[0]
     n = len(tokens(text))
     if top < MIN_RATE:
-        return LanguageGuess((), top, n)
+        # verse and lists have few function words; some languages show in their letters anyway
+        by_letters = _by_letters(text)
+        return LanguageGuess((by_letters,) if by_letters else (), top, n)
     second = [lang for lang, r in ranked[1:2] if r >= SECOND_LANGUAGE * top and not _related(lang, top_lang)]
     return LanguageGuess((top_lang, *second), top, n)

@@ -163,5 +163,13 @@ class SmallCapsTest(unittest.TestCase):
         self.assertGreater(score_page("Knowles", "KNOWLES").strict_errors, 0)
 
 
+class LettersTest(unittest.TestCase):
+    def test_vietnamese_verse_by_its_letters(self):
+        from clear_eyes.language import identify
+        verse = "Thiếu chi thợ ở trên nhì, Gáe lò đường phối ở tà mé sông. Chảo lò thợ sắm sáng dùng."
+        self.assertEqual(identify(verse).languages, ("vi",))
+        self.assertEqual(identify("Pater Thisbēs. Hem! Venī mēcum, filia mea.").languages, ())
+
+
 if __name__ == "__main__":
     unittest.main()

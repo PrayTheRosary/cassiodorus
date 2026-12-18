@@ -1,4 +1,5 @@
-"""Stage 1 with OpenCV, NumPy and scikit-image: grayscale, scale, deskew, black-and-white copy.
+"""Stage 1 with OpenCV, NumPy and scikit-image: grayscale, scale, deskew, even out uneven lighting,
+black-and-white copy.
 
 Scale: small print on low-resolution scans is enlarged so its letters reach about TARGET_LETTER pixels
 (Tesseract reads best between roughly 20 and 40); large print is left alone.
@@ -20,6 +21,8 @@ from ..workspace import Workspace
 MAX_SKEW_DEG = 4.0
 TARGET_LETTER = 0  # median letter height to scale up to, in pixels; 0 = never scale (see OpenCvPreprocessor)
 MAX_SCALE = 3.0
+FLATTEN_SPREAD = 40  # gray levels of background variation above which the lighting is evened out (dev:
+# one photographed Vietnamese book at 68; all other books 34 or less)
 
 
 def letter_height(gray: np.ndarray) -> float:
@@ -59,6 +62,30 @@ def rotate(gray: np.ndarray, angle: float) -> np.ndarray:
     return cv2.warpAffine(gray, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
+def _background(gray: np.ndarray) -> np.ndarray:
+    """The paper without its ink, at a quarter of the size: a closing wider than a letter removes the
+    dark text and keeps the slow changes of lighting."""
+    small = cv2.resize(gray, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    k = max(small.shape) // 25 | 1
+    return cv2.morphologyEx(small, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+
+
+def uneven(gray: np.ndarray) -> bool:
+    """Whether the paper's brightness varies by more than FLATTEN_SPREAD gray levels across the central
+    80% of the page (5th to 95th percentile): a photographed page under uneven light."""
+    bg = _background(gray)
+    h, w = bg.shape
+    middle = bg[h // 10: h * 9 // 10, w // 10: w * 9 // 10]
+    return float(np.percentile(middle, 95) - np.percentile(middle, 5)) > FLATTEN_SPREAD
+
+
+def flatten(gray: np.ndarray) -> np.ndarray:
+    """Divide the page by its background, so the paper is evenly white and ink keeps its contrast."""
+    bg = cv2.GaussianBlur(_background(gray).astype(np.float32), (0, 0), 3)
+    bg = cv2.resize(bg, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
+    return np.clip(gray.astype(np.float32) / np.maximum(bg, 1) * 255, 0, 255).astype(np.uint8)
+
+
 def sauvola(gray: np.ndarray, dpi: float) -> np.ndarray:
     window = int(round(dpi / 12)) | 1  # about 2 mm: a few stroke widths, smaller than a line
     t = threshold_sauvola(gray, window_size=max(window, 15), k=0.2)
@@ -85,6 +112,8 @@ class OpenCvPreprocessor:
         angle = estimate_skew(gray)
         if abs(angle) >= 0.05:
             gray = rotate(gray, angle)
+        if uneven(gray):  # Tesseract's own global threshold loses text at the dark side of such pages
+            gray = flatten(gray)
         out = master.parent
         cv2.imwrite(str(out / "gray.png"), gray)
         cv2.imwrite(str(out / "bilevel.png"), sauvola(gray, page.dpi))

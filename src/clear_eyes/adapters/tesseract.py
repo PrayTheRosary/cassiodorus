@@ -121,6 +121,7 @@ NON_LATIN_PROBES = {"ell": "Grek", "rus": "Cyrl", "heb": "Hebr"}
 #   script: the script model only;  lang: the language models;  lang+script: both (slower, wider charset)
 MODEL_MODES = ("script", "lang", "lang+script")
 PROBE_POSITIONS = (0.35, 0.5, 0.65)  # where in the book the probe pages are taken from
+LATIN_LANGUAGE_PROBES = ("vie",)  # tried when the Latin model's read shows no language
 FRAKTUR_LEAD = 0.05  # Fraktur when the Fraktur model's mean word confidence leads Latin's by more than this
 
 
@@ -256,7 +257,13 @@ class TesseractLayout:
         if not guesses[best].languages:
             best = max(guesses, key=lambda m: guesses[m].rate)
         script = "Latn" if best == "Latin" else "Latf"
-        if not guesses[best].languages:  # neither Latin read is language: try other scripts
+        if not guesses[best].languages and script == "Latn":
+            # the Latin model drops the stacked marks some languages' function words need (Vietnamese)
+            for model in LATIN_LANGUAGE_PROBES:
+                guesses[model] = identify(self._probe_text(pages, model, workspace))
+                if guesses[model].languages and guesses[model].rate > guesses[best].rate:
+                    best = model
+        if not guesses[best].languages:  # no Latin-script read is language: try other scripts
             # a model writes its own script whatever the page shows, and a garbled read can hit a short
             # function word now and then; so another script must also be read with more confidence
             floor = self._probe_confidence(pages, best, workspace)
