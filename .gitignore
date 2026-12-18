@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+# Downloaded books, bulk source dumps and API caches: large, and re-creatable from the scripts
+corpus/data/
+corpus/sources/
+corpus/catalog/cache/
+corpus/catalog/run.log
+# Pipeline workspaces and run outputs
+work/
+runs/
