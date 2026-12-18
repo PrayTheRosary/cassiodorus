@@ -195,11 +195,34 @@ The loop stops when a pass changes no labels and no clusters and corrects nothin
 match with the scan improves by less than the profile's minimum gain. Otherwise it stops at the
 pass limit.
 
-Early measurements for the clustering step: Tesseract's glyph boxes are roughly right but drift at
-ligatures and some letter pairs, and on worn scans letters both touch and break. Clusters therefore
-have to be cut from the image with the help of the prototypes, not taken from the boxes. On a French
-dev book, shape alone finds most of Tesseract's letter misreads, but it also flags many correct
-glyphs.
+### What the glyph experiments found
+
+The experiment script is `runs/experiments/glyph_probe.py` (not tracked by git). It was run on 12 pages
+of a French dev book (Darien, *La Belle France*): 20,550 glyphs, 168 of them misread by Tesseract.
+Each glyph is marked right or wrong by aligning the page's letters with gold.
+
+- **Cuts.** Tesseract's glyph boxes are roughly right but drift at ligatures (the "ffl" in
+  "siffleur") and at some letter pairs. On worn scans letters both touch and break, so cutting by
+  connected ink fails too. What works: cut by columns, move each boundary between neighbours to the
+  column with least ink, then re-cut against the letters' average shapes on each pass. A glyph must
+  be framed by its cut, not trimmed to its ink, or a sliver of a neighbour shifts the whole shape.
+- **Passes improve the clusters.** Over three passes, glyphs fit their letter's average shape more
+  closely and false flags fall by about a third (530 to 362) while misreads caught stay level.
+- **Misreads are concentrated.** Two systematic confusions are 43% of all misreads: "c" for "e"
+  (42) and "," for "." (31). Only 69 of the 168 lie in words the word list rejects; 53 are in real
+  words and 52 are punctuation.
+- **Average shapes are too blunt; nearest neighbours work.** Average shapes blur the thin crossbar
+  that tells "e" from "c", and a letter Tesseract often misreads contaminates its own average.
+  Comparing each glyph with its nine most similar glyphs (finer grid, centred on the ink, slightly
+  blurred) finds 52% of misreads, including all 42 "c"/"e" confusions, though with many false flags.
+- **Corrector rule.** Change a letter only when (1) its neighbours almost all carry another label
+  and almost none carry its own, (2) the change makes a word in the word list, and (3) where the
+  original word is already a real word, at least 90% of neighbours agree. On pass 3 this changes 56
+  letters, 44 of them correctly (79%). The false changes are mostly capitals taken for lowercase
+  ("La", "Il") and dropped accents ("où").
+
+Next: build these parts into stage 4, measure the change in CER on the dev books, and use the
+re-set-and-compare step to reject changes that make the line fit the scan worse.
 
 ## Stage 5: Structure
 
