@@ -12,8 +12,7 @@ import sys
 from pathlib import Path
 
 from .core.config import PROFILES, get_profile
-from .pipeline import run_pipeline
-from .stages import STAGES
+from .pipeline import STAGES, run_pipeline
 from .tools import default_toolkit
 
 
@@ -94,7 +93,7 @@ def _cmd_compare(args: argparse.Namespace) -> int:
 
 def _cmd_stages(_args: argparse.Namespace) -> int:
     for s in STAGES:
-        print(f"{s.number} {s.name} (v{s.version})")
+        print(f"{s.number} {s.name} (v{s.version}): {s.__name__}")
     return 0
 
 

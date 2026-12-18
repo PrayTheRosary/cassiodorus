@@ -21,7 +21,8 @@ from cassiodorus.model import (
 from cassiodorus.core.netguard import NetworkBlocked, no_network
 from cassiodorus.pipeline import run_pipeline
 from cassiodorus.text.scripts import graphemes, mixed_scripts, text_script, to_script
-from cassiodorus.stages import Context, Recognize
+from cassiodorus.core.run import RunEnv
+from cassiodorus.recognize.stage import read_text
 from cassiodorus.tools import Toolkit
 from cassiodorus.typography.loop import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
 from cassiodorus.core.workspace import Workspace
@@ -202,9 +203,9 @@ class RecognizeTest(unittest.TestCase):
         page = Page(0, 2400, 3600, 400.0, PageImages("p.png"))
         page.regions = [Region("r0", RegionType.TEXT, Box(200, 300, 2000, 400), reading_order=0)]
         book = Book("b", "s.pdf", "0" * 64, pages=[page])
-        ctx = Context(book, Workspace(Path(tempfile.mkdtemp())), get_profile("local"),
-                      Toolkit(recognizers=recognizers, script_tagger=tagger))
-        Recognize().run(ctx)
+        env = RunEnv(Workspace(Path(tempfile.mkdtemp())), get_profile("local"),
+                     Toolkit(recognizers=recognizers, script_tagger=tagger))
+        read_text.__wrapped__(book, env)
         return page.regions[0], book
 
     def test_fraktur_word_is_reread_by_a_fraktur_recognizer(self):
@@ -386,6 +387,31 @@ class PipelineTest(unittest.TestCase):
                         cropper=FakeCropper())
         outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
         self.assertEqual({o.status for o in outcomes}, {"cached"})
+
+    def test_cached_stages_do_not_load_their_books(self):
+        """A run where every stage is cached reads no book file: only the hashes of the files."""
+        from unittest import mock
+
+        recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
+        work, _ = self.run_fake("local", [recognizer])
+        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
+                        cropper=FakeCropper())
+        with mock.patch("cassiodorus.core.run.load_book", side_effect=AssertionError("loaded")):
+            outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
+        self.assertEqual({o.status for o in outcomes}, {"cached"})
+
+    def test_a_run_resumes_from_a_later_stage(self):
+        recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "in.pdf").write_bytes(b"%PDF-1.4 stand-in")
+        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
+                        cropper=FakeCropper())
+        first = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools, last=2)
+        self.assertEqual([(o.number, o.status) for o in first], [(0, "ran"), (1, "ran"), (2, "ran")])
+        later = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools, first=3)
+        self.assertEqual([(o.number, o.status) for o in later], [(n, "ran") for n in range(3, 8)])
+        too_late = run_pipeline(tmp / "in.pdf", tmp / "w2", get_profile("local"), tools, first=3)
+        self.assertEqual([o.status for o in too_late], ["blocked"])
 
     def test_local_profile_blocks_network_inside_stages(self):
         with self.assertRaises(NetworkBlocked):

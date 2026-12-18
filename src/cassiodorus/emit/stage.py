@@ -1,0 +1,22 @@
+"""Stage 7, emit: ALTO XML per page, the LaTeX book and the run report."""
+
+from __future__ import annotations
+
+import json
+
+from ..core.run import RunEnv, stage
+from ..model import Book
+from .alto import page_to_alto
+from .latex_page import book_to_latex
+from .report import build_report
+
+
+@stage(7, "emit", "1")
+def write_outputs(book: Book, env: RunEnv) -> Book:
+    ws = env.workspace
+    alto_dir = ws.out_dir("alto")
+    for page in book.pages:
+        page_to_alto(book, page).write(alto_dir / f"{page.index:04d}.xml", encoding="utf-8", xml_declaration=True)
+    (ws.out_dir("latex") / "book.tex").write_text(book_to_latex(book, ws.root))
+    (ws.out_dir("report") / "report.json").write_text(json.dumps(build_report(book), ensure_ascii=False, indent=1))
+    return book

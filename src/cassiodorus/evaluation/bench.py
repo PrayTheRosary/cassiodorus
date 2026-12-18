@@ -32,8 +32,7 @@ from ..core.config import get_profile
 from .scoring import PageScore, adjust, score_page, total
 from .gold import PageGold, tei_pages, wikisource_gold, wikitext_to_text
 from ..model import FURNITURE, TEXT_REGIONS, Page, load_book
-from ..pipeline import run_pipeline
-from ..stages import STAGES
+from ..pipeline import STAGES, run_pipeline
 from ..tools import default_toolkit
 
 GOLD_SAMPLE = 12
