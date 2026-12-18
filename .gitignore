@@ -9,3 +9,4 @@ corpus/catalog/run.log
 # Pipeline workspaces and run outputs
 work/
 runs/
+corpus/.cache/

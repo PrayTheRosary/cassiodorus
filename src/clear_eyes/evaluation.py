@@ -1,37 +1,131 @@
-"""Accuracy against gold transcriptions: character and word error rates.
+"""Accuracy against gold transcriptions: character and word error rates, strict and adjusted.
 
-Pure Python on purpose (no tool decision needed). Quadratic per line, which is fine for line-level
-scoring; a whole-book alignment would be a Rust candidate if profiling shows it matters.
+Two scores per page:
+- strict: NFC code points, whitespace collapsed. Every difference from the transcription counts.
+- adjusted: both sides first pass through `adjust`, which removes differences that are transcription
+  conventions rather than reading errors (see ADJUSTMENTS). This is the score "perfect" is measured on.
+
+Pure Python. Edit distance uses the bit-parallel algorithm of Myers (1999), with Python integers as
+bit vectors, so a 3,000-character page takes milliseconds rather than seconds.
 """
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 
 def levenshtein(a: Sequence, b: Sequence) -> int:
+    """Edit distance (insert, delete, substitute; each costs 1) between two sequences of hashables."""
     if len(a) < len(b):
         a, b = b, a
-    previous = list(range(len(b) + 1))
-    for i, x in enumerate(a, 1):
-        current = [i]
-        for j, y in enumerate(b, 1):
-            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (x != y)))
-        previous = current
-    return previous[-1]
+    m = len(b)
+    if m == 0:
+        return len(a)
+    peq: dict = {}
+    for i, y in enumerate(b):
+        peq[y] = peq.get(y, 0) | (1 << i)
+    mask = (1 << m) - 1
+    high = 1 << (m - 1)
+    pv, mv, score = mask, 0, m
+    for x in a:
+        eq = peq.get(x, 0)
+        xv = eq | mv
+        xh = (((eq & pv) + pv) ^ pv) | eq
+        ph = mv | (~(xh | pv) & mask)
+        mh = pv & xh
+        if ph & high:
+            score += 1
+        elif mh & high:
+            score -= 1
+        ph = ((ph << 1) | 1) & mask
+        mh = (mh << 1) & mask
+        pv = mh | (~(xv | ph) & mask)
+        mv = ph & xv
+    return score
 
 
-def _norm(text: str) -> str:
+def _strict(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).split())
 
 
+# Transcription conventions that differ between gold sources and are not reading errors.
+# Each entry: (what it covers, pattern, replacement). Applied in order, after NFC.
+ADJUSTMENTS: list[tuple[str, re.Pattern, str]] = [
+    ("invisible characters: soft hyphen, zero-width space/joiners, BOM",
+     re.compile("[\u00ad\u200b\u200c\u200d\u2060\ufeff]"), ""),
+    ("long s and r rotunda written as s and r", re.compile("[ſ]"), "s"),
+    ("r rotunda", re.compile("[ꝛ]"), "r"),
+    ("Fraktur umlaut written as a small e above the vowel (aͤ oͤ uͤ) or as a plain umlaut",
+     re.compile("([aouAOU])\u0364"), "\\1\u0308"),
+    ("line-end hyphen variants (¬, ⸗, =, -) followed by a line break: the word is joined",
+     re.compile(r"[\-\u00ac\u2e17\u2010\u2011=]\s*\n\s*"), ""),
+    ("hyphen and dash variants", re.compile("[\u2010\u2011\u2012\u2013\u2014\u2015\u2e3a\u2e3b\u2e17]"), "-"),
+    ("single quotes and apostrophes", re.compile("[\u2018\u2019\u201a\u201b\u2032\u02bc`´]"), "'"),
+    ("double quotes", re.compile("[\u201c\u201d\u201e\u201f\u2033]"), '"'),
+    ("ellipsis character", re.compile("\u2026"), "..."),
+    ("space before closing punctuation (French and Catalan spacing)", re.compile(r"\s+([,.;:!?)\]»›])"), "\\1"),
+    ("space after opening brackets and guillemets", re.compile(r"([(\[«‹])\s+"), "\\1"),
+    ("any run of whitespace", re.compile(r"\s+"), " "),
+]
+
+_LIGATURES = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"})
+
+
+def adjust(text: str) -> str:
+    """Remove transcription-convention differences (see ADJUSTMENTS); keep spelling, case and letters."""
+    text = unicodedata.normalize("NFC", text).translate(_LIGATURES)
+    for _what, pattern, replacement in ADJUSTMENTS:
+        text = pattern.sub(replacement, text)
+    return unicodedata.normalize("NFC", text).strip()
+
+
 def cer(reference: str, hypothesis: str) -> float:
-    """Character error rate over NFC code points, whitespace collapsed."""
-    ref, hyp = _norm(reference), _norm(hypothesis)
+    """Strict character error rate over NFC code points, whitespace collapsed."""
+    ref, hyp = _strict(reference), _strict(hypothesis)
     return levenshtein(ref, hyp) / max(len(ref), 1)
 
 
 def wer(reference: str, hypothesis: str) -> float:
-    ref, hyp = _norm(reference).split(), _norm(hypothesis).split()
+    ref, hyp = _strict(reference).split(), _strict(hypothesis).split()
     return levenshtein(ref, hyp) / max(len(ref), 1)
+
+
+@dataclass
+class PageScore:
+    chars: int  # adjusted reference length
+    errors: int  # adjusted edit distance
+    strict_chars: int
+    strict_errors: int
+    words: int
+    word_errors: int  # on adjusted text
+
+    @property
+    def cer(self) -> float:
+        return self.errors / max(self.chars, 1)
+
+    @property
+    def strict_cer(self) -> float:
+        return self.strict_errors / max(self.strict_chars, 1)
+
+    @property
+    def wer(self) -> float:
+        return self.word_errors / max(self.words, 1)
+
+    @property
+    def perfect(self) -> bool:
+        return self.errors == 0
+
+
+def score_page(reference: str, hypothesis: str) -> PageScore:
+    ref_s, hyp_s = _strict(reference), _strict(hypothesis)
+    ref_a, hyp_a = adjust(reference), adjust(hypothesis)
+    return PageScore(len(ref_a), levenshtein(ref_a, hyp_a), len(ref_s), levenshtein(ref_s, hyp_s),
+                     len(ref_a.split()), levenshtein(ref_a.split(), hyp_a.split()))
+
+
+def total(scores: list[PageScore]) -> PageScore:
+    return PageScore(*(sum(getattr(s, f) for s in scores) for f in
+                       ("chars", "errors", "strict_chars", "strict_errors", "words", "word_errors")))

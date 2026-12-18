@@ -1,8 +1,12 @@
-"""Command line: `clear-eyes run BOOK.pdf --work DIR [--profile local] [--from N] [--to N]`."""
+"""Command line: `clear-eyes run SOURCE --work DIR [--profile local] [--from N] [--to N]`.
+
+SOURCE is a PDF, a DjVu file, or a folder of page images.
+"""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -13,14 +17,24 @@ from .tools import default_toolkit
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    if not Path(args.pdf).is_file():
-        print(f"clear-eyes: no such PDF: {args.pdf}", file=sys.stderr)
+    if not Path(args.source).exists():
+        print(f"clear-eyes: no such source: {args.source}", file=sys.stderr)
         return 2
-    outcomes = run_pipeline(Path(args.pdf), Path(args.work), get_profile(args.profile), default_toolkit(),
+    outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile), default_toolkit(),
                             first=args.first, last=args.last, force=args.force)
     for o in outcomes:
         print(f"{o.number} {o.name:11} {o.status}{': ' + o.detail if o.detail else ''}")
     return 1 if any(o.status == "blocked" for o in outcomes) else 0
+
+
+def _cmd_bench(args: argparse.Namespace) -> int:
+    from .bench import run_bench  # imports the tool adapters; keep plain commands fast
+
+    options = dict(kv.split("=", 1) for kv in args.set)
+    strata = set(args.strata.split(",")) if args.strata else None
+    print(run_bench(Path(args.corpus), Path(args.runs) / args.name, args.split, strata, args.books, args.pages,
+                    args.workers, options))
+    return 0
 
 
 def _cmd_stages(_args: argparse.Namespace) -> int:
@@ -40,14 +54,25 @@ def _cmd_profiles(_args: argparse.Namespace) -> int:
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="clear-eyes")
     sub = ap.add_subparsers(dest="command", required=True)
-    run = sub.add_parser("run", help="convert one PDF")
-    run.add_argument("pdf")
+    run = sub.add_parser("run", help="convert one book")
+    run.add_argument("source", help="a PDF, a DjVu file, or a folder of page images")
     run.add_argument("--work", required=True, help="working directory for this book")
     run.add_argument("--profile", default="local", choices=sorted(PROFILES))
     run.add_argument("--from", dest="first", type=int, default=0)
     run.add_argument("--to", dest="last", type=int, default=len(STAGES) - 1)
     run.add_argument("--force", action="store_true", help="re-run stages even when cached")
     run.set_defaults(func=_cmd_run)
+    bench = sub.add_parser("bench", help="score the pipeline on gold pages of corpus books")
+    bench.add_argument("--name", required=True, help="run name: results go to RUNS/NAME")
+    bench.add_argument("--split", default="dev", choices=["dev", "test", "train"])
+    bench.add_argument("--strata", default="", help="comma-separated strata (default: all)")
+    bench.add_argument("--books", type=int, default=0, help="at most this many books (0 = all)")
+    bench.add_argument("--pages", type=int, default=12, help="gold pages per book")
+    bench.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    bench.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="toolkit option")
+    bench.add_argument("--corpus", default="corpus")
+    bench.add_argument("--runs", default="runs/bench")
+    bench.set_defaults(func=_cmd_bench)
     sub.add_parser("stages", help="list the stages").set_defaults(func=_cmd_stages)
     sub.add_parser("profiles", help="list the run profiles").set_defaults(func=_cmd_profiles)
     return ap

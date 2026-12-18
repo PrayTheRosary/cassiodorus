@@ -1,0 +1,286 @@
+"""Benchmark: run the pipeline on gold pages of corpus books and score the text.
+
+For each book of the chosen split, a sample of pages with gold transcriptions is copied out as page
+images, the pipeline runs on them (stages 0-5), and each page's text is scored against gold:
+- body: running text and footnotes, in reading order, without page furniture;
+- furniture: running headers, page numbers, catchwords, signature marks (only where gold records them).
+The adjusted body CER (evaluation.adjust) is the number "perfect" is judged on.
+
+Layout of a run, under runs/bench/<name>/:
+  results.jsonl                one line per page: scores, routes taken, timings
+  summary.md                   totals per stratum, per typeface, and over all pages
+  books/<key>/pages/<n>.txt    gold, hypothesis and a diff of the adjusted texts, for reading errors
+  books/<key>/work/            the pipeline workspace (kept for inspection; delete freely)
+"""
+
+from __future__ import annotations
+
+import csv
+import difflib
+import json
+import os
+import shutil
+import time
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .adapters.sources import extract_djvu_page, extract_pdf_page
+from .config import get_profile
+from .evaluation import PageScore, adjust, score_page, total
+from .gold import PageGold, tei_pages, wikisource_gold
+from .model import FURNITURE, TEXT_REGIONS, Page
+from .pipeline import run_pipeline
+from .stages import STAGES
+from .tools import default_toolkit
+
+GOLD_SAMPLE = 12
+MIN_BODY_CHARS = 300
+LAST_STAGE = 5  # structure: furniture is marked there
+
+
+@dataclass
+class BenchBook:
+    key: str  # unique and filesystem-safe
+    source: str  # "wikisource" | "dta"
+    directory: Path
+    row: dict
+    gold: dict[int, PageGold] = field(default_factory=dict)  # scan page number (1-based) -> gold
+    neighbours: dict[int, PageGold] = field(default_factory=dict)  # gold of pages next to sampled ones
+
+
+def _even_sample(items: list[int], k: int) -> list[int]:
+    if len(items) <= k:
+        return items
+    step = len(items) / k
+    return [items[int(step * i + step / 2)] for i in range(k)]
+
+
+def _load_wikisource(directory: Path) -> dict[int, PageGold]:
+    gold = {}
+    for full in sorted((directory / "gold").glob("[0-9][0-9][0-9][0-9].html")):
+        body = full.with_name(full.stem + ".body.html")
+        gold[int(full.stem)] = wikisource_gold(full.read_text(), body.read_text() if body.exists() else None)
+    return gold
+
+
+def _load_dta(directory: Path, k: int) -> tuple[dict[int, PageGold], dict[int, PageGold]]:
+    pages = tei_pages((directory / "tei.xml").read_bytes())
+    usable = [n for n, g in pages.items() if len(g.body) >= MIN_BODY_CHARS]
+    chosen = _even_sample(usable, k)  # from the transcription, so the sample does not depend on download progress
+    neighbours = {n: pages[n] for c in chosen for n in (c - 1, c + 1) if n in pages}
+    return {n: pages[n] for n in chosen}, neighbours
+
+
+def find_books(corpus: Path, split: str, strata: set[str] | None = None, k: int = GOLD_SAMPLE) -> list[BenchBook]:
+    """Downloaded books of `split` that have gold pages, in list order."""
+    books = []
+    for row in csv.DictReader((corpus / "milestone1.csv").open()):
+        if row["split"] != split or (strata and row["stratum"] not in strata):
+            continue
+        if row["source"] == "dta":
+            book_id = row["url"].rstrip("/").rsplit("/", 1)[1]
+            directory = corpus / "data" / "dta" / book_id
+            if not (directory / "tei.xml").exists():  # images may still be arriving: sample what is there
+                continue
+            gold, neighbours = _load_dta(directory, k)
+            books.append(BenchBook(f"dta-{book_id}", "dta", directory, row, gold, neighbours))
+        elif row["source"] == "wikisource":
+            meta = next((m for m in (corpus / "data" / "wikisource").glob("*/*/meta.json")
+                         if json.loads(m.read_text())["url"] == row["url"]), None)
+            if meta is None:
+                continue
+            directory = meta.parent
+            gold = _load_wikisource(directory)
+            key = f"ws-{directory.parent.name}-{directory.name}"[:100]
+            books.append(BenchBook(key, "wikisource", directory, row, gold))
+    return [b for b in books if b.gold]
+
+
+def _page_image(book: BenchBook, n: int) -> Path:
+    """The scan of page n (1-based) as an image file, extracted once and kept with the book."""
+    if book.source == "dta":
+        found = sorted((book.directory / "images").glob(f"*_{n:04d}_1600px.jpg"))
+        if not found:
+            raise RuntimeError("image not downloaded yet")
+        return found[0]
+    meta = json.loads((book.directory / "meta.json").read_text())
+    scan = book.directory / meta["scan_file"]
+    dest = book.directory / "pages" / f"{n:04d}"
+    found = sorted(dest.glob("master.*")) if dest.exists() else []
+    if found:
+        return found[0]
+    if scan.suffix == ".pdf":
+        return extract_pdf_page(scan, n, dest).image
+    if scan.suffix == ".djvu":
+        if shutil.which("ddjvu") is None:
+            raise RuntimeError("needs DjVuLibre (ddjvu), not installed")
+        return extract_djvu_page(scan, n, dest).image
+    raise RuntimeError(f"unsupported scan {scan.name}")
+
+
+def _texts(page: Page) -> tuple[str, str]:
+    """(body, furniture) of a pipeline page, each in reading order."""
+    ordered = sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
+    body = [ln.text for r in ordered if r.type in TEXT_REGIONS and r.type not in FURNITURE for ln in r.lines]
+    furniture = [ln.text for r in ordered if r.type in FURNITURE for ln in r.lines]
+    return "\n".join(body), "\n".join(furniture)
+
+
+def _first_word(text: str) -> str:
+    words = adjust(text).split()
+    return words[0] if words else ""
+
+
+def _last_word(text: str) -> str:
+    words = adjust(text).split()
+    return words[-1] if words else ""
+
+
+def split_word_adjust(gold: str, hyp: str, prev_gold: str | None, next_gold: str | None) -> str:
+    """Count a word split across a page break where each part is printed.
+
+    Some transcriptions put the whole word on one page. If the hypothesis ends with a hyphenated
+    fragment of the gold's last word, gold ends with that fragment instead; if it starts with the tail
+    of the previous page's last word, gold starts with that tail.
+    """
+    last, hyp_last = _last_word(gold), _last_word(hyp)
+    if next_gold is not None and hyp_last.endswith(("-", "¬")) and len(hyp_last) > 2:
+        stem = hyp_last[:-1]
+        if last.startswith(stem) and len(last) > len(stem) and not _first_word(next_gold).startswith(last[len(stem):]):
+            gold = gold.rstrip()[: len(gold.rstrip()) - len(last)] + hyp_last
+    first, hyp_first = _first_word(gold), _first_word(hyp)
+    if prev_gold is not None and hyp_first and hyp_first != first:
+        prev_last = _last_word(prev_gold)
+        if len(prev_last) > len(hyp_first) and prev_last.endswith(hyp_first):
+            gold = hyp_first + " " + gold
+    return gold
+
+
+def _diff(gold: str, hyp: str) -> str:
+    a, b = adjust(gold), adjust(hyp)
+    out = []
+    for op, i0, i1, j0, j1 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op != "equal":
+            out.append(f"{op:7} {a[max(i0 - 20, 0):i0]}[{a[i0:i1]}]{a[i1:i1 + 20]}  ->  [{b[j0:j1]}]")
+    return "\n".join(out)
+
+
+def _score_dict(s: PageScore) -> dict:
+    return {"chars": s.chars, "errors": s.errors, "strict_chars": s.strict_chars, "strict_errors": s.strict_errors,
+            "words": s.words, "word_errors": s.word_errors}
+
+
+def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[dict]:
+    """Run one book's gold pages through the pipeline and score them; one result dict per page."""
+    out = run_dir / "books" / book.key
+    src = out / "src"
+    if src.exists():
+        shutil.rmtree(src)  # the sample may differ from the last run's
+    src.mkdir(parents=True)
+    numbers, problems = [], []
+    for n in sorted(book.gold):
+        try:
+            image = _page_image(book, n)
+        except Exception as e:  # a page we cannot extract is reported, not fatal
+            problems.append(f"page {n}: {e}")
+            continue
+        link = src / f"{n:04d}{image.suffix}"
+        if not link.exists():
+            link.symlink_to(image.resolve())
+        numbers.append(n)
+    if not numbers:
+        return [{"book": book.key, "stratum": book.row["stratum"], "error": "; ".join(problems) or "no pages"}]
+    started = time.monotonic()
+    outcomes = run_pipeline(src, out / "work", get_profile("local"), default_toolkit(**options), last=LAST_STAGE)
+    blocked = [o for o in outcomes if o.status == "blocked"]
+    if blocked:
+        return [{"book": book.key, "stratum": book.row["stratum"], "error": blocked[0].detail}]
+    from .model import load_book  # local: keeps worker start-up light
+    final = load_book(out / "work" / "stages" / f"{LAST_STAGE:02d}-{STAGES[LAST_STAGE].name}" / "book.json")
+    seconds = (time.monotonic() - started) / len(numbers)
+    results = []
+    (out / "pages").mkdir(exist_ok=True)
+    for page, n in zip(final.pages, numbers):
+        gold = book.gold[n]
+        body, furniture = _texts(page)
+        prev_g, next_g = book.neighbours.get(n - 1), book.neighbours.get(n + 1)
+        gold_body = split_word_adjust(gold.body, body, prev_g.body if prev_g else None,
+                                      next_g.body if next_g else None)
+        s = score_page(gold_body, body)
+        f = score_page(gold.furniture, furniture) if gold.furniture else None
+        routes = sorted({r.provenance[-1].backend for r in page.regions if r.provenance})
+        results.append({
+            "book": book.key, "page": n, "stratum": book.row["stratum"], "language": book.row["language"],
+            "typeface": book.row["typeface"], "tier": book.row["tier"], "year": book.row["year"],
+            "body": _score_dict(s), "furniture": _score_dict(f) if f else None, "routes": routes,
+            "fallback_regions": sum(1 for r in page.regions if r.fallback_image is not None),
+            "seconds": round(seconds, 2)})
+        (out / "pages" / f"{n:04d}.txt").write_text(
+            f"# gold body\n{gold_body}\n\n# hypothesis body\n{body}\n\n# gold furniture\n{gold.furniture}\n\n"
+            f"# hypothesis furniture\n{furniture}\n\n# adjusted body differences\n{_diff(gold_body, body)}\n")
+    for p in problems:
+        results.append({"book": book.key, "stratum": book.row["stratum"], "error": p})
+    return results
+
+
+def _rate(errors: int, chars: int) -> str:
+    return f"{errors / max(chars, 1):.3%}"
+
+
+def summarize(results: list[dict]) -> str:
+    pages = [r for r in results if "body" in r]
+    errors = [r for r in results if "error" in r]
+    lines = ["| group | pages | perfect | adjusted CER | strict CER | adjusted WER |", "|---|---|---|---|---|---|"]
+
+    def row(name: str, group: list[dict]) -> None:
+        s = total([PageScore(**r["body"]) for r in group])
+        perfect = sum(1 for r in group if r["body"]["errors"] == 0)
+        lines.append(f"| {name} | {len(group)} | {perfect} | {_rate(s.errors, s.chars)} | "
+                     f"{_rate(s.strict_errors, s.strict_chars)} | {_rate(s.word_errors, s.words)} |")
+
+    row("all", pages)
+    for key in ("typeface", "stratum"):
+        groups: dict[str, list[dict]] = defaultdict(list)
+        for r in pages:
+            groups[r[key] or "untagged"].append(r)
+        for name in sorted(groups):
+            row(f"{key}: {name}", groups[name])
+    worst = sorted(pages, key=lambda r: r["body"]["errors"] / max(r["body"]["chars"], 1), reverse=True)[:10]
+    lines += ["", "Worst pages:"] + [f"- {r['book']} p{r['page']}: {_rate(r['body']['errors'], r['body']['chars'])}"
+                                     f" ({', '.join(r['routes'])})" for r in worst]
+    furn = [r for r in pages if r["furniture"]]
+    if furn:
+        s = total([PageScore(**r["furniture"]) for r in furn])
+        lines += ["", f"Furniture (pages whose gold records it: {len(furn)}): adjusted CER {_rate(s.errors, s.chars)}"]
+    if errors:
+        lines += ["", f"Not scored ({len(errors)}):"] + [f"- {r['book']}: {r['error']}" for r in errors]
+    return "\n".join(lines) + "\n"
+
+
+def run_bench(corpus: Path, run_dir: Path, split: str, strata: set[str] | None, max_books: int, sample: int,
+              workers: int, options: dict[str, str]) -> str:
+    books = find_books(corpus, split, strata, sample)[:max_books or None]
+    run_dir.mkdir(parents=True, exist_ok=True)
+    results: list[dict] = []
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(bench_book, b, run_dir, options): b for b in books}
+        for fut in as_completed(futures):
+            try:
+                results.extend(fut.result())
+            except Exception as e:  # report the book and keep going
+                b = futures[fut]
+                results.append({"book": b.key, "stratum": b.row["stratum"], "error": f"{type(e).__name__}: {e}"})
+    results.sort(key=lambda r: (r["book"], r.get("page", 0)))
+    with (run_dir / "results.jsonl").open("w") as f:
+        for r in results:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    summary = summarize(results)
+    header = f"# Bench {run_dir.name}: split {split}, {len(books)} books, options {options or 'default'}\n\n"
+    (run_dir / "summary.md").write_text(header + summary)
+    return header + summary
+
+
+def default_workers() -> int:
+    return max(1, (os.cpu_count() or 2) - 2)

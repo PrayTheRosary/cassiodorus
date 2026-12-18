@@ -1,0 +1,169 @@
+"""Gold transcriptions as plain page text, for scoring.
+
+Two sources:
+- Wikisource: the page as the wiki renders it (header, body and footer), converted from HTML.
+  Rendering on the wiki side means every wiki's templates come out right without reimplementing them.
+- DTA: TEI P5 files, split at <pb facs="#fNNNN"/> into one text per facsimile image. Printed forms are
+  kept (<sic> over <corr>, <abbr> over <expan>, <orig> over <reg>); footnotes move to the page end,
+  where they are printed.
+
+The text keeps line breaks where the source records them (DTA <lb/>; Wikisource only where the
+transcriber kept them); scoring does not depend on them except to join line-end hyphens.
+"""
+
+from __future__ import annotations
+
+import re
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from html.parser import HTMLParser
+
+_BLOCK = {"p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "table", "center", "dd", "dt",
+          "blockquote", "pre", "hr", "ul", "ol", "dl", "section"}
+_SKIP_CLASSES = ("prp-page-qualityheader", "mw-editsection", "reference-text-hidden", "noprint", "ws-noexport",
+                 "mw-empty-elt", "mw-cite-backlink")
+_VOID = {"br", "hr", "img", "meta", "link", "input", "wbr", "col", "area", "base", "source"}
+
+
+class _HtmlText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self.skip_depth = 0
+        self.stack: list[bool] = []  # per open element: does it start a skipped subtree?
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        cls = a.get("class") or ""
+        style = (a.get("style") or "").replace(" ", "").lower()
+        skip = (any(c in cls.split() for c in _SKIP_CLASSES) or "display:none" in style
+                or tag in ("style", "script"))
+        if tag in _BLOCK:
+            self.out.append("\n")
+        if tag in _VOID:
+            return
+        self.stack.append(skip)
+        if skip:
+            self.skip_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag in _VOID:
+            return
+        if tag in _BLOCK:
+            self.out.append("\n")
+        if self.stack:
+            if self.stack.pop():
+                self.skip_depth -= 1
+
+    def handle_data(self, data):
+        if not self.skip_depth:
+            self.out.append(data)
+
+
+def html_to_text(html: str) -> str:
+    """Visible text of rendered wiki HTML: one line per block or <br>, inline runs joined."""
+    parser = _HtmlText()
+    parser.feed(html)
+    parser.close()
+    text = "".join(parser.out).replace("\xa0", " ")
+    lines = [" ".join(line.split()) for line in text.split("\n")]
+    return "\n".join(line for line in lines if line)
+
+
+@dataclass
+class PageGold:
+    """A page's gold text, split like the pipeline's output: running text, and page furniture."""
+
+    body: str
+    furniture: str = ""
+
+
+def wikisource_gold(full_html: str, body_html: str | None) -> PageGold:
+    """Gold from the whole rendered page and, when fetched, the body rendered alone.
+
+    Furniture is what the header and footer sections add: the lines of the whole page not in the body.
+    """
+    full = html_to_text(full_html)
+    if body_html is None:
+        return PageGold(full)
+    body = html_to_text(body_html)
+    remaining = body.split("\n")
+    furniture = []
+    for line in full.split("\n"):
+        if line in remaining:
+            remaining.remove(line)
+        else:
+            furniture.append(line)
+    return PageGold(body, "\n".join(furniture))
+
+
+TEI = "{http://www.tei-c.org/ns/1.0}"
+_TEI_BLOCK = {"p", "head", "l", "lg", "item", "list", "table", "row", "cell", "titlePage", "docTitle", "titlePart",
+              "byline", "docImprint", "argument", "closer", "opener", "salute", "signed", "dateline", "trailer",
+              "quote", "sp", "speaker", "stage", "div", "figure", "label", "bibl"}
+BODY, NOTE, FW = "body", "note", "fw"
+
+
+class _TeiPages:
+    """Walk a TEI text in document order, writing each piece into its page's body, notes or forme work."""
+
+    def __init__(self) -> None:
+        self.parts: dict[tuple[int, str], list[str]] = {}
+        self.page: int | None = None
+
+    def write(self, text: str, stream: str) -> None:
+        if self.page is not None and text:
+            self.parts.setdefault((self.page, stream), []).append(text)
+
+    def walk(self, el: ET.Element, stream: str) -> None:
+        tag = el.tag.removeprefix(TEI)
+        tail = el.tail or ""
+        if tag == "pb":
+            m = re.match(r"#f(\d+)", el.get("facs", ""))
+            self.page = int(m.group(1)) if m else (self.page or 0) + 1
+        elif tag in ("lb", "cb"):
+            self.write("\n", stream)
+        elif tag == "choice":
+            kept = next((c for c in el if c.tag.removeprefix(TEI) in ("sic", "abbr", "orig")), None)
+            if kept is not None:
+                self.walk_children(kept, stream)
+        elif tag == "note" and el.get("type") == "editorial":
+            pass
+        elif tag in ("teiHeader", "figDesc", "gap", "milestone", "anchor"):
+            pass
+        else:
+            inner = stream
+            if tag == "fw":
+                inner = FW
+            elif tag == "note" and stream == BODY and el.get("place") in ("foot", "end", None, ""):
+                inner = NOTE
+            block = tag in _TEI_BLOCK or inner != stream
+            if block:
+                self.write("\n", inner)
+            self.walk_children(el, inner)
+            if block:
+                self.write("\n", inner)
+        self.write(tail, stream)
+
+    def walk_children(self, el: ET.Element, stream: str) -> None:
+        self.write(el.text or "", stream)
+        for child in el:
+            self.walk(child, stream)
+
+
+def _clean(parts: list[str]) -> str:
+    text = "".join(parts)
+    lines = [" ".join(line.split()) for line in text.split("\n")]
+    return "\n".join(line for line in lines if line)
+
+
+def tei_pages(xml_bytes: bytes) -> dict[int, PageGold]:
+    """Facsimile number -> the page's printed text: body then footnotes, and forme work as furniture."""
+    root = ET.fromstring(xml_bytes)
+    text = root.find(f"{TEI}text")
+    walker = _TeiPages()
+    if text is not None:
+        walker.walk_children(text, BODY)
+    pages = sorted({n for n, _ in walker.parts})
+    return {n: PageGold(_clean(walker.parts.get((n, BODY), []) + ["\n"] + walker.parts.get((n, NOTE), [])),
+                        _clean(walker.parts.get((n, FW), []))) for n in pages}

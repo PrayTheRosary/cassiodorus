@@ -16,7 +16,7 @@ from .model import Book, dump_book, load_book
 from .netguard import no_network
 from .stages import STAGES, Context, MissingTool, Stage
 from .tools import Toolkit
-from .workspace import StageManifest, Workspace, create_workspace, sha256_file
+from .workspace import StageManifest, Workspace, create_workspace, sha256_file, sha256_source
 
 
 @dataclass
@@ -34,17 +34,17 @@ def _book_path(ws: Workspace, stage: Stage) -> Path:
 def _input(ws: Workspace, index: int) -> tuple[Book, str]:
     """The book a stage starts from, and the hash that identifies it."""
     if index == 0:
-        source_hash = sha256_file(ws.source_pdf)
-        return Book(id=source_hash[:16], source_pdf=ws.rel(ws.source_pdf), source_sha256=source_hash), source_hash
+        source_hash = sha256_source(ws.source)
+        return Book(id=source_hash[:16], source_pdf=ws.rel(ws.source), source_sha256=source_hash), source_hash
     prev = _book_path(ws, STAGES[index - 1])
     if not prev.exists():
         raise MissingTool(f"stage {index} needs stage {index - 1}'s output; run from an earlier stage")
     return load_book(prev), sha256_file(prev)
 
 
-def run_pipeline(source_pdf: Path, work_dir: Path, profile: Profile, tools: Toolkit,
+def run_pipeline(source: Path, work_dir: Path, profile: Profile, tools: Toolkit,
                  first: int = 0, last: int = len(STAGES) - 1, force: bool = False) -> list[StageOutcome]:
-    ws = create_workspace(work_dir, source_pdf)
+    ws = create_workspace(work_dir, source)
     outcomes: list[StageOutcome] = []
     for index in range(first, last + 1):
         stage = STAGES[index]

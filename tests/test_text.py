@@ -1,0 +1,97 @@
+"""Tests for scoring, gold conversion and page-furniture rules."""
+
+from __future__ import annotations
+
+import random
+import unittest
+
+from clear_eyes.bench import split_word_adjust
+from clear_eyes.evaluation import adjust, levenshtein, score_page
+from clear_eyes.gold import html_to_text, tei_pages, wikisource_gold
+from clear_eyes.model import Box, Line, Page, PageImages, Region, RegionType, Word
+from clear_eyes.structure import mark_furniture
+
+
+def _dp(a, b) -> int:
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+class ScoringTest(unittest.TestCase):
+    def test_bit_parallel_distance_matches_dynamic_programming(self):
+        rng = random.Random(7)
+        for _ in range(500):
+            a = "".join(rng.choice("ab c") for _ in range(rng.randint(0, 90)))
+            b = "".join(rng.choice("ab c") for _ in range(rng.randint(0, 90)))
+            self.assertEqual(levenshtein(a, b), _dp(a, b))
+
+    def test_adjust_removes_conventions_not_spelling(self):
+        self.assertEqual(adjust("Geſchichte der Ge¬\nmeinde „Ny“ uͤber ﬁnis"), 'Geschichte der Gemeinde "Ny" über finis')
+        self.assertEqual(adjust("oui ; « non »"), "oui; «non»")
+        self.assertNotEqual(adjust("Thür"), adjust("Tür"))  # spelling still counts
+
+    def test_page_score(self):
+        s = score_page("Der Hund bellt.", "Der Hund belt.")
+        self.assertEqual((s.errors, s.chars, s.perfect), (1, 15, False))
+
+
+TEI_SAMPLE = b"""<TEI xmlns="http://www.tei-c.org/ns/1.0"><teiHeader><fileDesc>x</fileDesc></teiHeader><text><body>
+<pb facs="#f0001" n="1"/><fw place="top" type="pageNum">1</fw>
+<p>Erste Zei<choice><sic>l</sic><corr>L</corr></choice>e mit Fu&#223;note<note place="foot" n="*">Die Note.</note> und Ge-<lb/>schichte</p>
+<pb facs="#f0002"/><p>Zweite Seite.</p><fw place="bottom" type="catch">Wort</fw>
+</body></text></TEI>"""
+
+
+class GoldTest(unittest.TestCase):
+    def test_tei_pages_keep_print_and_move_notes(self):
+        pages = tei_pages(TEI_SAMPLE)
+        self.assertEqual(sorted(pages), [1, 2])
+        self.assertEqual(pages[1].body, "Erste Zeile mit Fußnote und Ge-\nschichte\nDie Note.")
+        self.assertEqual(pages[1].furniture, "1")
+        self.assertEqual((pages[2].body, pages[2].furniture), ("Zweite Seite.", "Wort"))
+
+    def test_html_text_and_furniture_split(self):
+        full = ('<div class="prp-page-qualityheader">validated</div><div><p>116</p><p>Hamilton.</p></div>'
+                '<p>Erste<br/>Zweite <i>Zeile</i></p>')
+        body = "<p>Erste<br/>Zweite <i>Zeile</i></p>"
+        self.assertEqual(html_to_text(full), "116\nHamilton.\nErste\nZweite Zeile")
+        gold = wikisource_gold(full, body)
+        self.assertEqual((gold.body, gold.furniture), ("Erste\nZweite Zeile", "116\nHamilton."))
+
+    def test_word_split_across_pages_counts_where_printed(self):
+        self.assertEqual(split_word_adjust("ging zum Fenster. Unwillkürlich", "ging zum Fenster. Unwill-",
+                                           None, "drehte er sich um"), "ging zum Fenster. Unwill-")
+        self.assertEqual(split_word_adjust("der Blicke mit", "spräch der Blicke mit", "in ein Zwiegespräch", None),
+                         "spräch der Blicke mit")
+
+
+def _line(i: int, y: int, text: str, x: int = 100) -> Line:
+    return Line(f"l{i}", Box(x, y, 40 * len(text), 50), [Word(text, Box(x, y, 40 * len(text), 50))])
+
+
+class FurnitureTest(unittest.TestCase):
+    def test_header_page_number_and_catchword(self):
+        body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
+        header = _line(0, 160, "116 Alexander Hamilton.")
+        number = _line(11, 300 + 70 * 10 + 60, "[96]", x=800)
+        region = Region("r0", RegionType.TEXT, Box(100, 160, 1500, 1500), [header] + body + [number], reading_order=0)
+        page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
+        self.assertEqual(mark_furniture(page), 2)
+        types = [(r.type, len(r.lines)) for r in page.regions]
+        self.assertEqual(types, [(RegionType.RUNNING_HEADER, 1), (RegionType.TEXT, 10), (RegionType.PAGE_NUMBER, 1)])
+
+    def test_chapter_title_at_top_stays_text(self):
+        body = [_line(i + 1, 400 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
+        title = _line(0, 160, "Erstes Kapitel")
+        region = Region("r0", RegionType.TEXT, Box(100, 160, 1500, 1500), [title] + body, reading_order=0)
+        page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
+        self.assertEqual(mark_furniture(page), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -25,11 +25,14 @@ class ExtractedPage:
 
 
 class PageExtractor(Protocol):
-    """Stage 0: pull each page's scan out of the PDF at native resolution (no resampling)."""
+    """Stage 0: pull each page's scan out of the source at native resolution (no resampling).
+
+    The source is a PDF, a DjVu file, or a folder of page images.
+    """
 
     name: str
 
-    def extract(self, pdf: Path, workspace: Workspace) -> list[ExtractedPage]: ...
+    def extract(self, source: Path, workspace: Workspace) -> list[ExtractedPage]: ...
 
 
 class Preprocessor(Protocol):
@@ -84,6 +87,23 @@ class Toolkit:
     cropper: Cropper | None = None
 
 
-def default_toolkit() -> Toolkit:
-    """The tools chosen so far. Empty until the cost/benefit review settles each slot."""
-    return Toolkit()
+def default_toolkit(**options: str) -> Toolkit:
+    """The approved tools wired into their slots: Poppler/DjVuLibre, OpenCV, Tesseract (Latin, then Fraktur).
+
+    Empty slots (script tagger, judge, typography, cropper) degrade as each stage describes.
+    Options (strings, for benchmark variants): tesseract_image = gray | bilevel.
+    """
+    from .adapters.preprocess import OpenCvPreprocessor
+    from .adapters.sources import SourceExtractor
+    from .adapters.tesseract import TesseractLayout, TesseractRecognizer, TesseractSession
+    from .structure import FurnitureRules
+
+    session = TesseractSession(image=options.get("tesseract_image", "gray"))
+    return Toolkit(
+        page_extractor=SourceExtractor(),
+        preprocessor=OpenCvPreprocessor(),
+        layout=[TesseractLayout(session, "Latin")],
+        recognizers=[TesseractRecognizer(session, "Latin", frozenset({"Latn"})),
+                     TesseractRecognizer(session, "Fraktur", frozenset({"Latf"}))],
+        structure=FurnitureRules(),
+    )

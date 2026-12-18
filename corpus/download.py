@@ -7,11 +7,13 @@ Layout under corpus/data/ (git-ignored):
   dta/<id>/images/<id>_NNNN_1600px.jpg    DTA page facsimiles (1600 px is the largest DTA serves)
   heocr/<id>/scan.pdf                     Internet Archive scan (aligned gold lines come from the HeOCR dataset)
   <book dir>/meta.json                    the milestone1.csv row, written last: a book with meta.json is complete
+  wikisource/.../gold/NNNN.html           dev and test books only: a sample of proofread pages as the wiki
+                                          renders them (header, body, footer), for scoring
 
 Notation design-check books (IMSLP, GregoBase) are left for their later milestone.
 Order: dev split first (used for the first tests), then test, then train; strata interleaved within each split.
 Resumable: finished books are skipped, partial files are re-fetched. Stdlib only.
-Run with: python3 -I corpus/download.py [--split dev] [--limit N] [--source wikisource]
+Run with: python3 -I corpus/download.py [--split dev] [--limit N] [--source wikisource] [--gold-only]
 """
 
 from __future__ import annotations
@@ -45,14 +47,14 @@ def log(msg: str) -> None:
     print(time.strftime("%H:%M:%S ") + msg, file=sys.stderr, flush=True)
 
 
-def fetch(url: str, kind: str = "file") -> bytes:
+def fetch(url: str, kind: str = "file", data: bytes | None = None) -> bytes:
     for attempt in range(8):
         wait = _last[kind] + MIN_INTERVAL[kind] - time.monotonic()
         if wait > 0:
             time.sleep(wait)
         _last[kind] = time.monotonic()
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=120) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
@@ -85,11 +87,13 @@ def stream_to(path: Path, url: str) -> None:
     tmp.replace(path)
 
 
-def api(wiki: str, **params) -> dict:
+def api(wiki: str, post: dict | None = None, **params) -> dict:
+    """GET with `params`; fields in `post` (long ones, like wikitext to render) go in a POST body."""
     params = {"format": "json", "formatversion": "2", "maxlag": "5", **params}
     url = f"https://{wiki}.wikisource.org/w/api.php?" + urllib.parse.urlencode(params)
+    body = urllib.parse.urlencode(post).encode() if post else None
     for _ in range(6):
-        data = json.loads(fetch(url, "api"))
+        data = json.loads(fetch(url, "api", body))
         if data.get("error", {}).get("code") == "maxlag":
             time.sleep(10)
             continue
@@ -146,6 +150,50 @@ def wikisource_pages(wiki: str, index_title: str) -> list[dict]:
     return pages
 
 
+GOLD_SAMPLE = 12  # pages per dev/test book
+MIN_GOLD_CHARS = 300  # skip near-empty pages (blank, plates, half-titles)
+
+
+def sample_pages(pages: list[dict], k: int = GOLD_SAMPLE) -> list[dict]:
+    """Up to k proofread or validated pages with real text, evenly spread through the book."""
+    usable = [p for p in pages if p["quality"] in (3, 4) and len(re.sub(r"<[^>]+>|\{\{[^}]*\}\}", "", p["wikitext"])) >= MIN_GOLD_CHARS]
+    if len(usable) <= k:
+        return usable
+    step = len(usable) / k
+    return [usable[int(step * i + step / 2)] for i in range(k)]
+
+
+PAGE_PARTS = re.compile(r"^\s*<noinclude>(.*?)</noinclude>(.*)<noinclude>((?:(?!<noinclude>).)*?)</noinclude>\s*$", re.S)
+
+
+def page_body(wikitext: str) -> str:
+    """The body section of a Page: wikitext (between the header and footer <noinclude> sections)."""
+    m = PAGE_PARTS.match(wikitext)
+    if m:
+        return m.group(2)
+    return wikitext.split("</noinclude>", 1)[-1]
+
+
+def get_wikisource_gold(book: Path, wiki: str) -> int:
+    """Rendered gold for the sampled pages: the whole page, and its body section rendered alone."""
+    pages = [json.loads(line) for line in (book / "pages.jsonl").open()]
+    fetched = 0
+    for p in sample_pages(pages):
+        out = book / "gold" / f"{p['n']:04d}.html"
+        if not out.exists():
+            got = api(wiki, action="parse", page=p["title"], prop="text", disablelimitreport="1",
+                      disableeditsection="1")
+            save(out, got["parse"]["text"].encode())
+            fetched += 1
+        body = book / "gold" / f"{p['n']:04d}.body.html"
+        if not body.exists():
+            got = api(wiki, post={"text": page_body(p["wikitext"]), "title": p["title"]}, action="parse",
+                      prop="text", contentmodel="wikitext", disablelimitreport="1", disableeditsection="1")
+            save(body, got["parse"]["text"].encode())
+            fetched += 1
+    return fetched
+
+
 def get_wikisource(row: dict) -> Path:
     wiki, index_title = wikisource_index(row)
     book = DATA / "wikisource" / wiki / slug(index_title.split(":", 1)[1])
@@ -158,6 +206,8 @@ def get_wikisource(row: dict) -> Path:
         save(scan, fetch(url))
     pages = wikisource_pages(wiki, index_title)
     save(book / "pages.jsonl", "".join(json.dumps(p, ensure_ascii=False) + "\n" for p in pages).encode())
+    if row["split"] in ("dev", "test"):
+        get_wikisource_gold(book, wiki)
     save(book / "meta.json", json.dumps({**row, "scan_file": scan.name, "transcribed_pages": len(pages)},
                                         ensure_ascii=False, indent=1).encode())
     return book
@@ -229,11 +279,26 @@ def main() -> None:
     ap.add_argument("--split", choices=sorted(SPLIT_ORDER))
     ap.add_argument("--source", choices=sorted(GETTERS))
     ap.add_argument("--limit", type=int, default=0, help="stop after this many books (0 = all)")
+    ap.add_argument("--gold-only", action="store_true",
+                    help="only fetch rendered gold pages for downloaded dev/test Wikisource books")
     args = ap.parse_args()
     rows = [r for r in csv.DictReader(LIST.open()) if r["source"] in GETTERS]
     rows = [r for r in rows if (not args.split or r["split"] == args.split)
             and (not args.source or r["source"] == args.source)]
     rows = ordered(rows)[:args.limit or None]
+    if args.gold_only:
+        for row in rows:
+            if row["source"] != "wikisource" or row["split"] not in ("dev", "test"):
+                continue
+            wiki, index_title = wikisource_index(row)
+            book = DATA / "wikisource" / wiki / slug(index_title.split(":", 1)[1])
+            if (book / "meta.json").exists():
+                try:
+                    n = get_wikisource_gold(book, wiki)
+                    log(f"gold {wiki} {book.name[:50]}: {n} new pages")
+                except Exception as e:  # keep going; a rerun retries
+                    log(f"gold FAILED {book.name[:50]}: {e}")
+        return
     failed = 0
     for i, row in enumerate(rows, 1):
         log(f"[{i}/{len(rows)}] {row['split']} {row['stratum']} {row['title'][:60]}")

@@ -1,7 +1,8 @@
 """Per-book working directory: every stage writes its own folder, so a run resumes from any stage.
 
 <root>/
-  source.pdf                 the input (a hard link or copy, never modified)
+  source.pdf | source.djvu   the input file (a hard link or copy, never modified), or
+  source/                    a link to a folder of page images (one image per page, in name order)
   pages/0000/...             page images written by ingest and preprocess
   stages/NN-name/book.json   the document model after stage NN
   stages/NN-name/manifest.json  what the stage ran on: input hash, stage version, profile
@@ -31,6 +32,16 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def sha256_source(path: Path) -> str:
+    """Hash of a source file, or of a folder's file names and contents in name order."""
+    if not path.is_dir():
+        return sha256_file(path)
+    h = hashlib.sha256()
+    for f in sorted(p for p in path.iterdir() if p.is_file()):
+        h.update(f.name.encode() + b"\0" + sha256_file(f).encode())
+    return h.hexdigest()
+
+
 @dataclass(frozen=True)
 class StageManifest:
     stage: str
@@ -49,8 +60,13 @@ class Workspace:
         self.root = root
 
     @property
-    def source_pdf(self) -> Path:
-        return self.root / "source.pdf"
+    def source(self) -> Path:
+        """The input: source/ (a folder of page images) or source.<ext> (a PDF or DjVu file)."""
+        folder = self.root / "source"
+        if folder.exists():
+            return folder
+        found = sorted(self.root.glob("source.*"))
+        return found[0] if found else self.root / "source.pdf"
 
     @property
     def remote_cache(self) -> Path:
@@ -85,12 +101,18 @@ class Workspace:
         (self.stage_dir(number, name) / "manifest.json").write_text(json.dumps(manifest.__dict__, indent=1))
 
 
-def create_workspace(root: Path, source_pdf: Path) -> Workspace:
+def create_workspace(root: Path, source: Path) -> Workspace:
     ws = Workspace(root)
     root.mkdir(parents=True, exist_ok=True)
-    if not ws.source_pdf.exists():
+    if source.is_dir():
+        link = root / "source"
+        if not link.exists():
+            link.symlink_to(source.resolve(), target_is_directory=True)
+        return ws
+    dest = root / ("source" + source.suffix.lower())
+    if not dest.exists():
         try:
-            os.link(source_pdf, ws.source_pdf)
+            os.link(source, dest)
         except OSError:  # different filesystem
-            shutil.copy2(source_pdf, ws.source_pdf)
+            shutil.copy2(source, dest)
     return ws

@@ -5,7 +5,14 @@ description = "Scanned book PDFs to page-for-page LaTeX, extracted images and re
 readme = "README.md"
 requires-python = ">=3.12"
 # Deliberately empty: every external tool waits for its cost/benefit review.
-dependencies = []
+dependencies = [
+    "fonttools>=4.69.1",
+    "numpy>=2.5.5",
+    "opencv-python-headless>=5.1.0.95",
+    "pikepdf>=10.18.4",
+    "pillow>=13.0.0",
+    "scikit-image>=0.26.0",
+]
 
 [project.scripts]
 clear-eyes = "clear_eyes.cli:main"
@@ -13,3 +20,8 @@ clear-eyes = "clear_eyes.cli:main"
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "lxml>=6.2.1",
+]

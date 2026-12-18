@@ -57,11 +57,11 @@ class Ingest:
     def run(self, ctx: Context) -> None:
         extractor = ctx.tools.page_extractor
         if extractor is None:
-            raise MissingTool("stage 0 needs a page extractor (PDF -> native page images); none chosen yet")
+            raise MissingTool("stage 0 needs a page extractor (source -> native page images); none chosen yet")
         ws = ctx.workspace
         ctx.book.pages = [
             Page(index=i, width=p.width, height=p.height, dpi=p.dpi, images=PageImages(master=ws.rel(p.image)))
-            for i, p in enumerate(extractor.extract(ws.source_pdf, ws))
+            for i, p in enumerate(extractor.extract(ws.source, ws))
         ]
 
 
