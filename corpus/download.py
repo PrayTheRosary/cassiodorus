@@ -227,7 +227,16 @@ def dta_tei(book_id: str) -> bytes:
 FACS = re.compile(rb'<pb\b[^>]*\bfacs="#f(\d+)"')
 
 
-def get_dta(row: dict) -> Path:
+def even_sample(items: list[int], k: int) -> list[int]:
+    if not k or len(items) <= k:
+        return items
+    step = len(items) / k
+    return [items[int(step * i + step / 2)] for i in range(k)]
+
+
+def get_dta(row: dict, sample: int = 0) -> Path:
+    """The TEI and page images; with sample, only that many evenly spread pages and no meta.json, so a
+    later full run completes the book."""
     book_id = row["url"].rstrip("/").rsplit("/", 1)[1]
     book = DATA / "dta" / book_id
     if (book / "meta.json").exists():
@@ -236,10 +245,12 @@ def get_dta(row: dict) -> Path:
     if not tei.exists():
         save(tei, dta_tei(book_id))
     numbers = sorted({int(n) for n in FACS.findall(tei.read_bytes())})
-    for n in numbers:
+    for n in even_sample(numbers, sample):
         image = book / "images" / f"{book_id}_{n:04d}_1600px.jpg"
         if not image.exists():
             save(image, fetch(DTA_IMAGE.format(id=book_id, n=n)))
+    if sample:
+        return book
     save(book / "meta.json", json.dumps({**row, "images": len(numbers)}, ensure_ascii=False, indent=1).encode())
     return book
 
@@ -279,6 +290,8 @@ def main() -> None:
     ap.add_argument("--split", choices=sorted(SPLIT_ORDER))
     ap.add_argument("--source", choices=sorted(GETTERS))
     ap.add_argument("--limit", type=int, default=0, help="stop after this many books (0 = all)")
+    ap.add_argument("--sample", type=int, default=0,
+                    help="DTA: fetch only this many evenly spread pages per book (training lines need no more)")
     ap.add_argument("--gold-only", action="store_true",
                     help="only fetch rendered gold pages for downloaded dev/test Wikisource books")
     args = ap.parse_args()
@@ -303,7 +316,7 @@ def main() -> None:
     for i, row in enumerate(rows, 1):
         log(f"[{i}/{len(rows)}] {row['split']} {row['stratum']} {row['title'][:60]}")
         try:
-            book = GETTERS[row["source"]](row)
+            book = get_dta(row, args.sample) if row["source"] == "dta" else GETTERS[row["source"]](row)
             log(f"  ok -> {book.relative_to(HERE)}")
         except Exception as e:  # one bad book must not stop the run; failures are listed at the end
             failed += 1

@@ -65,16 +65,25 @@ def _load_wikisource(directory: Path) -> dict[int, PageGold]:
     return gold
 
 
-def _load_dta(directory: Path, k: int) -> tuple[dict[int, PageGold], dict[int, PageGold]]:
+def _downloaded(directory: Path) -> set[int]:
+    return {int(p.name.rsplit("_", 2)[1]) for p in (directory / "images").glob("*_1600px.jpg")}
+
+
+def _load_dta(directory: Path, k: int, downloaded_only: bool = False) -> tuple[dict[int, PageGold], dict[int, PageGold]]:
     pages = tei_pages((directory / "tei.xml").read_bytes())
     usable = [n for n, g in pages.items() if len(g.body) >= MIN_BODY_CHARS]
+    if downloaded_only:  # training: any downloaded pages will do; scoring keeps the fixed sample below
+        have = _downloaded(directory)
+        usable = [n for n in usable if n in have]
     chosen = _even_sample(usable, k)  # from the transcription, so the sample does not depend on download progress
     neighbours = {n: pages[n] for c in chosen for n in (c - 1, c + 1) if n in pages}
     return {n: pages[n] for n in chosen}, neighbours
 
 
-def find_books(corpus: Path, split: str, strata: set[str] | None = None, k: int = GOLD_SAMPLE) -> list[BenchBook]:
-    """Downloaded books of `split` that have gold pages, in list order."""
+def find_books(corpus: Path, split: str, strata: set[str] | None = None, k: int = GOLD_SAMPLE,
+               downloaded_only: bool = False) -> list[BenchBook]:
+    """Downloaded books of `split` that have gold pages, in list order. downloaded_only: sample DTA pages
+    among those whose image is already here (for training lines) instead of from the whole transcription."""
     books = []
     for row in csv.DictReader((corpus / "milestone1.csv").open()):
         if row["split"] != split or (strata and row["stratum"] not in strata):
@@ -84,7 +93,7 @@ def find_books(corpus: Path, split: str, strata: set[str] | None = None, k: int 
             directory = corpus / "data" / "dta" / book_id
             if not (directory / "tei.xml").exists():  # images may still be arriving: sample what is there
                 continue
-            gold, neighbours = _load_dta(directory, k)
+            gold, neighbours = _load_dta(directory, k, downloaded_only)
             books.append(BenchBook(f"dta-{book_id}", "dta", directory, row, gold, neighbours))
         elif row["source"] == "wikisource":
             meta = next((m for m in (corpus / "data" / "wikisource").glob("*/*/meta.json")

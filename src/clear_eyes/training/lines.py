@@ -141,7 +141,7 @@ def build_lines(corpus: Path, out_dir: Path, split: str, strata: set[str] | None
                 options: dict[str, str]) -> str:
     if split != "train":
         raise ValueError("training lines come from the train split only; dev and test stay unseen")
-    books = [b for b in find_books(corpus, split, strata, pages) if b.source == "dta"]
+    books = [b for b in find_books(corpus, split, strata, pages, downloaded_only=True) if b.source == "dta"]
     out_dir.mkdir(parents=True, exist_ok=True)
     records: list[dict] = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
