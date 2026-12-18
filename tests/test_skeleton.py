@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import shutil
 import subprocess
@@ -304,6 +305,28 @@ class WriterTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout[-3000:])
             self.assertTrue((Path(d) / "book.pdf").exists())
             self.assertNotIn("Missing character", (Path(d) / "book.log").read_text(errors="replace"))
+
+
+    @unittest.skipUnless(shutil.which("lualatex") and shutil.which("pdfinfo"), "lualatex or Poppler missing")
+    def test_latex_one_page_per_scan_and_keyword_words(self):
+        """Words TeX reads as keywords after glue ("minus", "plus") start lines; no page is added."""
+        book = sample_book()
+        book.pages[0].regions[0].lines.append(make_line("l7", ["minus", "vobiscum"], 200, 500))
+        book.pages[0].regions[0].lines.append(make_line("l8", ["plus", "ultra"], 200, 400))
+        second = copy.deepcopy(book.pages[0])
+        second.index = 1
+        book.pages.append(second)
+        with tempfile.TemporaryDirectory() as d:
+            tex = Path(d) / "book.tex"
+            tex.write_text(book_to_latex(book, Path(d)))
+            r = subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error", tex.name],
+                               cwd=d, capture_output=True, text=True, timeout=300)
+            self.assertEqual(r.returncode, 0, r.stdout[-3000:])
+            info = subprocess.run(["pdfinfo", str(Path(d) / "book.pdf")], capture_output=True, text=True).stdout
+            self.assertIn("Pages:           2", info)
+            first = subprocess.run(["pdftotext", "-f", "1", "-l", "1", str(Path(d) / "book.pdf"), "-"],
+                                   capture_output=True, text=True).stdout
+            self.assertIn("minus", first.split())  # the scan's first page is the PDF's first page
 
 
 class PipelineTest(unittest.TestCase):

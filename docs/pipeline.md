@@ -265,8 +265,12 @@ slot is empty: these regions are flagged and keep an empty image reference.
   placed at its measured baseline and stretched to its measured width, so line breaks match the scan
   and the text stays selectable. Font, size, language and direction switch wherever a word or part of
   a word does: directions use LuaTeX's `\textdir`, languages use polyglossia. Until rebuilt fonts
-  exist, text is set in FreeSerif. Figures and image fallbacks are placed at their boxes. The `.tex`
-  file is written but not compiled by the pipeline.
+  exist, text is set in FreeSerif. Figures and image fallbacks are placed at their boxes. Each page's
+  picture sits in a box of no height, so TeX never breaks a page itself and the PDF has exactly one
+  page per scan. The `.tex` file is written but not compiled by the pipeline: compile it with
+  `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX). The 825-page Missale takes
+  under a minute. Expect underfull-box warnings for one-word lines, and overfull ones where the
+  placeholder font at the estimated size is wider than the printed line; neither stops compilation.
 - **Quality report** (`emit/report.py`): every flag raised along the way, per page and region.
 
 ## Measuring

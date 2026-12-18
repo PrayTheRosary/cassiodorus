@@ -97,7 +97,7 @@ def _line(page: Page, line: Line, font_cmds: dict[str, str], styles: dict[str, T
     size = max(_bp(line.box.h, dpi) * 0.72, 4.0)  # line default until the typography loop measures sizes
     direction = r"\textdir TRT" if line.direction == Direction.RTL else ""
     return (f"\\put({x:.2f},{y:.2f}){{\\hbox to {width:.2f}bp{{{direction}\\fontsize{{{size:.2f}bp}}"
-            f"{{{size * 1.2:.2f}bp}}\\selectfont\\spaceskip=0pt plus 1fill {body}}}}}")
+            f"{{{size * 1.2:.2f}bp}}\\selectfont\\spaceskip=0pt plus 1fill\\relax {body}}}}}")
 
 
 def _image(page: Page, region: Region, path: str | None, root: Path) -> str:
@@ -113,13 +113,15 @@ def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], r
     w, h = _bp(page.width, page.dpi), _bp(page.height, page.dpi)
     out = [f"% page {page.index + 1}" + (f" (printed {page.label})" if page.label else ""),
            f"\\pagewidth={w:.2f}bp \\pageheight={h:.2f}bp",
-           f"\\noindent\\begin{{picture}}({w:.2f},{h:.2f})(0,0)"]
+           # a box of no height holds the page's picture: TeX's page builder never sees it overflow, so
+           # one scanned page is exactly one output page
+           f"\\vbox to 0pt{{\\hbox{{\\begin{{picture}}({w:.2f},{h:.2f})(0,0)"]
     for region in sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0)):
         if region.fallback_image is not None or region.type not in TEXT_REGIONS:
             out.append(_image(page, region, region.fallback_image, root))
         else:
             out.extend(s for s in (_line(page, line, font_cmds, styles) for line in region.lines) if s)
-    out += ["\\end{picture}", "\\newpage"]
+    out += ["\\end{picture}}\\vss}", "\\newpage"]
     return out
 
 
@@ -143,6 +145,7 @@ def book_to_latex(book: Book, workspace_root: Path) -> str:
         "\\hoffset=-1in \\voffset=-1in \\oddsidemargin=0pt \\evensidemargin=0pt \\topmargin=0pt",
         "\\headheight=0pt \\headsep=0pt \\footskip=0pt \\parindent=0pt",
         "\\pagestyle{empty}",
+        "\\topskip=0pt \\parskip=0pt",
         "\\begin{document}",
     ]
     for page in book.pages:
