@@ -86,8 +86,9 @@ wikitext (`gold.wikitext_to_text`), DTA train books through a 60-page sample.
 
 - **strict**: every difference from the transcription counts (NFC, whitespace collapsed);
 - **adjusted**: transcription conventions are removed from both sides first (`ADJUSTMENTS`): long s,
-  r rotunda, Fraktur ͤ-umlauts, ligature characters, line-end hyphens (the word is joined), dash and
-  quote variants, ellipsis, spaces before punctuation, invisible characters. Spelling, case and
+  r rotunda, Romanian ş ţ with cedilla or comma below, Fraktur ͤ-umlauts, ligature characters,
+  line-end hyphens (the word is joined), dash and quote variants, ellipsis, spaces before
+  punctuation, invisible characters. Spelling, case and
   letters still count. Small capitals transcribed in capitals on one side and in mixed case on the
   other (KNOWLES / Knowles) count as equal. "Perfect" means an adjusted error count of 0.
 

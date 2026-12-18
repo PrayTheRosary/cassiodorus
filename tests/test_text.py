@@ -163,6 +163,11 @@ class SmallCapsTest(unittest.TestCase):
         self.assertGreater(score_page("Knowles", "KNOWLES").strict_errors, 0)
 
 
+class RomanianCommaTest(unittest.TestCase):
+    def test_cedilla_and_comma_below_score_equal(self):
+        self.assertEqual(score_page("Știință și țară", "Ştiinţă şi ţară").errors, 0)
+
+
 class LettersTest(unittest.TestCase):
     def test_vietnamese_verse_by_its_letters(self):
         from clear_eyes.language import identify
