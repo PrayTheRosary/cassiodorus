@@ -190,6 +190,8 @@ class ModelAlphabetTest(unittest.TestCase):
         text = "Ecclesiæ quǽsumus ætérnæ glóriam " * 20 + "þ"  # þ: once, noise
         lacking = missing_letters(text, frozenset("abcdefghijklmnopqrstuvwxyzEéóǽ"))
         self.assertEqual(lacking, ["æ"])
+        ornament = "Dizionario aereo italiano Ø " * 20  # a symbol read as a letter, standing alone
+        self.assertEqual(missing_letters(ornament, frozenset("abcdefghijklmnopqrstuvwxyzD")), [])
 
     def test_a_language_model_without_the_books_letters_is_dropped(self):
         import shutil
@@ -199,7 +201,7 @@ class ModelAlphabetTest(unittest.TestCase):
 
         if shutil.which("combine_tessdata") is None or not (SYSTEM_TESSDATA / "lat.traineddata").exists():
             self.skipTest("Tesseract's lat model or combine_tessdata missing")
-        latin = "Contra persecutores Ecclesiæ. Per Dóminum. Allelúja, allelúja. " * 10
+        latin = "Contra persecutores Ecclesiæ. Quæsumus, Dómine. Allelúja, allelúja. " * 10
         model, notes = complete_models("lat+Latin", latin)
         self.assertEqual(model, "Latin")
         self.assertIn("æ", notes[0])

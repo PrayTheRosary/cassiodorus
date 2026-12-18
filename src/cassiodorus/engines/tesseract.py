@@ -166,7 +166,8 @@ def book_model(script: str, languages: tuple[str, ...], mode: str, fraktur: str 
 ALPHABETS = REPO_MODELS / "alphabets"
 SYSTEM_TESSDATA = Path("/usr/share/tesseract-ocr/5/tessdata")
 MISSING_LETTER_SHARE = 0.001  # a letter the book uses this often (of all letters read)...
-MISSING_LETTER_COUNT = 3  # ...and at least this many times must be in every model the book is read with
+MISSING_LETTER_COUNT = 3  # ...and at least this many times...
+MISSING_LETTER_WORDS = 2  # ...in this many different words must be in every model the book is read with
 
 
 def model_alphabet(name: str, tessdata: str = "") -> frozenset[str]:
@@ -190,11 +191,17 @@ def model_alphabet(name: str, tessdata: str = "") -> frozenset[str]:
 
 
 def missing_letters(text: str, alphabet: frozenset[str]) -> list[str]:
-    """Letters `text` uses often (MISSING_LETTER_SHARE, MISSING_LETTER_COUNT) that `alphabet` lacks."""
-    letters = Counter(ch for ch in unicodedata.normalize("NFC", text) if ch.isalpha())
+    """Letters `text` uses often (MISSING_LETTER_SHARE, MISSING_LETTER_COUNT) inside words, that
+    `alphabet` lacks. Only letters in words of two letters or more, and in MISSING_LETTER_WORDS different
+    words, count: a symbol or ornament read as a letter stands alone (Marinetti: "Ø" four times)."""
+    words = [w for w in (t.strip(".,;:!?()[]«»\"'’-") for t in unicodedata.normalize("NFC", text).split())
+             if sum(ch.isalpha() for ch in w) >= 2]
+    letters = Counter(ch for w in words for ch in w if ch.isalpha())
+    spread = Counter(ch for w in set(words) for ch in set(w) if ch.isalpha())
     total = sum(letters.values())
     return sorted(ch for ch, n in letters.items()
-                  if n >= MISSING_LETTER_COUNT and n >= MISSING_LETTER_SHARE * total and ch not in alphabet)
+                  if n >= MISSING_LETTER_COUNT and n >= MISSING_LETTER_SHARE * total
+                  and spread[ch] >= MISSING_LETTER_WORDS and ch not in alphabet)
 
 
 def complete_models(model: str, script_text: str, tessdata: str = "") -> tuple[str, list[str]]:
