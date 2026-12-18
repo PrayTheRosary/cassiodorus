@@ -215,6 +215,18 @@ class Flag:
 
 
 @dataclass
+class Decisions:
+    """Book-level choices made once, before the pages are read (the book probe). Kept in the book, so a
+    stage run later, in another process, reads with the same choices."""
+
+    script: str  # ISO 15924 of the main text ("Latn", "Latf" for Fraktur)
+    languages: list[str] = field(default_factory=list)  # BCP 47, most frequent first
+    models: dict[str, str] = field(default_factory=dict)  # script -> Tesseract -l value for this book
+    probe_pages: list[int] = field(default_factory=list)
+    rates: dict[str, float] = field(default_factory=dict)  # probe model -> function-word rate of its read
+
+
+@dataclass
 class Book:
     id: str
     source_pdf: str
@@ -227,4 +239,5 @@ class Book:
     fonts: list[Font] = field(default_factory=list)
     structure: list[StructureNode] = field(default_factory=list)
     flags: list[Flag] = field(default_factory=list)
+    decisions: Decisions | None = None  # None until the book probe has run
     model_version: int = MODEL_VERSION

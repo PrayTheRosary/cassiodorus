@@ -201,3 +201,17 @@ class ModelAlphabetTest(unittest.TestCase):
         self.assertEqual(model, "Latin")
         self.assertIn("æ", notes[0])
         self.assertEqual(complete_models("lat+Latin", "Dominus vobiscum. " * 10)[0], "lat+Latin")
+
+
+class DecisionsTest(unittest.TestCase):
+    def test_a_session_reads_with_the_books_decisions(self):
+        """The probe's choices travel in the book: a reading stage in a new process uses them."""
+        from cassiodorus.adapters.tesseract import TesseractRecognizer, TesseractSession
+        from cassiodorus.model import Decisions
+
+        session = TesseractSession()
+        recognizer = TesseractRecognizer(session, "Latf")
+        self.assertEqual(recognizer.model, "Fraktur")
+        session.adopt(Decisions("Latf", ["de"], {"Latf": "Fraktur_ce4+frk"}, [3, 4], {"Fraktur": 0.2}))
+        self.assertEqual((session.book_script, recognizer.model), ("Latf", "Fraktur_ce4+frk"))
+        self.assertEqual(session.probe.languages, ("de",))

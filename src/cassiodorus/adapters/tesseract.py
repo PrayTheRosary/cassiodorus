@@ -31,7 +31,7 @@ import cv2
 from ..backends.base import RegionRead
 from ..language import LanguageGuess, identify
 from ..config import BackendKind
-from ..model import Baseline, Book, Box, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
+from ..model import Baseline, Book, Box, Decisions, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from ..scripts import text_script
 from ..workspace import Workspace
 
@@ -240,10 +240,20 @@ class TesseractSession:
     models: dict[str, str] = field(default_factory=lambda: dict(SCRIPT_MODELS))
     book_script: str = "Latn"
     probe: ProbeResult | None = None
-    page_reads: dict[tuple[str, str], dict[str, list[Line]]] = field(default_factory=dict)
+    page_reads: dict[tuple[str, str], dict[str, tuple[Box, RegionType, list[Line]]]] = field(default_factory=dict)
 
     def available(self) -> bool:
         return shutil.which("tesseract") is not None
+
+    def adopt(self, decisions: Decisions | None) -> None:
+        """Take the book probe's choices from the book: a stage can run without the probe having run in
+        this process (layout cached, or --from 3)."""
+        if decisions is None:
+            return
+        self.book_script = decisions.script
+        self.models.update(decisions.models)
+        model = decisions.models.get(decisions.script, "")
+        self.probe = ProbeResult(decisions.script, tuple(decisions.languages), model, dict(decisions.rates))
 
     def version(self) -> str:
         out = subprocess.run(["tesseract", "--version"], capture_output=True, text=True).stdout
@@ -272,6 +282,21 @@ class TesseractSession:
         log.debug("tesseract %s -l %s psm %d: %.1f s", image.parent.name + "/" + image.name, model, psm,
                   time.monotonic() - start)
         return done.stdout
+
+    def page_blocks(self, page: Page, workspace: Workspace,
+                    model: str = "") -> list[tuple[str, Box, RegionType, list[Line]]]:
+        """The page's blocks from one full-page read (psm 3) with the book's model: (region id, box, type,
+        lines). Kept in memory for the recognizer, and rebuilt from the cached hOCR when a stage runs in
+        another process."""
+        image = self.image_path(page, workspace)
+        model = model or self.models[self.book_script]
+        key = (str(image), model)
+        if key not in self.page_reads:
+            prefix = f"p{page.index:04d}"
+            blocks = parse_hocr(self.hocr(image, model, 3), prefix)
+            self.page_reads[key] = {f"{prefix}-r{order}": (box, rtype, lines)
+                                    for order, (box, rtype, lines) in enumerate(blocks)}
+        return [(region_id, box, rtype, lines) for region_id, (box, rtype, lines) in self.page_reads[key].items()]
 
     def read_crop(self, page: Page, box: Box, model: str, psm: int, tag: str,
                   workspace: Workspace) -> tuple[str, int, int]:
@@ -358,23 +383,16 @@ class TesseractLayout:
         self.session.probe = ProbeResult(script, langs, model, {m: round(g.rate, 3) for m, g in guesses.items()})
         if langs and not book.languages:
             book.languages = list(langs)
+        book.decisions = Decisions(script, list(langs), {script: model}, picks, self.session.probe.rates)
         rates = ", ".join(f"{m} {g.rate:.2f}" for m, g in guesses.items())
         return dropped + [f"book probe on pages {', '.join(str(i) for i in picks)}: script {script}, "
                 f"languages {', '.join(langs) or 'none recognized'}, model {model} (function-word rates: {rates}; "
                 f"Fraktur confidence lead {lead:+.3f})"]
 
     def analyze(self, page: Page, workspace: Workspace) -> list[Region]:
-        image = self.session.image_path(page, workspace)
         script = self.session.book_script
-        model = self.session.models[script]
-        prefix = f"p{page.index:04d}"
-        regions, reads = [], {}
-        for order, (box, rtype, lines) in enumerate(parse_hocr(self.session.hocr(image, model, 3), prefix)):
-            region = Region(f"{prefix}-r{order}", rtype, box, reading_order=order, script=script)
-            regions.append(region)
-            reads[region.id] = lines
-        self.session.page_reads[(str(image), model)] = reads
-        return regions
+        return [Region(region_id, rtype, box, reading_order=order, script=script)
+                for order, (region_id, box, rtype, _) in enumerate(self.session.page_blocks(page, workspace))]
 
 
 class TesseractRecognizer:
@@ -398,8 +416,10 @@ class TesseractRecognizer:
         return Provenance("recognize", self.name, model=self.model, version=self.session.version())
 
     def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead:
-        image = self.session.image_path(page, workspace)
-        cached = self.session.page_reads.get((str(image), self.model), {}).get(region.id)
+        cached = None
+        if self.model == self.session.models[self.session.book_script]:  # the model layout read the page with
+            cached = next((lines for rid, _, _, lines in self.session.page_blocks(page, workspace) if rid == region.id),
+                          None)
         if not cached:  # not read with the page, or the page read found no lines in it: read the block alone
             hocr, dx, dy = self.session.read_crop(page, region.box, self.model, 6, region.id, workspace)
             cached = [ln for _, _, lines in parse_hocr(hocr, f"{region.id}-{self.model}", dx, dy) for ln in lines]

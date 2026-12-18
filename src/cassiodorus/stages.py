@@ -50,6 +50,14 @@ class Stage(Protocol):
     def run(self, ctx: Context) -> None: ...
 
 
+def _adopt_decisions(ctx: Context) -> None:
+    """Hand the book's probe decisions to every tool session that reads with them."""
+    tools = [*ctx.tools.layout, *ctx.tools.recognizers]
+    sessions = {id(s): s for t in tools for s in (getattr(t, "session", None),) if s is not None}
+    for session in sessions.values():
+        session.adopt(ctx.book.decisions)
+
+
 def _flag(ctx: Context, page: int, reason: str, region_id: str = "") -> None:
     log.debug("flag p%s %s: %s", page, region_id, reason)
     ctx.book.flags.append(Flag(page, reason, region_id))
@@ -153,6 +161,7 @@ class Recognize:
     number, name, version = 3, "recognize", "2"
 
     def run(self, ctx: Context) -> None:
+        _adopt_decisions(ctx)
         router = Router(ctx.tools.recognizers, ctx.profile, ctx.tools.judge)
         tagger = ctx.tools.script_tagger
         flags = _map_pages(ctx, "recognize", ctx.book.pages, lambda page: self._page(ctx, router, tagger, page))
@@ -203,6 +212,7 @@ class Typography:
         if parts is None:
             _flag(ctx, -1, "typography skipped: no font-loop parts chosen; original fonts not rebuilt")
             return
+        _adopt_decisions(ctx)
         router = Router(ctx.tools.recognizers, ctx.profile, ctx.tools.judge)
 
         def reread(refs):

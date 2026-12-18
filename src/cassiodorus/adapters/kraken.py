@@ -99,14 +99,25 @@ class KrakenLayout:
     def __init__(self, session: TesseractSession, device: str = "cuda:0"):
         self.session, self.device = session, device
         self.probe = TesseractLayout(session)
-        self.page_reads: dict[str, dict[str, list[Line]]] = {}
+        self.page_reads: dict[str, dict[str, tuple[Box, list[Line]]]] = {}
         self.model = ""
 
     def available(self) -> bool:
         return KRAKEN.exists()
 
     def _alto(self, page: Page, workspace: Workspace) -> Path:
-        return workspace.page_dir(page.index) / f"kraken-{Path(self.model).stem}.xml"
+        model = self.model or KRAKEN_MODELS.get(self.session.book_script, KRAKEN_MODELS["Latn"])
+        return workspace.page_dir(page.index) / f"kraken-{Path(model).stem}.xml"
+
+    def page_blocks(self, page: Page, workspace: Workspace) -> dict[str, tuple[Box, list[Line]]]:
+        """The page's blocks as Kraken read them in prepare(): region id -> (box, lines); rebuilt from the
+        page's ALTO file when a stage runs in another process."""
+        if page.images.gray not in self.page_reads:
+            prefix = f"p{page.index:04d}"
+            self.page_reads[page.images.gray] = {
+                f"{prefix}-r{order}": (box, lines)
+                for order, (box, lines) in enumerate(parse_alto(self._alto(page, workspace), prefix))}
+        return self.page_reads[page.images.gray]
 
     def prepare(self, book: Book, workspace: Workspace) -> list[str]:
         notes = self.probe.prepare(book, workspace)
@@ -123,15 +134,8 @@ class KrakenLayout:
         return notes + [f"kraken model {self.model} for script {script}"]
 
     def analyze(self, page: Page, workspace: Workspace) -> list[Region]:
-        prefix = f"p{page.index:04d}"
-        regions, reads = [], {}
-        for order, (box, lines) in enumerate(parse_alto(self._alto(page, workspace), prefix)):
-            region = Region(f"{prefix}-r{order}", RegionType.TEXT, box, reading_order=order,
-                            script=self.session.book_script)
-            regions.append(region)
-            reads[region.id] = lines
-        self.page_reads[page.images.gray] = reads
-        return regions
+        return [Region(region_id, RegionType.TEXT, box, reading_order=order, script=self.session.book_script)
+                for order, (region_id, (box, _)) in enumerate(self.page_blocks(page, workspace).items())]
 
 
 class KrakenRecognizer:
@@ -148,9 +152,10 @@ class KrakenRecognizer:
         return self.layout.available()
 
     def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead:
-        lines = self.layout.page_reads.get(page.images.gray, {}).get(region.id, [])
-        return RegionRead(region.id, _mean_confidence(lines),
-                          Provenance("recognize", self.name, model=self.layout.model), lines=lines)
+        _, lines = self.layout.page_blocks(page, workspace).get(region.id, (None, []))
+        model = Path(self.layout._alto(page, workspace)).stem.removeprefix("kraken-")
+        return RegionRead(region.id, _mean_confidence(lines), Provenance("recognize", self.name, model=model),
+                          lines=lines)
 
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
         return words  # word-level re-reading is not offered by this adapter yet
