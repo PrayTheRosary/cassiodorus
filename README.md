@@ -15,7 +15,7 @@ words (`language.py`). When neither read finds a language, the Greek, Cyrillic a
 tried; one wins only with a higher function-word rate and a higher mean word confidence than the
 Latin read (a garbled read of a Latin page can hit short Greek words). That choice picks the
 recognition model for the whole book (e.g.
-`deu+Latin_ce`, `Fraktur_ce2+frk`). Our fine-tuned models are used when present in
+`deu+Latin_ce`, `Fraktur_ce4+frk`, `Latin_vi`). Our fine-tuned models are used when present in
 `models/tessdata_mixed` (`tools.FINE_TUNED`).
 
 Optionally (`--set second_reader=kraken`) Kraken re-reads every Latin-script line Tesseract found,
@@ -71,14 +71,23 @@ Recognizers are fine-tuned on the train split only. `clear-eyes lines` runs the 
 pages, aligns its OCR lines to the gold page text and keeps line crops whose gold segment is cut at
 gold line breaks (or, for gold in paragraphs, between words with matching ends) and agrees with the
 OCR (`training/lines.py`). `clear-eyes train-tess` fine-tunes a Tesseract float model on them
-(`training/tesseract_train.py`), optionally adding Latin letters the base model lacks (`--extend`:
-Vietnamese letters, Romanian ĭ, long s in Antiqua). Wikisource train books are used through their page
-wikitext (`gold.wikitext_to_text`), DTA train books through a 60-page sample.
+(`training/tesseract_train.py`), optionally adding characters the base model lacks (`--extend`:
+Vietnamese letters, Romanian ĭ, long s in Antiqua, and signs such as §); lines holding an added
+character are repeated ten times in the training list. Wikisource train books are used through their
+page wikitext (`gold.wikitext_to_text`), DTA train books through a 60-page sample.
 
-- `Fraktur_ce2`: the Fraktur model fine-tuned on 50k lines from 60 DTA books; roughly halves Fraktur
-  errors on dev (e.g. Höfer 2.05% → 0.75%); frk alongside still helps.
-- `Latin_ce`: the Latin model fine-tuned on German Antiqua lines; better for German and English, a
-  little worse for French, Danish, Polish and Catalan, so it serves German books only.
+| Model | Base | Training lines | Used for | Dev effect |
+| --- | --- | --- | --- | --- |
+| `Fraktur_ce4` | Fraktur (best) + § | 54k from 37 DTA Fraktur books, 40k iterations | Fraktur books (frk alongside for German) | Fraktur 2.66% → 2.50%; § read as 8: 173 → 25 |
+| `Latin_ce` | Latin (best) | German Antiqua | German Antiqua books | better for German and English; slightly worse for French, Danish, Polish, Catalan |
+| `Latin_ml` | Latin (best) + 41 letters | Wikisource lines, many languages | base for Latin_vi | mixed: no clear gain on clean Antiqua |
+| `Latin_vi` | Latin_ml + 10 letters | 7.9k from 13 Vietnamese books | Vietnamese books, alone (without vie) | Vietnamese 22.2% → 17.8% |
+
+The defaults are in `tools.FINE_TUNED` and `FINE_TUNED_MODES`.
+
+Kraken models can be fine-tuned with `ketos train` on the same lines (the `.png` / `.gt.txt` pairs),
+on the GPU: `catmus-ce1.mlmodel` is CATMuS Print Large fine-tuned on 55k Antiqua lines (validation
+accuracy 97.2%).
 
 ## Scoring
 

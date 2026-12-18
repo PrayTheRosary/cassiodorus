@@ -106,7 +106,7 @@ MODELS = Path(__file__).resolve().parents[2] / "models" / "tessdata_mixed"
 # French, Danish, Polish and Catalan, so it serves German books until other languages have training lines.
 # Latin_vi, fine-tuned from Latin_ml on Vietnamese lines, reads Vietnamese best alone (dev 22.2% ->
 # 17.8%); with Tesseract's vie model beside it, 21.7%.
-FINE_TUNED = {"tesseract_fraktur": "Fraktur_ce2", "tesseract_latin": "vi:Latin_vi,de:Latin_ce,*:Latin"}
+FINE_TUNED = {"tesseract_fraktur": "Fraktur_ce4", "tesseract_latin": "vi:Latin_vi,de:Latin_ce,*:Latin"}
 FINE_TUNED_MODES = "vi:script,*:lang+script"  # tesseract_models with the fine-tuned models
 
 
