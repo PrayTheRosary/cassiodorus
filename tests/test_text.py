@@ -93,6 +93,16 @@ class FurnitureTest(unittest.TestCase):
         page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
         self.assertEqual(mark_furniture(page), 0)
 
+    def test_spaced_header_number_stays_with_header(self):
+        body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
+        header = Line("h", Box(100, 160, 2300, 50), [Word("12", Box(100, 160, 80, 50)),
+                                                     Word("Die", Box(900, 160, 120, 50)),
+                                                     Word("Poggenpuhls.", Box(1050, 160, 480, 50))])
+        region = Region("r0", RegionType.TEXT, Box(100, 160, 2300, 1000), [header] + body, reading_order=0)
+        page = Page(0, 2500, 3000, 300.0, PageImages("m.png"), regions=[region])
+        mark_furniture(page)
+        self.assertEqual([(r.type, r.lines[0].text) for r in page.regions][0], (RegionType.RUNNING_HEADER, "12 Die Poggenpuhls."))
+
     def test_margin_line_numbers(self):
         body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
         alone = _line(20, 300 + 70 * 4, "255", x=2500)

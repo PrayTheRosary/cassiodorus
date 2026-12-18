@@ -83,14 +83,17 @@ def _words_box(words: list) -> Box:
     return Box(x0, y0, max(w.box.right for w in words) - x0, max(w.box.bottom for w in words) - y0)
 
 
-def _split_line_numbers(regions: list[Region]) -> list[str]:
-    """Numbers at either end of a text line, set off by at least NUMBER_GAP line heights, become lines
-    of their own (in the same region); returns their ids."""
+def _split_line_numbers(regions: list[Region], skip: set[str]) -> list[str]:
+    """Numbers at either end of a text line (not in skip), set off by at least NUMBER_GAP line heights,
+    become lines of their own (in the same region); returns their ids."""
     found = []
     for region in regions:
         out = []
         for ln in region.lines:
             ws = ln.words
+            if ln.id in skip:
+                out.append(ln)
+                continue
             if len(ws) >= 2 and LINE_NUMBER.match(ws[-1].text) and ws[-1].box.x - ws[-2].box.right >= NUMBER_GAP * ln.box.h:
                 number, rest = [ws[-1]], ws[:-1]
             elif len(ws) >= 2 and LINE_NUMBER.match(ws[0].text) and ws[1].box.x - ws[0].box.right >= NUMBER_GAP * ln.box.h:
@@ -119,11 +122,12 @@ def _margin_numbers(lines: list[Line]) -> list[str]:
 def mark_furniture(page: Page) -> int:
     """Move furniture lines into regions of their own, typed; returns how many lines were moved."""
     text_regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None]
-    split = _split_line_numbers(text_regions)
+    found = _furniture_lines([ln for r in text_regions for ln in r.lines], page.height)
+    # line numbers only among the other lines: a header's page number is set off by a wide gap too
+    split = _split_line_numbers(text_regions, set(found))
     lines = [ln for r in text_regions for ln in r.lines]
-    found = _furniture_lines([ln for ln in lines if ln.id not in split], page.height)
     numbers = split + _margin_numbers([ln for ln in lines if ln.id not in found and ln.id not in split])
-    found.update((i, RegionType.LINE_NUMBER) for i in numbers if i not in found)
+    found.update((i, RegionType.LINE_NUMBER) for i in numbers)
     if not found:
         return 0
     new_regions: list[Region] = []
