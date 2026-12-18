@@ -5,7 +5,10 @@ Steps (as tesstrain does them, without its Makefile):
    other missing characters are left out): a WordStr box file, then `tesseract ... lstm.train` -> .lstmf,
    in the run's own folder (the text depends on the base model);
 2. lines split by book into train and eval lists (eval books never train);
-3. `lstmtraining --continue_from` the float ("best") base model, keeping its character set;
+3. `lstmtraining --continue_from` the float ("best") base model, keeping its character set, or with
+   extend, adding the characters the gold uses often that the base lacks (Vietnamese letters, Romanian
+   ĭ, long s in Antiqua): a starter model with the merged character set and the base's word lists
+   (combine_lang_model), trained with --old_traineddata so the base's weights carry over;
 4. `lstmtraining --stop_training` writes <name>.traineddata into the model folder.
 
 Base models must be float models (tessdata_best); the system's integer models cannot continue training.
@@ -18,13 +21,16 @@ import os
 import random
 import subprocess
 import unicodedata
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
 
 EVAL_SHARE = 0.1  # share of books held out to watch training error
-SUBSTITUTES = {"–": ("—", "-"), "‒": ("—", "-"), "─": ("—", "-"), "―": ("—", "-"), "′": ("'",), "″": ('"',)}
+RADICAL_STROKE = Path(__file__).resolve().parents[3] / "models" / "langdata" / "radical-stroke.txt"  # from
+# tesseract-ocr/langdata_lstm; combine_lang_model insists on reading it, even for Latin script
+SUBSTITUTES = {"‑": ("-",), "‐": ("-",), "–": ("—", "-"), "‒": ("—", "-"), "─": ("—", "-"), "―": ("—", "-"), "′": ("'",), "″": ('"',)}
 
 
 def _box_file(png: Path, text: str) -> None:
@@ -71,17 +77,41 @@ def _lstmf(src: Path, text: str, dest: Path) -> Path | None:
     return out if done.returncode == 0 and out.exists() else None
 
 
-def make_lstmf(lines_dir: Path, chars: set[str], work: Path, workers: int, typeface: str = "") -> list[tuple[str, Path]]:
-    """(book, .lstmf path) for the line pairs in lines_dir/lines.jsonl that the model's characters can
-    write, optionally only those from books of one typeface."""
-    records = [json.loads(ln) for ln in (lines_dir / "lines.jsonl").open()]
-    records = [r for r in records if "file" in r and "\n" not in r["gold"] and (not typeface or r["typeface"] == typeface)]
-    jobs = [(r, fit_text(r["gold"], chars)) for r in records]
-    jobs = [(r, t) for r, t in jobs if t]
+def _records(sources: list[Path], typeface: str, max_cer: float, per_book: int, seed: int = 0) -> list[tuple[Path, dict]]:
+    """(lines folder, record) for the usable line pairs: one gold line, agreement within max_cer, of the
+    typeface if given ("!Fraktur": any but Fraktur), and at most per_book lines from any one book (0 = all), so a few long books
+    (dictionaries) do not make up most of the training."""
+    by_book: dict[str, list[tuple[Path, dict]]] = {}
+    for src in sources:
+        for line in (src / "lines.jsonl").open():
+            r = json.loads(line)
+            if "file" not in r:
+                continue
+            wanted = (not typeface or r["typeface"] == typeface
+                      or (typeface.startswith("!") and r["typeface"] != typeface[1:]))
+            if "\n" not in r["gold"] and r["cer"] <= max_cer and wanted:
+                by_book.setdefault(r["book"], []).append((src, r))
+    rng = random.Random(seed)
+    out = []
+    for book in sorted(by_book):
+        items = by_book[book]
+        out.extend(rng.sample(items, per_book) if per_book and len(items) > per_book else items)
+    return out
+
+
+def make_lstmf(sources: list[Path], chars: set[str], work: Path, workers: int, typeface: str = "",
+               max_cer: float = 1.0, per_book: int = 0) -> tuple[list[tuple[str, Path]], int]:
+    """(book, .lstmf path) for the usable line pairs whose gold the model's characters can write, and the
+    number left out for characters the model lacks."""
+    records = _records(sources, typeface, max_cer, per_book)
+    jobs = [(src, r, fit_text(r["gold"], chars)) for src, r in records]
+    lacking = sum(1 for _, _, t in jobs if not t)
+    jobs = [(src, r, t) for src, r, t in jobs if t]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        made = list(pool.map(lambda job: _lstmf(lines_dir / job[0]["file"], job[1],
-                                                work / "lstmf" / Path(job[0]["file"]).with_suffix("")), jobs))
-    return [(r["book"], m) for (r, _), m in zip(jobs, made) if m is not None]
+        made = list(pool.map(lambda job: _lstmf(job[0] / job[1]["file"], job[2],
+                                                work / "lstmf" / job[0].name / Path(job[1]["file"]).with_suffix("")),
+                             jobs))
+    return [(r["book"], m) for (_, r, _), m in zip(jobs, made) if m is not None], lacking
 
 
 def split_lists(items: list[tuple[str, Path]], out: Path, seed: int = 0) -> tuple[Path, Path]:
@@ -105,24 +135,72 @@ def _run(cmd: list[str], log: Path) -> None:
         raise RuntimeError(f"{cmd[0]} failed; see {log}")
 
 
-def train(lines_dir: Path, base: Path, name: str, out_dir: Path, iterations: int, workers: int,
-          learning_rate: float = 0.0001, typeface: str = "") -> Path:
-    """Fine-tune `base` (a float .traineddata) on the lines; returns the new <name>.traineddata."""
+def _new_characters(texts: list[str], chars: set[str], min_count: int) -> list[str]:
+    """Characters of the base model's script (Latin letters) the gold uses at least min_count times that
+    the model lacks; letters of other scripts (Greek in a German text) belong to their own models."""
+    counts = Counter(c for t in texts for c in unicodedata.normalize("NFC", t) if c not in chars and not c.isspace())
+    return sorted(c for c, n in counts.items() if n >= min_count and unicodedata.name(c, "").startswith("LATIN ")
+                  and not any(s in chars for s in SUBSTITUTES.get(c, ())))
+
+
+def starter_model(base: Path, new_chars: list[str], work: Path, name: str, log: Path) -> Path:
+    """A traineddata with the base model's characters plus new_chars, for lstmtraining --old_traineddata
+    base --traineddata <this>. The merged character set keeps the base's character numbers (new ones are
+    appended), so the base's compiled word, number and punctuation lists are copied in as they are;
+    recompiling the Latin model's 8.6 million words would take hours."""
+    extra = work / "extra.txt"
+    extra.write_text(" ".join(new_chars) + "\n")
+    _run(["unicharset_extractor", "--output_unicharset", str(work / "extra.unicharset"), "--norm_mode", "1",
+          str(extra)], log)
+    _run(["merge_unicharsets", str(work / "base.lstm-unicharset"), str(work / "extra.unicharset"),
+          str(work / "combined.unicharset")], log)
+    script_dir = work / "script"
+    script_dir.mkdir(exist_ok=True)
+    (work / "starter").mkdir(exist_ok=True)
+    (script_dir / "radical-stroke.txt").write_bytes(RADICAL_STROKE.read_bytes())
+    _run(["combine_lang_model", "--input_unicharset", str(work / "combined.unicharset"), "--script_dir",
+          str(script_dir), "--output_dir", str(work / "starter"), "--lang", name], log)
+    starter = work / "starter" / name / f"{name}.traineddata"
+    _run(["combine_tessdata", "-o", str(starter)] + [str(work / f"base.lstm-{kind}-dawg") for kind in
+                                                     ("word", "number", "punc")], log)
+    return starter
+
+
+def train(sources: list[Path], base: Path, name: str, out_dir: Path, iterations: int, workers: int,
+          learning_rate: float = 0.0001, typeface: str = "", max_cer: float = 1.0, per_book: int = 0,
+          extend: int = 0) -> Path:
+    """Fine-tune `base` (a float .traineddata) on the lines of `sources` (folders written by
+    `clear-eyes lines`); returns the new <name>.traineddata. extend: add the characters the base lacks
+    that occur at least this often in the gold (0 = keep the base's characters)."""
     work = out_dir / f"{name}.work"
     work.mkdir(parents=True, exist_ok=True)
     log = work / "train.log"
-    items = make_lstmf(lines_dir, unicharset(base, work), work, workers, typeface)
+    chars = unicharset(base, work)
+    traineddata = base
+    if extend:
+        texts = [r["gold"] for _, r in _records(sources, typeface, max_cer, per_book)]
+        new_chars = _new_characters(texts, chars, extend)
+        if new_chars:
+            with log.open("a") as f:
+                f.write(f"adding {len(new_chars)} characters: {''.join(new_chars)}\n")
+            traineddata = starter_model(base, new_chars, work, name, log)
+            chars |= set(new_chars)
+    items, lacking = make_lstmf(sources, chars, work, workers, typeface, max_cer, per_book)
+    with log.open("a") as f:
+        f.write(f"{len(items)} lines from {len({b for b, _ in items})} books; {lacking} left out for characters "
+                f"{base.name} lacks\n")
     if not items:
-        raise RuntimeError(f"no usable lines in {lines_dir}")
+        raise RuntimeError(f"no usable lines in {', '.join(map(str, sources))}")
     train_list, eval_list = split_lists(items, work)
     base_lstm = work / "base.lstm"
     _run(["combine_tessdata", "-e", str(base), str(base_lstm)], log)
-    _run(["lstmtraining", "--continue_from", str(base_lstm), "--traineddata", str(base),
+    old = ["--old_traineddata", str(base)] if traineddata != base else []
+    _run(["lstmtraining", "--continue_from", str(base_lstm), *old, "--traineddata", str(traineddata),
           "--train_listfile", str(train_list), "--eval_listfile", str(eval_list),
           "--model_output", str(work / name), "--max_iterations", str(iterations),
           "--learning_rate", str(learning_rate), "--target_error_rate", "0.001"], log)
     checkpoint = work / f"{name}_checkpoint"
     result = out_dir / f"{name}.traineddata"
-    _run(["lstmtraining", "--stop_training", "--continue_from", str(checkpoint), "--traineddata", str(base),
+    _run(["lstmtraining", "--stop_training", "--continue_from", str(checkpoint), "--traineddata", str(traineddata),
           "--model_output", str(result)], log)
     return result

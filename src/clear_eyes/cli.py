@@ -50,8 +50,9 @@ def _cmd_lines(args: argparse.Namespace) -> int:
 def _cmd_train_tess(args: argparse.Namespace) -> int:
     from .training.tesseract_train import train
 
-    model = train(Path(args.lines), Path(args.base), args.name, Path(args.models), args.iterations, args.workers,
-                  args.learning_rate, args.typeface)
+    model = train([Path(p) for p in args.lines.split(",")], Path(args.base), args.name, Path(args.models),
+                  args.iterations, args.workers, args.learning_rate, args.typeface, args.max_cer, args.per_book,
+                  args.extend)
     print(f"wrote {model}; use it with: clear-eyes bench --set tessdata={args.models} ...")
     return 0
 
@@ -109,13 +110,17 @@ def _parser() -> argparse.ArgumentParser:
     lines.add_argument("--corpus", default="corpus")
     lines.set_defaults(func=_cmd_lines)
     tt = sub.add_parser("train-tess", help="fine-tune a Tesseract model on line pairs from `lines`")
-    tt.add_argument("--lines", required=True, help="output folder of `clear-eyes lines`")
+    tt.add_argument("--lines", required=True, help="output folders of `clear-eyes lines`, comma-separated")
+    tt.add_argument("--max-cer", type=float, default=0.25, help="leave out lines whose OCR and gold disagree more")
+    tt.add_argument("--per-book", type=int, default=0, help="at most this many lines from one book (0 = all)")
+    tt.add_argument("--extend", type=int, default=0, metavar="N",
+                    help="add characters the base model lacks that occur at least N times in the gold")
     tt.add_argument("--base", required=True, help="float base model, e.g. models/tessdata_best/Fraktur.traineddata")
     tt.add_argument("--name", required=True, help="name of the new model")
     tt.add_argument("--models", default="models/tessdata_mixed", help="folder the new model is written to")
     tt.add_argument("--iterations", type=int, default=10000)
     tt.add_argument("--learning-rate", type=float, default=0.0001)
-    tt.add_argument("--typeface", default="", help="only lines from books of this typeface (Fraktur, Antiqua)")
+    tt.add_argument("--typeface", default="", help="only lines from books of this typeface (Fraktur, Antiqua; !Fraktur = all others)")
     tt.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     tt.set_defaults(func=_cmd_train_tess)
     cmp_ = sub.add_parser("compare", help="compare two bench runs per book on the pages both scored")
