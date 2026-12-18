@@ -221,6 +221,8 @@ def get_wikisource(row: dict) -> Path:
     wiki, index_title = wikisource_index(row)
     book = DATA / "wikisource" / wiki / slug(index_title.split(":", 1)[1])
     if (book / "meta.json").exists():
+        if row["split"] in ("dev", "test"):  # books fetched before gold was: fill it in (existing files are kept)
+            get_wikisource_gold(book, wiki)
         return book
     pages = wikisource_pages(wiki, index_title)
     try:
