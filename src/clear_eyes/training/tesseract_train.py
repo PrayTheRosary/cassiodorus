@@ -28,6 +28,7 @@ from pathlib import Path
 from PIL import Image
 
 EVAL_SHARE = 0.1  # share of books held out to watch training error
+REPEAT_RARE = 10  # training lines with a newly added character are listed this many times
 RADICAL_STROKE = Path(__file__).resolve().parents[3] / "models" / "langdata" / "radical-stroke.txt"  # from
 # tesseract-ocr/langdata_lstm; combine_lang_model insists on reading it, even for Latin script
 SUBSTITUTES = {"‑": ("-",), "‐": ("-",), "–": ("—", "-"), "‒": ("—", "-"), "─": ("—", "-"), "―": ("—", "-"), "′": ("'",), "″": ('"',)}
@@ -114,11 +115,23 @@ def make_lstmf(sources: list[Path], chars: set[str], work: Path, workers: int, t
     return [(r["book"], m) for (_, r, _), m in zip(jobs, made) if m is not None], lacking
 
 
-def split_lists(items: list[tuple[str, Path]], out: Path, seed: int = 0) -> tuple[Path, Path]:
+def _box_text(lstmf: Path) -> str:
+    """A line's text from the WordStr .box file beside its .lstmf ("WordStr x y x y 0 #<text>")."""
+    box = lstmf.with_suffix(".box")
+    if not box.exists():
+        return ""
+    return "".join(row.split("#", 1)[1] for row in box.read_text().splitlines() if row.startswith("WordStr") and "#" in row)
+
+
+def split_lists(items: list[tuple[str, Path]], out: Path, seed: int = 0,
+                rare: frozenset[str] = frozenset()) -> tuple[Path, Path]:
+    """Train and eval lists, books held out for evaluation. Training lines holding a character of rare
+    (characters added to the model) are listed REPEAT_RARE times, so the model sees them often enough."""
     books = sorted({b for b, _ in items})
     random.Random(seed).shuffle(books)
     held = set(books[:max(1, round(len(books) * EVAL_SHARE))]) if len(books) > 1 else set()
-    train = [str(p.resolve()) for b, p in items if b not in held]
+    train = [str(p.resolve()) for b, p in items if b not in held
+             for _ in range(REPEAT_RARE if rare and rare & set(_box_text(p)) else 1)]
     evals = [str(p.resolve()) for b, p in items if b in held] or train[: max(1, len(train) // 20)]
     random.Random(seed).shuffle(train)
     (out / "train.txt").write_text("\n".join(train) + "\n")
@@ -192,7 +205,7 @@ def train(sources: list[Path], base: Path, name: str, out_dir: Path, iterations:
     work.mkdir(parents=True, exist_ok=True)
     log = work / "train.log"
     chars = unicharset(base, work)
-    traineddata = base
+    traineddata, new_chars = base, []
     if extend:
         texts = [r["gold"] for _, r in _records(sources, typeface, max_cer, per_book)]
         new_chars = _new_characters(texts, chars, extend)
@@ -207,7 +220,7 @@ def train(sources: list[Path], base: Path, name: str, out_dir: Path, iterations:
                 f"{base.name} lacks\n")
     if not items:
         raise RuntimeError(f"no usable lines in {', '.join(map(str, sources))}")
-    train_list, eval_list = split_lists(items, work)
+    train_list, eval_list = split_lists(items, work, rare=frozenset(new_chars if extend else ()))
     base_lstm = work / "base.lstm"
     _run(["combine_tessdata", "-e", str(base), str(base_lstm)], log)
     old = ["--old_traineddata", str(base)] if traineddata != base else []
