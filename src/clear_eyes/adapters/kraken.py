@@ -10,6 +10,7 @@ KRAKEN_MODELS maps a script to a model file under models/kraken/.
 
 from __future__ import annotations
 
+import atexit
 import difflib
 import json
 import os
@@ -179,6 +180,25 @@ class KrakenLineReader:
         return {i: _from_kraken(by_id[i], r) for i, r in reply["lines"].items() if i in by_id}
 
 
+_READERS: dict[tuple[str, str], KrakenLineReader] = {}
+
+
+def _close_readers() -> None:
+    for reader in _READERS.values():
+        if reader._proc is not None and reader._proc.poll() is None:
+            reader._proc.terminate()
+
+
+def line_reader(model: str, device: str) -> KrakenLineReader:
+    """The process's one reader for a model: every book's toolkit shares it, so worker processes do not
+    pile up (each holds GPU queues; too many hung the GPU)."""
+    if not _READERS:
+        atexit.register(_close_readers)
+    if (model, device) not in _READERS:
+        _READERS[model, device] = KrakenLineReader(model, device)
+    return _READERS[model, device]
+
+
 def _kraken_line(ln: Line) -> dict:
     b = ln.box
     if ln.baseline and len(ln.baseline.points) >= 2:
@@ -242,7 +262,6 @@ class SecondReader:
         self.models = models or {}
         self.region_types, self.scripts = primary.region_types, primary.scripts
         self.name = f"{primary.name}+kraken"
-        self.readers: dict[str, KrakenLineReader] = {}
 
     def available(self) -> bool:
         return self.primary.available() and KRAKEN.exists()
@@ -251,10 +270,7 @@ class SecondReader:
         return {**KRAKEN_MODELS, **self.models}.get(script, self.models.get("Latn", KRAKEN_MODELS["Latn"]))
 
     def _reader(self, script: str) -> KrakenLineReader:
-        model = self._model(script)
-        if model not in self.readers:
-            self.readers[model] = KrakenLineReader(model, self.device)
-        return self.readers[model]
+        return line_reader(self._model(script), self.device)
 
     def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead:
         first = self.primary.recognize(page, region, workspace)
