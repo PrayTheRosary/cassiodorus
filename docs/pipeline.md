@@ -114,10 +114,11 @@ use and stops them when the run ends.
 ## Stage 0: Ingest
 
 `ingest/sources.py` turns the source into one master image per page, at native resolution where
-possible. When a PDF page is exactly one image, `pdfimages` copies it out unchanged; otherwise
-`pdftoppm` renders the page at 400 dpi. DjVu pages are decoded with `ddjvu`, with `djvused` and
-`djvudump` supplying page sizes and resolution. A folder of images is taken in name order. Every
-tool runs as a separate program; nothing is linked into this process.
+possible. pikepdf reads the PDF in process: the page count, and the images each page draws with
+their resolution, from the page's content stream. When a page draws exactly one image (at least 500
+pixels wide), `pdfimages` copies it out unchanged; otherwise `pdftoppm` renders the page at 400 dpi.
+DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its own INFO chunk
+(`djvused`). A folder of images is taken in name order.
 
 ## Stage 1: Preprocess
 
