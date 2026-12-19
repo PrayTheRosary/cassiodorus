@@ -786,6 +786,12 @@ def _advance(shapes: dict[str, _Shape], spacing: _Spacing, label: str, after: st
             + (spacing.kerning.get((label, after), 0.0) if after else 0.0))
 
 
+def _print_baseline(p: _Print) -> float:
+    """Page y of the baseline the print stands on: its line's, moved by its vertical alignment."""
+    line_y = p.base.y_at(p.centre) if p.base else float(p.line.box.bottom)
+    return line_y - p.shift[1] * p.xh / CANVAS_XH
+
+
 def _set_origins(words: list[list[_Print]], shapes: dict[str, _Shape], spacing: _Spacing) -> None:
     """Each print's glyph origin on the page, from its alignment to its cluster's traced shape, on the
     book's Glyph: stage 7 sets each letter there. A ligature's later letters get none (set with the
@@ -821,8 +827,9 @@ def _set_origins(words: list[list[_Print]], shapes: dict[str, _Shape], spacing: 
         for p, origin in zip(word, origins):
             if p.glyphs:
                 p.glyphs[0].origin = round(origin, 2) if origin is not None else None
+                p.glyphs[0].baseline = round(_print_baseline(p), 2) if origin is not None else None
                 for g in p.glyphs[1:]:
-                    g.origin = None
+                    g.origin = g.baseline = None
 
 
 def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Workspace,

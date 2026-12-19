@@ -92,6 +92,7 @@ class Glyph:
     # set by the font builder: page x (pixel edges) of the glyph's origin in its rebuilt font, where its
     # print stands; None for a letter set as part of the ligature before it, or not measured
     origin: float | None = None
+    baseline: float | None = None  # set with origin: page y (pixel edges) of the baseline its print stands on
 
 
 @dataclass

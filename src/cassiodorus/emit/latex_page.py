@@ -208,9 +208,10 @@ def _word_tex(word: Word, font_cmds: dict[str, str], styles: dict[str, TextStyle
     return "".join(_run_tex(key, text, Direction.LTR) for key, text in groups)
 
 
-def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, str]] | None:
-    """Where the font builder measured the word's letters: (origin in page pixels, text) for each glyph
-    with an origin, a glyph without one (a ligature's later letters) going with the one before. None
+def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, str, float | None]] | None:
+    """Where the font builder measured the word's letters: (origin x and baseline y in page pixels, and
+    text) for each glyph with an origin, a glyph without one (a ligature's later letters) going with the
+    one before. None
     when the word cannot be set letter by letter: its first glyph unmeasured, its glyphs not spelling
     it, more than one style, not in a rebuilt font, or not left to right."""
     glyphs = word.glyphs
@@ -222,12 +223,12 @@ def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, st
     first, _ = _word_fonts(word, font_cmds)
     if not first:
         return None
-    units: list[tuple[float, str]] = []
+    units: list[tuple[float, str, float | None]] = []
     for g in glyphs:
         if g.origin is not None:
-            units.append((g.origin, tex_escape(g.text)))
+            units.append((g.origin, tex_escape(g.text), g.baseline))
         else:
-            units[-1] = (units[-1][0], units[-1][1] + tex_escape(g.text))
+            units[-1] = (units[-1][0], units[-1][1] + tex_escape(g.text), units[-1][2])
     return units
 
 
@@ -235,19 +236,21 @@ def _actual_text(text: str) -> str:
     return "FEFF" + text.encode("utf-16-be").hex().upper()
 
 
-def _placed_word_tex(word: Word, units: list[tuple[float, str]], dpi: float, font_cmds: dict[str, str],
-                     styles: dict[str, TextStyle], space: bool) -> str:
-    """The word with each unit in a box of no width at its origin: the pen ends at the last origin. Its
-    text (with a space after when `space`) is marked as the PDF's text for it."""
+def _placed_word_tex(word: Word, units: list[tuple[float, str, float | None]], dpi: float,
+                     font_cmds: dict[str, str], styles: dict[str, TextStyle], space: bool,
+                     rises: list[float] | None = None) -> str:
+    """The word with each unit in a box of no width at its origin, raised by its rise (bp): the pen ends
+    at the last origin. Its text (with a space after when `space`) is marked as the PDF's text for it."""
     body = font_cmds.get(f"*{word.script}") or font_cmds.get("**", "")
     run = style_runs(word)[0]
     style = styles.get(run.style_id or "")
     cmd = font_cmds.get(run.style_id, "") if run.style_id else body
     parts = []
-    for i, (origin, text) in enumerate(units):
+    for i, (origin, text, _) in enumerate(units):
         if i:
             parts.append(f"\\kern{_bp(origin - units[i - 1][0], dpi):.2f}bp")
-        parts.append(f"\\rlap{{{text}}}")
+        rise = rises[i] if rises else 0.0
+        parts.append(f"\\rlap{{\\raisebox{{{rise:.2f}bp}}{{{text}}}}}" if abs(rise) >= 0.05 else f"\\rlap{{{text}}}")
     tex = _run_tex((cmd, style.size_pt if style else None, _language(word), Direction.LTR), "".join(parts),
                    Direction.LTR)
     return f"\\cetext{{{_actual_text(word.text + (' ' if space else ''))}}}{{{tex}}}"
@@ -278,8 +281,10 @@ def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles
                     parts.append(f"\\kern{gap:.2f}bp")
             # a reader of the PDF sees a space where the gap is wide; a tight one is written into the text
             tight = n < len(words) - 1 and _bp(words[n + 1].box.x - word.box.right, dpi) < TIGHT_SPACE * size
-            tex = _placed_word_tex(word, units, dpi, font_cmds, styles, space=tight)
-            parts.append(f"\\raisebox{{{rise:.2f}bp}}{{{tex}}}" if abs(rise) >= 0.05 else tex)
+            # each letter on the baseline its print stands on, else on the line's
+            rises = [_bp(base_y - (y if y is not None else (base.y_at(x) if base else base_y)), dpi)
+                     for x, _, y in units]
+            parts.append(_placed_word_tex(word, units, dpi, font_cmds, styles, space=tight, rises=rises))
             cursor, past = units[-1][0], 0.0
             continue
         # with a rebuilt font, a word's ink starts and ends inside its glyphs by their outer side bearings

@@ -162,14 +162,15 @@ class OriginTest(unittest.TestCase):
         self.assertTrue(all(p.glyphs[0].origin is not None for p in word))
 
     def test_emit_sets_each_letter_at_its_origin(self):
-        glyphs = [Glyph("c", Box(0, 0, 1, 1), origin=10.0), Glyph("h", Box(0, 0, 1, 1)),  # ch: one ligature
-                  Glyph("e", Box(0, 0, 1, 1), origin=82.0)]
+        glyphs = [Glyph("c", Box(0, 0, 1, 1), origin=10.0, baseline=50.0),
+                  Glyph("h", Box(0, 0, 1, 1)),  # ch: one ligature
+                  Glyph("e", Box(0, 0, 1, 1), origin=82.0, baseline=49.0)]
         word = Word("che", Box(0, 0, 100, 30), glyphs=glyphs, style_id="s0")
         cmds = {"s0": "\\cefontA", "@\\cefontA": "/fonts/s0.otf"}
         units = _placed_units(word, cmds)
-        self.assertEqual(units, [(10.0, "ch"), (82.0, "e")])
-        tex = _placed_word_tex(word, units, 72.0, cmds, {}, space=False)  # 72 dpi: a pixel is a bp
-        self.assertIn("\\rlap{ch}\\kern72.00bp\\rlap{e}", tex)
+        self.assertEqual(units, [(10.0, "ch", 50.0), (82.0, "e", 49.0)])
+        tex = _placed_word_tex(word, units, 72.0, cmds, {}, space=False, rises=[0.0, 1.0])  # 72 dpi: px = bp
+        self.assertIn("\\rlap{ch}\\kern72.00bp\\rlap{\\raisebox{1.00bp}{e}}", tex)
         self.assertTrue(tex.startswith("\\cetext{FEFF006300680065}"))  # the PDF's text: "che"
 
     def test_emit_sets_unmeasured_words_whole(self):
