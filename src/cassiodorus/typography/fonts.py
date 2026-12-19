@@ -50,7 +50,8 @@ MAX_INSTANCES = 400  # prints averaged per cluster
 MIN_XHEIGHT_SAMPLES = 3  # x-height letters a line needs for its own x-height
 SHIFT_LIMIT = 0.15  # largest alignment shift, in x-heights
 KEEP_SHARE = 0.85  # share of a cluster's prints kept after alignment (the best-fitting ones)
-CUT_MARGIN = 0.06  # ink this far outside the mean cut (in x-heights) still belongs to the glyph
+CUT_MARGIN = 0.06
+MAX_OVERHANG = 0.4  # x-heights a glyph may reach past its cut before it is taken to have caught a neighbour  # ink this far outside the mean cut (in x-heights) still belongs to the glyph
 THUMB = 4  # thumbnails for splitting clusters: canvas reduced this many times
 SPLIT_MIN = 3  # prints each shape needs before a cluster is split...
 SPLIT_SHARE = 0.1  # ...and this share of the cluster's prints...
@@ -322,7 +323,9 @@ def _glyph_bitmap(shape: _Shape) -> np.ndarray:
     for i in range(1, n):
         keep[i] |= left <= centroids[i][0] <= right
     out = keep[labels].astype(np.uint8)
-    if shape.clip:  # the main piece runs on into the ligature's other letters
+    cols = np.where(out.any(axis=0))[0]
+    overhang = max(shape.cut[0] - cols[0], cols[-1] + 1 - shape.cut[1]) / CANVAS_XH if cols.size else 0.0
+    if shape.clip or overhang > MAX_OVERHANG:  # the main piece runs on into a neighbour
         out[:, :max(int(shape.cut[0] - margin), 0)] = 0
         out[:, int(shape.cut[1] + margin) + 1:] = 0
     return out
