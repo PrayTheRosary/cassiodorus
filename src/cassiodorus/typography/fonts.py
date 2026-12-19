@@ -48,7 +48,9 @@ CANVAS_ABOVE, CANVAS_BELOW = 1.05, 0.40  # canvas extent above and below the bas
 CANVAS_WIDTH = 1.7  # canvas width, in em
 MAX_INSTANCES = 400  # prints averaged per cluster
 MIN_XHEIGHT_SAMPLES = 3  # x-height letters a line needs for its own x-height
-SHIFT_LIMIT = 0.15  # largest alignment shift, in x-heights
+SHIFT_LIMIT = 0.15  # largest fine alignment shift, in x-heights
+SEARCH = 0.5  # x-heights either way a print's glyph is looked for in its cluster's mean
+TYPICAL_CUT = 0.3  # a cut this far from its label's usual width (as a share) is not used to seed the mean
 KEEP_SHARE = 0.7  # share of a cluster's prints kept after alignment (the best-fitting ones)
 CUT_MARGIN = 0.06
 AREA_WINDOW = 0.0  # x-heights beside a print's cut counted in its ink area (neighbours crowd in)
@@ -241,6 +243,50 @@ def _split(ps: list[_Print]) -> None:
         p.group = 0 if l == keep else 1
 
 
+def _by_label(everyone: dict[int, list[_Print]], prints: dict[str, list[_Print]]) -> dict[str, list[_Print]]:
+    out: dict[str, list[_Print]] = defaultdict(list)
+    for ps in everyone.values():
+        for p in ps:
+            if p.label in prints:
+                out[p.label].append(p)
+    return out
+
+
+def _typical_cuts(ps: list[_Print]) -> list[_Print]:
+    """The prints whose cut is of about the usual width for their label (Tesseract's boxes for thin
+    letters often take in a neighbour); all of them when too few are."""
+    widths = [(p.x1 - p.x0) / p.xh for p in ps]
+    if not widths:
+        return []
+    usual = float(np.median(widths))
+    typical = [p for p, w in zip(ps, widths) if abs(w - usual) <= TYPICAL_CUT * usual]
+    return typical if len(typical) >= 3 else list(ps)
+
+
+def _canvas_span(ps: list[_Print]) -> tuple[int, int]:
+    """The canvas columns the prints' cuts cover, by median."""
+    width, _ = _canvas_size()
+    if not ps:
+        return width // 2 - CANVAS_XH // 4, width // 2 + CANVAS_XH // 4
+    lo = np.median([(p.x0 - p.centre) * CANVAS_XH / p.xh for p in ps]) + width / 2
+    hi = np.median([(p.x1 - p.centre) * CANVAS_XH / p.xh for p in ps]) + width / 2
+    return int(lo), int(np.ceil(hi))
+
+
+def _coarse_shift(mean: np.ndarray, img: np.ndarray, span: tuple[int, int]) -> float:
+    """Horizontal canvas shift that puts the print's glyph where the mean has it: the mean's glyph
+    columns (with a margin) matched along the print within SEARCH x-heights."""
+    margin, reach = int(CUT_MARGIN * CANVAS_XH), int(SEARCH * CANVAS_XH)
+    lo, hi = max(span[0] - margin, 0), min(span[1] + margin, mean.shape[1])
+    a, b = max(lo - reach, 0), min(hi + reach, img.shape[1])
+    template = mean[:, lo:hi].astype(np.float32)
+    if template.std() == 0 or hi - lo < 2:
+        return 0.0
+    scores = cv2.matchTemplate(img[:, a:b].astype(np.float32), template, cv2.TM_CCOEFF_NORMED).ravel()
+    found = a + int(np.argmax(scores))
+    return float(lo - found)  # moving the print by this brings its glyph onto the mean's
+
+
 def _area_level(mean: np.ndarray, area: float) -> float:
     """The darkness at which the mean has the given ink area, within LEVEL_RANGE: averaging prints that
     never line up exactly thins their strokes at half darkness."""
@@ -266,23 +312,37 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
             everyone[p.page].append(p)
     levels: dict[int, tuple[float, float]] = {}
     sums = {label: np.zeros((height, width), np.float64) for label in prints}
-    # pass 1: every print's centre; the sampled ones averaged, centred
+    counts = {label: 0 for label in prints}
+    reliable = {id(p) for ps in prints.values() for p in _typical_cuts(ps)}
+    # pass 1: every print's centre; the sampled ones whose cut is of the usual width averaged, centred
     for page, gray in _gray_pages(book, workspace, set(everyone)):
         for p in everyone[page.index]:
             lv = levels.setdefault(id(p.line), _darkness(gray, p.line))
             p.centre = _centroid(gray, p, lv)
         for p in sampled[page.index]:
-            sums[p.label] += _warp(gray, p, levels[id(p.line)])
-    means = {label: sums[label] / max(len(prints[label]), 1) for label in prints}
-    # pass 2: align each sampled print to its cluster's mean
+            if id(p) in reliable:
+                sums[p.label] += _warp(gray, p, levels[id(p.line)])
+                counts[p.label] += 1
+    means = {label: sums[label] / max(counts[label], 1) for label in prints}
+    spans = {label: _canvas_span([p for p in ps if id(p) in reliable]) for label, ps in prints.items()}
+    # pass 2: find each sampled print with an unusual cut in its cluster's mean; align all finely
+    # (every print, sampled or not: the spacing measures every word from its letters' positions)
     small = (width // THUMB, height // THUMB)
-    for page, gray in _gray_pages(book, workspace, set(sampled)):
-        for p in sampled[page.index]:
+    is_sampled = {id(p) for ps in prints.values() for p in ps}
+    typical = {label: set(map(id, _typical_cuts(ps))) for label, ps in _by_label(everyone, prints).items()}
+    for page, gray in _gray_pages(book, workspace, set(everyone)):
+        for p in everyone[page.index]:
+            if p.label not in means:
+                continue
             lv = levels[id(p.line)]
-            p.shift = _phase_shift(means[p.label], _warp(gray, p, lv))
-            img = _warp(gray, p, lv)
-            p.score = _correlation(means[p.label], img)
-            p.thumb = cv2.resize(img, small, interpolation=cv2.INTER_AREA)
+            if id(p) not in typical[p.label]:  # centred on a cut that took in a neighbour, or missed part of it
+                p.shift = (_coarse_shift(means[p.label], _warp(gray, p, lv), spans[p.label]), 0.0)
+            dx, dy = _phase_shift(means[p.label], _warp(gray, p, lv))
+            p.shift = (p.shift[0] + dx, dy)
+            if id(p) in is_sampled:
+                img = _warp(gray, p, lv)
+                p.score = _correlation(means[p.label], img)
+                p.thumb = cv2.resize(img, small, interpolation=cv2.INTER_AREA)
     for ps in prints.values():
         _split(ps)
     # pass 3: average the font's shape from its best-fitting prints

@@ -259,8 +259,15 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    100 px, the baseline a fixed row, the baseline's slope removed. Each line's paper and ink levels
    (90th and 2nd percentile of gray) map to 0 and 1, so a faint page weighs as much as a dark one. At
    most 400 prints per letter, chosen evenly through the book.
-2. **Align and average.** Prints are centred on their ink centroid, then aligned to the mean by phase
-   correlation (at most 0.15 x-height). When a letter's prints form two clear shapes (2-means on
+2. **Align and average.** Prints are centred on the ink centroid inside their cut. The first mean is
+   taken only from prints whose cut has about the usual width for their letter: Tesseract's boxes for
+   thin letters often take in a neighbour or miss part of the letter (a quarter of the Fraktur l's).
+   Every print, not only the averaged sample, is then aligned to the mean by phase correlation (at most
+   0.15 x-height), so that the spacing below measures every word from where its letters really are; a
+   print whose cut is unusual is first found in the mean by template matching within half an x-height.
+   On the Fraktur fixture this raised the line ink IoU from 0.546 to 0.617 (F1 at 1 px 0.884 to 0.927);
+   English and French lost about 0.01 (0.606 to 0.596, 0.652 to 0.644), where the search sometimes
+   follows a misread letter to its neighbour. When a letter's prints form two clear shapes (2-means on
    small thumbnails, the smaller group at least 10% and well apart), a capital keeps the group seen
    more in mixed-case words, which sets small capitals apart from capitals; any other letter keeps the
    larger group. The best 70% of the kept prints by correlation are averaged (Tesseract mixes other
