@@ -129,6 +129,18 @@ class InkBaselineTest(unittest.TestCase):
         self.assertAlmostEqual(base.y_at(0), 100, delta=0.6)
         self.assertAlmostEqual(base.y_at(1000), 104, delta=0.6)
 
+    def test_follows_a_curved_line(self):
+        # a line sagging 6 px in the middle, as on a page that curls into the gutter
+        feet = [("n", x, round(100 + 6 * (1 - ((x + 10 - 500) / 500) ** 2))) for x in range(0, 1000, 50)]
+        base = ink_baseline(self.line(feet))
+        self.assertGreater(len(base.points), 2)
+        self.assertAlmostEqual(base.y_at(500), 106, delta=0.6)
+        self.assertAlmostEqual(base.y_at(0), 100, delta=0.8)
+
+    def test_straight_line_stays_straight(self):
+        feet = [("n", x, 100 + (x // 50) % 2) for x in range(0, 1000, 50)]  # 1 px of jitter, no curve
+        self.assertEqual(len(ink_baseline(self.line(feet)).points), 2)
+
     def test_few_feet_move_the_engine_baseline(self):
         base = ink_baseline(self.line([("n", 100, 106), ("m", 300, 107), ("i", 500, 106), ("g", 700, 125)]))
         self.assertAlmostEqual(base.y_at(0), 106)  # the g's descender is no foot

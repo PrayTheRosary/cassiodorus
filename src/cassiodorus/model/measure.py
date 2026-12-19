@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import statistics
 
+import numpy as np
+
 from .document import Line
 from .geometry import Baseline
 
@@ -16,6 +18,10 @@ ON_BASELINE = FLAT_FOOTED | frozenset("abcdeostvw")
 MIN_FEET = 3
 FIT_FEET = 8  # feet enough to fit the line's own slope
 FIT_SPREAD = 0.4  # ... spread over this share of the line's width
+CURVE_FEET = 10  # feet enough to fit the line's curve...
+CURVE_F = 10.0  # ...when it fits them better than a straight line by this F statistic
+CURVE_SPREAD = 0.6
+CURVE_POINTS = 9
 FIT_OUTLIER = 2.0  # pixels off the first fit for a foot to be left out of the second
 
 
@@ -33,6 +39,28 @@ def _fit(feet: list[tuple[float, float]]) -> tuple[float, float]:
     return solve(near) if len(near) >= FIT_FEET // 2 else (a, b)
 
 
+def _curve(feet: list[tuple[float, float]], x0: float, x1: float) -> tuple[tuple[float, float], ...] | None:
+    """A quadratic through the feet (a page that curls bends its lines), refitted without those far off
+    the first fit, as CURVE_POINTS points from x0 to x1; None when the curve fits the feet no better
+    than a straight line would (by an F-test on the residuals)."""
+    xs = np.array([x for x, _ in feet], float)
+    ys = np.array([y for _, y in feet], float)
+    mid, half = (x0 + x1) / 2, max((x1 - x0) / 2, 1.0)
+    u = (xs - mid) / half
+    c = np.polyfit(u, ys, 2)
+    near = np.abs(ys - np.polyval(c, u)) <= FIT_OUTLIER
+    if near.sum() < CURVE_FEET:
+        return None
+    u, ys = u[near], ys[near]
+    c = np.polyfit(u, ys, 2)
+    rss_curve = float(np.square(ys - np.polyval(c, u)).sum())
+    rss_line = float(np.square(ys - np.polyval(np.polyfit(u, ys, 1), u)).sum())
+    if rss_line - rss_curve <= CURVE_F * max(rss_curve, 1e-9) / (len(ys) - 3):
+        return None
+    at = np.linspace(x0, x1, CURVE_POINTS)
+    return tuple((float(x), float(np.polyval(c, (x - mid) / half))) for x in at)
+
+
 def ink_baseline(line: Line) -> Baseline | None:
     """Where the line's letters stand: a line through the feet of its flat-footed letters (else of all
     letters that sit on the baseline). With enough feet spread along the line it takes their own slope;
@@ -47,6 +75,9 @@ def ink_baseline(line: Line) -> Baseline | None:
         return engine
     x0, x1 = line.box.x, line.box.right
     spread = max(x for x, _ in feet) - min(x for x, _ in feet)
+    curve = _curve(feet, x0, x1) if len(feet) >= CURVE_FEET and spread >= CURVE_SPREAD * max(x1 - x0, 1) else None
+    if curve:
+        return Baseline(curve)
     if len(feet) >= FIT_FEET and spread >= FIT_SPREAD * max(x1 - x0, 1):
         a, b = _fit(feet)
         return Baseline(((x0, a + b * x0), (x1, a + b * x1)))

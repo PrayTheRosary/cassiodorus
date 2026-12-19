@@ -408,7 +408,11 @@ slot is empty: these regions are flagged and keep an empty image reference.
   is where the letters stand (`model/measure.py`): a line fitted through the feet of the line's
   flat-footed letters (i, k, l, m, n, r, u), since Tesseract's baseline sits up to 6 px below the ink
   and tilts by up to ±5 px end to end, differently on every line; each word is raised or lowered onto
-  it. The font builder uses the same baseline. The font size
+  it. Where a line has 10 feet or more over most of its width and a quadratic fits them clearly better
+  than a straight line (F > 10), the baseline is that curve: a page that curls into the gutter bends
+  its lines. 96 of 222 English dev lines curve (by 3 px in the middle, median), 137 of 471 French, 8
+  of 163 Fraktur; line ink IoU rose from 0.648 to 0.667 and 0.653 to 0.674 (Fraktur unchanged).
+  The font builder uses the same baseline. The font size
   comes from the ink height of x-height letters (a, c, e, m, n, o, ...): one size per block, the median
   of its lines, so a line without round letters or one touching a drop cap is not set smaller or
   larger than its neighbours; a line keeps its own size only where enough letters show one that
