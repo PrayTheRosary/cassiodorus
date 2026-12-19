@@ -37,7 +37,7 @@ from fontTools.misc.bezierTools import calcCubicBounds
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 
 from ..core.workspace import Workspace
-from ..model import Baseline, Book, Font, Line, Page, TextStyle, ink_baseline
+from ..model import Baseline, Book, Font, Line, Page, TextStyle, alternate, ink_baseline
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +72,7 @@ JOINED_SHARE = 0.85  # the largest piece of ink spans this share of the pair's i
 KERN_PAIRS = 4  # prints of a pair needed before it is kerned
 MISPLACED = 0.1  # em a letter may stand from where the font's advances put it, both ways, before it is
 MISPLACED_LAST = 0.3  # ...taken to be misaligned and set by them (a word's last letter: this far)
+ALT = ".alt"  # a shape key's suffix: the label's second shape (small capitals among capitals)
 POTRACE = ("potrace", "--svg", "--turdsize", "4", "--alphamax", "1.0", "--opttolerance", "0.2", "-o", "-", "-")
 
 
@@ -99,6 +100,11 @@ class _Print:
     averaged: bool = False  # one of the prints the cluster's shape was averaged from
     clipped: bool = False  # a letter inside a ligature
     glyphs: tuple = ()  # the book's Glyph records it prints (a ligature's: each of its letters')
+
+    @property
+    def key(self) -> str:
+        """The shape this print is set with: its label's, or its label's second shape."""
+        return self.label + ALT if self.group == 1 else self.label
 
     def page_x(self, canvas_u: float) -> float:
         """Page x of a canvas column, for this print's placement (the baseline's slope ignored)."""
@@ -237,15 +243,16 @@ def _cut_ink(ink: np.ndarray, p: _Print) -> int:
     return int(ink[y0:y1, max(p.x0, 0):p.x1].sum() * (CANVAS_XH / p.xh) ** 2)
 
 
-def _split(ps: list[_Print]) -> None:
+def _split(ps: list[_Print]) -> tuple[np.ndarray, np.ndarray] | None:
     """Mark prints of a second shape under the same label (small capitals among capitals, a damaged
     sort): 2-means on the aligned thumbnails, accepted when the two shapes lie further apart than
     SPLIT_DISTANCE times their spread and the smaller holds SPLIT_SHARE of the prints. For a capital the font keeps the
     shape seen more often in mixed-case words (a capital in running text, not in a small-caps heading);
-    for anything else, the more common shape."""
+    for anything else, the more common shape. Returns the two shapes' thumbnails (the kept one first),
+    or None when the cluster is one shape."""
     thumbs = [p for p in ps if p.thumb is not None]
     if len(thumbs) < 2 * SPLIT_MIN:
-        return
+        return None
     data = np.stack([p.thumb.ravel() for p in thumbs]).astype(np.float32)
     criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 50, 1e-3)
     cv2.setRNGSeed(0)
@@ -253,10 +260,10 @@ def _split(ps: list[_Print]) -> None:
     labels = labels.ravel()
     sizes = np.bincount(labels, minlength=2)
     if sizes.min() < max(SPLIT_MIN, SPLIT_SHARE * len(thumbs)):
-        return
+        return None
     spread = np.mean([np.linalg.norm(data[k] - centres[labels[k]]) for k in range(len(thumbs))])
     if np.linalg.norm(centres[0] - centres[1]) < SPLIT_DISTANCE * spread:
-        return
+        return None
     if thumbs[0].label.isupper():  # capitals and small capitals: keep the capitals of running text
         mixed = [np.mean([p.in_mixed_case for p, l in zip(thumbs, labels) if l == g]) for g in (0, 1)]
         keep = int(np.argmax([mixed[g] + 1e-3 * sizes[g] for g in (0, 1)]))
@@ -264,6 +271,7 @@ def _split(ps: list[_Print]) -> None:
         keep = int(np.argmax(sizes))
     for p, l in zip(thumbs, labels):
         p.group = 0 if l == keep else 1
+    return centres[keep], centres[1 - keep]
 
 
 def _by_label(everyone: dict[int, list[_Print]], prints: dict[str, list[_Print]]) -> dict[str, list[_Print]]:
@@ -413,15 +421,19 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
 
     for _ in _by_page(book, workspace, set(everyone), align, workers):
         pass
-    for ps in prints.values():
-        _split(ps)
-    # pass 3: average the font's shape from its best-fitting prints
+    split = {label: c for label, ps in prints.items() if (c := _split(ps)) is not None}
+    unsampled: dict[int, list[_Print]] = defaultdict(list)  # prints of a split label not sampled: which shape?
+    for page, ps in everyone.items():
+        unsampled[page] = [p for p in ps if p.label in split and id(p) not in is_sampled]
+    # pass 3: average the font's shape from its best-fitting prints, and a second shape of a single
+    # character (small capitals) from all of its prints
     cutoff = {}
     for label, ps in prints.items():
         scores = sorted(p.score for p in ps if p.group == 0)
         cutoff[label] = scores[int((1 - KEEP_SHARE) * len(scores))] if len(scores) >= 4 else -1.0
-    sums = {label: np.zeros((height, width), np.float64) for label in prints}
-    counts = {label: 0 for label in prints}
+    keys = [*prints, *(label + ALT for label in split if len(label) == 1)]
+    sums = {key: np.zeros((height, width), np.float64) for key in keys}
+    counts = {key: 0 for key in keys}
     areas: dict[str, list[int]] = defaultdict(list)
     window = AREA_WINDOW * CANVAS_XH
 
@@ -430,40 +442,47 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
         part_sums: dict[str, np.ndarray] = {}
         part_counts: dict[str, int] = defaultdict(int)
         part_areas: list[tuple[str, int]] = []
+        for p in unsampled[page.index]:
+            thumb = cv2.resize(_warp(gray, p, levels[id(p.line)]), small, interpolation=cv2.INTER_AREA).ravel()
+            ours, other = split[p.label]
+            p.group = int(np.linalg.norm(thumb - other) < np.linalg.norm(thumb - ours))
         for p in sampled[page.index]:
-            if p.group == 0 and p.score >= cutoff[p.label]:
+            if p.key in counts and (p.group == 1 or p.score >= cutoff[p.label]):
                 img = _warp(gray, p, levels[id(p.line)])
-                part_sums[p.label] = part_sums[p.label] + img if p.label in part_sums else img.astype(np.float64)
-                part_counts[p.label] += 1
+                part_sums[p.key] = part_sums[p.key] + img if p.key in part_sums else img.astype(np.float64)
+                part_counts[p.key] += 1
                 p.averaged = True
                 if ink is not None:
-                    part_areas.append((p.label, _cut_ink(ink, p)))
+                    part_areas.append((p.key, _cut_ink(ink, p)))
                 else:
                     lo = int(max((p.x0 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] - window, 0))
                     hi = int((p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] + window)
-                    part_areas.append((p.label, int((img[:, lo:hi] >= 0.5).sum())))
+                    part_areas.append((p.key, int((img[:, lo:hi] >= 0.5).sum())))
         return (part_sums, part_counts), part_areas
 
-    for _, (part, part_areas) in _by_page(book, workspace, set(sampled), average, workers):
+    pages = set(sampled) | {page for page, ps in unsampled.items() if ps}
+    for _, (part, part_areas) in _by_page(book, workspace, pages, average, workers):
         _add(sums, counts, part)
         for label, area in part_areas:
             areas[label].append(area)
     shapes = {}
     clipped = {label: len(label) == 1 and any(p.clipped for p in ps) for label, ps in prints.items()}
-    for label, ps in prints.items():
-        if not counts[label]:
+    for key in keys:
+        label = key[0] if _is_alt(key) else key
+        ps = prints[label]
+        if counts[key] < (SPLIT_MIN if _is_alt(key) else 1):
             continue
-        mine = [p for p in ps if p.averaged]
+        mine = [p for p in ps if p.averaged and p.key == key]
         cuts = [((p.x0 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0],
                  (p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0]) for p in mine]
         cut = (float(np.median([c[0] for c in cuts])), float(np.median([c[1] for c in cuts])))
         groups = (sum(p.group == 0 for p in ps), sum(p.group == 1 for p in ps))
-        mean = (sums[label] / counts[label]).astype(np.float32)
+        mean = (sums[key] / counts[key]).astype(np.float32)
         lo, hi = int(max(cut[0] - window, 0)), int(cut[1] + window)
-        shapes[label] = _Shape(label, mean, counts[label], cut, groups=groups, clip=clipped.get(label, False),
-                               level=_area_level(mean[:, lo:hi], float(np.median(areas[label]))))
+        shapes[key] = _Shape(key, mean, counts[key], cut, groups=groups, clip=clipped.get(key, False),
+                             level=_area_level(mean[:, lo:hi], float(np.median(areas[key]))))
     for p in every:
-        if p.label in shapes and p.thumb is None:
+        if p.label in shapes and p.thumb is None and p.label not in split:
             p.group = 0  # not sampled: taken to be the label's common shape
     return shapes
 
@@ -585,7 +604,13 @@ def _trace(shape: _Shape) -> None:
     shape.x_min, shape.x_max = _x_extent(shape.contours)
 
 
+def _is_alt(key: str) -> bool:
+    return len(key) == 1 + len(ALT) and key.endswith(ALT)
+
+
 def _glyph_name(label: str) -> str:
+    if _is_alt(label):
+        return _glyph_name(label[0]) + ALT
     if len(label) == 1:
         cp = ord(label)
         return f"uni{cp:04X}" if cp <= 0xFFFF else f"u{cp:05X}"
@@ -605,8 +630,8 @@ SYMMETRIC = frozenset("ilmnouvwxzHIMNOTUVWXYAo0")
 
 def _edges(p: _Print, shapes: dict[str, _Shape]) -> tuple[float, float] | None:
     """The print's left and right ink edges in page pixels, from its cluster's traced shape."""
-    s = shapes.get(p.label)
-    if s is None or not s.contours or p.group != 0:
+    s = shapes.get(p.key)
+    if s is None or not s.contours:
         return None
     return p.page_x(s.canvas_u(s.x_min)), p.page_x(s.canvas_u(s.x_max))
 
@@ -629,14 +654,14 @@ def _spacing(words: list[list[_Print]], shapes: dict[str, _Shape]) -> _Spacing:
                 continue
             gap = units(a, eb[0] - ea[1])
             row = np.zeros(2 * n)
-            row[n + index[a.label]] = 1.0  # rsb of a
-            row[index[b.label]] = 1.0  # lsb of b
+            row[n + index[a.key]] = 1.0  # rsb of a
+            row[index[b.key]] = 1.0  # lsb of b
             rows.append(row)
             rhs.append(gap)
-            pairs.append((a.label, b.label, gap))
+            pairs.append((a.key, b.key, gap))
     # weak priors: symmetric letters have equal bearings; every bearing stays near a tenth of the x-height
     for label, i in index.items():
-        if label in SYMMETRIC:
+        if label[0] in SYMMETRIC and len(label) in (1, 1 + len(ALT)):
             row = np.zeros(2 * n)
             row[i], row[n + i] = 3.0, -3.0
             rows.append(row)
@@ -661,7 +686,7 @@ def _spacing(words: list[list[_Print]], shapes: dict[str, _Shape]) -> _Spacing:
         a, b = left[-1], right[0]
         ea, eb = edges[id(a)], edges[id(b)]
         if a.line is b.line and ea and eb:
-            spaces.append(units(a, eb[0] - ea[1]) - rsb[a.label] - lsb[b.label])
+            spaces.append(units(a, eb[0] - ea[1]) - rsb[a.key] - lsb[b.key])
     space = float(np.median(spaces)) if spaces else 0.25 * UPM
     return _Spacing(lsb, rsb, space, kerning)
 
@@ -692,8 +717,8 @@ def _left_bearing(spacing: _Spacing, label: str) -> float:
 def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Shape], spacing: _Spacing) -> int:
     """The OpenType file; returns how many glyphs it holds (with .notdef and space)."""
     traced = {label: s for label, s in shapes.items() if s.contours}
-    traced = {label: s for label, s in traced.items()
-              if len(label) == 1 or all(ch in traced for ch in label)}  # a ligature needs its letters
+    traced = {label: s for label, s in traced.items()  # a ligature needs its letters; an alternate, its letter's code point
+              if len(label) == 1 or (alternate(label[0]) if _is_alt(label) else all(ch in traced for ch in label))}
     names = {label: _glyph_name(label) for label in traced}
     order = [".notdef", "space", *sorted(names.values())]
     charstrings, metrics = {}, {}
@@ -736,7 +761,8 @@ def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Sha
 
     fb = FontBuilder(UPM, isTTF=False)
     fb.setupGlyphOrder(order)
-    fb.setupCharacterMap({0x20: "space", **{ord(label): name for label, name in names.items() if len(label) == 1}})
+    fb.setupCharacterMap({0x20: "space", **{ord(label): name for label, name in names.items() if len(label) == 1},
+                          **{ord(alternate(label[0])): name for label, name in names.items() if _is_alt(label)}})
     ps_name = re.sub(r"[^A-Za-z0-9-]", "", f"{family}-{style_name}")[:63] or "Cassiodorus-Regular"
     fb.setupCFF(ps_name, {"FullName": f"{family} {style_name}"}, charstrings, {})
     fb.setupHorizontalMetrics(metrics)
@@ -753,7 +779,8 @@ def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Sha
                 usWinDescent=-descent, sxHeight=int(XHEIGHT_EM * UPM), sCapHeight=cap_height)
     fb.setupPost()
     _add_features(fb, {(names[a], names[b]): v for (a, b), v in spacing.kerning.items() if a in names and b in names},
-                  {tuple(names[ch] for ch in label): name for label, name in names.items() if len(label) > 1})
+                  {tuple(names[ch] for ch in label): name for label, name in names.items()
+                   if len(label) > 1 and not _is_alt(label)})
     path.parent.mkdir(parents=True, exist_ok=True)
     fb.save(str(path))
     return len(order)
@@ -897,15 +924,15 @@ def _set_origins(words: list[list[_Print]], shapes: dict[str, _Shape], spacing: 
     for word in words:
         origins: list[float | None] = []
         for p in word:
-            s = shapes.get(p.label)
-            if s is None or not s.contours or p.group != 0:
+            s = shapes.get(p.key)
+            if s is None or not s.contours:
                 origins.append(None)
                 continue
             # the font draws the outline with its leftmost ink at the left bearing: its origin lies that far
             # left of the ink
-            origins.append(p.page_x(s.canvas_u(s.x_min - _left_bearing(spacing, p.label))))
-        steps = [_advance(shapes, spacing, a.label, b.label) / UPM * a.xh / XHEIGHT_EM
-                 if a.label in shapes and shapes[a.label].contours else None for a, b in zip(word, word[1:])]
+            origins.append(p.page_x(s.canvas_u(s.x_min - _left_bearing(spacing, p.key))))
+        steps = [_advance(shapes, spacing, a.key, b.key) / UPM * a.xh / XHEIGHT_EM
+                 if a.key in shapes and shapes[a.key].contours else None for a, b in zip(word, word[1:])]
         off: list[float | None] = [None] * len(word)
         for i in range(1, len(word)):
             if origins[i - 1] is not None and origins[i] is not None and steps[i - 1] is not None:
@@ -923,8 +950,10 @@ def _set_origins(words: list[list[_Print]], shapes: dict[str, _Shape], spacing: 
                 p.glyphs[0].origin = round(origin, 2) if origin is not None else None
                 measured = origin is not None and i not in misplaced
                 p.glyphs[0].baseline = round(_print_baseline(p), 2) if measured else None
+                p.glyphs[0].variant = int(origin is not None and _is_alt(p.key))
                 for g in p.glyphs[1:]:
                     g.origin = g.baseline = None
+                    g.variant = 0
 
 
 def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Workspace,

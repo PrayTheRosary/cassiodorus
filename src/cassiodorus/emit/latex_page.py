@@ -19,12 +19,13 @@ from __future__ import annotations
 
 import functools
 import statistics
+import unicodedata
 from pathlib import Path
 
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
-from ..model import TEXT_REGIONS, Book, Direction, Line, Page, Region, TextStyle, Word, ink_baseline
+from ..model import TEXT_REGIONS, Book, Direction, Line, Page, Region, TextStyle, Word, alternate, ink_baseline
 from ..text.scripts import POLYGLOSSIA, script_info
 from .runs import style_runs
 
@@ -82,6 +83,16 @@ class _Bearings:
             return None
         advance = self._hmtx[name][0]
         return pen.bounds[0] / self._upm, (advance - pen.bounds[2]) / self._upm
+
+    @functools.lru_cache(maxsize=None)
+    def height(self, ch: str) -> float | None:
+        """The glyph's ink height in em, or None when the font has no glyph for the character."""
+        name = self._cmap.get(ord(ch)) if len(ch) == 1 else None
+        if name is None:
+            return None
+        pen = BoundsPen(self._glyphs)
+        self._glyphs[name].draw(pen)
+        return (pen.bounds[3] - pen.bounds[1]) / self._upm if pen.bounds else None
 
     def left(self, text: str) -> float:
         b = self._bounds(text[:1]) if text else None
@@ -160,13 +171,40 @@ def _x_heights(line: Line) -> list[int]:
     return [g.box.h for w in line.words for g in w.glyphs if g.text in XHEIGHT_LETTERS and g.box.h > 0]
 
 
-def _line_sizes(region: Region, dpi: float) -> dict[str, float]:
+def _word_fonts(word: Word, font_cmds: dict[str, str]) -> tuple[str, str]:
+    """The font files of the word's first and last letters ("" for the placeholder)."""
+    body = font_cmds.get(f"*{word.script}") or font_cmds.get("**", "")
+    runs = style_runs(word)
+    cmds = [font_cmds.get(r.style_id, "") if r.style_id else body for r in (runs[0], runs[-1])]
+    return font_cmds.get("@" + cmds[0], ""), font_cmds.get("@" + cmds[1], "")
+
+
+def _font_x_heights(line: Line, font_cmds: dict[str, str]) -> list[float]:
+    """The line's x-height in pixels as each of its letters in a rebuilt font tells it: its ink height
+    over its glyph's ink height in the font (a small capital by its own glyph), times XHEIGHT_EM."""
+    out = []
+    for word in line.words:
+        path, _ = _word_fonts(word, font_cmds)
+        if not path or len(style_runs(word)) != 1:
+            continue
+        for g in word.glyphs:
+            text = unicodedata.normalize("NFC", g.text)
+            if g.box.h <= 0 or len(text) != 1 or not text.isalnum():
+                continue
+            height = _bearings(path).height((g.variant and alternate(text)) or text)
+            if height and height >= 0.2:
+                out.append(g.box.h / height * XHEIGHT_EM)
+    return out
+
+
+def _line_sizes(region: Region, dpi: float, font_cmds: dict[str, str] | None = None) -> dict[str, float]:
     """Font size in bp for each line of a region, from the x-height of its letters.
 
     A block is set at one size, its lines' median, so a line without round letters or one touching a drop
     cap is not set smaller or larger than its neighbours. A line keeps its own size only where it has
     letters enough to show one that clearly differs (a heading inside a block). Lines of a block with no
-    measurable letters fall back to their box height."""
+    x-height letters are sized by their letters against their glyphs in a rebuilt font (a line of
+    small capitals), else by their box height."""
     heights = {ln.id: _x_heights(ln) for ln in region.lines}
     medians = [statistics.median(h) for h in heights.values() if len(h) >= MIN_XHEIGHT_SAMPLES]
     block = statistics.median(medians) if medians else None
@@ -178,17 +216,12 @@ def _line_sizes(region: Region, dpi: float) -> dict[str, float]:
             x_height = own
         else:
             x_height = block
+        if not x_height and font_cmds:
+            measured = _font_x_heights(ln, font_cmds)
+            x_height = statistics.median(measured) if len(measured) >= MIN_XHEIGHT_SAMPLES else None
         size = _bp(x_height, dpi) / XHEIGHT_EM if x_height else _bp(ln.box.h, dpi) * 0.72
         sizes[ln.id] = max(size, 4.0)
     return sizes
-
-
-def _word_fonts(word: Word, font_cmds: dict[str, str]) -> tuple[str, str]:
-    """The font files of the word's first and last letters ("" for the placeholder)."""
-    body = font_cmds.get(f"*{word.script}") or font_cmds.get("**", "")
-    runs = style_runs(word)
-    cmds = [font_cmds.get(r.style_id, "") if r.style_id else body for r in (runs[0], runs[-1])]
-    return font_cmds.get("@" + cmds[0], ""), font_cmds.get("@" + cmds[1], "")
 
 
 def _word_tex(word: Word, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
@@ -210,8 +243,8 @@ def _word_tex(word: Word, font_cmds: dict[str, str], styles: dict[str, TextStyle
 
 def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, str, float | None]] | None:
     """Where the font builder measured the word's letters: (origin x and baseline y in page pixels, and
-    text) for each glyph with an origin, a glyph without one (a ligature's later letters) going with the
-    one before. None
+    text, a second shape's private-use character) for each glyph with an origin, a glyph without one (a
+    ligature's later letters) going with the one before. None
     when the word cannot be set letter by letter: its first glyph unmeasured, its glyphs not spelling
     it, more than one style, not in a rebuilt font, or not left to right."""
     glyphs = word.glyphs
@@ -226,7 +259,10 @@ def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, st
     units: list[tuple[float, str, float | None]] = []
     for g in glyphs:
         if g.origin is not None:
-            units.append((g.origin, tex_escape(g.text), g.baseline))
+            # the font's second shape for the letter (a small capital) is under a private-use character; the
+            # word's text in the PDF is its own (ActualText)
+            text = (g.variant and alternate(unicodedata.normalize("NFC", g.text))) or tex_escape(g.text)
+            units.append((g.origin, text, g.baseline))
         else:
             units[-1] = (units[-1][0], units[-1][1] + tex_escape(g.text), units[-1][2])
     return units
@@ -325,7 +361,7 @@ def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], r
         if region.fallback_image is not None or region.type not in TEXT_REGIONS:
             out.append(_image(page, region, region.fallback_image, root))
         else:
-            sizes = _line_sizes(region, page.dpi)
+            sizes = _line_sizes(region, page.dpi, font_cmds)
             out.extend(s for s in (_line(page, line, sizes[line.id], font_cmds, styles) for line in region.lines) if s)
     out += ["\\end{picture}}\\vss}", "\\newpage"]
     return out

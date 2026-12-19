@@ -280,7 +280,12 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    When a letter's prints form two clear shapes (2-means on small thumbnails, the smaller group at
    least 10% and well apart), a capital keeps the group seen more in mixed-case words, which sets
    small capitals apart from capitals; any other letter keeps the larger group. The best 85% of the
-   kept prints by correlation are averaged. Aligned this way, a single print matches its letter's
+   kept prints by correlation are averaged. The other group of a single character becomes a second
+   glyph of its own (`E.alt`), averaged from all its prints, which the font maps to the private-use
+   character U+F0000 plus the letter's code point (`model.alternate`); prints left out of the sample
+   join whichever group's thumbnail they are nearer. On Le Cid the 101 lines without lowercase
+   (speaker names in small capitals) went from 0.116 to 0.717 line ink IoU; English dev 0.769 →
+   0.777, Fraktur 0.732 → 0.739, French unchanged. Aligned this way, a single print matches its letter's
    averaged shape with an IoU of 0.76 to 0.82 (English dev pages).
 
    The glyphs are taken in reading order and the sample is seeded. Repeated builds measure the same to
@@ -339,8 +344,8 @@ measured with pdftoppm and compare only with each other. At 66 px x-height a 1 p
 costs 0.07 IoU, so the IoU mostly measures placement to the pixel: with words set whole, moving each
 word by its best whole-pixel shift would have raised the median word's IoU by 0.03 to 0.07, and each
 letter by its own, by another 0.03 to 0.08 (`runs/fontlab/decompose.py`). Known gaps: accented letters with
-few prints are noisy; the hook of f and the right of é are slightly short; small capitals are left
-out rather than built as a style of their own; letters Tesseract misread ("[" for I) add stray
+few prints are noisy; the hook of f and the right of é are slightly short; a second shape is
+aligned against the mean of both shapes, so it comes out softer than the first; letters Tesseract misread ("[" for I) add stray
 prints.
 
 ### What the glyph experiments found
@@ -442,7 +447,10 @@ slot is empty: these regions are flagged and keep an empty image reference.
 FreeSerif (Italic, Bold) for characters the font lacks. A word whose letters stage 4 placed
 (`Glyph.origin`) is set letter by letter: each letter, or ligature, in a box of no width at its
 origin, kerned from the one before and raised onto its own baseline (`Glyph.baseline`), so that letterspacing, uneven setting and letters cut from worn
-sorts stand where the scan has them. Its text is marked as the PDF's text for it (ActualText, which
+sorts stand where the scan has them; a letter printed in its font's second shape (`Glyph.variant`,
+a small capital) is set with that glyph's private-use character. A line with no x-height letters
+(small capitals, a heading in capitals) is sized by its letters' heights against their glyphs in
+the rebuilt font, rather than by its box. Its text is marked as the PDF's text for it (ActualText, which
 poppler and Acrobat read), with a space after it where the gap to the next word is under 0.2 em, so
 copying and searching find whole words whatever the gaps between its letters. Other words are
 placed so that their ink, not their first glyph's origin, starts at the measured edge, using the

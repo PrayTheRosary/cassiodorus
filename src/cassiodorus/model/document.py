@@ -93,6 +93,9 @@ class Glyph:
     # print stands; None for a letter set as part of the ligature before it, or not measured
     origin: float | None = None
     baseline: float | None = None  # set with origin: page y (pixel edges) of the baseline its print stands on
+    # set with origin: 1 when the print is its rebuilt font's second shape for its text (a small capital among
+    # capitals), set with the character alternate() gives
+    variant: int = 0
 
 
 @dataclass
@@ -245,3 +248,11 @@ class Book:
     flags: list[Flag] = field(default_factory=list)
     decisions: Decisions | None = None  # None until the book probe has run
     model_version: int = MODEL_VERSION
+
+
+ALT_BASE = 0xF0000  # a second shape's code point: this plus its letter's (Supplementary Private Use Area-A)
+
+
+def alternate(text: str) -> str | None:
+    """The private-use character a rebuilt font maps its second shape for `text` to, if it can have one."""
+    return chr(ALT_BASE + ord(text)) if len(text) == 1 and ord(text) < 0xFFFE else None
