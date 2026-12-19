@@ -3,12 +3,28 @@
 Everything Cassiodorus runs, the models it loads, and the data it trains and scores on, with
 versions as installed on the development machine (December 2026). Package licenses are taken from
 each package's own metadata. For system programs and models, they come from the project or the
-distribution. "Runs as" says how a tool is used: a separate program the pipeline calls (its license
-stays separate from ours), a library loaded into our process, or a separate Python environment.
+distribution. "Runs as" says how a tool is used: a library loaded into our process, a separate
+program the pipeline calls, or a separate Python environment.
 
-Cassiodorus itself has no license yet. The spec sheet recommends Apache-2.0, with every GPL tool
-used only as a separate program. The table below follows that rule: no GPL or AGPL code is loaded
-into the pipeline's own process.
+## Cassiodorus's license
+
+Cassiodorus is licensed under the **GNU General Public License, version 3 or later**
+(GPL-3.0-or-later); the text is in [LICENSE](../LICENSE). Every code dependency below is under a
+license that is compatible with it:
+- Apache-2.0, MIT, BSD, PSF and MPL-2.0 can all be combined into a GPL-3.0 program;
+- Poppler, DjVuLibre, potrace, FontForge and LuaTeX are GPL-2.0-or-later or GPL-3.0-or-later.
+
+GPL tools may therefore be linked or imported directly; they need not be kept in separate processes.
+A tool still runs as a separate program where that is simpler or faster, or where no maintained
+Python binding exists. Kraken stays in its own environment for a different reason: it needs PyTorch
+for ROCm and its own pinned versions. Adding any new library still needs its cost/benefit review
+(AGENTS.md).
+
+Two exceptions to the license compatibility:
+- AGPL code (for example PyMuPDF) would be compatible too, but it would add the AGPL's
+  network-service terms to the whole program, so it is not used.
+- The models and the corpus are data, not code. Their own licenses (below) apply to them and to
+  anything trained from them, separately from the GPL.
 
 ## Python packages (main environment, `uv sync`)
 
@@ -18,7 +34,7 @@ into the pipeline's own process.
 | OpenCV (`opencv-python-headless`) | 5.1.0.95 | Apache-2.0 | library | deskew, lighting, binarization, crops (stages 1-3, training lines) |
 | Pillow | 13.0.0 | MIT-CMU (HPND) | library | reading and writing page images (stage 0, training) |
 | fontTools | 4.69.1 | MIT | library | installed for the font loop's font builder (stage 4); not used yet |
-| pikepdf | 10.18.4 | MPL-2.0 | library | installed for PDF inspection; not used yet |
+| pikepdf | 10.18.4 | MPL-2.0 | library | PDF structure in stage 0: page count, the images each page draws and their resolution |
 | lxml (dev group) | 6.2.1 | BSD-3-Clause | library | installed for TEI/ALTO work; not used yet (the code uses Python's ElementTree) |
 
 Pulled in by those: packaging 26.4 (Apache-2.0 OR BSD-2-Clause). scikit-image was used for Sauvola
@@ -53,17 +69,34 @@ The ROCm 6.4 runtime that ships inside the PyTorch wheels is mostly under MIT an
 
 ## System programs (Ubuntu 24.04 packages)
 
-All of these run as separate programs, called through `subprocess`.
+These run as separate programs, called through `subprocess`. Where a binding would be cleaner or
+faster, it is listed under "Python bindings considered" below.
 
 | Program | Package and version | License | Used for |
 | --- | --- | --- | --- |
 | Tesseract (`tesseract`, `combine_tessdata`, `lstmtraining`, `unicharset_extractor`, `merge_unicharsets`, `dawg2wordlist`) | `tesseract-ocr` 5.3.4 | Apache-2.0 | layout and recognition (stages 2-3), word lists (`text/lexicon.py`), fine-tuning |
-| Poppler (`pdfimages`, `pdftoppm`, `pdfinfo`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction (stage 0) |
-| DjVuLibre (`ddjvu`, `djvused`, `djvudump`) | `djvulibre-bin` 3.5.28 | GPL-2.0-or-later | DjVu page extraction (stage 0) |
+| Poppler (`pdfimages`, `pdftoppm`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction and rendering (stage 0); `pdfinfo` and `pdftotext` in tests |
+| DjVuLibre (`ddjvu`, `djvused`) | `djvulibre-bin` 3.5.28 | GPL-2.0-or-later | DjVu page extraction and page resolution (stage 0) |
 | LuaLaTeX (LuaHBTeX 1.17.0, TeX Live 2023) | `texlive-luatex` 2023.20240207 | GPL-2.0-or-later (LuaTeX); TeX Live packages under free licenses, mostly LPPL-1.3c | typesetting the emitted `.tex` (stage 7 output; not run by the pipeline) |
 | polyglossia, fontspec | in TeX Live 2023 | LPPL-1.3c | languages and fonts in the emitted LaTeX |
 | potrace | `potrace` 1.16 | GPL-3.0-or-later | planned: tracing glyph outlines in the font loop (stage 4); not used yet |
 | FontForge | `fontforge` 20230101 | GPL-3.0-or-later (some parts BSD) | planned: font clean-up and checks in the font loop; not used yet |
+
+## Python bindings considered
+
+With the GPL-3.0 license, any of these may be imported directly. Each one is a new library and needs
+approval before it is added.
+
+| Binding | License | Would replace | Saving measured or estimated | Cost | Status |
+| --- | --- | --- | --- | --- | --- |
+| tesserocr | MIT (binds Apache-2.0 libtesseract) | starting the `tesseract` program for each page read and crop | about 0.3-0.4 s of start-up and model loading per call, about 1.5 calls per page: roughly 8-10% of a page's time; models stay loaded across pages | a compiled extension: needs `libtesseract-dev` and `libleptonica-dev` (apt), or a wheel that bundles a different Tesseract version, which would change the output; hOCR caching to redo | proposed |
+| python-djvulibre | GPL-2.0-or-later | `ddjvu` and `djvused` | about 0.1-0.2 s per page, and pages decoded straight to memory | needs `libdjvulibre-dev` to build; releases are infrequent | not worth it yet |
+| python-poppler (poppler-cpp) | GPL-2.0-or-later | `pdftoppm`, `pdfimages` | small: rendering time dominates, not process start | build against `libpoppler-cpp-dev`; thinly maintained | not worth it |
+| FontForge's `fontforge` module | GPL-3.0-or-later | the planned font clean-up step | none yet: not used | the Ubuntu module is built for the system Python 3.12; the pipeline runs on Python 3.14 | revisit with the font loop |
+| pypotrace, potracer | GPL-2.0 | the planned potrace step | none yet: not used | pypotrace is unmaintained; potracer is pure Python and slow | revisit with the font loop |
+
+The Tesseract training tools (`lstmtraining`, `combine_tessdata`, `dawg2wordlist`) have no Python
+binding and stay separate programs.
 
 ## Fonts
 

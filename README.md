@@ -63,6 +63,11 @@ Kraken runs from its own environment, `.venv-kraken` (Python 3.12, PyTorch for R
 `uv venv --python 3.12 .venv-kraken`, then install `torch==2.9.1+rocm6.4 torchvision==0.24.1+rocm6.4`
 from `https://download.pytorch.org/whl/rocm6.4` and `kraken==7.3`.
 
+## License
+
+GPL-3.0-or-later; see [LICENSE](LICENSE). Models and corpus data keep their own licenses, listed in
+[docs/dependencies.md](docs/dependencies.md).
+
 ## Corpus
 
 `corpus/milestone1.csv` lists the 421 approved milestone-1 books (split per book into train, dev and
