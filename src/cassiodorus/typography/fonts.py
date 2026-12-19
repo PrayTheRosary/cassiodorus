@@ -49,7 +49,7 @@ CANVAS_WIDTH = 1.7  # canvas width, in em
 MAX_INSTANCES = 400  # prints averaged per cluster
 MIN_XHEIGHT_SAMPLES = 3  # x-height letters a line needs for its own x-height
 SHIFT_LIMIT = 0.15  # largest alignment shift, in x-heights
-KEEP_SHARE = 0.5  # share of a cluster's prints kept after alignment (the best-fitting ones)
+KEEP_SHARE = 0.7  # share of a cluster's prints kept after alignment (the best-fitting ones)
 CUT_MARGIN = 0.06
 AREA_WINDOW = 0.0  # x-heights beside a print's cut counted in its ink area (neighbours crowd in)
 LEVEL_RANGE = (0.3, 0.6)  # darkness a glyph's mean may be cut at
@@ -189,11 +189,11 @@ def _centroid(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> float
 
 
 def _phase_shift(mean: np.ndarray, img: np.ndarray) -> tuple[float, float]:
-    """Canvas shift that moves img onto mean."""
+    """Canvas shift that moves img onto mean (OpenCV gives img's offset from mean: the opposite)."""
     window = cv2.createHanningWindow(mean.shape[::-1], cv2.CV_32F)
     (dx, dy), _ = cv2.phaseCorrelate(mean.astype(np.float32), img.astype(np.float32), window)
     limit = SHIFT_LIMIT * CANVAS_XH
-    return float(np.clip(dx, -limit, limit)), float(np.clip(dy, -limit, limit))
+    return float(np.clip(-dx, -limit, limit)), float(np.clip(-dy, -limit, limit))
 
 
 def _correlation(a: np.ndarray, b: np.ndarray) -> float:

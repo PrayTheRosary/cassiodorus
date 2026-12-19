@@ -263,8 +263,9 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    correlation (at most 0.15 x-height). When a letter's prints form two clear shapes (2-means on
    small thumbnails, the smaller group at least 10% and well apart), a capital keeps the group seen
    more in mixed-case words, which sets small capitals apart from capitals; any other letter keeps the
-   larger group. The best half of the kept prints by correlation are averaged (85% did worse: Tesseract
-   mixes other letters into a label, and a mean of mixed shapes is faint).
+   larger group. The best 70% of the kept prints by correlation are averaged (Tesseract mixes other
+   letters into a label, and a mean of mixed shapes is faint). Aligned this way, a single print
+   matches its letter's averaged shape with an IoU of 0.76 to 0.82 (English dev pages).
 3. **Trace.** The mean is cut at the darkness that gives it the median ink area (inside the cut) of
    the prints it was averaged from, between 0.3 and 0.6: prints never line up exactly, so at half
    darkness the mean's thin strokes come out thinner than printed, or vanish (Fraktur hairlines). This
