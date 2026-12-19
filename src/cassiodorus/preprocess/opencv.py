@@ -1,4 +1,4 @@
-"""Stage 1 with OpenCV, NumPy and scikit-image: grayscale, scale, deskew, even out uneven lighting,
+"""Stage 1 with OpenCV and NumPy: grayscale, scale, deskew, even out uneven lighting,
 black-and-white copy.
 
 Scale: small print on low-resolution scans is enlarged so its letters reach about TARGET_LETTER pixels
@@ -16,7 +16,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from skimage.filters import threshold_sauvola
 
 from ..core.workspace import Workspace
 from ..model import Page
@@ -92,10 +91,24 @@ def flatten(gray: np.ndarray) -> np.ndarray:
     return np.clip(gray.astype(np.float32) / np.maximum(bg, 1) * 255, 0, 255).astype(np.uint8)
 
 
-def sauvola(gray: np.ndarray, dpi: float) -> np.ndarray:
-    window = int(round(dpi / 12)) | 1  # about 2 mm: a few stroke widths, smaller than a line
-    t = threshold_sauvola(gray, window_size=max(window, 15), k=0.2)
-    return np.where(gray > t, 255, 0).astype(np.uint8)
+def sauvola(gray: np.ndarray, dpi: float, k: float = 0.2) -> np.ndarray:
+    """Sauvola thresholding: a pixel is paper when brighter than mean * (1 + k * (std / 127.5 - 1)) over
+    a window around it. The local mean and spread come from OpenCV box filters in float64: the same
+    pixels as scikit-image's threshold_sauvola, which on 8 threads ran 4 times slower than on one
+    (its scratch arrays, 45 MB each per page, fought over memory); this is 5 times faster there."""
+    window = max(int(round(dpi / 12)) | 1, 15)  # about 2 mm: a few stroke widths, smaller than a line
+    size, border = (window, window), cv2.BORDER_REFLECT_101
+    mean = cv2.boxFilter(gray, cv2.CV_64F, size, borderType=border)
+    t = cv2.sqrBoxFilter(gray, cv2.CV_64F, size, borderType=border)  # mean square, then the threshold
+    t -= mean * mean  # in place from here: a large page's float64 arrays are hundreds of MB each
+    np.clip(t, 0, None, out=t)
+    np.sqrt(t, out=t)
+    t /= 127.5
+    t -= 1
+    t *= k
+    t += 1
+    t *= mean
+    return (gray > t).astype(np.uint8) * np.uint8(255)
 
 
 def _write_if_changed(path: Path, image: np.ndarray) -> None:

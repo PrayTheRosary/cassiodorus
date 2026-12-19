@@ -25,7 +25,7 @@ def find_regions(book: Book, env: RunEnv) -> Book:
     analyzer, notes = analyzers[0], []
     if hasattr(analyzer, "probe"):  # book-level decisions before the pages
         log.info("layout: probing the book (typeface, languages, models)")
-        decisions, notes = analyzer.probe(book, env.workspace)
+        decisions, notes = analyzer.probe(book, env.workspace, env.workers)
         if decisions is not None:
             book = replace(book, decisions=decisions, languages=book.languages or list(decisions.languages))
         analyzer = for_book(analyzer, decisions)

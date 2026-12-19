@@ -24,6 +24,7 @@ import time
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -323,13 +324,18 @@ def _probe_confidence(config: TesseractConfig, pages: list[Page], model: str, wo
     return _mean_confidence(lines)
 
 
-def probe_book(config: TesseractConfig, book: Book, workspace: Workspace) -> tuple[Decisions | None, list[str]]:
+def probe_book(config: TesseractConfig, book: Book, workspace: Workspace,
+               workers: int = 1) -> tuple[Decisions | None, list[str]]:
     """Book probe: decide the book's script, languages and Tesseract model from a few pages read with each
-    candidate model. Returns the decisions and notes for the report."""
+    candidate model. Returns the decisions and notes for the report. The reads every book needs (Latin
+    and Fraktur, each probe page) are made `workers` at a time first, into the hOCR cache."""
     if not book.pages:
         return None, []
     picks = sorted({min(int(len(book.pages) * f), len(book.pages) - 1) for f in PROBE_POSITIONS})
     pages = [book.pages[i] for i in picks]
+    reads = [(config.image_path(p, workspace), m) for m in ("Latin", "Fraktur") for p in pages]
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(reads)))) as pool:
+        list(pool.map(lambda read: config.hocr(read[0], read[1], 3), reads))
     text = functools.partial(_probe_text, config, pages, workspace=workspace)
     confidence = functools.partial(_probe_confidence, config, pages, workspace=workspace)
     guesses: dict[str, LanguageGuess] = {m: identify(text(m)) for m in ("Latin", "Fraktur")}
@@ -384,8 +390,8 @@ class TesseractLayout:
     def available(self) -> bool:
         return tesseract_available()
 
-    def probe(self, book: Book, workspace: Workspace) -> tuple[Decisions | None, list[str]]:
-        return probe_book(self.config, book, workspace)
+    def probe(self, book: Book, workspace: Workspace, workers: int = 1) -> tuple[Decisions | None, list[str]]:
+        return probe_book(self.config, book, workspace, workers)
 
     def for_book(self, decisions: Decisions | None) -> TesseractLayout:
         return replace(self, decisions=decisions)

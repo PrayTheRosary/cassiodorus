@@ -111,8 +111,8 @@ class KrakenLayout:
     def available(self) -> bool:
         return KRAKEN.exists()
 
-    def probe(self, book: Book, workspace: Workspace) -> tuple[Decisions | None, list[str]]:
-        return probe_book(self.config, book, workspace)
+    def probe(self, book: Book, workspace: Workspace, workers: int = 1) -> tuple[Decisions | None, list[str]]:
+        return probe_book(self.config, book, workspace, workers)
 
     def for_book(self, decisions: Decisions | None) -> KrakenLayout:
         return replace(self, decisions=decisions)

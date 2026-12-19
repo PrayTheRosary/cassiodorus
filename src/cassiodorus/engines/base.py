@@ -37,7 +37,7 @@ class LayoutAnalyzer(Protocol):
     def analyze(self, page: Page, workspace: Workspace) -> list[Region]: ...
 
     # Optional, for analyzers that decide how the book is read:
-    # `probe(book, workspace) -> (Decisions | None, notes)` runs once before the pages (typeface,
+    # `probe(book, workspace, workers) -> (Decisions | None, notes)` runs once before the pages (typeface,
     #   languages, models); the notes become report flags;
     # `for_book(decisions) -> analyzer` the analyzer bound to those decisions;
     # `prepare_pages(pages, workspace) -> notes` reads all pages at once before analyze() (Kraken).
