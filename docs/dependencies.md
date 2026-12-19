@@ -35,6 +35,7 @@ Two exceptions to the license compatibility:
 | Pillow | 13.0.0 | MIT-CMU (HPND) | library | reading and writing page images (stage 0, training) |
 | fontTools | 4.69.1 | MIT | library | installed for the font loop's font builder (stage 4); not used yet |
 | pikepdf | 10.18.4 | MPL-2.0 | library | PDF structure in stage 0: page count, the images each page draws and their resolution |
+| tesserocr | 2.13.0, built from source against the system libtesseract 5.3.4 and Leptonica 1.82 (`[tool.uv] no-binary-package`) | MIT | library | Tesseract in process for the probe, layout and recognition (stages 2-3); models stay loaded per worker thread |
 | lxml (dev group) | 6.2.1 | BSD-3-Clause | library | installed for TEI/ALTO work; not used yet (the code uses Python's ElementTree) |
 
 Pulled in by those: packaging 26.4 (Apache-2.0 OR BSD-2-Clause). scikit-image was used for Sauvola
@@ -74,7 +75,8 @@ faster, it is listed under "Python bindings considered" below.
 
 | Program | Package and version | License | Used for |
 | --- | --- | --- | --- |
-| Tesseract (`tesseract`, `combine_tessdata`, `lstmtraining`, `unicharset_extractor`, `merge_unicharsets`, `dawg2wordlist`) | `tesseract-ocr` 5.3.4 | Apache-2.0 | layout and recognition (stages 2-3), word lists (`text/lexicon.py`), fine-tuning |
+| Tesseract programs (`tesseract`, `combine_tessdata`, `lstmtraining`, `unicharset_extractor`, `merge_unicharsets`, `dawg2wordlist`) | `tesseract-ocr` 5.3.4 | Apache-2.0 | model alphabets and word lists (`text/lexicon.py`), fine-tuning; reading pages goes through the library (tesserocr, above) |
+| libtesseract, Leptonica (headers to build tesserocr) | `libtesseract-dev` 5.3.4, `libleptonica-dev` 1.82.0 | Apache-2.0, BSD-2-Clause | linked into tesserocr |
 | Poppler (`pdfimages`, `pdftoppm`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction and rendering (stage 0); `pdfinfo` and `pdftotext` in tests |
 | DjVuLibre (`ddjvu`, `djvused`) | `djvulibre-bin` 3.5.28 | GPL-2.0-or-later | DjVu page extraction and page resolution (stage 0) |
 | LuaLaTeX (LuaHBTeX 1.17.0, TeX Live 2023) | `texlive-luatex` 2023.20240207 | GPL-2.0-or-later (LuaTeX); TeX Live packages under free licenses, mostly LPPL-1.3c | typesetting the emitted `.tex` (stage 7 output; not run by the pipeline) |
@@ -89,7 +91,7 @@ approval before it is added.
 
 | Binding | License | Would replace | Saving measured or estimated | Cost | Status |
 | --- | --- | --- | --- | --- | --- |
-| tesserocr | MIT (binds Apache-2.0 libtesseract) | starting the `tesseract` program for each page read and crop | about 0.3-0.4 s of start-up and model loading per call, about 1.5 calls per page: roughly 8-10% of a page's time; models stay loaded across pages | a compiled extension: needs `libtesseract-dev` and `libleptonica-dev` (apt), or a wheel that bundles a different Tesseract version, which would change the output; hOCR caching to redo | proposed |
+| tesserocr | MIT (binds Apache-2.0 libtesseract) | starting the `tesseract` program for each page read and crop | 0.5 s per full-page read (1.58 s to 1.08 s on one page); the Missale check sample 50 s to 43 s; output byte-identical on all seven check samples | a compiled extension built against `libtesseract-dev` and `libleptonica-dev` | adopted (December 2026) |
 | python-djvulibre | GPL-2.0-or-later | `ddjvu` and `djvused` | about 0.1-0.2 s per page, and pages decoded straight to memory | needs `libdjvulibre-dev` to build; releases are infrequent | not worth it yet |
 | python-poppler (poppler-cpp) | GPL-2.0-or-later | `pdftoppm`, `pdfimages` | small: rendering time dominates, not process start | build against `libpoppler-cpp-dev`; thinly maintained | not worth it |
 | FontForge's `fontforge` module | GPL-3.0-or-later | the planned font clean-up step | none yet: not used | the Ubuntu module is built for the system Python 3.12; the pipeline runs on Python 3.14 | revisit with the font loop |

@@ -13,6 +13,7 @@ dependencies = [
     "opencv-python-headless>=5.1.0.95",
     "pikepdf>=10.18.4",
     "pillow>=13.0.0",
+    "tesserocr>=2.13.0",
 ]
 
 [project.scripts]
@@ -26,3 +27,8 @@ build-backend = "uv_build"
 dev = [
     "lxml>=6.2.1",
 ]
+
+[tool.uv]
+# build tesserocr against the system libtesseract (5.3.4, the same as the tesseract program and the
+# training tools) instead of a wheel that bundles another Tesseract version
+no-binary-package = ["tesserocr"]

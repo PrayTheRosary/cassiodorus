@@ -1,4 +1,4 @@
-"""Layout (stage 2) and text recognition (stage 3) with the Tesseract command-line program.
+"""Layout (stage 2) and text recognition (stage 3) with Tesseract, run in process through tesserocr.
 
 Before layout, a book probe reads a few pages with the Latin and the Fraktur script models and asks
 which read gives real words (language.identify): that settles the book's typeface (Latn or Latf) and
@@ -9,6 +9,10 @@ One full-page Tesseract run per page then gives both the regions and their text;
 and the recognizer for the book's script share that run through a TesseractSession. A recognizer for
 another script reads a region again from a crop. Output is hOCR with character boxes, so every word
 comes back with glyph boxes and confidences.
+
+Each worker thread keeps its Tesseract models loaded between pages (API_MODELS_PER_THREAD), so a page
+read no longer pays for starting a program and loading a model. The hOCR written is byte for byte what
+the tesseract program writes for the same image, model and settings, so cached reads stay valid.
 """
 
 from __future__ import annotations
@@ -17,13 +21,13 @@ import functools
 import hashlib
 import logging
 import os
-import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
-from collections import Counter
+from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -225,14 +229,85 @@ def complete_models(model: str, script_text: str, tessdata: str = "") -> tuple[s
     return "+".join(keep), notes
 
 
+def _import_tesserocr():
+    # libtesseract parallelizes with OpenMP, which reads OMP_THREAD_LIMIT once, when it is loaded. The
+    # pipeline runs pages in parallel instead, so Tesseract gets one thread, as the tesseract program
+    # did. The variable is put back so that programs started later (the Kraken worker) keep theirs.
+    before = os.environ.get("OMP_THREAD_LIMIT")
+    os.environ["OMP_THREAD_LIMIT"] = "1"
+    try:
+        import tesserocr
+    finally:
+        if before is None:
+            os.environ.pop("OMP_THREAD_LIMIT", None)
+        else:
+            os.environ["OMP_THREAD_LIMIT"] = before
+    return tesserocr
+
+
+tesserocr = _import_tesserocr()
+API_MODELS_PER_THREAD = 2  # Tesseract models kept loaded by each worker thread (100-300 MB each)
+HOCR_VARIABLES = (("tessedit_create_hocr", "1"), ("hocr_font_info", "0"), ("hocr_char_boxes", "1"))
+_HOCR_TAIL = " </body>\n</html>\n"
+_threads = threading.local()
+
+
+@functools.lru_cache(maxsize=1)
 def tesseract_available() -> bool:
-    return shutil.which("tesseract") is not None
+    return bool(tesserocr.get_languages()[1])
 
 
 @functools.lru_cache(maxsize=1)
 def tesseract_version() -> str:
-    out = subprocess.run(["tesseract", "--version"], capture_output=True, text=True).stdout
-    return out.split("\n", 1)[0].removeprefix("tesseract ").strip()
+    return tesserocr.tesseract_version().split("\n", 1)[0].removeprefix("tesseract ").strip()
+
+
+def _hocr_head() -> str:
+    # the document head the tesseract program writes around a page's hOCR (configs/hocr, hocr_font_info 0)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"\n'
+            '    "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">\n'
+            '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">\n'
+            ' <head>\n  <title></title>\n'
+            '  <meta http-equiv="Content-Type" content="text/html;charset=utf-8"/>\n'
+            f"  <meta name='ocr-system' content='tesseract {tesseract_version()}' />\n"
+            "  <meta name='ocr-capabilities' content='ocr_page ocr_carea ocr_par ocr_line ocrx_word ocrp_wconf'/>\n"
+            " </head>\n <body>\n")
+
+
+def _hocr_escape(text: str) -> str:
+    # Tesseract's HOcrEscape
+    return (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;").replace("'", "&#39;"))
+
+
+def _api(model: str, tessdata: str):
+    """This thread's Tesseract handle for the model, loaded on first use; the least recently used model
+    is unloaded past API_MODELS_PER_THREAD. A handle is never shared between threads."""
+    apis = _threads.__dict__.setdefault("apis", OrderedDict())
+    key = (model, tessdata)
+    api = apis.pop(key, None)
+    if api is None:
+        where = {"path": str(Path(tessdata).resolve()) + "/"} if tessdata else {}
+        api = tesserocr.PyTessBaseAPI(lang=model, **where)
+        for name, value in HOCR_VARIABLES:
+            if not api.SetVariable(name, value):
+                raise RuntimeError(f"tesseract has no variable {name}")
+        while len(apis) >= API_MODELS_PER_THREAD:
+            apis.popitem(last=False)[1].End()
+    apis[key] = api
+    return api
+
+
+def read_hocr(image: Path, model: str, psm: int, tessdata: str = "") -> str:
+    """Tesseract's hOCR of an image file, as `tesseract IMAGE stdout -l MODEL --psm PSM -c hocr_char_boxes=1
+    hocr` writes it."""
+    api = _api(model, tessdata)
+    api.SetPageSegMode(psm)
+    api.SetImageFile(str(image))
+    body = api.GetHOCRText(0)
+    body = body.replace("title='image \"unknown\";", f"title='image \"{_hocr_escape(str(image))}\";", 1)
+    return _hocr_head() + body + _HOCR_TAIL
 
 
 def book_models(decisions: Decisions | None) -> dict[str, str]:
@@ -277,18 +352,16 @@ class TesseractConfig:
             log.debug("tesseract %s -l %s psm %d: cached", image.name, model, psm)
             return cached.read_text()
         start = time.monotonic()
-        env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
-        where = ["--tessdata-dir", str(Path(self.tessdata).resolve())] if self.tessdata else []
-        done = subprocess.run(["tesseract", str(image), "stdout", *where, "-l", model, "--psm", str(psm),
-                               "-c", "hocr_char_boxes=1", "hocr"], capture_output=True, text=True, env=env)
-        if done.returncode != 0:
-            raise RuntimeError(f"tesseract failed on {image.name}: {done.stderr.strip()[:300]}")
+        try:
+            hocr = read_hocr(image, model, psm, self.tessdata)
+        except RuntimeError as e:
+            raise RuntimeError(f"tesseract failed on {image.name}: {e}") from e
         partial = cached.with_name(cached.name + ".part")  # a run stopped mid-write leaves no cut-off cache
-        partial.write_text(done.stdout)
+        partial.write_text(hocr)
         os.replace(partial, cached)
         log.debug("tesseract %s -l %s psm %d: %.1f s", image.parent.name + "/" + image.name, model, psm,
                   time.monotonic() - start)
-        return done.stdout
+        return hocr
 
     def page_blocks(self, page: Page, workspace: Workspace,
                     model: str) -> tuple[tuple[str, Box, RegionType, list[Line]], ...]:
@@ -459,9 +532,3 @@ class TesseractRecognizer:
             else:
                 out.append(Word(word.text, word.box, 0.0, word.style_id, word.glyphs, script, word.language))
         return out
-
-
-def has_model(model: str) -> bool:
-    out = subprocess.run(["tesseract", "--list-langs"], capture_output=True, text=True).stdout
-    return model in {line.strip() for line in out.splitlines()[1:]}
-

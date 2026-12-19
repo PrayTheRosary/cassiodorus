@@ -87,7 +87,10 @@ and page-segmentation mode, so a rerun that changes only later stages does not r
 images are rewritten only when their bytes change, so even a rerun of preprocessing keeps those reads.
 
 Stages 1-3 work on several pages at once (`--workers`, default: the CPUs the process may use, less
-two). They use threads, since Tesseract and OpenCV do their work outside Python. Each page's flags
+two). They use threads, since Tesseract and OpenCV do their work outside Python. Tesseract runs in
+process through tesserocr: each thread keeps up to two models loaded between pages (one thread each for
+OpenMP inside Tesseract), and its hOCR is byte for byte what the `tesseract` program writes, so earlier
+cached reads stay valid. Each page's flags
 are collected and added in page order, so the output is the same with one worker or many. `-v` logs
 each stage, the book probe's decision and page progress with an estimate of the time left; `-vv`
 also logs every Tesseract call and flag. The benchmark runs books in parallel instead, one page at a
