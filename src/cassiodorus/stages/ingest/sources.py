@@ -1,7 +1,7 @@
 """Stage 0 tools: page images out of a PDF (pikepdf, Poppler), a DjVu file (DjVuLibre) or a folder of images.
 
 Scans are copied out at their native resolution whenever the page is exactly one image; pages that
-are not (vector text, several images) are rendered at RENDER_DPI. pikepdf reads the PDF's structure
+are not (vector text, several images, text of the page's own beside a figure) are rendered at RENDER_DPI. pikepdf reads the PDF's structure
 in process (page count, the images each page draws and their resolution); Poppler's and DjVuLibre's
 programs decode and render.
 """
@@ -69,6 +69,7 @@ class PdfImage:
     width: int
     height: int
     ppi: float  # pixels per inch along the image's width where it is drawn
+    area: float = 0.0  # square points of page it covers
 
 
 def _times(m: tuple, n: tuple) -> tuple:
@@ -80,11 +81,12 @@ def _times(m: tuple, n: tuple) -> tuple:
 
 
 def _drawn(width: int, height: int, ctm: tuple, out: list[PdfImage]) -> None:
-    if abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]) < 1e-9:
+    area = abs(ctm[0] * ctm[3] - ctm[1] * ctm[2])
+    if area < 1e-9:
         return  # drawn at zero size: nothing shows, and Poppler does not list it
     # the image fills the unit square, so its drawn width in points is the length of the CTM's x axis
     inches = (ctm[0] ** 2 + ctm[1] ** 2) ** 0.5 / 72
-    out.append(PdfImage(width, height, float(round(width / inches))))
+    out.append(PdfImage(width, height, float(round(width / inches)), area))
 
 
 def _images_in(stream, resources, ctm: tuple, seen: set, out: list[PdfImage]) -> None:
@@ -135,17 +137,83 @@ def page_images(pdf: pikepdf.Pdf, number: int) -> list[PdfImage]:
     return out
 
 
+MIN_OWN_TEXT = 20  # bytes of shown text below which a page is not taken to have text of its own
+SCAN_COVER = 0.8  # share of the page its images cover from which its text is taken to be a scan's OCR layer
+SHOW_TEXT = frozenset({"Tj", "TJ", "'", '"'})
+
+
+def _shown_bytes(operands) -> int:
+    n = 0
+    for operand in operands:
+        if isinstance(operand, pikepdf.String):
+            n += len(bytes(operand))
+        elif isinstance(operand, pikepdf.Array):
+            n += sum(len(bytes(part)) for part in operand if isinstance(part, pikepdf.String))
+    return n
+
+
+def _text_in(stream, resources, mode: int, seen: set, counts: list[int]) -> None:
+    """Walk a content stream with its text rendering mode, adding the bytes of text it shows to
+    counts[0] (painted) or counts[1] (invisible: mode 3, or 7, which only clips). Forms are entered."""
+    xobjects = resources.get("/XObject", {}) if resources is not None else {}
+    stack = []
+    for item in pikepdf.parse_content_stream(stream):
+        if isinstance(item, pikepdf.ContentStreamInlineImage):
+            continue
+        op = str(item.operator)
+        if op == "q":
+            stack.append(mode)
+        elif op == "Q":
+            mode = stack.pop() if stack else mode
+        elif op == "Tr":
+            mode = int(item.operands[0])
+        elif op in SHOW_TEXT:
+            counts[mode in (3, 7)] += _shown_bytes(item.operands)
+        elif op == "Do":
+            xobject = xobjects.get(item.operands[0])
+            if xobject is not None and xobject.get("/Subtype") == "/Form" and xobject.objgen not in seen:
+                _text_in(xobject, xobject.get("/Resources", resources), mode, seen | {xobject.objgen}, counts)
+
+
+def shown_text(pdf: pikepdf.Pdf, number: int) -> tuple[int, int]:
+    """Bytes of text page `number` (1-based) paints, and bytes it sets invisibly (a scan's OCR layer)."""
+    page = pdf.pages[number - 1]
+    counts = [0, 0]
+    _text_in(page, _inherited_resources(page.obj), 0, set(), counts)
+    return counts[0], counts[1]
+
+
+def has_own_text(pdf: pikepdf.Pdf, number: int, images: list[PdfImage] | None = None) -> bool:
+    """Whether page `number` (1-based) is set in text of its own (a born-digital page), not a scan.
+
+    It is when it paints text and its images cover less than SCAN_COVER of it. Painted text on a page
+    its images cover is taken to lie under a scan (some OCR programs paint their text there instead
+    of setting it invisibly), so a page of text over a full-page background picture counts as a scan."""
+    try:
+        painted, _ = shown_text(pdf, number)
+    except pikepdf.PdfError:
+        return False
+    if painted < MIN_OWN_TEXT:
+        return False
+    box = [float(v) for v in pdf.pages[number - 1].mediabox]
+    page_area = abs(box[2] - box[0]) * abs(box[3] - box[1])
+    covered = sum(image.area for image in (page_images(pdf, number) if images is None else images))
+    return covered < SCAN_COVER * page_area
+
+
 def pdf_page_count(pdf: Path) -> int:
     with pikepdf.open(pdf) as doc:
         return len(doc.pages)
 
 
 def extract_pdf_page(pdf: Path, number: int, dest_dir: Path) -> ExtractedPage:
-    """Page `number` (1-based) as an image file in dest_dir: the scan itself if the page is one image."""
+    """Page `number` (1-based) as an image file in dest_dir: the scan itself if the page is one image
+    and has no text of its own (else the image is a figure on a page of text)."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     with pikepdf.open(pdf) as doc:
         images = page_images(doc, number)
-    if len(images) == 1 and images[0].width >= 500:
+        scan = len(images) == 1 and images[0].width >= 500 and not has_own_text(doc, number, images)
+    if scan:
         prefix = dest_dir / "master"
         _run(["pdfimages", "-f", str(number), "-l", str(number), "-j", "-png", str(pdf), str(prefix)])
         made = sorted(dest_dir.glob("master-*"))

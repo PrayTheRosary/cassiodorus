@@ -141,6 +141,11 @@ use and stops them when the run ends.
 possible. pikepdf reads the PDF in process: the page count, and the images each page draws with
 their resolution, from the page's content stream. When a page draws exactly one image (at least 500
 pixels wide), `pdfimages` copies it out unchanged; otherwise `pdftoppm` renders the page at 400 dpi.
+A page with text of its own is rendered too, even when it draws one image: that image is a figure on
+a born-digital page, not the page. A page has text of its own when its content stream paints text
+(not in text rendering mode 3, which is how a scan's OCR layer is set) and its images cover less than
+80% of it; painted text on a page its images cover is taken to lie under a scan. The PDF's text is
+only counted, never used: every page is read from its picture.
 DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its own INFO chunk
 (`djvused`). A folder of images is taken in name order.
 
