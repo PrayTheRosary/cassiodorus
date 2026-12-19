@@ -115,7 +115,7 @@ All models are git-ignored and live under `models/`.
 | Tesseract `script/Latin`, `script/Fraktur`, language models (`deu`, `frk`, `fra`, `vie`, `ell`, `rus`, `heb`, …) | `tesseract-ocr-script-*` and `tesseract-ocr-*` packages (tessdata_fast 4.1.0) and tessdata_best (float), from the Tesseract project | Apache-2.0 | recognition, the book probe, base models for fine-tuning |
 | `radical-stroke.txt` | Tesseract langdata_lstm | Apache-2.0 | required by Tesseract training |
 | Word lists `models/lexicons/*.txt` | extracted from Tesseract's language models with `dawg2wordlist` | Apache-2.0 (derived from tessdata) | choosing between two readings (second reader) |
-| Our fine-tuned Tesseract models: `Fraktur_ce4`, `Latin_ce`, `Latin_ml`, `Latin_vi` | trained here from tessdata_best on corpus lines | Apache-2.0 base; see the training-data note below | default recognition models when present |
+| Our fine-tuned Tesseract models: `Fraktur_ce4`, `Latin_ce`, `Latin_ml`, `Latin_vi` | trained here from tessdata_best on corpus lines | Apache-2.0, as their base (see the training-data note below) | default recognition models when present |
 | CATMuS-Print Large (`catmus-print-large.mlmodel`) | Zenodo | CC-BY-4.0 (attribution required) | Kraken second reader, Antiqua |
 | Austrian Newspapers Fraktur (`austriannewspapers.mlmodel`) | Zenodo | CC-BY-SA-4.0 (attribution, share-alike) | Kraken second reader, Fraktur |
 | Our fine-tuned Kraken models: `catmus-ce1.mlmodel`, `frk-ce1.mlmodel` | trained here from the two above | inherit CC-BY-4.0 and CC-BY-SA-4.0 respectively; see the training-data note below | experiments only; not used by default |
@@ -133,8 +133,10 @@ it is redistributed.
 | Deutsches Textarchiv (DTA) | TEI transcriptions | set per book in each file's `<licence>`. Of 92 downloaded books: 55 CC-BY-SA-4.0, 17 CC0-1.0, 13 CC-BY-4.0, 6 CC-BY-NC-3.0-DE, 1 CC-BY-SA-2.0-DE |
 | `~/Documents/Library` | modern books, in copyright | local testing only: never committed, never sent to a service, never used in anything shared |
 
-**Training-data note.** Our fine-tuned models learn from these transcriptions. Before any of those
-models is published, check two things. First, whether the share-alike terms (CC-BY-SA from Wikisource
-and most of DTA, and from the Austrian Newspapers base model) carry over to a model trained on them.
-Second, whether the 6 DTA books under CC-BY-NC were in the training lines. If they were, retrain
-without them or keep the models non-commercial. A model kept for our own use raises no question.
+**Training-data note.** Our fine-tuned models learn from these transcriptions. The project's
+position (decided 2026-12-19): the licenses of the training text do not carry over to the trained
+weights, so a fine-tuned model is licensed as its base model is. Sharing one therefore follows the
+base model's terms: Apache-2.0 for the Tesseract models (keep the license and notices, and say the
+model was fine-tuned), CC-BY-4.0 for models from CATMuS-Print (attribution) and CC-BY-SA-4.0 for
+models from Austrian Newspapers (attribution, share-alike). The Library books are never training
+data in any case.
