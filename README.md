@@ -15,7 +15,7 @@ model and data source with its version and license.
 Before layout, a book probe reads three pages with Tesseract's Latin and Fraktur models. The typeface
 is Fraktur when the Fraktur model's mean word confidence leads by more than 0.05 (function words
 cannot tell: each model reads the other typeface well enough); the languages come from function
-words (`text/language.py`). When neither read finds a language, the Greek, Cyrillic and Hebrew models are
+words (`shared/text/language.py`). When neither read finds a language, the Greek, Cyrillic and Hebrew models are
 tried; one wins only with a higher function-word rate and a higher mean word confidence than the
 Latin read (a garbled read of a Latin page can hit short Greek words). That choice picks the
 recognition model for the whole book (e.g.
@@ -23,7 +23,7 @@ recognition model for the whole book (e.g.
 `models/tessdata_mixed` (`tools.FINE_TUNED`).
 
 Optionally (`--set second_reader=kraken`) Kraken re-reads every Latin-script line Tesseract found,
-and where the two readings differ, the one with more dictionary words is kept (`text/lexicon.py`: word
+and where the two readings differ, the one with more dictionary words is kept (`shared/text/lexicon.py`: word
 lists extracted from Tesseract's language models). `--set kraken_latn=<file>` (or `kraken_latf`)
 picks another model under `models/kraken/`. It skips Polish and Romanian books, where it made
 results worse. Measured on dev (Dec 2026): Antiqua strata 1.330% -> 1.301%, Fraktur 2.503% -> 2.491%, a
@@ -88,8 +88,8 @@ whose gold covers only part of the page.
 Recognizers are fine-tuned on the train split only. `cassiodorus lines` runs the pipeline on train
 pages, aligns its OCR lines to the gold page text and keeps line crops whose gold segment is cut at
 gold line breaks (or, for gold in paragraphs, between words with matching ends) and agrees with the
-OCR (`training/lines.py`). `cassiodorus train-tess` fine-tunes a Tesseract float model on them
-(`training/tesseract_train.py`), optionally adding characters the base model lacks (`--extend`:
+OCR (`offline/training/lines.py`). `cassiodorus train-tess` fine-tunes a Tesseract float model on them
+(`offline/training/tesseract_train.py`), optionally adding characters the base model lacks (`--extend`:
 Vietnamese letters, Romanian ĭ, long s in Antiqua, and signs such as §); lines holding an added
 character are repeated ten times in the training list. Wikisource train books are used through their
 page wikitext (`gold.wikitext_to_text`), DTA train books through a 60-page sample.
@@ -109,7 +109,7 @@ accuracy 97.2%).
 
 ## Scoring
 
-`src/cassiodorus/evaluation/scoring.py` defines two character error rates per page:
+`src/cassiodorus/offline/evaluation/scoring.py` defines two character error rates per page:
 
 - **strict**: every difference from the transcription counts (NFC, whitespace collapsed);
 - **adjusted**: transcription conventions are removed from both sides first (`ADJUSTMENTS`): long s,
@@ -129,21 +129,21 @@ the dev split and score the test split only at checkpoints.
 | Path | What |
 | --- | --- |
 | `src/cassiodorus/pipeline.py` | The pipeline: the eight stage functions called in order |
-| `src/cassiodorus/model/` | Document model (geometry + meaning) and its JSON round trip |
-| `src/cassiodorus/core/` | Shared plumbing: the `@stage` decorator (cache, `--from`/`--to`, network guard, logs), per-stage code fingerprints, settings, the work folder, page-parallel work, GPU choice, profiles |
-| `src/cassiodorus/text/` | Scripts (support level, direction, LaTeX language), language identification from function words, word lists |
-| `src/cassiodorus/engines/` | Tesseract (with the book probe) and Kraken, and the recognizer, layout and judge interfaces |
-| `src/cassiodorus/ingest/` | Stage 0: page images from a PDF (Poppler), DjVu (DjVuLibre) or image folder |
-| `src/cassiodorus/preprocess/` | Stage 1: scaling, deskewing, evening out the lighting, black-and-white copy (OpenCV) |
-| `src/cassiodorus/layout/` | Stage 2: the book probe's decisions, then regions and reading order |
-| `src/cassiodorus/recognize/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script) |
-| `src/cassiodorus/typography/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts) and the glyph clusterer and corrector |
-| `src/cassiodorus/structure/` | Stage 5 rules: page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
-| `src/cassiodorus/assets/` | Stage 6: crops of figures and of regions kept as images |
-| `src/cassiodorus/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX, quality report |
+| `src/cassiodorus/shared/model/` | Document model (geometry + meaning) and its JSON round trip |
+| `src/cassiodorus/shared/core/` | Shared plumbing: the `@stage` decorator (cache, `--from`/`--to`, network guard, logs), per-stage code fingerprints, settings, the work folder, page-parallel work, GPU choice, profiles |
+| `src/cassiodorus/shared/text/` | Scripts (support level, direction, LaTeX language), language identification from function words, word lists |
+| `src/cassiodorus/shared/engines/` | Tesseract (with the book probe) and Kraken, and the recognizer, layout and judge interfaces |
+| `src/cassiodorus/stages/ingest/` | Stage 0: page images from a PDF (Poppler), DjVu (DjVuLibre) or image folder |
+| `src/cassiodorus/stages/preprocess/` | Stage 1: scaling, deskewing, evening out the lighting, black-and-white copy (OpenCV) |
+| `src/cassiodorus/stages/layout/` | Stage 2: the book probe's decisions, then regions and reading order |
+| `src/cassiodorus/stages/recognize/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script) |
+| `src/cassiodorus/stages/typography/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts) and the glyph clusterer and corrector |
+| `src/cassiodorus/stages/structure/` | Stage 5 rules: page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
+| `src/cassiodorus/stages/assets/` | Stage 6: crops of figures and of regions kept as images |
+| `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX, quality report |
 | `src/cassiodorus/tools.py` | Tool slots (`Toolkit`), their interfaces, `default_toolkit` (the approved tools) and `open_resources` |
-| `src/cassiodorus/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the benchmark runner |
-| `src/cassiodorus/training/` | Training lines from gold pages; Tesseract fine-tuning |
+| `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the benchmark runner |
+| `src/cassiodorus/offline/training/` | Training lines from gold pages; Tesseract fine-tuning |
 | `corpus/` | Catalog, selection and download scripts for the gold-standard corpus |
 
 ## Open items

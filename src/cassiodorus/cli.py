@@ -11,10 +11,10 @@ import os
 import sys
 from pathlib import Path
 
-from .core.config import PROFILES, get_profile
-from .core.settings import settings
-from .pipeline import STAGES, run_pipeline
-from .tools import default_toolkit, open_resources
+from cassiodorus.shared.core.config import PROFILES, get_profile
+from cassiodorus.shared.core.settings import settings
+from cassiodorus.pipeline import STAGES, run_pipeline
+from cassiodorus.tools import default_toolkit, open_resources
 
 
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
@@ -62,7 +62,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_bench(args: argparse.Namespace) -> int:
     _share_threads(args.workers)  # before numpy is imported
-    from .evaluation.bench import run_bench  # imports the tool adapters; keep plain commands fast
+    from cassiodorus.offline.evaluation.bench import run_bench  # imports the tool adapters; keep plain commands fast
 
     options = dict(kv.split("=", 1) for kv in args.set)
     strata = set(args.strata.split(",")) if args.strata else None
@@ -74,7 +74,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
 
 def _cmd_lines(args: argparse.Namespace) -> int:
     _share_threads(args.workers)  # before numpy is imported
-    from .training.lines import build_lines
+    from cassiodorus.offline.training.lines import build_lines
 
     options = dict(kv.split("=", 1) for kv in args.set)
     strata = set(args.strata.split(",")) if args.strata else None
@@ -83,7 +83,7 @@ def _cmd_lines(args: argparse.Namespace) -> int:
 
 
 def _cmd_train_tess(args: argparse.Namespace) -> int:
-    from .training.tesseract_train import train
+    from cassiodorus.offline.training.tesseract_train import train
 
     model = train([Path(p) for p in args.lines.split(",")], Path(args.base), args.name, Path(args.models),
                   args.iterations, args.workers, args.learning_rate, args.typeface, args.max_cer, args.per_book,
@@ -93,7 +93,7 @@ def _cmd_train_tess(args: argparse.Namespace) -> int:
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
-    from .evaluation.bench import compare_runs
+    from cassiodorus.offline.evaluation.bench import compare_runs
 
     print(compare_runs(Path(args.runs) / args.a, Path(args.runs) / args.b))
     return 0

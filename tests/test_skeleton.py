@@ -11,21 +11,21 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from cassiodorus.recognize.router import Router
-from cassiodorus.core.config import BackendKind, get_profile
-from cassiodorus.emit import book_to_latex, page_to_alto, tex_escape
-from cassiodorus.evaluation.scoring import cer, wer
-from cassiodorus.model import (
+from cassiodorus.stages.recognize.router import Router
+from cassiodorus.shared.core.config import BackendKind, get_profile
+from cassiodorus.stages.emit import book_to_latex, page_to_alto, tex_escape
+from cassiodorus.offline.evaluation.scoring import cer, wer
+from cassiodorus.shared.model import (
     Book, Box, Font, Glyph, Page, PageImages, Region, RegionType, TextStyle, WordRef, book_from_dict, book_to_dict,
 )
-from cassiodorus.core.netguard import NetworkBlocked, no_network
+from cassiodorus.shared.core.netguard import NetworkBlocked, no_network
 from cassiodorus.pipeline import run_pipeline
-from cassiodorus.text.scripts import graphemes, mixed_scripts, text_script, to_script
-from cassiodorus.core.run import RunEnv
-from cassiodorus.recognize.stage import read_text
+from cassiodorus.shared.text.scripts import graphemes, mixed_scripts, text_script, to_script
+from cassiodorus.shared.core.run import RunEnv
+from cassiodorus.stages.recognize.stage import read_text
 from cassiodorus.tools import Toolkit
-from cassiodorus.typography.loop import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
-from cassiodorus.core.workspace import Workspace
+from cassiodorus.stages.typography.loop import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
+from cassiodorus.shared.core.workspace import Workspace
 
 from fakes import FakeCropper, FakeExtractor, FakeLayout, FakeRecognizer, FakeTagger, make_line
 
@@ -334,8 +334,8 @@ class WriterTest(unittest.TestCase):
     def test_latex_one_size_per_block_from_x_height(self):
         """Lines of a block share the size its letters' x-height gives, whatever their box heights; a
         heading with letters enough of another size keeps its own."""
-        from cassiodorus.emit.latex_page import XHEIGHT_EM, _line_sizes
-        from cassiodorus.model import Region, RegionType
+        from cassiodorus.stages.emit.latex_page import XHEIGHT_EM, _line_sizes
+        from cassiodorus.shared.model import Region, RegionType
 
         def line(line_id: str, text: str, x_height: int, box_h: int):
             ln = make_line(line_id, [text], 100, 100)
@@ -397,7 +397,7 @@ class PipelineTest(unittest.TestCase):
         work, _ = self.run_fake("local", [recognizer])
         tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
                         cropper=FakeCropper())
-        with mock.patch("cassiodorus.core.run.load_book", side_effect=AssertionError("loaded")):
+        with mock.patch("cassiodorus.shared.core.run.load_book", side_effect=AssertionError("loaded")):
             outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
         self.assertEqual({o.status for o in outcomes}, {"cached"})
 
@@ -415,9 +415,9 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual([o.status for o in too_late], ["blocked"])
 
     def test_stages_leave_their_input_as_it_was(self):
-        from cassiodorus.core.run import RunEnv
-        from cassiodorus.core.workspace import Workspace
-        from cassiodorus.model import book_to_dict, load_book
+        from cassiodorus.shared.core.run import RunEnv
+        from cassiodorus.shared.core.workspace import Workspace
+        from cassiodorus.shared.model import book_to_dict, load_book
         from cassiodorus.pipeline import STAGES
 
         work, outcomes = self.run_fake("local", [FakeRecognizer("local", BackendKind.LOCAL, 0.95)])
@@ -433,7 +433,7 @@ class PipelineTest(unittest.TestCase):
     def test_a_code_change_reruns_only_the_stages_it_can_affect(self):
         from unittest import mock
 
-        from cassiodorus.core import run as run_module
+        from cassiodorus.shared.core import run as run_module
 
         recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
         work, _ = self.run_fake("local", [recognizer])
@@ -445,7 +445,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual([o.status for o in outcomes], ["cached"] * 7 + ["ran"])
 
     def test_settings_by_section_and_by_old_name(self):
-        from cassiodorus.core.settings import settings
+        from cassiodorus.shared.core.settings import settings
 
         chosen = settings({"tesseract_image": "bilevel", "preprocess.min_rotation": "0.15"})
         self.assertEqual(chosen.get("tesseract.image"), "bilevel")

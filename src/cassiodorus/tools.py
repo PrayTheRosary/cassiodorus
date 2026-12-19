@@ -13,13 +13,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from .core.paths import MODELS as REPO_MODELS
-from .core.settings import Settings, settings
-from .core.workspace import Workspace
-from .engines.base import Judge, LayoutAnalyzer, Recognizer
-from .ingest.sources import ExtractedPage
-from .model import Book, Page, Region
-from .typography.loop import TypographyParts
+from cassiodorus.shared.core.paths import MODELS as REPO_MODELS
+from cassiodorus.shared.core.settings import Settings, settings
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.engines.base import Judge, LayoutAnalyzer, Recognizer
+from cassiodorus.stages.ingest.sources import ExtractedPage
+from cassiodorus.shared.model import Book, Page, Region
+from cassiodorus.stages.typography.loop import TypographyParts
 
 
 class PageExtractor(Protocol):
@@ -106,7 +106,7 @@ class Resources:
 @contextlib.contextmanager
 def open_resources() -> Iterator[Resources]:
     """A run's resources, closed when the run ends: `with open_resources() as r: default_toolkit(r, ...)`."""
-    from .engines.kraken_lines import KrakenPool
+    from cassiodorus.shared.engines.kraken_lines import KrakenPool
 
     pool = KrakenPool()
     try:
@@ -167,10 +167,10 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       the text in it.
     resources: from open_resources(); needed for second_reader = kraken.
     """
-    from .preprocess.opencv import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
-    from .ingest.sources import SourceExtractor
-    from .engines.tesseract import TesseractConfig, TesseractLayout, TesseractRecognizer
-    from .structure.furniture import FurnitureRules
+    from cassiodorus.stages.preprocess.opencv import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
+    from cassiodorus.stages.ingest.sources import SourceExtractor
+    from cassiodorus.shared.engines.tesseract import TesseractConfig, TesseractLayout, TesseractRecognizer
+    from cassiodorus.stages.structure.furniture import FurnitureRules
 
     chosen = _with_fine_tuned(settings(options))
     get = chosen.get
@@ -179,14 +179,14 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
                              frk=get("tesseract.frk", "1") == "1", tessdata=get("tesseract.tessdata", ""))
     scripts = ("Latn", "Latf", "Grek", "Cyrl", "Hebr")
     if get("recognize.engine") == "kraken":
-        from .engines.kraken import KrakenLayout, KrakenRecognizer
+        from cassiodorus.shared.engines.kraken import KrakenLayout, KrakenRecognizer
 
         kraken = KrakenLayout(config, get("kraken.device", "cuda:0"))
         layout, recognizers = [kraken], [KrakenRecognizer(kraken, s) for s in scripts]
     else:
         layout, recognizers = [TesseractLayout(config)], [TesseractRecognizer(config, s) for s in scripts]
         if get("recognize.second_reader") == "kraken":
-            from .engines.kraken import SecondReader
+            from cassiodorus.shared.engines.kraken import SecondReader
 
             device = get("kraken.device", "cuda:0")
             models = {k: get(o) for k, o in (("Latn", "kraken.latn"), ("Latf", "kraken.latf")) if get(o)}
@@ -196,7 +196,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
     typography = None
     correct, fonts = get("typography.glyphs") == "1", get("typography.fonts") == "1"
     if correct or fonts:
-        from .typography.glyphs import glyph_parts
+        from cassiodorus.stages.typography.glyphs import glyph_parts
 
         typography = functools.partial(glyph_parts, correct=correct, fonts=fonts)
         typography.__name__ = "glyph_parts" + ("+correct" if correct else "") + ("+fonts" if fonts else "")

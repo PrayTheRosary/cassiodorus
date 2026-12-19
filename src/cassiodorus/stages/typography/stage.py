@@ -1,0 +1,72 @@
+"""Stage 4, typography: the font loop (styles, glyph clusters, letter corrections) until it settles.
+
+The loop refines its labels and clusters pass after pass on its own copy of the book; the stage's input
+is left as it was, and every run starts from fresh loop parts.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+from dataclasses import asdict
+
+from cassiodorus.shared.core.run import RunEnv, stage, with_flags
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import Book, Flag, WordRef
+from cassiodorus.stages.recognize.boundaries import reread_words
+from cassiodorus.stages.recognize.router import Router
+from cassiodorus.stages.recognize.stage import readers
+from .loop import LabelPolicy, run_font_loop
+
+log = logging.getLogger(__name__)
+
+
+def _reread_in_place(router: Router, book: Book, refs: list[WordRef], workspace: Workspace) -> tuple[int, list[str]]:
+    """Read the named words again with a recognizer for their (new) script, replacing them in `book`, the
+    loop's own copy. Returns how many words' text changed, and notes for the report."""
+    where = {(page.index, line.id): (page, region, li)
+             for page in book.pages for region in page.regions for li, line in enumerate(region.lines)}
+    grouped: dict[tuple[int, str], list[tuple[int, int]]] = {}
+    for ref in refs:
+        page, region, li = where[(ref.page, ref.line_id)]
+        grouped.setdefault((page.index, region.id), []).append((li, ref.index))
+    regions = {(page.index, region.id): (page, region) for page in book.pages for region in page.regions}
+    changed, notes = 0, []
+    for key, targets in grouped.items():
+        page, region = regions[key]
+        new_words, n, more = reread_words(router, page, region, targets, workspace)
+        for (li, wi), word in new_words.items():
+            region.lines[li].words[wi] = word
+        changed += n
+        notes += more
+    return changed, notes
+
+
+@stage(4, "typography", "2", slots=("typography", "recognizers", "judge"),
+       reads=("typography", "tesseract", "recognize", "kraken"))
+def rebuild_fonts(book: Book, env: RunEnv) -> Book:
+    make_parts = env.tools.typography
+    if make_parts is None:
+        return with_flags(book, Flag(-1, "typography skipped: no font-loop parts chosen; original fonts not rebuilt"))
+    parts, work, loop_flags = make_parts(workers=env.workers), copy.deepcopy(book), []
+    router = readers(work, env)
+
+    def reread(refs: list[WordRef]) -> int:
+        changed, notes = _reread_in_place(router, work, refs, env.workspace)
+        loop_flags.extend(Flag(-1, f"typography loop: {note}") for note in notes)
+        return changed
+
+    profile = env.profile
+    report = run_font_loop(work, env.workspace, parts, profile.max_font_iterations, profile.font_loop_min_gain,
+                           LabelPolicy(profile.relabel_margin, profile.min_style_support), reread)
+    for p in report.passes:
+        log.info("typography pass %d: %d clusters, %d cuts moved, match %.4f, %d letters corrected",
+                 p.iteration, p.clusters.clusters, p.clusters.moved, p.mean_match, p.corrections)
+    log.info("typography: stopped (%s)", report.stopped_because)
+    out = env.workspace.stage_dir(4, "typography") / "loop.json"
+    out.write_text(json.dumps({"stopped_because": report.stopped_because,
+                               "passes": [asdict(p) for p in report.passes],
+                               "corrections": getattr(parts.corrector, "changes", [])},
+                              indent=1, ensure_ascii=False))
+    return with_flags(work, *loop_flags)

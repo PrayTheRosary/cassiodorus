@@ -10,10 +10,10 @@ import numpy as np
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
-from cassiodorus.model import Baseline, Box, Glyph, Line, Word, ink_baseline
-from cassiodorus.typography import fonts
-from cassiodorus.emit.latex_page import _placed_units, _placed_word_tex
-from cassiodorus.typography.fonts import (CANVAS_XH, UPM, XHEIGHT_EM, _advance, _baseline_row, _canvas_size,
+from cassiodorus.shared.model import Baseline, Box, Glyph, Line, Word, ink_baseline
+from cassiodorus.stages.typography import fonts
+from cassiodorus.stages.emit.latex_page import _placed_units, _placed_word_tex
+from cassiodorus.stages.typography.fonts import (CANVAS_XH, UPM, XHEIGHT_EM, _advance, _baseline_row, _canvas_size,
                                           _parse_svg_paths, _Print, _set_origins, _Shape, _Spacing, _trace,
                                           _write_font)
 

@@ -11,18 +11,18 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from .assets.stage import crop_images
-from .core.config import Profile
-from .core.run import Run, RunEnv, StageOutcome
-from .core.workspace import create_workspace
-from .emit.stage import write_outputs
-from .ingest.stage import extract_pages
-from .layout.stage import find_regions
-from .preprocess.stage import clean_pages
-from .recognize.stage import read_text
-from .structure.stage import mark_structure
-from .tools import Toolkit
-from .typography.stage import rebuild_fonts
+from cassiodorus.stages.assets.stage import crop_images
+from cassiodorus.shared.core.config import Profile
+from cassiodorus.shared.core.run import Run, RunEnv, StageOutcome
+from cassiodorus.shared.core.workspace import create_workspace
+from cassiodorus.stages.emit.stage import write_outputs
+from cassiodorus.stages.ingest.stage import extract_pages
+from cassiodorus.stages.layout.stage import find_regions
+from cassiodorus.stages.preprocess.stage import clean_pages
+from cassiodorus.stages.recognize.stage import read_text
+from cassiodorus.stages.structure.stage import mark_structure
+from cassiodorus.tools import Toolkit
+from cassiodorus.stages.typography.stage import rebuild_fonts
 
 log = logging.getLogger(__name__)
 

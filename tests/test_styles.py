@@ -3,7 +3,7 @@ import unittest
 import cv2
 import numpy as np
 
-from cassiodorus.typography.styles import word_slant, word_stroke
+from cassiodorus.stages.typography.styles import word_slant, word_stroke
 
 
 def _strokes(angle: float) -> np.ndarray:

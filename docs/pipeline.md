@@ -20,7 +20,7 @@ over all milestone-1 books.
 | 2 | Layout | page images → regions and lines; book probe picks typeface, language and model | Tesseract (or Kraken with `engine=kraken`) | working |
 | 3 | Recognize | regions → words with glyph boxes, confidences and scripts | Tesseract; Kraken as optional second reader; lexicons from Tesseract's models | working |
 | 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | planned: OpenCV, potrace, fontTools, FontForge | control flow only; skipped with a flag |
-| 5 | Structure | regions and lines → page furniture marked (headers, page numbers, line numbers) | rules in `structure/furniture.py` | furniture only |
+| 5 | Structure | regions and lines → page furniture marked (headers, page numbers, line numbers) | rules in `stages/structure/furniture.py` | furniture only |
 | 6 | Assets | figures and fallback regions → cropped images | cropper slot | empty; flagged |
 | 7 | Emit | document model → ALTO 4, LuaLaTeX, quality report | Python's ElementTree (ALTO), LuaLaTeX with polyglossia and FreeSerif (output only) | working; text set in a placeholder font |
 
@@ -42,7 +42,7 @@ source.pdf / .djvu / images
 
 ## The document model
 
-Every stage reads and writes one document model (`src/cassiodorus/model/`, MODEL_VERSION 2), saved
+Every stage reads and writes one document model (`src/cassiodorus/shared/model/`, MODEL_VERSION 2), saved
 as `stages/NN-name/book.json` after each stage. A book holds pages; a page holds regions (text,
 heading, footnote, figure, table, furniture, line numbers); a text region holds lines; a line holds
 words; a word holds glyphs. Every level carries its box on the page, and words and glyphs carry a
@@ -67,8 +67,24 @@ DIR/
   out/alto, out/latex, out/images, out/fonts, out/report
 ```
 
+The code under `src/cassiodorus/` is grouped by folder:
+
+```
+cli.py, pipeline.py, tools.py   the command line, the stages in order, the tools each stage is given
+shared/                         model (the book), core (runs, cache, settings), text, engines (Tesseract,
+                                Kraken): any stage may use them
+stages/                         one package per stage: ingest, preprocess, layout, recognize,
+                                typography, structure, assets, emit
+offline/                        evaluation (benchmarks, gold text, scoring) and training: run from the
+                                command line, never by the pipeline
+```
+
+Stage packages are not numbered: `pipeline.STAGES` holds the order, and `tests/test_imports.py` checks
+that the stage packages are listed in that order. Packages import each other by absolute name
+(`from cassiodorus.shared.model import Book`), so each import shows which group it reaches into.
+
 Each stage is a function in its package's `stage.py`, and `pipeline.py` calls them in order, each on
-the previous one's result. The `@stage` decorator (`core/run.py`) handles the rest: the cache, the
+the previous one's result. The `@stage` decorator (`shared/core/run.py`) handles the rest: the cache, the
 `--from`/`--to` range, the network guard, timing and logs. A stage never changes the book it is given;
 it returns a new one, built with `dataclasses.replace`. Its tools keep no state between calls: the book
 probe's decisions travel in the book (`Book.decisions`), and a stage binds the readers to them before
@@ -76,12 +92,12 @@ reading.
 
 A stage is skipped when its manifest shows the same input (the previous stage's `book.json`) and the
 same key. The key holds the stage's version, the profile, the code the stage can run, the tools in the
-slots it uses and the settings sections it reads. "The code it can run" (`core/fingerprint.py`) is its
+slots it uses and the settings sections it reads. "The code it can run" (`shared/core/fingerprint.py`) is its
 own package, the shared packages (`model`, `core`, `text`, `engines`), the earlier stage packages it
 imports and the wiring (`tools.py`, `pipeline.py`). So editing the LaTeX writer reruns stage 7 only,
 and a preprocessing setting reruns stage 1, then the later stages only if the pages came out different.
-A stage package imports only shared packages and earlier stages' packages; `tests/test_imports.py`
-keeps it so. A cached stage's output is not loaded, only hashed: a run that resumes at stage 7 of the
+A stage package imports only shared packages and earlier stages' packages, and `pipeline.py` and
+`tools.py` never import an offline package; `tests/test_imports.py` keeps it so. A cached stage's output is not loaded, only hashed: a run that resumes at stage 7 of the
 Missale does not read its 684 MB stage-3 book. Tesseract's hOCR is cached per page image, model
 and page-segmentation mode, so a rerun that changes only later stages does not read again. Page
 images are rewritten only when their bytes change, so even a rerun of preprocessing keeps those reads.
@@ -108,7 +124,7 @@ Only `local` is used today: no API backend is approved. Under `local`, every sta
 network guard.
 
 Tools are wired into slots by `tools.default_toolkit`. Variants for experiments are passed as
-settings, by section (`--set section.key=value` on `run` and `bench`; `core/settings.py` lists them):
+settings, by section (`--set section.key=value` on `run` and `bench`; `shared/core/settings.py` lists them):
 for example `recognize.second_reader=kraken`, `recognize.engine=kraken`, `preprocess.target_letter=28`
 or `tesseract.models=script`. The older flat names (`second_reader=kraken`) still work; unknown names
 are refused. Kraken's worker processes belong to a run: `tools.open_resources()` starts them on first
@@ -116,7 +132,7 @@ use and stops them when the run ends.
 
 ## Stage 0: Ingest
 
-`ingest/sources.py` turns the source into one master image per page, at native resolution where
+`stages/ingest/sources.py` turns the source into one master image per page, at native resolution where
 possible. pikepdf reads the PDF in process: the page count, and the images each page draws with
 their resolution, from the page's content stream. When a page draws exactly one image (at least 500
 pixels wide), `pdfimages` copies it out unchanged; otherwise `pdftoppm` renders the page at 400 dpi.
@@ -125,7 +141,7 @@ DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its o
 
 ## Stage 1: Preprocess
 
-`preprocess/opencv.py` makes the gray and black-and-white copies that later stages read:
+`stages/preprocess/opencv.py` makes the gray and black-and-white copies that later stages read:
 
 1. **Grayscale and scale.** Small print on low-resolution scans is enlarged until letters reach the
    target height (`target_letter`, off by default); Tesseract reads best at about 20-40 pixels.
@@ -146,14 +162,14 @@ not dewarped, and dark scan edges are not cropped.
 
 ## Stage 2: Layout, and the book probe
 
-Before any page is laid out, the **book probe** (`probe_book` in `engines/tesseract.py`)
+Before any page is laid out, the **book probe** (`probe_book` in `shared/engines/tesseract.py`)
 decides once for the whole book which Tesseract model to use:
 
 1. Pages at 35%, 50% and 65% of the book are read with Tesseract's Latin and Fraktur script models,
    all six reads at once.
 2. The book is Fraktur when the Fraktur read's mean word confidence leads by more than 0.05.
    Function words cannot decide this, since each model reads the other typeface well enough.
-3. Languages come from function-word rates (`text/language.py`), or for Vietnamese from its distinctive
+3. Languages come from function-word rates (`shared/text/language.py`), or for Vietnamese from its distinctive
    letters (ơ ư đ and the stacked tone marks).
 4. If no language is found, the Vietnamese model is tried. It wins only if it finds a language, reads
    more function words, and its confidence beats both the Latin read and 0.5.
@@ -183,14 +199,14 @@ cached hOCR file) rather than reading the page again. With
 
 ## Stage 3: Recognize
 
-For each region, the router (`recognize/router.py`) asks the recognizers its profile allows, in the
+For each region, the router (`stages/recognize/router.py`) asks the recognizers its profile allows, in the
 order local, rented GPU, API. It moves on only while the best confidence is under the profile's
 retry threshold. A region whose best reading stays under the keep-as-image threshold is not
 transcribed: it is cropped as an image and flagged. Regions in a script the pipeline does not yet
 fully support are treated the same way.
 
 Tesseract's hOCR output gives every word its glyph boxes and confidences. Because every word carries
-its own script, a script change can happen mid-line (`recognize/boundaries.py`):
+its own script, a script change can happen mid-line (`stages/recognize/boundaries.py`):
 
 1. Each word gets a first script estimate from its recognized letters, taking into account letters
    that look alike across scripts (Latin o and Greek ο, for example).
@@ -203,28 +219,28 @@ font well.
 
 **Second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
 Tesseract found, using CATMuS-Print Large for Antiqua and Austrian Newspapers for Fraktur. Where the
-two readings differ, the one with more dictionary words wins. The dictionaries (`text/lexicon.py`) are word
+two readings differ, the one with more dictionary words wins. The dictionaries (`shared/text/lexicon.py`) are word
 lists extracted from Tesseract's own language models. Kraken runs in its own Python environment, one
 worker process per model per pipeline worker, and its results go back over a pipe. It skips Polish and
 Romanian books, where it made results worse. It is off by default: on dev it gains only 2-3% of the
 error rate for about twice the run time.
 
-**GPUs.** Kraken processes run on discrete GPUs only (`core/gpu.py`). ROCm otherwise opens every AMD GPU
+**GPUs.** Kraken processes run on discrete GPUs only (`shared/core/gpu.py`). ROCm otherwise opens every AMD GPU
 it can see, including an integrated one the desktop needs. Each GPU process is started with
 `ROCR_VISIBLE_DEVICES` naming only GPUs with at least 2 GB of their own video memory. Without one, Kraken
 runs on the CPU. Run training commands (`ketos train`) the same way, with `ROCR_VISIBLE_DEVICES` set.
 
 ## Stage 4: Typography (the font loop)
 
-Status: `typography/loop.py` holds the loop's control flow. Off by default; two settings turn parts on:
+Status: `stages/typography/loop.py` holds the loop's control flow. Off by default; two settings turn parts on:
 
-- `--set typography.glyphs=1`: shape clusters and the neighbour corrector (`typography/glyphs.py`;
+- `--set typography.glyphs=1`: shape clusters and the neighbour corrector (`stages/typography/glyphs.py`;
   results below).
-- `--set typography.fonts=1`: the font builder (`typography/fonts.py`, below). It builds one font per
+- `--set typography.fonts=1`: the font builder (`stages/typography/fonts.py`, below). It builds one font per
   style and stage 7 sets the text in them.
 
 With the font builder, a book has a roman style and, when at least 20 words call for them, an italic
-and a bold one (`typography/styles.py`). A word's slant is the horizontal shear, from -10° to 30°, that makes its
+and a bold one (`stages/typography/styles.py`). A word's slant is the horizontal shear, from -10° to 30°, that makes its
 ink columns sharpest. Roman and Fraktur words measure 0° (a few -2° to -10°: round letters), italic
 ones 11° to 23°: on the English dev pages, 1,505 of 1,592 words measured 0° and every italic word 9°
 or more; on the French and Fraktur dev pages, 2 of 4,173 words measured 8° or more. Words of 8° or
@@ -269,7 +285,7 @@ The loop stops when a pass changes no labels and no clusters and corrects nothin
 match with the scan improves by less than the profile's minimum gain. Otherwise it stops at the
 pass limit.
 
-### The font builder (`typography/fonts.py`)
+### The font builder (`stages/typography/fonts.py`)
 
 One font per style, from every glyph stage 3 and the clusterer labelled with a single letter:
 
@@ -337,7 +353,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    (German c, nearly always in ch or ck) is built from its prints inside ligatures, clipped to its cut,
    since the font needs it for the substitution to apply. On a 6-page Fraktur book the joined ch, ck
    and ſſ raised the line ink IoU from 0.486 to 0.499. (Fraktur ſt and tz are separate in that face.)
-6. **Write.** fontTools writes an OpenType CFF font to `stages/04-typography/fonts/<style>-pass<n>.otf`
+6. **Write.** fontTools writes an OpenType CFF font to `stages/04-stages/typography/fonts/<style>-pass<n>.otf`
    with its name, metrics (x-height, cap height), kerning and ligature features.
 7. **Place.** Every print's glyph origin in the font, where its alignment puts it on the page, is
    written to its `Glyph.origin` (a ligature's on its first letter), and the baseline it stands on,
@@ -398,7 +414,7 @@ Each glyph is marked right or wrong by aligning the page's letters with gold.
 
 ### The glyph corrector on the dev books (`--set glyphs=1`)
 
-Built into stage 4 (`typography/glyphs.py`) with a stricter rule than the experiment: letters only, no
+Built into stage 4 (`stages/typography/glyphs.py`) with a stricter rule than the experiment: letters only, no
 change of case or accent, only a non-word may become a word, never a real word another real word, a
 word printed three times in the book counts as real, and words broken at a line-end hyphen are left
 alone. CER on 40 gold pages per dev book, against the same books without it:
@@ -425,7 +441,7 @@ The good changes are the ones the scan supports: "Bölkern" to "Völkern", "Nich
 
 ## Stage 5: Structure
 
-`structure/furniture.py` marks page furniture so it is kept out of the running text. Lines are first grouped
+`stages/structure/furniture.py` marks page furniture so it is kept out of the running text. Lines are first grouped
 into rows. A short row set off above the text near where the book's pages usually begin is marked as
 either:
 
@@ -445,12 +461,12 @@ slot is empty: these regions are flagged and keep an empty image reference.
 
 ## Stage 7: Emit
 
-- **ALTO 4** (`emit/alto.py`): one XML file per page with regions, lines, words, glyphs, confidences
+- **ALTO 4** (`stages/emit/alto.py`): one XML file per page with regions, lines, words, glyphs, confidences
   and the processing record.
-- **LuaLaTeX** (`emit/latex_page.py`): one PDF page per scanned page at the same size. Each line is
+- **LuaLaTeX** (`stages/emit/latex_page.py`): one PDF page per scanned page at the same size. Each line is
   placed at its measured baseline and each word at its measured left edge, scaled horizontally to its
   measured width, so words stand where the scan has them and the text stays selectable. The baseline
-  is where the letters stand (`model/measure.py`): a line fitted through the feet of the line's
+  is where the letters stand (`shared/model/measure.py`): a line fitted through the feet of the line's
   flat-footed letters (i, k, l, m, n, r, u), since Tesseract's baseline sits up to 6 px below the ink
   and tilts by up to ±5 px end to end, differently on every line; each word is raised or lowered onto
   it. Where a line has 10 feet or more over most of its width and a quadratic fits them clearly better
@@ -484,7 +500,7 @@ script the book's languages use. Figures and image fallbacks are
   placed at their boxes. Each page's picture sits in a box of no height, so TeX never breaks a page
   itself and the PDF has exactly one page per scan. The `.tex` file is written but not compiled by
   the pipeline: compile it with `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX).
-- **Quality report** (`emit/report.py`): every flag raised along the way, per page and region.
+- **Quality report** (`stages/emit/report.py`): every flag raised along the way, per page and region.
 
 ## Measuring
 

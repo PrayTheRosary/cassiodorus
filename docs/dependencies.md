@@ -46,7 +46,7 @@ the environments, is MIT OR Apache-2.0.
 ## Kraken environment (`.venv-kraken`, separate process)
 
 Kraken runs only in its own environment and is reached through a worker process
-(`engines/kraken_worker.py`), for the optional second reader, `engine=kraken`, and model
+(`shared/engines/kraken_worker.py`), for the optional second reader, `engine=kraken`, and model
 fine-tuning (`ketos`).
 
 | Package | Version | License | Used for |
@@ -75,7 +75,7 @@ faster, it is listed under "Python bindings considered" below.
 
 | Program | Package and version | License | Used for |
 | --- | --- | --- | --- |
-| Tesseract programs (`tesseract`, `combine_tessdata`, `lstmtraining`, `unicharset_extractor`, `merge_unicharsets`, `dawg2wordlist`) | `tesseract-ocr` 5.3.4 | Apache-2.0 | model alphabets and word lists (`text/lexicon.py`), fine-tuning; reading pages goes through the library (tesserocr, above) |
+| Tesseract programs (`tesseract`, `combine_tessdata`, `lstmtraining`, `unicharset_extractor`, `merge_unicharsets`, `dawg2wordlist`) | `tesseract-ocr` 5.3.4 | Apache-2.0 | model alphabets and word lists (`shared/text/lexicon.py`), fine-tuning; reading pages goes through the library (tesserocr, above) |
 | libtesseract, Leptonica (headers to build tesserocr) | `libtesseract-dev` 5.3.4, `libleptonica-dev` 1.82.0 | Apache-2.0, BSD-2-Clause | linked into tesserocr |
 | Poppler (`pdfimages`, `pdftoppm`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction and rendering (stage 0); `pdfinfo` and `pdftotext` in tests |
 | DjVuLibre (`ddjvu`, `djvused`) | `djvulibre-bin` 3.5.28 | GPL-2.0-or-later | DjVu page extraction and page resolution (stage 0) |

@@ -5,12 +5,12 @@ from __future__ import annotations
 import random
 import unittest
 
-from cassiodorus.evaluation.bench import split_word_adjust
-from cassiodorus.evaluation.scoring import adjust, levenshtein, score_page
-from cassiodorus.evaluation.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
-from cassiodorus.model import Box, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.structure.furniture import mark_furniture
-from cassiodorus.training.lines import align_lines
+from cassiodorus.offline.evaluation.bench import split_word_adjust
+from cassiodorus.offline.evaluation.scoring import adjust, levenshtein, score_page
+from cassiodorus.offline.evaluation.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
+from cassiodorus.shared.model import Box, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.stages.structure.furniture import mark_furniture
+from cassiodorus.offline.training.lines import align_lines
 
 
 def _dp(a, b) -> int:
@@ -173,7 +173,7 @@ class RomanianCommaTest(unittest.TestCase):
 
 class LettersTest(unittest.TestCase):
     def test_vietnamese_verse_by_its_letters(self):
-        from cassiodorus.text.language import identify
+        from cassiodorus.shared.text.language import identify
         verse = "Thiếu chi thợ ở trên nhì, Gáe lò đường phối ở tà mé sông. Chảo lò thợ sắm sáng dùng."
         self.assertEqual(identify(verse).languages, ("vi",))
         self.assertEqual(identify("Pater Thisbēs. Hem! Venī mēcum, filia mea.").languages, ())
@@ -185,7 +185,7 @@ if __name__ == "__main__":
 
 class ModelAlphabetTest(unittest.TestCase):
     def test_letters_the_book_uses_and_the_model_lacks(self):
-        from cassiodorus.engines.tesseract import missing_letters
+        from cassiodorus.shared.engines.tesseract import missing_letters
 
         text = "Ecclesiæ quǽsumus ætérnæ glóriam " * 20 + "þ"  # þ: once, noise
         lacking = missing_letters(text, frozenset("abcdefghijklmnopqrstuvwxyzEéóǽ"))
@@ -197,7 +197,7 @@ class ModelAlphabetTest(unittest.TestCase):
         import shutil
         from pathlib import Path
 
-        from cassiodorus.engines.tesseract import SYSTEM_TESSDATA, complete_models
+        from cassiodorus.shared.engines.tesseract import SYSTEM_TESSDATA, complete_models
 
         if shutil.which("combine_tessdata") is None or not (SYSTEM_TESSDATA / "lat.traineddata").exists():
             self.skipTest("Tesseract's lat model or combine_tessdata missing")
@@ -211,9 +211,9 @@ class ModelAlphabetTest(unittest.TestCase):
 class DecisionsTest(unittest.TestCase):
     def test_a_recognizer_reads_with_the_books_decisions(self):
         """The probe's choices travel in the book: a reader bound to them uses the book's model."""
-        from cassiodorus.engines.base import for_book
-        from cassiodorus.engines.tesseract import TesseractConfig, TesseractRecognizer
-        from cassiodorus.model import Decisions
+        from cassiodorus.shared.engines.base import for_book
+        from cassiodorus.shared.engines.tesseract import TesseractConfig, TesseractRecognizer
+        from cassiodorus.shared.model import Decisions
 
         recognizer = TesseractRecognizer(TesseractConfig(), "Latf")
         self.assertEqual(recognizer.model, "Fraktur")

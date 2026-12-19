@@ -7,11 +7,11 @@ from dataclasses import replace
 import socket
 from pathlib import Path
 
-from cassiodorus.engines.base import RegionRead
-from cassiodorus.core.config import BackendKind
-from cassiodorus.model import Baseline, Box, Glyph, Line, LineEnd, Page, Provenance, Region, RegionType, Word
-from cassiodorus.ingest.sources import ExtractedPage
-from cassiodorus.core.workspace import Workspace
+from cassiodorus.shared.engines.base import RegionRead
+from cassiodorus.shared.core.config import BackendKind
+from cassiodorus.shared.model import Baseline, Box, Glyph, Line, LineEnd, Page, Provenance, Region, RegionType, Word
+from cassiodorus.stages.ingest.sources import ExtractedPage
+from cassiodorus.shared.core.workspace import Workspace
 
 
 def make_line(line_id: str, words: list[str], x: int, y: int, end: LineEnd = LineEnd.NONE) -> Line:
