@@ -239,16 +239,33 @@ def _recut(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarra
     return moved
 
 
+def _ink_rows(inked: np.ndarray, top: int, bottom: int) -> tuple[int, int] | None:
+    """First and last inked row (indices into `inked`, a row mask) of the runs of inked rows that overlap
+    rows top..bottom: ink in a run of its own, apart by blank rows, belongs to a neighbouring line."""
+    rows = np.flatnonzero(inked)
+    if rows.size == 0:
+        return None
+    breaks = np.flatnonzero(np.diff(rows) > 1)
+    starts = np.concatenate(([rows[0]], rows[breaks + 1]))
+    ends = np.concatenate((rows[breaks], [rows[-1]]))
+    keep = (ends >= top) & (starts <= bottom)
+    if not keep.any():
+        return None
+    return int(starts[keep].min()), int(ends[keep].max())
+
+
 def _write_boxes(data: _BookGlyphs, inks: dict[int, _Ink]) -> None:
-    """Glyph boxes from the cuts: the cut's columns, the ink's rows within the line."""
+    """Glyph boxes from the cuts: the cut's columns, and the rows of the ink in them that reaches into
+    the recognizer's box (the line's band can hold a neighbouring line's descenders and accents)."""
     for g in data.glyphs:
         ink = inks.get(g.page)
         glyph = g.line.words[g.word].glyphs[g.index]
         if ink is None or g.x1 <= g.x0:
             continue
-        rows = np.where(ink.band(g.line)[:, g.x0:g.x1].any(1))[0]
-        if len(rows):
-            glyph.box = Box(g.x0, g.line.box.y + int(rows[0]), g.x1 - g.x0, int(rows[-1] - rows[0] + 1))
+        y0 = g.line.box.y
+        found = _ink_rows(ink.band(g.line)[:, g.x0:g.x1].any(1), glyph.box.y - y0, glyph.box.bottom - 1 - y0)
+        if found:
+            glyph.box = Box(g.x0, y0 + found[0], g.x1 - g.x0, found[1] - found[0] + 1)
 
 
 def _projected(shapes: np.ndarray) -> np.ndarray:

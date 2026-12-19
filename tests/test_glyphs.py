@@ -11,7 +11,7 @@ from unittest import mock
 import numpy as np
 
 from cassiodorus.core import gpu
-from cassiodorus.typography.glyphs import _word_edges, _worth_changing
+from cassiodorus.typography.glyphs import _ink_rows, _word_edges, _worth_changing
 from cassiodorus.model import Box
 
 LEXICON = [frozenset({"vous", "toujours", "garçons", "inden", "indem", "ausschuss"})]
@@ -40,6 +40,21 @@ class CutTest(unittest.TestCase):
         cols[25] = 0  # far inside the first letter: not a candidate
         edges = _word_edges(cols, [Box(20, 0, 30, 10), Box(50, 0, 30, 10)])
         self.assertTrue(40 <= edges[1] <= 60)
+
+
+class InkRowsTest(unittest.TestCase):
+    def test_neighbouring_lines_left_out(self):
+        inked = np.zeros(70, bool)
+        inked[2:8] = True  # a descender of the line above
+        inked[20:28] = True  # an accent
+        inked[30:52] = True  # the letter
+        inked[62:69] = True  # an accent of the line below
+        self.assertEqual(_ink_rows(inked, 22, 51), (20, 51))
+
+    def test_no_ink_in_the_box(self):
+        inked = np.zeros(30, bool)
+        inked[0:3] = True
+        self.assertIsNone(_ink_rows(inked, 10, 20))
 
 
 class WordRuleTest(unittest.TestCase):
