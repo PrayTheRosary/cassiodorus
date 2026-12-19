@@ -68,7 +68,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     strata = set(args.strata.split(",")) if args.strata else None
     same_as = Path(args.runs) / args.same_as if args.same_as else None
     print(run_bench(Path(args.corpus), Path(args.runs) / args.name, args.split, strata, args.books, args.pages,
-                    args.workers, options, same_as))
+                    args.workers, options, same_as, args.list))
     return 0
 
 
@@ -147,6 +147,8 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
     bench.add_argument("--same-as", default="", help="score exactly the books of this earlier run")
     bench.add_argument("--corpus", default="corpus")
+    bench.add_argument("--list", default="milestone1.csv",
+                       help="book list in the corpus folder, e.g. samples-latin.csv (default: milestone1.csv)")
     bench.add_argument("--runs", default="runs/bench")
     bench.set_defaults(func=_cmd_bench)
     lines = add("lines", help="cut training lines (image + gold text) from train-split books (DTA, Wikisource)")

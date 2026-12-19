@@ -95,14 +95,15 @@ def _load_dta(directory: Path, k: int, downloaded_only: bool = False) -> tuple[d
 
 
 def find_books(corpus: Path, split: str, strata: set[str] | None = None, k: int = GOLD_SAMPLE,
-               downloaded_only: bool = False) -> list[BenchBook]:
+               downloaded_only: bool = False, listing: str = "milestone1.csv") -> list[BenchBook]:
     """Downloaded books of `split` that have gold pages, in list order, leaving out corpus/excluded.csv
     (books whose gold cannot measure the pipeline, with the reason). downloaded_only: sample DTA pages
-    among those whose image is already here (for training lines) instead of from the whole transcription."""
+    among those whose image is already here (for training lines) instead of from the whole transcription.
+    listing: the book list in corpus/ (milestone1.csv, or a sample list such as samples-latin.csv)."""
     books = []
     excluded_file = corpus / "excluded.csv"
     excluded = {r["url"] for r in csv.DictReader(excluded_file.open())} if excluded_file.exists() else set()
-    for row in csv.DictReader((corpus / "milestone1.csv").open()):
+    for row in csv.DictReader((corpus / listing).open()):
         if row["split"] != split or (strata and row["stratum"] not in strata) or row["url"] in excluded:
             continue
         if row["source"] == "dta":
@@ -349,10 +350,11 @@ def summarize(results: list[dict]) -> str:
 
 
 def run_bench(corpus: Path, run_dir: Path, split: str, strata: set[str] | None, max_books: int, sample: int,
-              workers: int, options: dict[str, str], same_as: Path | None = None) -> str:
+              workers: int, options: dict[str, str], same_as: Path | None = None,
+              listing: str = "milestone1.csv") -> str:
     """Score the split's downloaded books. With same_as (another run's folder), exactly that run's books,
     so two variants are compared on the same pages while downloads are still adding books."""
-    books = find_books(corpus, split, strata, sample)[:max_books or None]
+    books = find_books(corpus, split, strata, sample, listing=listing)[:max_books or None]
     if same_as is not None:
         keep = set((same_as / "books.txt").read_text().split())
         books = [b for b in books if b.key in keep]
@@ -372,7 +374,8 @@ def run_bench(corpus: Path, run_dir: Path, split: str, strata: set[str] | None, 
         for r in results:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     summary = summarize(results)
-    header = f"# Bench {run_dir.name}: split {split}, {len(books)} books, options {options or 'default'}\n\n"
+    header = (f"# Bench {run_dir.name}: {listing}, split {split}, {len(books)} books, "
+              f"options {options or 'default'}\n\n")
     (run_dir / "summary.md").write_text(header + summary)
     return header + summary
 

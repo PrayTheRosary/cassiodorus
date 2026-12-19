@@ -14,6 +14,7 @@ Notation design-check books (IMSLP, GregoBase) are left for their later mileston
 Order: dev split first (used for the first tests), then test, then train; strata interleaved within each split.
 Resumable: finished books are skipped, partial files are re-fetched. Stdlib only.
 Run with: python3 -I corpus/download.py [--split dev] [--limit N] [--source wikisource] [--gold-only]
+          [--list samples-latin.csv]   (another book list in corpus/, same columns as milestone1.csv)
 """
 
 from __future__ import annotations
@@ -325,8 +326,9 @@ def main() -> None:
                     help="DTA: fetch only this many evenly spread pages per book (training lines need no more)")
     ap.add_argument("--gold-only", action="store_true",
                     help="only fetch rendered gold pages for downloaded dev/test Wikisource books")
+    ap.add_argument("--list", default=LIST.name, help="book list in corpus/ (default: milestone1.csv)")
     args = ap.parse_args()
-    rows = [r for r in csv.DictReader(LIST.open()) if r["source"] in GETTERS]
+    rows = [r for r in csv.DictReader((HERE / args.list).open()) if r["source"] in GETTERS]
     rows = [r for r in rows if (not args.split or r["split"] == args.split)
             and (not args.source or r["source"] == args.source)]
     rows = ordered(rows)[:args.limit or None]
