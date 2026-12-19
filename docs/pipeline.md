@@ -278,8 +278,11 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    0.540 → 0.596; keeping 85% rather than 70% of the prints, 0.596 → 0.621, 0.627 → 0.629 and 0.596 →
    0.615. Seeding the first mean from all prints, or splitting only capitals, did no better.
 3. **Trace.** The mean is cut at the darkness that gives it the median ink area (inside the cut) of
-   the prints it was averaged from, between 0.3 and 0.6: prints never line up exactly, so at half
-   darkness the mean's thin strokes come out thinner than printed, or vanish (Fraktur hairlines). The glyph is the component with most ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
+   the prints it was averaged from, between 0.4 and 0.6: prints never line up exactly, so at half
+   darkness the mean's thin strokes come out thinner than printed, or vanish (Fraktur hairlines).
+   Against a fixed 0.5: English 0.603 → 0.621, Fraktur 0.607 → 0.615, French 0.653 → 0.661 (with a
+   floor of 0.3 rather than 0.4, French came out bold, at 0.629: tightly set letters bring their
+   neighbours' ink into the cut). The glyph is the component with most ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
    bitmap into curves, which become CFF outlines in font units (1000 per em, x-height 460).
 4. **Space.** Every word gives one equation: its measured ink width equals the sum of its letters'
    ink widths plus their side bearings between them. Least squares (with a pull toward equal bearings
@@ -300,7 +303,7 @@ On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 builds
 on one core (pages are read five times; phase correlation of each of the 21,000 prints is most of the
 rest). A word set in the font from its letters predicts the measured word's ink width within
 2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
-lines cover the scan's ink with a median intersection-over-union of 0.63 per line, and 0.86 counting
+lines cover the scan's ink with a median intersection-over-union of 0.66 per line, and 0.88 counting
 ink within 1 px of the other's as matched (F1); FreeSerif: 0.44. On the English and Fraktur dev
 pages: 0.62 / 0.92 and 0.62 / 0.93 (FreeSerif 0.43 and 0.32). `runs/fontlab/offsets.py WORK` measures
 this from a compiled `book.pdf`; `runs/fontlab/exp.sh` runs all three. At 66 px x-height a 1 px
