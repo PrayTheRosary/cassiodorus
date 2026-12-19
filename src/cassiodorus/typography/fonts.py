@@ -570,8 +570,8 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
 
 
 def _glyph_bitmap(shape: _Shape) -> np.ndarray:
-    """The mean cut at half darkness. The glyph is the ink component that covers most of the mean cut,
-    whatever its width (an "F" whose arm reaches past the cut), with every piece whose centre lies over
+    """The mean cut at its level. The glyph is the ink component that covers most of the mean cut, weighted
+    by the share of its ink inside the cut, whatever its width (an "F" whose arm reaches past the cut), with every piece whose centre lies over
     it or inside the cut (accents, dots, the halves of ";" or "%"). Ink beside it is a neighbour that
     often stands there ("u" after "q"); a piece cut by the canvas's top or bottom edge is from the line
     above or below."""
@@ -581,7 +581,9 @@ def _glyph_bitmap(shape: _Shape) -> np.ndarray:
         return ink
     lo, hi = int(max(shape.cut[0], 0)), int(min(shape.cut[1], ink.shape[1] - 1)) + 1
     inside = [int((labels[:, lo:hi] == i).sum()) for i in range(n)]
-    main = 1 + int(np.argmax(inside[1:]))
+    # most ink inside the cut, weighted by the share of its own ink that is: a neighbour reaching into a
+    # wide cut (the letter before a hyphen) can have more ink there than a small glyph, never as large a share
+    main = 1 + int(np.argmax([inside[i] * inside[i] / max(stats[i, cv2.CC_STAT_AREA], 1) for i in range(1, n)]))
     if inside[main] == 0:
         return np.zeros_like(ink)
     margin = CUT_MARGIN * CANVAS_XH
