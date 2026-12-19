@@ -137,11 +137,19 @@ def _sharp_shape(ink: _Ink, line: Line, x0: int, x1: int) -> np.ndarray | None:
     return out / max(float(np.linalg.norm(out)), 1e-6)
 
 
+def _shift_indices() -> np.ndarray:
+    """For each small shift (rows -1..1, columns -2..2, wrapping round), where each pixel of the shifted
+    shape comes from: shape.ravel()[SHIFTS] is every shifted copy at once, as np.roll would make them."""
+    grid = np.arange(CUT_H * CUT_W).reshape(CUT_H, CUT_W)
+    return np.stack([np.roll(np.roll(grid, dy, 0), dx, 1).ravel() for dy in (-1, 0, 1) for dx in (-2, -1, 0, 1, 2)])
+
+
+SHIFTS = _shift_indices()
+
+
 def _shift_distance(shape: np.ndarray, proto: np.ndarray) -> float:
     """Squared distance between two cut-framed shapes, the best over small shifts."""
-    a, p = shape.reshape(CUT_H, CUT_W), proto.reshape(CUT_H, CUT_W)
-    return min(float(((np.roll(np.roll(a, dy, 0), dx, 1) - p) ** 2).sum())
-               for dy in (-1, 0, 1) for dx in (-2, -1, 0, 1, 2))
+    return float((np.square(shape[SHIFTS] - proto)).sum(1).min())
 
 
 def _collect(book: Book) -> _BookGlyphs:
@@ -248,8 +256,12 @@ def _projected(shapes: np.ndarray) -> np.ndarray:
     rng = np.random.default_rng(0)
     sample = shapes[rng.choice(len(shapes), min(len(shapes), PCA_SAMPLE), replace=False)]
     mean = sample.mean(0)
-    _, _, vt = np.linalg.svd(sample - mean, full_matrices=False)
-    z = (shapes - mean) @ vt[:DIMS].T
+    # the leading eigenvectors of the sample's scatter matrix: the SVD's leading right singular
+    # vectors, 9 times faster to find (the SVD of the 20000 x 2304 sample took most of the font loop)
+    centred = (sample - mean).astype(np.float64)
+    _, vectors = np.linalg.eigh(centred.T @ centred)
+    axes = vectors[:, ::-1][:, :DIMS].astype(np.float32)
+    z = (shapes - mean) @ axes
     return z / np.maximum(np.linalg.norm(z, axis=1, keepdims=True), 1e-6)
 
 
