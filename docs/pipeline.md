@@ -126,9 +126,10 @@ tool runs as a separate program; nothing is linked into this process.
 1. **Grayscale and scale.** Small print on low-resolution scans is enlarged until letters reach the
    target height (`target_letter`, off by default); Tesseract reads best at about 20-40 pixels.
 2. **Deskew.** The rotation that makes the row profile of the ink sharpest. A page is rotated only
-   when that is 0.2 degrees or more (`preprocess.min_rotation`): a smaller skew drifts a few pixels
+   when that is 0.15 degrees or more (`preprocess.min_rotation`): a smaller skew drifts a few pixels
    across a column, which Tesseract absorbs, while rotating resamples every pixel. On the Missale
-   sample (pages skewed 0.05-0.1 degrees) rotating cost 1 to 4 points of CER.
+   sample (pages skewed 0.05-0.1 degrees) rotating cost 1 to 4 points of CER. On dev, 0.15 did a
+   little better than 0.2 (36 errors fewer, 6 more, in 850 pages).
 3. **Even out lighting.** When the paper's brightness varies by more than 40 gray levels across the
    central 80% of the page (a photographed page under uneven light), the page is divided by its
    background, estimated with a morphological closing at quarter size.

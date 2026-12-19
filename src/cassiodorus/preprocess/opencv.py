@@ -23,9 +23,9 @@ from ..model import Page
 MAX_SKEW_DEG = 4.0
 TARGET_LETTER = 0  # median letter height to scale up to, in pixels; 0 = never scale (see OpenCvPreprocessor)
 MAX_SCALE = 3.0
-MIN_ROTATION = 0.2  # degrees of skew below which the page is not rotated: smaller skew drifts a few pixels
+MIN_ROTATION = 0.15  # degrees of skew below which the page is not rotated: smaller skew drifts a few pixels
 # across a column, which Tesseract absorbs, while rotating resamples every pixel (Missale sample: 0.05° rotations
-# cost 1 to 4 points of CER)
+# cost 1 to 4 points of CER; dev, 850 pages: 0.15 a little better than 0.2, 4.421% -> 4.419%)
 FLATTEN_SPREAD = 40  # gray levels of background variation above which the lighting is evened out (dev:
 # one photographed Vietnamese book at 68; all other books 34 or less)
 
