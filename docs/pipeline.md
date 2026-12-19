@@ -20,7 +20,7 @@ over all milestone-1 books.
 | 2 | Layout | page images → regions and lines; book probe picks typeface, language and model | Tesseract (or Kraken with `engine=kraken`) | working |
 | 3 | Recognize | regions → words with glyph boxes, confidences and scripts | Tesseract; Kraken as optional second reader; lexicons from Tesseract's models | working |
 | 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | planned: OpenCV, potrace, fontTools, FontForge | control flow only; skipped with a flag |
-| 5 | Structure | regions and lines → page furniture marked (headers, page numbers, line numbers) | rules in `structure.py` | furniture only |
+| 5 | Structure | regions and lines → page furniture marked (headers, page numbers, line numbers) | rules in `structure/furniture.py` | furniture only |
 | 6 | Assets | figures and fallback regions → cropped images | cropper slot | empty; flagged |
 | 7 | Emit | document model → ALTO 4, LuaLaTeX, quality report | Python's ElementTree (ALTO), LuaLaTeX with polyglossia and FreeSerif (output only) | working; text set in a placeholder font |
 
@@ -67,11 +67,22 @@ DIR/
   out/alto, out/latex, out/images, out/fonts, out/report
 ```
 
-A stage is skipped when its manifest shows the same input (the previous stage's `book.json`), the
-same stage version, the same profile and the same code. "Same code" is a fingerprint of the package
-source plus the toolkit's tools and options, so any pipeline change reruns exactly the stages it
-could affect. The benchmark, command line, scoring, gold and training modules are left out of the
-fingerprint because they cannot change stage output. Tesseract's hOCR is cached per page image, model
+Each stage is a function in its package's `stage.py`, and `pipeline.py` calls them in order, each on
+the previous one's result. The `@stage` decorator (`core/run.py`) handles the rest: the cache, the
+`--from`/`--to` range, the network guard, timing and logs. A stage never changes the book it is given;
+it returns a new one, built with `dataclasses.replace`. Its tools keep no state between calls: the book
+probe's decisions travel in the book (`Book.decisions`), and a stage binds the readers to them before
+reading.
+
+A stage is skipped when its manifest shows the same input (the previous stage's `book.json`) and the
+same key. The key holds the stage's version, the profile, the code the stage can run, the tools in the
+slots it uses and the settings sections it reads. "The code it can run" (`core/fingerprint.py`) is its
+own package, the shared packages (`model`, `core`, `text`, `engines`), the earlier stage packages it
+imports and the wiring (`tools.py`, `pipeline.py`). So editing the LaTeX writer reruns stage 7 only,
+and a preprocessing setting reruns stage 1, then the later stages only if the pages came out different.
+A stage package imports only shared packages and earlier stages' packages; `tests/test_imports.py`
+keeps it so. A cached stage's output is not loaded, only hashed: a run that resumes at stage 7 of the
+Missale does not read its 684 MB stage-3 book. Tesseract's hOCR is cached per page image, model
 and page-segmentation mode, so a rerun that changes only later stages does not read again. Page
 images are rewritten only when their bytes change, so even a rerun of preprocessing keeps those reads.
 
@@ -94,12 +105,15 @@ Only `local` is used today: no API backend is approved. Under `local`, every sta
 network guard.
 
 Tools are wired into slots by `tools.default_toolkit`. Variants for experiments are passed as
-options (`--set key=value` on `bench`), for example `second_reader=kraken`, `engine=kraken`,
-`target_letter=28` or `tesseract_models=script`. Options are part of the cache key.
+settings, by section (`--set section.key=value` on `run` and `bench`; `core/settings.py` lists them):
+for example `recognize.second_reader=kraken`, `recognize.engine=kraken`, `preprocess.target_letter=28`
+or `tesseract.models=script`. The older flat names (`second_reader=kraken`) still work; unknown names
+are refused. Kraken's worker processes belong to a run: `tools.open_resources()` starts them on first
+use and stops them when the run ends.
 
 ## Stage 0: Ingest
 
-`adapters/sources.py` turns the source into one master image per page, at native resolution where
+`ingest/sources.py` turns the source into one master image per page, at native resolution where
 possible. When a PDF page is exactly one image, `pdfimages` copies it out unchanged; otherwise
 `pdftoppm` renders the page at 400 dpi. DjVu pages are decoded with `ddjvu`, with `djvused` and
 `djvudump` supplying page sizes and resolution. A folder of images is taken in name order. Every
@@ -107,11 +121,14 @@ tool runs as a separate program; nothing is linked into this process.
 
 ## Stage 1: Preprocess
 
-`adapters/preprocess.py` makes the gray and black-and-white copies that later stages read:
+`preprocess/opencv.py` makes the gray and black-and-white copies that later stages read:
 
 1. **Grayscale and scale.** Small print on low-resolution scans is enlarged until letters reach the
    target height (`target_letter`, off by default); Tesseract reads best at about 20-40 pixels.
-2. **Deskew.** The rotation that makes the row profile of the ink sharpest.
+2. **Deskew.** The rotation that makes the row profile of the ink sharpest. A page is rotated only
+   when that is 0.2 degrees or more (`preprocess.min_rotation`): a smaller skew drifts a few pixels
+   across a column, which Tesseract absorbs, while rotating resamples every pixel. On the Missale
+   sample (pages skewed 0.05-0.1 degrees) rotating cost 1 to 4 points of CER.
 3. **Even out lighting.** When the paper's brightness varies by more than 40 gray levels across the
    central 80% of the page (a photographed page under uneven light), the page is divided by its
    background, estimated with a morphological closing at quarter size.
@@ -123,13 +140,13 @@ not dewarped, and dark scan edges are not cropped.
 
 ## Stage 2: Layout, and the book probe
 
-Before any page is laid out, the **book probe** (`TesseractLayout.prepare` in `adapters/tesseract.py`)
+Before any page is laid out, the **book probe** (`probe_book` in `engines/tesseract.py`)
 decides once for the whole book which Tesseract model to use:
 
 1. Pages at 35%, 50% and 65% of the book are read with Tesseract's Latin and Fraktur script models.
 2. The book is Fraktur when the Fraktur read's mean word confidence leads by more than 0.05.
    Function words cannot decide this, since each model reads the other typeface well enough.
-3. Languages come from function-word rates (`language.py`), or for Vietnamese from its distinctive
+3. Languages come from function-word rates (`text/language.py`), or for Vietnamese from its distinctive
    letters (ơ ư đ and the stacked tone marks).
 4. If no language is found, the Vietnamese model is tried. It wins only if it finds a language, reads
    more function words, and its confidence beats both the Latin read and 0.5.
@@ -141,20 +158,32 @@ The result picks the model per book: a language model plus a script model (`deu+
 script model alone (`Latin_vi` for Vietnamese), or Fraktur with `frk` for German. Our fine-tuned
 models (`tools.FINE_TUNED`) are used whenever they are present in `models/tessdata_mixed`.
 
+A language model is then dropped if it cannot write letters the book uses. Tesseract's `lat` model,
+for one, has no æ, œ or ú, so liturgical Latin read with `lat+Latin` came out as "Ecclesise". The
+script model's read of the probe pages is compared with each language model's alphabet (its LSTM
+character set, cached in `models/alphabets/`). A letter counts when it is used at least 3 times, in
+0.1% of the letters, inside words of two letters or more, and in at least two different words, so a
+symbol read as a lone "Ø" does not count. On the Missale sample, dropping `lat` brought CER from 9.1%
+to 6.9%.
+
+The probe's choices are kept in the book (`Book.decisions`), so a stage run later, in another
+process (`--from 3`), reads with the same models.
+
 Layout itself is one full-page Tesseract run per page (page segmentation mode 3). It gives regions,
-lines, baselines and text in one pass, shared with stage 3 through a `TesseractSession`. With
+lines, baselines and text in one pass. Stage 3 takes the lines of each region from that read (the
+cached hOCR file) rather than reading the page again. With
 `engine=kraken`, Kraken's baseline segmenter does layout instead; the probe still picks the typeface.
 
 ## Stage 3: Recognize
 
-For each region, the router (`backends/router.py`) asks the recognizers its profile allows, in the
+For each region, the router (`recognize/router.py`) asks the recognizers its profile allows, in the
 order local, rented GPU, API. It moves on only while the best confidence is under the profile's
 retry threshold. A region whose best reading stays under the keep-as-image threshold is not
 transcribed: it is cropped as an image and flagged. Regions in a script the pipeline does not yet
 fully support are treated the same way.
 
 Tesseract's hOCR output gives every word its glyph boxes and confidences. Because every word carries
-its own script, a script change can happen mid-line (`boundaries.py`):
+its own script, a script change can happen mid-line (`recognize/boundaries.py`):
 
 1. Each word gets a first script estimate from its recognized letters, taking into account letters
    that look alike across scripts (Latin o and Greek ο, for example).
@@ -167,20 +196,20 @@ font well.
 
 **Second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
 Tesseract found, using CATMuS-Print Large for Antiqua and Austrian Newspapers for Fraktur. Where the
-two readings differ, the one with more dictionary words wins. The dictionaries (`lexicon.py`) are word
+two readings differ, the one with more dictionary words wins. The dictionaries (`text/lexicon.py`) are word
 lists extracted from Tesseract's own language models. Kraken runs in its own Python environment, one
 worker process per model per pipeline worker, and its results go back over a pipe. It skips Polish and
 Romanian books, where it made results worse. It is off by default: on dev it gains only 2-3% of the
 error rate for about twice the run time.
 
-**GPUs.** Kraken processes run on discrete GPUs only (`gpu.py`). ROCm otherwise opens every AMD GPU
+**GPUs.** Kraken processes run on discrete GPUs only (`core/gpu.py`). ROCm otherwise opens every AMD GPU
 it can see, including an integrated one the desktop needs. Each GPU process is started with
 `ROCR_VISIBLE_DEVICES` naming only GPUs with at least 2 GB of their own video memory. Without one, Kraken
 runs on the CPU. Run training commands (`ketos train`) the same way, with `ROCR_VISIBLE_DEVICES` set.
 
 ## Stage 4: Typography (the font loop)
 
-Status: `typography.py` holds the loop's control flow, tested with stand-in parts; the parts
+Status: `typography/loop.py` holds the loop's control flow, tested with stand-in parts; the parts
 themselves are not built, so the stage skips with a flag and the output uses a placeholder font.
 
 Each pass of the loop:
@@ -236,7 +265,7 @@ Each glyph is marked right or wrong by aligning the page's letters with gold.
 
 ### The glyph corrector on the dev books (`--set glyphs=1`)
 
-Built into stage 4 (`adapters/glyphs.py`) with a stricter rule than the experiment: letters only, no
+Built into stage 4 (`typography/glyphs.py`) with a stricter rule than the experiment: letters only, no
 change of case or accent, only a non-word may become a word, never a real word another real word, a
 word printed three times in the book counts as real, and words broken at a line-end hyphen are left
 alone. CER on 40 gold pages per dev book, against the same books without it:
@@ -263,7 +292,7 @@ The good changes are the ones the scan supports: "Bölkern" to "Völkern", "Nich
 
 ## Stage 5: Structure
 
-`structure.py` marks page furniture so it is kept out of the running text. Lines are first grouped
+`structure/furniture.py` marks page furniture so it is kept out of the running text. Lines are first grouped
 into rows. A short row set off above the text near where the book's pages usually begin is marked as
 either:
 

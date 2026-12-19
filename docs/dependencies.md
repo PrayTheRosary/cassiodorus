@@ -30,7 +30,7 @@ the environments, is MIT OR Apache-2.0.
 ## Kraken environment (`.venv-kraken`, separate process)
 
 Kraken runs only in its own environment and is reached through a worker process
-(`adapters/kraken_worker.py`), for the optional second reader, `engine=kraken`, and model
+(`engines/kraken_worker.py`), for the optional second reader, `engine=kraken`, and model
 fine-tuning (`ketos`).
 
 | Package | Version | License | Used for |
@@ -58,7 +58,7 @@ All of these run as separate programs, called through `subprocess`.
 
 | Program | Package and version | License | Used for |
 | --- | --- | --- | --- |
-| Tesseract (`tesseract`, `combine_tessdata`, `lstmtraining`, `unicharset_extractor`, `merge_unicharsets`, `dawg2wordlist`) | `tesseract-ocr` 5.3.4 | Apache-2.0 | layout and recognition (stages 2-3), word lists (`lexicon.py`), fine-tuning |
+| Tesseract (`tesseract`, `combine_tessdata`, `lstmtraining`, `unicharset_extractor`, `merge_unicharsets`, `dawg2wordlist`) | `tesseract-ocr` 5.3.4 | Apache-2.0 | layout and recognition (stages 2-3), word lists (`text/lexicon.py`), fine-tuning |
 | Poppler (`pdfimages`, `pdftoppm`, `pdfinfo`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction (stage 0) |
 | DjVuLibre (`ddjvu`, `djvused`, `djvudump`) | `djvulibre-bin` 3.5.28 | GPL-2.0-or-later | DjVu page extraction (stage 0) |
 | LuaLaTeX (LuaHBTeX 1.17.0, TeX Live 2023) | `texlive-luatex` 2023.20240207 | GPL-2.0-or-later (LuaTeX); TeX Live packages under free licenses, mostly LPPL-1.3c | typesetting the emitted `.tex` (stage 7 output; not run by the pipeline) |
