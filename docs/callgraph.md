@@ -54,7 +54,7 @@ flowchart TD
   extract --> folder["folder_images"]
   pdfpage --> extracted["sources._extracted / image_dpi"]
   djvupage --> extracted
-  run0 --> poppler[["pdfimages · pdftoppm · ddjvu · djvused"]]:::ext
+  run0 --> poppler[["pikepdf (in process) · pdfimages · pdftoppm · ddjvu · djvused"]]:::ext
 
   %% ---------- stage 1 ----------
   s1 --> mappages["core.pages.map_pages"]
