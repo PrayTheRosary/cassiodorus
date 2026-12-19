@@ -41,7 +41,10 @@ CUT_H, CUT_W = 32, 40  # cut-framed shape for clusters and re-cuts: line height 
 SHARP = 48  # centred shape for neighbours: line height -> 48 rows, 48 columns
 DIMS = 64  # sharp shapes are compared after projection onto this many principal components
 PCA_SAMPLE = 20000  # glyphs used to fit the projection
+SHAPE_BATCH = 4096  # sharp shapes cut and projected at once (memory: SHAPE_BATCH x 9 KB)
 NEIGHBOURS = 9
+PEERS_PER_LABEL = 5000  # neighbours are sought among at most this many glyphs of each label (all of a rare one)
+SEARCH_BYTES = 256 * 2**20  # memory for one block of the neighbour search
 MIN_CLUSTER = 5  # glyphs a label needs before it has an average shape
 POOR_FIT = 1.2  # a glyph fits poorly when its distance to its cluster exceeds this many times the median
 MEASURE_BATCH = 256  # shapes compared at once
@@ -203,11 +206,16 @@ def _initial_cuts(data: _BookGlyphs, inks: dict[int, _Ink]) -> None:
 
 
 def _prototypes(data: _BookGlyphs) -> dict[str, np.ndarray]:
-    groups: dict[str, list[np.ndarray]] = {}
+    sums: dict[str, np.ndarray] = {}
+    counts: Counter = Counter()
     for g in data.glyphs:
         if g.cut is not None:
-            groups.setdefault(g.label, []).append(g.cut)
-    return {label: np.mean(shapes, axis=0) for label, shapes in groups.items() if len(shapes) >= MIN_CLUSTER}
+            if g.label not in sums:
+                sums[g.label] = np.zeros(CUT_H * CUT_W, np.float64)
+            sums[g.label] += g.cut
+            counts[g.label] += 1
+    return {label: (total / counts[label]).astype(np.float32) for label, total in sums.items()
+            if counts[label] >= MIN_CLUSTER}
 
 
 def _measure(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarray]) -> None:
@@ -216,7 +224,8 @@ def _measure(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndar
     for g in data.glyphs:
         if g.cut_span != (g.x0, g.x1):
             ink = inks.get(g.page)
-            g.cut = None if ink is None else _cut_shape(ink, g.line, g.x0, g.x1)
+            cut = None if ink is None else _cut_shape(ink, g.line, g.x0, g.x1)
+            g.cut = None if cut is None else cut.astype(np.float16)  # half the memory; values are 0..1
             g.cut_span = (g.x0, g.x1)
         g.fit = 0.0
         if g.cut is not None and g.label in protos:
@@ -224,7 +233,8 @@ def _measure(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndar
     for label, members in by_label.items():
         for k in range(0, len(members), MEASURE_BATCH):
             batch = members[k:k + MEASURE_BATCH]
-            for g, fit in zip(batch, _shift_distances(np.stack([g.cut for g in batch]), protos[label])):
+            shapes = np.stack([g.cut for g in batch]).astype(np.float32)
+            for g, fit in zip(batch, _shift_distances(shapes, protos[label])):
                 g.fit = float(fit)
 
 
@@ -299,26 +309,48 @@ def _write_boxes(data: _BookGlyphs, inks: dict[int, _Ink]) -> None:
             glyph.box = Box(g.x0, y0 + found[0], g.x1 - g.x0, found[1] - found[0] + 1)
 
 
-def _projected(shapes: np.ndarray) -> np.ndarray:
-    """Sharp shapes projected onto their leading principal components, scaled to unit length."""
-    rng = np.random.default_rng(0)
-    sample = shapes[rng.choice(len(shapes), min(len(shapes), PCA_SAMPLE), replace=False)]
+def _principal_axes(sample: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Mean and leading principal axes of a sample of sharp shapes."""
     mean = sample.mean(0)
     # the leading eigenvectors of the sample's scatter matrix: the SVD's leading right singular
     # vectors, 9 times faster to find (the SVD of the 20000 x 2304 sample took most of the font loop)
     centred = (sample - mean).astype(np.float64)
     _, vectors = np.linalg.eigh(centred.T @ centred)
-    axes = vectors[:, ::-1][:, :DIMS].astype(np.float32)
+    return mean, vectors[:, ::-1][:, :DIMS].astype(np.float32)
+
+
+def _project(shapes: np.ndarray, mean: np.ndarray, axes: np.ndarray) -> np.ndarray:
+    """Shapes projected onto the axes, scaled to unit length."""
     z = (shapes - mean) @ axes
     return z / np.maximum(np.linalg.norm(z, axis=1, keepdims=True), 1e-6)
 
 
-def _neighbours(z: np.ndarray, k: int = NEIGHBOURS, chunk: int = 500) -> np.ndarray:
+def _peers(labels: np.ndarray) -> np.ndarray:
+    """Rows the neighbour search looks among: every glyph of a label with at most PEERS_PER_LABEL, an
+    even sample of a commoner one. A book-sized search otherwise grows with the square of its glyphs."""
+    rng = np.random.default_rng(0)
+    keep = []
+    for label in np.unique(labels):
+        rows = np.flatnonzero(labels == label)
+        keep.append(rows if len(rows) <= PEERS_PER_LABEL else rng.choice(rows, PEERS_PER_LABEL, replace=False))
+    return np.sort(np.concatenate(keep)) if keep else np.zeros(0, np.int64)
+
+
+def _neighbours(z: np.ndarray, peers: np.ndarray | None = None, k: int = NEIGHBOURS) -> np.ndarray:
+    """For each row of z, the rows (among `peers`, default all) nearest to it, itself left out. Searched
+    in blocks small enough for SEARCH_BYTES."""
+    peers = np.arange(len(z)) if peers is None else peers
+    where = np.full(len(z), -1, np.int64)
+    where[peers] = np.arange(len(peers))
+    ref = np.ascontiguousarray(z[peers].T)
+    chunk = max(1, SEARCH_BYTES // (len(peers) * 12))  # float32 similarities + int64 partition indices
     out = np.zeros((len(z), k), np.int64)
     for a in range(0, len(z), chunk):
-        sim = z[a:a + chunk] @ z.T
-        sim[np.arange(sim.shape[0]), np.arange(a, a + sim.shape[0])] = -2.0  # not itself
-        out[a:a + chunk] = np.argpartition(-sim, k, axis=1)[:, :k]
+        sim = z[a:a + chunk] @ ref
+        rows = np.arange(sim.shape[0])
+        own = where[a:a + sim.shape[0]]
+        sim[rows[own >= 0], own[own >= 0]] = -2.0  # not itself
+        out[a:a + chunk] = peers[np.argpartition(sim, -k, axis=1)[:, -k:]]
     return out
 
 
@@ -427,6 +459,31 @@ class ShapeClusterer:
         return self._inks
 
 
+def _sharp_projections(data: _BookGlyphs, inks: dict[int, _Ink]) -> tuple[list[int], np.ndarray]:
+    """The glyphs that have a sharp shape, and each one's projection onto the principal axes of a sample
+    of them. Shapes are cut SHAPE_BATCH at a time, so only the projections (DIMS numbers a glyph) are
+    kept: a whole book's sharp shapes (9 KB each) would not fit in memory."""
+
+    def shape(i: int) -> np.ndarray | None:
+        g = data.glyphs[i]
+        ink = inks.get(g.page)
+        return None if ink is None else _sharp_shape(ink, g.line, g.x0, g.x1)
+
+    rng = np.random.default_rng(0)
+    order = rng.permutation(len(data.glyphs))[:PCA_SAMPLE]
+    sample = [s for s in map(shape, order) if s is not None]
+    if not sample:
+        return [], np.zeros((0, DIMS), np.float32)
+    mean, axes = _principal_axes(np.array(sample, np.float32))
+    rows, parts = [], []
+    for a in range(0, len(data.glyphs), SHAPE_BATCH):
+        got = [(i, s) for i in range(a, min(a + SHAPE_BATCH, len(data.glyphs))) if (s := shape(i)) is not None]
+        if got:
+            rows.extend(i for i, _ in got)
+            parts.append(_project(np.array([s for _, s in got], np.float32), mean, axes))
+    return rows, np.concatenate(parts) if parts else np.zeros((0, DIMS), np.float32)
+
+
 class NeighbourCorrector:
     """Changes a letter its nearest neighbours by shape agree is another letter, when the change makes
     a word of the book's word lists. Letters only: punctuation is left alone."""
@@ -441,21 +498,14 @@ class NeighbourCorrector:
         if data is None or not lexicons:
             return 0
         began = time.monotonic()
-        rows, shapes = [], []
-        for i, g in enumerate(data.glyphs):
-            ink = inks.get(g.page)
-            shape = None if ink is None else _sharp_shape(ink, g.line, g.x0, g.x1)
-            if shape is not None:
-                rows.append(i)
-                shapes.append(shape)
+        rows, z = _sharp_projections(data, inks)
         if len(rows) <= NEIGHBOURS * 10:
             return 0
-        log.info("glyphs: corrector: %d shapes cut (%.1f s)", len(shapes), time.monotonic() - began)
+        log.info("glyphs: corrector: %d shapes cut and projected (%.1f s)", len(rows), time.monotonic() - began)
         began = time.monotonic()
-        z = _projected(np.array(shapes, np.float32))
-        near = _neighbours(z)
-        log.info("glyphs: corrector: nearest neighbours found (%.1f s)", time.monotonic() - began)
         labels = np.array([data.glyphs[i].label for i in rows])
+        near = _neighbours(z, _peers(labels))
+        log.info("glyphs: corrector: nearest neighbours found (%.1f s)", time.monotonic() - began)
         book_words = _book_words(book)
         changed = 0
         for r, i in enumerate(rows):

@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from cassiodorus.shared.core.config import PROFILES, get_profile
+from cassiodorus.shared.core.memguard import guard_memory
 from cassiodorus.shared.core.settings import settings
 from cassiodorus.pipeline import STAGES, run_pipeline
 from cassiodorus.tools import default_toolkit, open_resources
@@ -209,6 +210,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     _logging(args.verbose)
+    guard_memory()
     return args.func(args)
 
 

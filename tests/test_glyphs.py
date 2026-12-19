@@ -1,7 +1,9 @@
-"""Glyph cuts, the corrector's word rule, and discrete-GPU selection."""
+"""Glyph cuts, the corrector's word rule and neighbour search, discrete-GPU selection, the memory guard."""
 
 from __future__ import annotations
 
+import os
+import subprocess
 import tempfile
 import unittest
 from collections import Counter
@@ -10,8 +12,9 @@ from unittest import mock
 
 import numpy as np
 
-from cassiodorus.shared.core import gpu
-from cassiodorus.stages.typography.glyphs import _ink_rows, _word_edges, _worth_changing
+from cassiodorus.shared.core import gpu, memguard
+from cassiodorus.stages.typography import glyphs
+from cassiodorus.stages.typography.glyphs import _ink_rows, _neighbours, _peers, _word_edges, _worth_changing
 from cassiodorus.shared.model import Box
 
 LEXICON = [frozenset({"vous", "toujours", "garçons", "inden", "indem", "ausschuss"})]
@@ -99,8 +102,53 @@ class DiscreteGpuTest(unittest.TestCase):
         self.assertEqual(gpu.gpu_env("cpu", {"A": "1"}), ("cpu", {"A": "1"}))
 
 
-if __name__ == "__main__":
-    unittest.main()
+class NeighbourSearchTest(unittest.TestCase):
+    def setUp(self):
+        z = np.random.default_rng(1).normal(size=(300, 8)).astype(np.float32)
+        self.z = z / np.linalg.norm(z, axis=1, keepdims=True)
+
+    def brute(self) -> list[set[int]]:
+        sim = self.z @ self.z.T
+        np.fill_diagonal(sim, -2.0)
+        return [set(np.argsort(-row)[:glyphs.NEIGHBOURS]) for row in sim]
+
+    def test_blocks_of_one_row_find_the_same_neighbours(self):
+        with mock.patch.object(glyphs, "SEARCH_BYTES", 1):
+            near = _neighbours(self.z)
+        self.assertEqual([set(r) for r in near], self.brute())
+
+    def test_never_its_own_neighbour_among_sampled_peers(self):
+        peers = np.arange(0, 300, 2)
+        near = _neighbours(self.z, peers)
+        self.assertTrue(all(i not in row and set(row) <= set(peers) for i, row in enumerate(near)))
+
+    def test_peers_keep_rare_labels_whole_and_cap_common_ones(self):
+        labels = np.array(["e"] * 50 + ["ſ"] * 3)
+        with mock.patch.object(glyphs, "PEERS_PER_LABEL", 10):
+            peers = _peers(labels)
+        self.assertEqual(Counter(labels[peers]), Counter({"e": 10, "ſ": 3}))
+
+
+class MemoryGuardTest(unittest.TestCase):
+    def test_floor_is_a_share_of_memory_but_never_under_the_minimum(self):
+        self.assertEqual(memguard.floor_bytes(64 * 2**30), int(6.4 * 2**30))
+        self.assertEqual(memguard.floor_bytes(8 * 2**30), 2 * 2**30)
+
+    def test_descendants_include_grandchildren(self):
+        child = subprocess.Popen(["sh", "-c", "sleep 30 & wait"])
+        try:
+            for _ in range(50):
+                found = memguard._descendants(os.getpid())
+                if len(found) >= 2:
+                    break
+                subprocess.run(["sleep", "0.05"])
+            self.assertIn(child.pid, found)
+            self.assertGreaterEqual(len(found), 2)
+        finally:
+            for pid in memguard._descendants(child.pid):
+                os.kill(pid, 9)
+            child.kill()
+            child.wait()
 
 
 class KrakenPoolTest(unittest.TestCase):
@@ -113,3 +161,7 @@ class KrakenPoolTest(unittest.TestCase):
             self.assertIs(pool.reader("a.mlmodel", "cpu"), first)
             self.assertIsNot(pool.reader("a.mlmodel", "cuda:0"), first)
         self.assertEqual(pool._readers, {})  # closed: no worker outlives the run
+
+
+if __name__ == "__main__":
+    unittest.main()
