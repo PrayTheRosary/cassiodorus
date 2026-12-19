@@ -6,9 +6,10 @@ except ingest: without a page extractor there is nothing to work on.
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from collections.abc import Callable
 from typing import Protocol
 
 from .core.paths import MODELS as REPO_MODELS
@@ -102,6 +103,25 @@ class Toolkit:
         return "|".join(names(x) for x in slots) + "|" + ",".join(f"{k}={v}" for k, v in sorted(self.options.items()))
 
 
+@dataclass(frozen=True)
+class Resources:
+    """Long-lived helpers a run's tools share and that must be closed: Kraken's worker processes."""
+
+    kraken: object | None = None  # engines.kraken_lines.KrakenPool
+
+
+@contextlib.contextmanager
+def open_resources() -> Iterator[Resources]:
+    """A run's resources, closed when the run ends: `with open_resources() as r: default_toolkit(r, ...)`."""
+    from .engines.kraken_lines import KrakenPool
+
+    pool = KrakenPool()
+    try:
+        yield Resources(kraken=pool)
+    finally:
+        pool.close()
+
+
 MODELS = REPO_MODELS / "tessdata_mixed"
 # Our fine-tuned Tesseract models, used when present (built with `cassiodorus train-tess`; git-ignored).
 # Latin_ce is trained on German Antiqua only: better for German and English on dev, slightly worse for
@@ -128,12 +148,12 @@ def _with_fine_tuned(options: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def default_toolkit(**options: str) -> Toolkit:
+def default_toolkit(resources: Resources | None = None, **options: str) -> Toolkit:
     """The approved tools wired into their slots: Poppler/DjVuLibre, OpenCV, Tesseract (Latin, then Fraktur).
 
     Empty slots (script tagger, judge, typography, cropper) degrade as each stage describes.
     Options (strings, for benchmark variants): tesseract_image = gray | bilevel;
-    tesseract_models = script | lang | lang+script (see adapters.tesseract.book_model);
+    tesseract_models = script | lang | lang+script (see engines.tesseract.book_model);
     tesseract_fraktur, tesseract_latin = the Tesseract script models for Fraktur and Antiqua books, one
       name or per language ("de:Latin_ce,*:Latin"); our fine-tuned models are the default when present
       (FINE_TUNED), unless tessdata is set;
@@ -144,10 +164,11 @@ def default_toolkit(**options: str) -> Toolkit:
     tessdata = folder of Tesseract models to use instead of the system ones;
     engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface);
     second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading
-      (dictionary words, lexicon.py) is kept; kraken_device = cuda:0 | cpu; kraken_latn, kraken_latf =
-      model files under models/kraken/ in place of the defaults (adapters/kraken.py KRAKEN_MODELS);
+      (dictionary words, text/lexicon.py) is kept; kraken_device = cuda:0 | cpu; kraken_latn, kraken_latf =
+      model files under models/kraken/ in place of the defaults (engines/kraken.py KRAKEN_MODELS);
     glyphs = 1: stage 4 cuts and clusters glyphs by shape and corrects letters its nearest neighbours by
-      shape agree are another letter, where that makes a dictionary word (adapters/glyphs.py).
+      shape agree are another letter, where that makes a dictionary word (typography/glyphs.py).
+    resources: from open_resources(); needed for second_reader = kraken.
     """
     from .preprocess.opencv import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
     from .ingest.sources import SourceExtractor
@@ -174,7 +195,8 @@ def default_toolkit(**options: str) -> Toolkit:
 
             device = options.get("kraken_device", "cuda:0")
             models = {k: options[o] for k, o in (("Latn", "kraken_latn"), ("Latf", "kraken_latf")) if options.get(o)}
-            recognizers = [SecondReader(r, device, models) if r.script in ("Latn", "Latf") else r
+            pool = resources.kraken if resources else None
+            recognizers = [SecondReader(r, device, models, pool=pool) if r.script in ("Latn", "Latf") else r
                            for r in recognizers]
     typography = None
     if options.get("glyphs") == "1":

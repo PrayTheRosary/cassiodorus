@@ -86,3 +86,15 @@ class DiscreteGpuTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KrakenPoolTest(unittest.TestCase):
+    def test_one_reader_per_model_and_device_closed_with_the_run(self):
+        from cassiodorus.tools import open_resources
+
+        with open_resources() as resources:
+            pool = resources.kraken
+            first = pool.reader("a.mlmodel", "cpu")
+            self.assertIs(pool.reader("a.mlmodel", "cpu"), first)
+            self.assertIsNot(pool.reader("a.mlmodel", "cuda:0"), first)
+        self.assertEqual(pool._readers, {})  # closed: no worker outlives the run

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .core.config import PROFILES, get_profile
 from .pipeline import STAGES, run_pipeline
-from .tools import default_toolkit
+from .tools import default_toolkit, open_resources
 
 
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
@@ -45,8 +45,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"cassiodorus: no such source: {args.source}", file=sys.stderr)
         return 2
     options = dict(kv.split("=", 1) for kv in args.set)
-    outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile), default_toolkit(**options),
-                            first=args.first, last=args.last, force=args.force, workers=args.workers)
+    with open_resources() as resources:
+        outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile),
+                                default_toolkit(resources, **options), first=args.first, last=args.last,
+                                force=args.force, workers=args.workers)
     for o in outcomes:
         print(f"{o.number} {o.name:11} {o.status}{': ' + o.detail if o.detail else ''}")
     return 1 if any(o.status == "blocked" for o in outcomes) else 0

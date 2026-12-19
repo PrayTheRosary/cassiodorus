@@ -33,7 +33,7 @@ from .scoring import PageScore, adjust, score_page, total
 from .gold import PageGold, tei_pages, wikisource_gold, wikitext_to_text
 from ..model import FURNITURE, TEXT_REGIONS, Page, load_book
 from ..pipeline import STAGES, run_pipeline
-from ..tools import default_toolkit
+from ..tools import default_toolkit, open_resources
 
 GOLD_SAMPLE = 12
 MIN_BODY_CHARS = 300
@@ -221,7 +221,9 @@ def run_sample(book: BenchBook, out: Path, options: dict[str, str], last: int = 
         numbers.append(n)
     if not numbers:
         return None, [], problems or ["no pages"]
-    outcomes = run_pipeline(src, out / "work", get_profile("local"), default_toolkit(**options), last=last)
+    with open_resources() as resources:
+        outcomes = run_pipeline(src, out / "work", get_profile("local"), default_toolkit(resources, **options),
+                                last=last)
     blocked = [o for o in outcomes if o.status == "blocked"]
     if blocked:
         return None, numbers, problems + [blocked[0].detail]
