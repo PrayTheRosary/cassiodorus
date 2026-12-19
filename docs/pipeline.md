@@ -280,7 +280,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    (English dev 0.780 → 0.801, French 0.739 → 0.765, Fraktur 0.750 → 0.784, Missale 0.758 → 0.784,
    a Vietnamese book 0.441 → 0.557; halving gave 0.803, 0.761 and 0.773, a quarter 0.796, 0.758 and
    0.775), and stage 4 runs a fifth faster. The canvas is 375 x 320 pixels, sizes the Fourier
-   transform is fast for. Aligning every print, so that the spacing below measures every word from where its letters really are; a
+   transform is fast for. Every print is aligned so that the spacing below measures every word from where its letters really are; a
    print whose cut is unusual is first found in the mean by template matching within half an x-height.
    When a letter's prints form two clear shapes (2-means on small thumbnails, the smaller group at
    least 10% and well apart), a capital keeps the group seen more in mixed-case words, which sets
