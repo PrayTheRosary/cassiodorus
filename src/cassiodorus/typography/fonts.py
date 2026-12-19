@@ -25,7 +25,7 @@ import re
 import subprocess
 import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
@@ -55,7 +55,12 @@ THUMB = 4  # thumbnails for splitting clusters: canvas reduced this many times
 SPLIT_MIN = 3  # prints each shape needs before a cluster is split...
 SPLIT_SHARE = 0.1  # ...and this share of the cluster's prints...
 SPLIT_DISTANCE = 1.0  # ...and the two shapes' distance, against their spread
-KERN_MIN = 12  # font units
+KERN_MIN = 12
+# letter pairs often cast as one joined sort (roman fi, fl, ff; Fraktur ch, ck, tz, long-s pairs); a pair
+# becomes a ligature glyph when its prints, averaged, are one joined shape
+LIGATURE_CANDIDATES = frozenset({"ch", "ck", "tz", "ſt", "ſſ", "ſi", "ſl", "ſch", "ff", "fi", "fl", "ft", "ffi", "ffl"})
+MIN_LIGATURE = 5  # prints
+JOINED_SHARE = 0.85  # the largest piece of ink spans this share of the pair's ink  # font units
 KERN_PAIRS = 4  # prints of a pair needed before it is kerned
 POTRACE = ("potrace", "--svg", "--turdsize", "4", "--alphamax", "1.0", "--opttolerance", "0.2", "-o", "-", "-")
 
@@ -82,6 +87,7 @@ class _Print:
     thumb: np.ndarray | None = None  # the aligned print, small, for splitting clusters
     group: int = 0  # 0: the shape the font takes for this label; 1: another shape under the same label
     averaged: bool = False  # one of the prints the cluster's shape was averaged from
+    clipped: bool = False  # a letter inside a ligature
 
     def page_x(self, canvas_u: float) -> float:
         """Page x of a canvas column, for this print's placement (the baseline's slope ignored)."""
@@ -101,6 +107,7 @@ class _Shape:
     x_min: float = 0.0  # ink extent, in font units from the canvas's middle column
     x_max: float = 0.0
     groups: tuple[int, int] = (0, 0)  # prints in the font's shape and in another shape under this label
+    clip: bool = False  # averaged from letters cut out of ligatures: its ink ends at its cut
 
     def canvas_u(self, units: float) -> float:
         return units * CANVAS_EM / UPM + _canvas_size()[0] / 2
@@ -236,8 +243,11 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
         for p in ps:
             sampled[p.page].append(p)
     everyone: dict[int, list[_Print]] = defaultdict(list)
-    for p in every:
-        everyone[p.page].append(p)
+    seen: set[int] = set()
+    for p in [*every, *(p for ps in prints.values() for p in ps)]:  # letters cut from ligatures are in no word
+        if id(p) not in seen:
+            seen.add(id(p))
+            everyone[p.page].append(p)
     levels: dict[int, tuple[float, float]] = {}
     sums = {label: np.zeros((height, width), np.float64) for label in prints}
     # pass 1: every print's centre; the sampled ones averaged, centred
@@ -273,6 +283,7 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
                 counts[p.label] += 1
                 p.averaged = True
     shapes = {}
+    clipped = {label: len(label) == 1 and any(p.clipped for p in ps) for label, ps in prints.items()}
     for label, ps in prints.items():
         if not counts[label]:
             continue
@@ -282,7 +293,7 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
         cut = (float(np.median([c[0] for c in cuts])), float(np.median([c[1] for c in cuts])))
         groups = (sum(p.group == 0 for p in ps), sum(p.group == 1 for p in ps))
         shapes[label] = _Shape(label, (sums[label] / counts[label]).astype(np.float32), counts[label], cut,
-                               groups=groups)
+                               groups=groups, clip=clipped.get(label, False))
     for p in every:
         if p.label in shapes and p.thumb is None:
             p.group = 0  # not sampled: taken to be the label's common shape
@@ -310,7 +321,11 @@ def _glyph_bitmap(shape: _Shape) -> np.ndarray:
     keep[main] = True
     for i in range(1, n):
         keep[i] |= left <= centroids[i][0] <= right
-    return keep[labels].astype(np.uint8)
+    out = keep[labels].astype(np.uint8)
+    if shape.clip:  # the main piece runs on into the ligature's other letters
+        out[:, :max(int(shape.cut[0] - margin), 0)] = 0
+        out[:, int(shape.cut[1] + margin) + 1:] = 0
+    return out
 
 
 def _parse_svg_paths(svg: str) -> list[list[tuple]]:
@@ -478,18 +493,29 @@ def _spacing(words: list[list[_Print]], shapes: dict[str, _Shape]) -> _Spacing:
     return _Spacing(lsb, rsb, space, kerning)
 
 
-def _add_kerning(fb: FontBuilder, pairs: dict[tuple[str, str], float]) -> None:
-    if not pairs:
+def _add_features(fb: FontBuilder, kerning: dict[tuple[str, str], float],
+                  ligatures: dict[tuple[str, ...], str]) -> None:
+    """The kern feature, and the liga feature joining letters into the book's ligatures (longest first)."""
+    if not kerning and not ligatures:
         return
-    lines = ["languagesystem DFLT dflt;", "languagesystem latn dflt;", "feature kern {"]
-    lines += [f"    pos {a} {b} {int(v)};" for (a, b), v in sorted(pairs.items())]
-    lines.append("} kern;")
+    lines = ["languagesystem DFLT dflt;", "languagesystem latn dflt;"]
+    if ligatures:
+        lines.append("feature liga {")
+        lines += [f"    sub {' '.join(parts)} by {name};"
+                  for parts, name in sorted(ligatures.items(), key=lambda kv: (-len(kv[0]), kv[0]))]
+        lines.append("} liga;")
+    if kerning:
+        lines.append("feature kern {")
+        lines += [f"    pos {a} {b} {int(v)};" for (a, b), v in sorted(kerning.items())]
+        lines.append("} kern;")
     fb.addOpenTypeFeatures("\n".join(lines))
 
 
 def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Shape], spacing: _Spacing) -> int:
     """The OpenType file; returns how many glyphs it holds (with .notdef and space)."""
-    traced = {label: s for label, s in shapes.items() if s.contours and len(label) == 1}
+    traced = {label: s for label, s in shapes.items() if s.contours}
+    traced = {label: s for label, s in traced.items()
+              if len(label) == 1 or all(ch in traced for ch in label)}  # a ligature needs its letters
     names = {label: _glyph_name(label) for label in traced}
     order = [".notdef", "space", *sorted(names.values())]
     charstrings, metrics = {}, {}
@@ -532,7 +558,7 @@ def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Sha
 
     fb = FontBuilder(UPM, isTTF=False)
     fb.setupGlyphOrder(order)
-    fb.setupCharacterMap({0x20: "space", **{ord(label): name for label, name in names.items()}})
+    fb.setupCharacterMap({0x20: "space", **{ord(label): name for label, name in names.items() if len(label) == 1}})
     ps_name = re.sub(r"[^A-Za-z0-9-]", "", f"{family}-{style_name}")[:63] or "Cassiodorus-Regular"
     fb.setupCFF(ps_name, {"FullName": f"{family} {style_name}"}, charstrings, {})
     fb.setupHorizontalMetrics(metrics)
@@ -548,19 +574,39 @@ def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Sha
     fb.setupOS2(sTypoAscender=ascent, sTypoDescender=descent, sTypoLineGap=0, usWinAscent=ascent,
                 usWinDescent=-descent, sxHeight=int(XHEIGHT_EM * UPM), sCapHeight=cap_height)
     fb.setupPost()
-    if spacing.kerning:
-        _add_kerning(fb, {(names[a], names[b]): v for (a, b), v in spacing.kerning.items()
-                          if a in names and b in names})
+    _add_features(fb, {(names[a], names[b]): v for (a, b), v in spacing.kerning.items() if a in names and b in names},
+                  {tuple(names[ch] for ch in label): name for label, name in names.items() if len(label) > 1})
     path.parent.mkdir(parents=True, exist_ok=True)
     fb.save(str(path))
     return len(order)
 
 
-def _prints(book: Book, glyphs, style: TextStyle) -> tuple[dict[str, list[_Print]], list[list[_Print]]]:
-    """The style's prints by label (single characters, NFC), and every word's prints in order."""
+def _merge(word: list[_Print], ligatures: frozenset[str]) -> list[_Print]:
+    """The word's prints with each run of letters forming a ligature (longest first) made one print."""
+    out: list[_Print] = []
+    i = 0
+    longest = max((len(lig) for lig in ligatures), default=0)
+    while i < len(word):
+        for n in range(min(longest, len(word) - i), 1, -1):
+            run = word[i:i + n]
+            label = "".join(p.label for p in run)
+            if label in ligatures:
+                first = run[0]
+                out.append(replace(first, label=label, x0=min(p.x0 for p in run), x1=max(p.x1 for p in run)))
+                i += n
+                break
+        else:
+            out.append(word[i])
+            i += 1
+    return out
+
+
+def _prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = frozenset()
+            ) -> tuple[dict[str, list[_Print]], list[list[_Print]]]:
+    """The style's prints by label (single characters, NFC, and the given ligatures), and every word's
+    prints in order."""
     xh = _line_xheights(book)
     bases: dict[int, Baseline | None] = {}
-    by_label: dict[str, list[_Print]] = defaultdict(list)
     words: list[list[_Print]] = []
     current: tuple | None = None
     for g in glyphs.glyphs:
@@ -577,8 +623,21 @@ def _prints(book: Book, glyphs, style: TextStyle) -> tuple[dict[str, list[_Print
             words.append([])
             current = key
         words[-1].append(p)
-        if len(label) == 1 and not label.isspace():
-            by_label[label].append(p)
+    whole = words
+    if ligatures:
+        words = [_merge(w, ligatures) for w in words]
+    by_label: dict[str, list[_Print]] = defaultdict(list)
+    for word in words:
+        for p in word:
+            if (len(p.label) == 1 and not p.label.isspace()) or p.label in ligatures:
+                by_label[p.label].append(p)
+    # a letter seen too rarely on its own (German c, nearly always in ch or ck) is built from its
+    # prints inside ligatures, clipped to its cut: the font needs it for the ligature to apply
+    rare = {ch for lig in ligatures for ch in lig if len(by_label.get(ch, ())) < MIN_LIGATURE}
+    for word in whole:
+        for p in word:
+            if p.label in rare and p not in by_label[p.label]:
+                by_label[p.label].append(replace(p, clipped=True))
     rng = np.random.default_rng(0)
     for label, ps in by_label.items():
         if len(ps) > MAX_INSTANCES:
@@ -588,11 +647,38 @@ def _prints(book: Book, glyphs, style: TextStyle) -> tuple[dict[str, list[_Print
     return dict(by_label), words
 
 
+def _joined(shape: _Shape) -> bool:
+    """Whether the glyph is one piece of ink across its width (pieces under 3% of its ink ignored)."""
+    ink = _glyph_bitmap(shape)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    total = stats[1:, cv2.CC_STAT_AREA].sum() if n > 1 else 0
+    pieces = [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= 0.03 * total]
+    if not pieces:
+        return False
+    left = min(stats[i, cv2.CC_STAT_LEFT] for i in pieces)
+    right = max(stats[i, cv2.CC_STAT_LEFT] + stats[i, cv2.CC_STAT_WIDTH] for i in pieces)
+    widest = max(stats[i, cv2.CC_STAT_WIDTH] for i in pieces)
+    return widest >= JOINED_SHARE * (right - left)
+
+
+def _ligatures(book: Book, glyphs, style: TextStyle, workspace: Workspace) -> frozenset[str]:
+    """The candidate pairs this book prints joined."""
+    prints, words = _prints(book, glyphs, style, LIGATURE_CANDIDATES)
+    pairs = {label: ps for label, ps in prints.items() if len(label) > 1 and len(ps) >= MIN_LIGATURE}
+    if not pairs:
+        return frozenset()
+    shapes = _average(book, workspace, pairs, [p for w in words for p in w if p.label in pairs])
+    return frozenset(label for label, s in shapes.items() if _joined(s))
+
+
 def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Workspace,
                family: str = "Cassiodorus") -> tuple[int, dict[str, _Shape], _Spacing]:
     """Build the style's font from the book's cut glyphs (a ShapeClusterer's glyphs()); returns the glyph
     count, the traced shapes and the spacing."""
-    prints, words = _prints(book, glyphs, style)
+    ligatures = _ligatures(book, glyphs, style, workspace)
+    if ligatures:
+        log.info("typography: ligatures %s", " ".join(sorted(ligatures)))
+    prints, words = _prints(book, glyphs, style, ligatures)
     shapes = _average(book, workspace, prints, [p for w in words for p in w])
     for shape in shapes.values():
         _trace(shape)

@@ -92,6 +92,29 @@ class TraceTest(unittest.TestCase):
             self.assertTrue(pairs)  # the kerning feature was compiled
 
 
+class LigatureTest(unittest.TestCase):
+    def test_merge_takes_the_longest_run(self):
+        line = Line("l", Box(0, 0, 100, 30))
+        word = [fonts._Print(0, line, ch, 10 * i, 10 * i + 12, 20.0, False, None) for i, ch in enumerate("affix")]
+        merged = fonts._merge(word, frozenset({"ff", "ffi", "fi"}))
+        self.assertEqual([p.label for p in merged], ["a", "ffi", "x"])
+        self.assertEqual((merged[1].x0, merged[1].x1), (10, 42))
+
+    @unittest.skipUnless(shutil.which("potrace"), "potrace not installed")
+    def test_ligature_glyph_and_substitution(self):
+        shapes = {"f": ring("f", 60), "i": ring("i", 30), "fi": ring("fi", 80)}
+        for s in shapes.values():
+            _trace(s)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "lig.otf"
+            _write_font(path, "Cassiodorus", "s0", shapes, _Spacing({}, {}, 300, {}))
+            font = TTFont(str(path))
+            self.assertIn("uni0066_uni0069", font.getGlyphOrder())
+            self.assertNotIn("uni0066_uni0069", font.getBestCmap().values())
+            features = [r.FeatureTag for r in font["GSUB"].table.FeatureList.FeatureRecord]
+            self.assertIn("liga", features)
+
+
 class InkBaselineTest(unittest.TestCase):
     @staticmethod
     def line(feet: list[tuple[str, int, int]], engine_y: float | None = 110) -> Line:

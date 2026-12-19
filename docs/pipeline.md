@@ -272,8 +272,15 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    on symmetric letters and toward a tenth of the x-height for rare ones) gives each letter's left
    and right bearing; the median remainder per letter pair, where large and seen often enough,
    becomes a kerning pair. The space is the median word gap less the bearings around it.
-5. **Write.** fontTools writes an OpenType CFF font to `stages/04-typography/fonts/<style>-pass<n>.otf`
-   with its name, metrics (x-height, cap height) and kerning feature.
+5. **Ligatures.** Letter pairs often cast as one sort (fi, fl, ff, ffi, ffl; Fraktur ch, ck, tz and
+   long-s pairs) are averaged first as pairs. A pair whose averaged glyph is one joined piece of ink
+   becomes a ligature glyph, which the font's `liga` feature substitutes for its letters (so the text
+   keeps the letters), and its prints leave the single letters. A letter then seen too rarely on its own
+   (German c, nearly always in ch or ck) is built from its prints inside ligatures, clipped to its cut,
+   since the font needs it for the substitution to apply. On a 6-page Fraktur book the joined ch, ck
+   and ſſ raised the line ink IoU from 0.486 to 0.499. (Fraktur ſt and tz are separate in that face.)
+6. **Write.** fontTools writes an OpenType CFF font to `stages/04-typography/fonts/<style>-pass<n>.otf`
+   with its name, metrics (x-height, cap height), kerning and ligature features.
 
 On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), it builds 99 glyphs in about 55 s
 (cutting 8 s). A word set in the font from its letters predicts the measured word's ink width within
