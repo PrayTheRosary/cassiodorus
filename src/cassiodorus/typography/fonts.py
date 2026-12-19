@@ -702,8 +702,7 @@ def _prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = fr
     bases: dict[int, Baseline | None] = {}
     words: list[list[_Print]] = []
     current: tuple | None = None
-    # in reading order: the clusterer's threads hand glyphs back in any order, and the sample below
-    # must not depend on it
+    # in reading order, whatever order the clusterer keeps them in: the sample below depends on it
     order = sorted(glyphs.glyphs, key=lambda g: (g.page, g.line.box.y, g.line.box.x, g.word, g.index))
     for g in order:
         label = unicodedata.normalize("NFC", g.label)

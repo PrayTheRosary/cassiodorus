@@ -271,10 +271,10 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    kept prints by correlation are averaged. Aligned this way, a single print matches its letter's
    averaged shape with an IoU of 0.76 to 0.82 (English dev pages).
 
-   The glyphs are taken in reading order and the sample is seeded, so a build is reproducible: before,
-   the clusterer's threads handed glyphs back in any order, and the 2-means splits and samples (and
-   the line ink IoU, by up to 0.02) changed from run to run. Measured reproducibly on the three dev
-   books (English, French, Fraktur), the template search is worth 0.581 → 0.596, 0.612 → 0.627 and
+   The glyphs are taken in reading order and the sample is seeded. Repeated builds measure the same to
+   within 0.001 line ink IoU. (Once, the same code measured 0.644 and later 0.626 on French; the cause
+   was not found, and the numbers in commits before 0767e3cdec may carry that error.) Measured
+   repeatably on the three dev books (English, French, Fraktur), the template search is worth 0.581 → 0.596, 0.612 → 0.627 and
    0.540 → 0.596; keeping 85% rather than 70% of the prints, 0.596 → 0.621, 0.627 → 0.629 and 0.596 →
    0.615. Seeding the first mean from all prints, or splitting only capitals, did no better.
 3. **Trace.** The mean is cut at the darkness that gives it the median ink area (inside the cut) of
