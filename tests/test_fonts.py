@@ -10,6 +10,7 @@ import numpy as np
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
+from cassiodorus.model import Baseline, Box, Glyph, Line, Word, ink_baseline
 from cassiodorus.typography import fonts
 from cassiodorus.typography.fonts import (CANVAS_XH, UPM, XHEIGHT_EM, _baseline_row, _canvas_size,
                                           _parse_svg_paths, _Shape, _Spacing, _trace, _write_font)
@@ -89,6 +90,29 @@ class TraceTest(unittest.TestCase):
             pairs = [(r.FirstGlyph if hasattr(r, "FirstGlyph") else None)
                      for lookup in font["GPOS"].table.LookupList.Lookup for r in lookup.SubTable]
             self.assertTrue(pairs)  # the kerning feature was compiled
+
+
+class InkBaselineTest(unittest.TestCase):
+    @staticmethod
+    def line(feet: list[tuple[str, int, int]], engine_y: float | None = 110) -> Line:
+        glyphs = [Glyph(ch, Box(x, bottom - 30, 20, 30)) for ch, x, bottom in feet]
+        words = [Word("".join(g.text for g in glyphs), Box(0, 60, 1000, 60), glyphs=glyphs)]
+        base = Baseline(((0, engine_y), (1000, engine_y))) if engine_y is not None else None
+        return Line("l", Box(0, 60, 1000, 60), words, base)
+
+    def test_fits_a_tilted_line_through_the_feet(self):
+        feet = [("n", x, round(100 + 0.004 * (x + 10))) for x in range(0, 1000, 60)]  # 4 px drop
+        base = ink_baseline(self.line(feet))
+        self.assertAlmostEqual(base.y_at(0), 100, delta=0.6)
+        self.assertAlmostEqual(base.y_at(1000), 104, delta=0.6)
+
+    def test_few_feet_move_the_engine_baseline(self):
+        base = ink_baseline(self.line([("n", 100, 106), ("m", 300, 107), ("i", 500, 106), ("g", 700, 125)]))
+        self.assertAlmostEqual(base.y_at(0), 106)  # the g's descender is no foot
+        self.assertAlmostEqual(base.y_at(1000), 106)
+
+    def test_nothing_to_go_by(self):
+        self.assertIsNone(ink_baseline(self.line([("g", 100, 125)], engine_y=None)))
 
 
 class ModuleTest(unittest.TestCase):

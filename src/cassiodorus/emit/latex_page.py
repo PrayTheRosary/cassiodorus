@@ -24,7 +24,7 @@ from pathlib import Path
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
-from ..model import TEXT_REGIONS, Book, Direction, Line, Page, Region, TextStyle, Word
+from ..model import TEXT_REGIONS, Book, Direction, Line, Page, Region, TextStyle, Word, ink_baseline
 from ..text.scripts import POLYGLOSSIA, script_info
 from .runs import style_runs
 
@@ -202,7 +202,8 @@ def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles
     words = sorted((w for w in line.words if w.text), key=lambda w: w.box.x)
     if not words:
         return ""
-    base_y = line.baseline.y_at(line.box.x) if line.baseline else line.box.bottom
+    base = ink_baseline(line)
+    base_y = base.y_at(line.box.x) if base else line.box.bottom
     y = _bp(page.height - base_y, dpi)
     parts, x, cursor, past = [], None, words[0].box.x, 0.0
     for word in words:
@@ -217,7 +218,9 @@ def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles
             if abs(gap) >= 0.01:
                 parts.append(f"\\kern{gap:.2f}bp")
         width = max(_bp(word.box.w, dpi) + left + right, 0.5)
-        parts.append(f"\\cew{{{width:.2f}bp}}{{{_word_tex(word, font_cmds, styles)}}}")
+        tex = f"\\cew{{{width:.2f}bp}}{{{_word_tex(word, font_cmds, styles)}}}"
+        rise = _bp(base_y - base.y_at(word.box.x + word.box.w / 2), dpi) if base else 0.0
+        parts.append(f"\\raisebox{{{rise:.2f}bp}}{{{tex}}}" if abs(rise) >= 0.05 else tex)
         cursor, past = word.box.x + word.box.w, right
     return (f"\\put({x:.2f},{y:.2f}){{\\fontsize{{{size:.2f}bp}}{{{size * 1.2:.2f}bp}}\\selectfont "
             f"{''.join(parts)}}}")

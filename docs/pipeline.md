@@ -278,8 +278,10 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
 On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), it builds 99 glyphs in about 55 s
 (cutting 8 s). A word set in the font from its letters predicts the measured word's ink width within
 2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
-lines cover the scan's ink with a median intersection-over-union of 0.60 per line (0.50 before the
-side bearings were used to place words, and lower in FreeSerif). Known gaps: accented letters with
+lines cover the scan's ink with a median intersection-over-union of 0.64 per line (FreeSerif: 0.44;
+0.50 before words were placed by their side bearings, 0.60 before lines stood on their letters' feet
+rather than Tesseract's baseline). `runs/fontlab/offsets.py WORK` measures this from a compiled
+`book.pdf`. Known gaps: accented letters with
 few prints are noisy; the hook of f and the right of é are slightly short; small capitals are left
 out rather than built as a style of their own; letters Tesseract misread ("[" for I) add stray
 prints.
@@ -363,7 +365,11 @@ slot is empty: these regions are flagged and keep an empty image reference.
   and the processing record.
 - **LuaLaTeX** (`emit/latex_page.py`): one PDF page per scanned page at the same size. Each line is
   placed at its measured baseline and each word at its measured left edge, scaled horizontally to its
-  measured width, so words stand where the scan has them and the text stays selectable. The font size
+  measured width, so words stand where the scan has them and the text stays selectable. The baseline
+  is where the letters stand (`model/measure.py`): a line fitted through the feet of the line's
+  flat-footed letters (i, k, l, m, n, r, u), since Tesseract's baseline sits up to 6 px below the ink
+  and tilts by up to ±5 px end to end, differently on every line; each word is raised or lowered onto
+  it. The font builder uses the same baseline. The font size
   comes from the ink height of x-height letters (a, c, e, m, n, o, ...): one size per block, the median
   of its lines, so a line without round letters or one touching a drop cap is not set smaller or
   larger than its neighbours; a line keeps its own size only where enough letters show one that

@@ -35,7 +35,7 @@ from fontTools.misc.bezierTools import calcCubicBounds
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 
 from ..core.workspace import Workspace
-from ..model import Book, Font, Line, Page, TextStyle
+from ..model import Baseline, Book, Font, Line, Page, TextStyle, ink_baseline
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +75,8 @@ class _Print:
     x1: int
     xh: float  # its line's x-height, in page pixels
     in_mixed_case: bool  # its word has both capitals and lowercase letters
-    centre: float = 0.0  # ink centroid inside the cut, in page pixels: the canvas's middle column
+    base: Baseline | None  # where its line's letters stand (model.ink_baseline)
+    centre: float = 0.0  # ink centroid inside the cut, in page pixel edges: the canvas's middle column
     shift: tuple[float, float] = (0.0, 0.0)  # alignment to its cluster's mean, in canvas pixels
     score: float = 0.0  # correlation with its cluster's mean once aligned
     thumb: np.ndarray | None = None  # the aligned print, small, for splitting clusters
@@ -146,8 +147,8 @@ def _warp(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> np.ndarra
     centre = p.centre
     width, height = _canvas_size()
     s = CANVAS_XH / p.xh  # canvas pixels per page pixel
-    base = p.line.baseline
-    y0 = base.y_at(int(centre)) if base else float(p.line.box.bottom)
+    base = p.base
+    y0 = base.y_at(centre) if base else float(p.line.box.bottom)
     if base and len(base.points) >= 2:
         (ax, ay), (bx, by) = base.points[0], base.points[-1]
         angle = np.arctan2(by - ay, bx - ax) if bx != ax else 0.0
@@ -155,9 +156,11 @@ def _warp(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> np.ndarra
         angle = 0.0
     c, sn = np.cos(angle), np.sin(angle)
     u0, v0 = width / 2 + p.shift[0], _baseline_row() + p.shift[1]
-    # canvas (u, v) -> page (x, y): x = centre + (c*(u-u0) - sn*(v-v0)) / s, y = y0 + (sn*(u-u0) + c*(v-v0)) / s
-    m = np.array([[c / s, -sn / s, centre - (c * u0 - sn * v0) / s],
-                  [sn / s, c / s, y0 - (sn * u0 + c * v0) / s]], dtype=np.float64)
+    # in pixel edges, canvas (U, V) -> page (X, Y): X = centre + (c*(U-u0) - sn*(V-v0)) / s,
+    # Y = y0 + (sn*(U-u0) + c*(V-v0)) / s; OpenCV maps pixel centres: U = u + 0.5, x = X - 0.5
+    a = np.array([[c / s, -sn / s], [sn / s, c / s]])
+    t = np.array([centre, y0]) - a @ np.array([u0, v0]) + a @ np.array([0.5, 0.5]) - 0.5
+    m = np.hstack([a, t[:, None]]).astype(np.float64)
     warped = cv2.warpAffine(gray, m, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                             borderMode=cv2.BORDER_CONSTANT, borderValue=255)
     paper, ink = levels
@@ -171,7 +174,7 @@ def _centroid(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> float
     dark = np.clip((paper - gray[y0:y1, x0:x1].astype(np.float32)) / (paper - ink), 0.0, 1.0)
     cols = dark.sum(axis=0)
     total = float(cols.sum())
-    return x0 + (float((cols * np.arange(cols.size)).sum()) / total if total > 0 else (x1 - x0) / 2)
+    return x0 + (float((cols * (np.arange(cols.size) + 0.5)).sum()) / total if total > 0 else (x1 - x0) / 2)
 
 
 def _phase_shift(mean: np.ndarray, img: np.ndarray) -> tuple[float, float]:
@@ -556,6 +559,7 @@ def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Sha
 def _prints(book: Book, glyphs, style: TextStyle) -> tuple[dict[str, list[_Print]], list[list[_Print]]]:
     """The style's prints by label (single characters, NFC), and every word's prints in order."""
     xh = _line_xheights(book)
+    bases: dict[int, Baseline | None] = {}
     by_label: dict[str, list[_Print]] = defaultdict(list)
     words: list[list[_Print]] = []
     current: tuple | None = None
@@ -565,7 +569,9 @@ def _prints(book: Book, glyphs, style: TextStyle) -> tuple[dict[str, list[_Print
             continue
         text = g.line.words[g.word].text
         mixed = any(ch.isupper() for ch in text) and any(ch.islower() for ch in text)
-        p = _Print(g.page, g.line, label, g.x0, g.x1, xh[id(g.line)], mixed)
+        if id(g.line) not in bases:
+            bases[id(g.line)] = ink_baseline(g.line)
+        p = _Print(g.page, g.line, label, g.x0, g.x1, xh[id(g.line)], mixed, bases[id(g.line)])
         key = (g.page, id(g.line), g.word)
         if key != current:
             words.append([])
