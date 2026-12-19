@@ -23,6 +23,7 @@ from __future__ import annotations
 import functools
 from concurrent.futures import ThreadPoolExecutor
 import logging
+import time
 import re
 import subprocess
 import unicodedata
@@ -376,12 +377,29 @@ def _area_level(mean: np.ndarray, area: float) -> float:
     return float(values[k])
 
 
-def _by_page(book: Book, workspace: Workspace, pages: set[int], work, workers: int):
+PROGRESS_EVERY = 30.0  # seconds between progress lines of a long walk over the pages
+
+
+def _by_page(book: Book, workspace: Workspace, pages: set[int], work, workers: int, what: str = ""):
     """(page, work(page, gray)) for each of the pages that has a gray image, in page order; `workers`
     pages at a time (OpenCV leaves Python while it works), a batch at a time so that only a few pages'
-    results are held."""
+    results are held. On a long walk, logs how far it has got under the name `what`."""
     todo = [page for page in book.pages if page.index in pages]
+    yield from _progress(_walk(todo, workspace, work, workers), len(todo), what)
 
+
+def _progress(results, total: int, what: str):
+    start = last = time.monotonic()
+    for done, item in enumerate(results, 1):
+        now = time.monotonic()
+        if what and now - last >= PROGRESS_EVERY and done < total:
+            log.info("%s: %d of %d pages (%.0f s)", what, done, total, now - start)
+            last = now
+        yield item
+
+
+def _walk(todo: list[Page], workspace: Workspace, work, workers: int):
+    """(page, work(page, gray)) for each page of todo with a gray image, `workers` at a time."""
     def run(page: Page):
         rel = page.images.gray or page.images.master
         gray = cv2.imread(str(workspace.abs(rel)), cv2.IMREAD_GRAYSCALE) if rel else None
@@ -443,7 +461,7 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
                 part_counts[p.label] += 1
         return mine, (part_sums, part_counts)
 
-    for _, (mine, part) in _by_page(book, workspace, set(everyone), centre, workers):
+    for _, (mine, part) in _by_page(book, workspace, set(everyone), centre, workers, "averaging: centring prints"):
         levels.update(mine)
         _add(sums, counts, part)
     means = {label: sums[label] / max(counts[label], 1) for label in prints}
@@ -471,7 +489,7 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
                 p.thumb = cv2.resize(img, small, interpolation=cv2.INTER_AREA)
         return True
 
-    for _ in _by_page(book, workspace, set(everyone), align, workers):
+    for _ in _by_page(book, workspace, set(everyone), align, workers, "averaging: aligning prints"):
         pass
     split = {label: c for label, ps in prints.items() if (c := _split(ps)) is not None}
     unsampled: dict[int, list[_Print]] = defaultdict(list)  # prints of a split label not sampled: which shape?
@@ -512,7 +530,7 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
         return (part_sums, part_counts), part_areas
 
     pages = set(sampled) | {page for page, ps in unsampled.items() if ps}
-    for _, (part, part_areas) in _by_page(book, workspace, pages, average, workers):
+    for _, (part, part_areas) in _by_page(book, workspace, pages, average, workers, "averaging: summing prints"):
         _add(sums, counts, part)
         for label, area in part_areas:
             areas[label].append(area)
@@ -534,7 +552,7 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
         return part
 
     fits: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-    for _, part in _by_page(book, workspace, set(sampled), fit, workers):
+    for _, part in _by_page(book, workspace, set(sampled), fit, workers, "averaging: fitting darkness"):
         for key, (shared, either) in part.items():
             fits[key] = (fits[key][0] + shared, fits[key][1] + either) if key in fits else (shared, either)
     shapes = {}
@@ -1044,16 +1062,24 @@ def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Work
                family: str = "Cassiodorus", workers: int = 1) -> tuple[int, dict[str, _Shape], _Spacing]:
     """Build the style's font from the book's cut glyphs (a ShapeClusterer's glyphs()); returns the glyph
     count, the traced shapes and the spacing."""
+    began = time.monotonic()
     ligatures = _ligatures(book, glyphs, style, workspace, workers)
-    if ligatures:
-        log.info("typography: ligatures %s", " ".join(sorted(ligatures)))
+    log.info("font %s: ligatures %s (%.1f s)", style.id, " ".join(sorted(ligatures)) or "none",
+             time.monotonic() - began)
+    began = time.monotonic()
     prints, words = _prints(book, glyphs, style, ligatures)
+    log.info("font %s: %d prints of %d letters in %d words (%.1f s)", style.id, sum(len(v) for v in prints.values()),
+             len(prints), len(words), time.monotonic() - began)
+    began = time.monotonic()
     shapes = _average(book, workspace, prints, [p for w in words for p in w], workers)
+    log.info("font %s: %d average shapes (%.1f s)", style.id, len(shapes), time.monotonic() - began)
+    began = time.monotonic()
     for shape in shapes.values():
         _trace(shape)
     spacing = _spacing(words, shapes)
     count = _write_font(path, family, style.id, shapes, spacing)
     _set_origins(words, shapes, spacing)
+    log.info("font %s: traced, spaced and written (%.1f s)", style.id, time.monotonic() - began)
     return count, shapes, spacing
 
 

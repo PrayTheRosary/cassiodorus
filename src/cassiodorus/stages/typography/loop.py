@@ -23,12 +23,16 @@ chosen (and swapped) after the tool review.
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Font, Line, Page, TextStyle, WordRef
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -148,27 +152,54 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
     previous: float | None = None
     fonts: list[Font] = []
     matches: list[LineMatch] = []
+    log.info("typography: %d lines on %d pages, at most %d passes", len(lines),
+             len({page.index for page, _ in lines}), max_iterations)
+    start = time.monotonic()
     for iteration in range(1, max_iterations + 1):
+        began = step = time.monotonic()
+
+        def took() -> str:  # the time since the last step, for the log
+            nonlocal step
+            now, last = time.monotonic(), step
+            step = now
+            return f"{now - last:.1f} s"
+
         labels = parts.labeler.assign(book, fonts, policy, workspace)
+        log.info("typography pass %d: %d styles (%s); %d words restyled, %d rescripted (%s)", iteration,
+                 len(labels.styles), ", ".join(s.id for s in labels.styles), labels.restyled,
+                 len(labels.rescripted), took())
         reread_changed = reread(labels.rescripted) if reread and labels.rescripted else 0
+        if labels.rescripted:
+            log.info("typography pass %d: %d words read again, %d changed (%s)", iteration,
+                     len(labels.rescripted), reread_changed, took())
         clusters = parts.glyphs.refine(book, fonts, matches, iteration, workspace)
+        log.info("typography pass %d: %d clusters, %d cuts moved (%s)", iteration, clusters.clusters,
+                 clusters.moved, took())
         fonts = [parts.fonts.build(book, style, iteration, workspace) for style in labels.styles]
         for style, font in zip(labels.styles, fonts):
             style.font_id = font.id
         book.styles, book.fonts = labels.styles, fonts
+        log.info("typography pass %d: %d fonts built (%s)", iteration, len(fonts), took())
         matches = [parts.comparer.compare(page, line, fonts, workspace) for page, line in lines]
         mean = sum(m.score for m in matches) / len(matches)
+        log.info("typography pass %d: %d lines compared, mean match %.4f (%s)", iteration, len(matches), mean,
+                 took())
         corrections = parts.corrector.correct(book, matches, workspace)
+        log.info("typography pass %d: %d letters corrected (%s); pass took %.1f s", iteration, corrections,
+                 took(), time.monotonic() - began)
         stats = PassStats(iteration, len(labels.styles), labels.restyled, len(labels.rescripted), reread_changed,
                           clusters, mean, corrections)
         report.passes.append(stats)
         if stats.relabelled == 0 and clusters.changed == 0:
             if corrections == 0:
                 report.stopped_because = "stable: no labels, clusters or text changed"
-                return report
+                break
             if previous is not None and mean - previous < min_gain:
                 report.stopped_because = f"match gain under {min_gain}"
-                return report
+                break
         previous = mean
-    report.stopped_because = "iteration cap"
+    else:
+        report.stopped_because = "iteration cap"
+    log.info("typography: stopped after %d passes, %.1f s (%s)", len(report.passes), time.monotonic() - start,
+             report.stopped_because)
     return report

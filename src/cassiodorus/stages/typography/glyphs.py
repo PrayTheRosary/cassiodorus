@@ -23,6 +23,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 import logging
+import time
 import unicodedata
 
 import cv2
@@ -381,15 +382,23 @@ class ShapeClusterer:
                workspace: Workspace) -> ClusterChanges:
         moved = 0
         if self._data is None or iteration == 1:
+            began = time.monotonic()
             self._inks = {p.index: ink for p in book.pages if (ink := _ink(p, workspace)) is not None}
             self._data = _collect(book)
+            log.info("glyphs: %d glyphs on %d pages loaded (%.1f s)", len(self._data.glyphs), len(self._inks),
+                     time.monotonic() - began)
+            began = time.monotonic()
             _initial_cuts(self._data, self._inks)
             _measure(self._data, self._inks, {})
+            log.info("glyphs: first cuts measured (%.1f s)", time.monotonic() - began)
             changed = None
             for round_ in range(FIRST_RECUTS):  # the recognizer's cuts against first average shapes
+                began = time.monotonic()
                 protos = _prototypes(self._data)
                 _measure(self._data, self._inks, protos)
                 changed = _recut(self._data, self._inks, protos, changed if round_ >= FULL_RECUTS else None)
+                log.info("glyphs: recut round %d of at most %d: %d boundaries moved, %d letter shapes (%.1f s)",
+                         round_ + 1, FIRST_RECUTS, len(changed), len(protos), time.monotonic() - began)
                 if not changed:
                     break
         else:
@@ -431,6 +440,7 @@ class NeighbourCorrector:
         lexicons = _lexicons(book)
         if data is None or not lexicons:
             return 0
+        began = time.monotonic()
         rows, shapes = [], []
         for i, g in enumerate(data.glyphs):
             ink = inks.get(g.page)
@@ -440,8 +450,11 @@ class NeighbourCorrector:
                 shapes.append(shape)
         if len(rows) <= NEIGHBOURS * 10:
             return 0
+        log.info("glyphs: corrector: %d shapes cut (%.1f s)", len(shapes), time.monotonic() - began)
+        began = time.monotonic()
         z = _projected(np.array(shapes, np.float32))
         near = _neighbours(z)
+        log.info("glyphs: corrector: nearest neighbours found (%.1f s)", time.monotonic() - began)
         labels = np.array([data.glyphs[i].label for i in rows])
         book_words = _book_words(book)
         changed = 0

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import copy
 import json
-import logging
 from dataclasses import asdict
 
 from cassiodorus.shared.core.run import RunEnv, stage, with_flags
@@ -19,7 +18,6 @@ from cassiodorus.stages.recognize.router import Router
 from cassiodorus.stages.recognize.stage import readers
 from .loop import LabelPolicy, run_font_loop
 
-log = logging.getLogger(__name__)
 
 
 def _reread_in_place(router: Router, book: Book, refs: list[WordRef], workspace: Workspace) -> tuple[int, list[str]]:
@@ -60,10 +58,6 @@ def rebuild_fonts(book: Book, env: RunEnv) -> Book:
     profile = env.profile
     report = run_font_loop(work, env.workspace, parts, profile.max_font_iterations, profile.font_loop_min_gain,
                            LabelPolicy(profile.relabel_margin, profile.min_style_support), reread)
-    for p in report.passes:
-        log.info("typography pass %d: %d clusters, %d cuts moved, match %.4f, %d letters corrected",
-                 p.iteration, p.clusters.clusters, p.clusters.moved, p.mean_match, p.corrections)
-    log.info("typography: stopped (%s)", report.stopped_because)
     out = env.workspace.stage_dir(4, "typography") / "loop.json"
     out.write_text(json.dumps({"stopped_because": report.stopped_because,
                                "passes": [asdict(p) for p in report.passes],
