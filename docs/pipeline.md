@@ -319,9 +319,12 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    onto a neighbour (a thin l onto the stem of the i beside it, in 4% of English letter pairs) and gets
    no origin: stage 7 sets it by the font's advance. A whole word letterspaced wider keeps its origins.
 
-On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 builds 99 glyphs in about 48 s,
-on one core (pages are read five times; phase correlation of each of the 21,000 prints is most of the
-rest). A word set in the font from its letters predicts the measured word's ink width within
+On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes 58 s
+with one page worker and 25 s with eight (`--workers`): the font builder's passes over the pages run in
+threads, since OpenCV, which does nearly all of their work (phase correlation of each of the 21,000
+prints most of all), runs outside Python; each pass's per-page sums are added in page order, so a
+build is the same however many workers there are. On the 40-page Missale the roman font took 153 s
+on one core, phase correlation 89 s of it. A word set in the font from its letters predicts the measured word's ink width within
 2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
 lines cover the scan's ink with a median intersection-over-union of 0.74 per line, and 0.93 counting
 ink within 1 px of the other's as matched (F1); FreeSerif: 0.44. On the English and Fraktur dev

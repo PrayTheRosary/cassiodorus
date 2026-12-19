@@ -21,6 +21,7 @@ Fonts are CFF-flavoured OpenType (potrace draws cubic curves), written with font
 from __future__ import annotations
 
 import functools
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import re
 import subprocess
@@ -159,6 +160,13 @@ def _darkness(gray: np.ndarray, line: Line) -> tuple[float, float]:
     return float(paper), float(min(ink, paper - 32))
 
 
+@functools.lru_cache(maxsize=4096)
+def _darkness_table(levels: tuple[float, float]) -> np.ndarray:
+    """Darkness (0 paper .. 1 ink) of each gray value, for a line's paper and ink levels."""
+    paper, ink = levels
+    return np.clip((paper - np.arange(256, dtype=np.float32)) / (paper - ink), 0.0, 1.0).astype(np.float32)
+
+
 def _warp(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> np.ndarray:
     """The print resampled onto the canvas as darkness (0 paper .. 1 ink), its centre on the canvas's
     middle column and its baseline on the baseline row, shifted by p.shift."""
@@ -181,8 +189,7 @@ def _warp(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> np.ndarra
     m = np.hstack([a, t[:, None]]).astype(np.float64)
     warped = cv2.warpAffine(gray, m, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                             borderMode=cv2.BORDER_CONSTANT, borderValue=255)
-    paper, ink = levels
-    return np.clip((paper - warped.astype(np.float32)) / (paper - ink), 0.0, 1.0)
+    return cv2.LUT(warped, _darkness_table(levels))  # in OpenCV, out of Python: pages are read in threads
 
 
 def _centroid(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> float:
@@ -228,16 +235,6 @@ def _cut_ink(ink: np.ndarray, p: _Print) -> int:
     y = p.base.y_at(p.centre) if p.base else float(p.line.box.bottom)
     y0, y1 = max(int(round(y - CANVAS_ABOVE * em)), 0), int(round(y + CANVAS_BELOW * em))
     return int(ink[y0:y1, max(p.x0, 0):p.x1].sum() * (CANVAS_XH / p.xh) ** 2)
-
-
-def _gray_pages(book: Book, workspace: Workspace, pages: set[int]):
-    for page in book.pages:
-        if page.index not in pages:
-            continue
-        rel = page.images.gray or page.images.master
-        gray = cv2.imread(str(workspace.abs(rel)), cv2.IMREAD_GRAYSCALE) if rel else None
-        if gray is not None:
-            yield page, gray
 
 
 def _split(ps: list[_Print]) -> None:
@@ -321,8 +318,39 @@ def _area_level(mean: np.ndarray, area: float) -> float:
     return float(np.clip(values[k], *LEVEL_RANGE))
 
 
+def _by_page(book: Book, workspace: Workspace, pages: set[int], work, workers: int):
+    """(page, work(page, gray)) for each of the pages that has a gray image, in page order; `workers`
+    pages at a time (OpenCV leaves Python while it works), a batch at a time so that only a few pages'
+    results are held."""
+    todo = [page for page in book.pages if page.index in pages]
+
+    def run(page: Page):
+        rel = page.images.gray or page.images.master
+        gray = cv2.imread(str(workspace.abs(rel)), cv2.IMREAD_GRAYSCALE) if rel else None
+        return None if gray is None else work(page, gray)
+
+    if workers <= 1:
+        for page in todo:
+            result = run(page)
+            if result is not None:
+                yield page, result
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for i in range(0, len(todo), workers):
+            batch = todo[i:i + workers]
+            for page, result in zip(batch, pool.map(run, batch)):
+                if result is not None:
+                    yield page, result
+
+
+def _add(sums: dict[str, np.ndarray], counts: dict[str, int], part: tuple[dict, dict]) -> None:
+    for label, image in part[0].items():
+        sums[label] += image
+        counts[label] += part[1][label]
+
+
 def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
-             every: list[_Print]) -> dict[str, _Shape]:
+             every: list[_Print], workers: int = 1) -> dict[str, _Shape]:
     """Each cluster's aligned mean on the canvas. Every print gets its centre; the sampled ones their
     alignment, score and shape group."""
     width, height = _canvas_size()
@@ -340,16 +368,26 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
     sums = {label: np.zeros((height, width), np.float64) for label in prints}
     counts = {label: 0 for label in prints}
     reliable = {id(p) for ps in prints.values() for p in _typical_cuts(ps)}
+
     # pass 1: every print's centre; the sampled ones whose cut is of the usual width averaged, centred
-    for page, gray in _gray_pages(book, workspace, set(everyone)):
+    def centre(page: Page, gray: np.ndarray):
+        mine: dict[int, tuple[float, float]] = {}
         for p in everyone[page.index]:
-            if id(p.line) not in levels:
-                levels[id(p.line)] = _darkness(gray, p.line)
-            p.centre = _centroid(gray, p, levels[id(p.line)])
+            if id(p.line) not in mine:
+                mine[id(p.line)] = _darkness(gray, p.line)
+            p.centre = _centroid(gray, p, mine[id(p.line)])
+        part_sums: dict[str, np.ndarray] = {}
+        part_counts: dict[str, int] = defaultdict(int)
         for p in sampled[page.index]:
             if id(p) in reliable:
-                sums[p.label] += _warp(gray, p, levels[id(p.line)])
-                counts[p.label] += 1
+                img = _warp(gray, p, mine[id(p.line)])
+                part_sums[p.label] = part_sums[p.label] + img if p.label in part_sums else img.astype(np.float64)
+                part_counts[p.label] += 1
+        return mine, (part_sums, part_counts)
+
+    for _, (mine, part) in _by_page(book, workspace, set(everyone), centre, workers):
+        levels.update(mine)
+        _add(sums, counts, part)
     means = {label: sums[label] / max(counts[label], 1) for label in prints}
     spans = {label: _canvas_span([p for p in ps if id(p) in reliable]) for label, ps in prints.items()}
     # pass 2: find each sampled print with an unusual cut in its cluster's mean; align all finely
@@ -357,7 +395,8 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
     small = (width // THUMB, height // THUMB)
     is_sampled = {id(p) for ps in prints.values() for p in ps}
     typical = {label: set(map(id, _typical_cuts(ps))) for label, ps in _by_label(everyone, prints).items()}
-    for page, gray in _gray_pages(book, workspace, set(everyone)):
+
+    def align(page: Page, gray: np.ndarray):
         for p in everyone[page.index]:
             if p.label not in means:
                 continue
@@ -370,6 +409,10 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
                 img = _warp(gray, p, lv)
                 p.score = _correlation(means[p.label], img)
                 p.thumb = cv2.resize(img, small, interpolation=cv2.INTER_AREA)
+        return True
+
+    for _ in _by_page(book, workspace, set(everyone), align, workers):
+        pass
     for ps in prints.values():
         _split(ps)
     # pass 3: average the font's shape from its best-fitting prints
@@ -381,20 +424,30 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
     counts = {label: 0 for label in prints}
     areas: dict[str, list[int]] = defaultdict(list)
     window = AREA_WINDOW * CANVAS_XH
-    for page, gray in _gray_pages(book, workspace, set(sampled)):
+
+    def average(page: Page, gray: np.ndarray):
         ink = _bilevel(page, workspace)
+        part_sums: dict[str, np.ndarray] = {}
+        part_counts: dict[str, int] = defaultdict(int)
+        part_areas: list[tuple[str, int]] = []
         for p in sampled[page.index]:
             if p.group == 0 and p.score >= cutoff[p.label]:
                 img = _warp(gray, p, levels[id(p.line)])
-                sums[p.label] += img
-                counts[p.label] += 1
+                part_sums[p.label] = part_sums[p.label] + img if p.label in part_sums else img.astype(np.float64)
+                part_counts[p.label] += 1
                 p.averaged = True
                 if ink is not None:
-                    areas[p.label].append(_cut_ink(ink, p))
+                    part_areas.append((p.label, _cut_ink(ink, p)))
                 else:
                     lo = int(max((p.x0 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] - window, 0))
                     hi = int((p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] + window)
-                    areas[p.label].append(int((img[:, lo:hi] >= 0.5).sum()))
+                    part_areas.append((p.label, int((img[:, lo:hi] >= 0.5).sum())))
+        return (part_sums, part_counts), part_areas
+
+    for _, (part, part_areas) in _by_page(book, workspace, set(sampled), average, workers):
+        _add(sums, counts, part)
+        for label, area in part_areas:
+            areas[label].append(area)
     shapes = {}
     clipped = {label: len(label) == 1 and any(p.clipped for p in ps) for label, ps in prints.items()}
     for label, ps in prints.items():
@@ -790,13 +843,13 @@ def _joined(shape: _Shape) -> bool:
     return widest >= JOINED_SHARE * (right - left)
 
 
-def _ligatures(book: Book, glyphs, style: TextStyle, workspace: Workspace) -> frozenset[str]:
+def _ligatures(book: Book, glyphs, style: TextStyle, workspace: Workspace, workers: int = 1) -> frozenset[str]:
     """The candidate pairs this book prints joined."""
     prints, words = _prints(book, glyphs, style, LIGATURE_CANDIDATES)
     pairs = {label: ps for label, ps in prints.items() if len(label) > 1 and len(ps) >= MIN_LIGATURE}
     if not pairs:
         return frozenset()
-    shapes = _average(book, workspace, pairs, [p for w in words for p in w if p.label in pairs])
+    shapes = _average(book, workspace, pairs, [p for w in words for p in w if p.label in pairs], workers)
     return frozenset(label for label, s in shapes.items() if _joined(s))
 
 
@@ -875,14 +928,14 @@ def _set_origins(words: list[list[_Print]], shapes: dict[str, _Shape], spacing: 
 
 
 def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Workspace,
-               family: str = "Cassiodorus") -> tuple[int, dict[str, _Shape], _Spacing]:
+               family: str = "Cassiodorus", workers: int = 1) -> tuple[int, dict[str, _Shape], _Spacing]:
     """Build the style's font from the book's cut glyphs (a ShapeClusterer's glyphs()); returns the glyph
     count, the traced shapes and the spacing."""
-    ligatures = _ligatures(book, glyphs, style, workspace)
+    ligatures = _ligatures(book, glyphs, style, workspace, workers)
     if ligatures:
         log.info("typography: ligatures %s", " ".join(sorted(ligatures)))
     prints, words = _prints(book, glyphs, style, ligatures)
-    shapes = _average(book, workspace, prints, [p for w in words for p in w])
+    shapes = _average(book, workspace, prints, [p for w in words for p in w], workers)
     for shape in shapes.values():
         _trace(shape)
     spacing = _spacing(words, shapes)
@@ -894,15 +947,16 @@ def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Work
 class TracedFonts:
     """FontBuilder: fonts traced from the clusterer's glyphs (see the module docstring)."""
 
-    def __init__(self, clusterer):
+    def __init__(self, clusterer, workers: int = 1):
         self.clusterer = clusterer
+        self.workers = workers  # pages read at once
 
     def build(self, book: Book, style: TextStyle, iteration: int, workspace: Workspace) -> Font:
         glyphs = self.clusterer.glyphs()
         if glyphs is None:
             return Font(f"placeholder-{style.id}", "placeholder", iteration=iteration)
         path = workspace.stage_dir(4, "typography") / "fonts" / f"{style.id}-pass{iteration}.otf"
-        count, _, _ = build_font(book, glyphs, style, path, workspace)
+        count, _, _ = build_font(book, glyphs, style, path, workspace, workers=self.workers)
         log.info("typography: font %s, %d glyphs", path.name, count)
         scripts = Counter(w.script for p in book.pages for r in p.regions for ln in r.lines for w in ln.words
                           if w.script and w.style_id in (None, style.id))

@@ -80,7 +80,7 @@ class Toolkit:
     script_tagger: ScriptTagger | None = None
     recognizers: list[Recognizer] = field(default_factory=list)
     judge: Judge | None = None
-    typography: Callable[[], TypographyParts] | None = None  # fresh font-loop parts for each run
+    typography: Callable[..., TypographyParts] | None = None  # fresh font-loop parts for each run (workers=)
     structure: StructureAnalyzer | None = None
     cropper: Cropper | None = None
     settings: Settings = Settings()

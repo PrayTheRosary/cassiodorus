@@ -449,14 +449,15 @@ class ClusterFit:
         return LineMatch(line.id, self.clusterer.mean_fit(line))
 
 
-def glyph_parts(correct: bool = True, fonts: bool = False) -> TypographyParts:
+def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1) -> TypographyParts:
     """Stage 4 parts for one book run: shape clusters; the neighbour corrector when `correct`; when
-    `fonts`, roman and italic styles told by slant (typography/styles.py) and fonts traced from the
-    clusters (typography/fonts.py), else one style and placeholder fonts."""
+    `fonts`, roman, italic and bold styles told from the words' pixels (typography/styles.py) and fonts
+    traced from the clusters (typography/fonts.py), reading `workers` pages at once; else one style and
+    placeholder fonts."""
     from .fonts import TracedFonts
     from .styles import SlantStyles
 
     clusterer = ShapeClusterer()
     return TypographyParts(SlantStyles() if fonts else OneStyle(), clusterer,
-                           TracedFonts(clusterer) if fonts else PlaceholderFonts(),
+                           TracedFonts(clusterer, workers) if fonts else PlaceholderFonts(),
                            ClusterFit(clusterer), NeighbourCorrector(clusterer) if correct else NoCorrections())

@@ -26,6 +26,8 @@ from .loop import LabelPolicy, Labels
 log = logging.getLogger(__name__)
 
 SLANTS = np.arange(-10.0, 31.0, 1.0)  # shears tried, in degrees (positive leans right, as italic does)
+TANGENTS = np.tan(np.radians(SLANTS))
+SLANT_HEIGHT = 40  # pixels: a taller word is measured shrunk to this height
 ITALIC_SLANT = 8.0  # degrees: a word slanting this much or more is italic
 MIN_LETTERS = 3  # letters a word needs for its slant or weight to be measured
 BOLD = 1.3  # a word whose strokes are this much heavier than the book's median (for its x-height) is bold
@@ -33,19 +35,25 @@ BOLD = 1.3  # a word whose strokes are this much heavier than the book's median 
 
 def word_slant(ink: np.ndarray) -> float:
     """The shear, in degrees, that makes the word's ink columns sharpest (strokes upright): of a binary
-    image of the word, 1 for ink."""
+    image of the word, 1 for ink. Each ink pixel is moved along its row by the shear (about the bottom
+    row) and counted into its column."""
     h, w = ink.shape
     if h == 0 or w == 0:
         return 0.0
-    best, angle = -1.0, 0.0
-    for a in SLANTS:
-        t = float(np.tan(np.radians(a)))
-        m = np.float32([[1, t, -t * h], [0, 1, 0]])  # about the bottom row, so the shear stays in frame
-        sheared = cv2.warpAffine(ink, m, (w + int(abs(t) * h) + 2, h))
-        sharpness = float(np.square(sheared.sum(axis=0)).sum())
-        if sharpness > best:
-            best, angle = sharpness, float(a)
-    return angle
+    if h > SLANT_HEIGHT:  # slant does not change with scale; a large word has many pixels to move
+        w = max(int(round(w * SLANT_HEIGHT / h)), 1)
+        ink = cv2.resize(ink.astype(np.float32), (w, SLANT_HEIGHT), interpolation=cv2.INTER_AREA) >= 0.5
+        h = SLANT_HEIGHT
+    ys, xs = np.nonzero(ink)
+    if xs.size == 0:
+        return 0.0
+    rise = (h - 1 - ys).astype(np.float64)
+    cols = np.rint(xs[None, :] - TANGENTS[:, None] * rise[None, :]).astype(np.int64)  # one row per shear
+    cols -= cols.min()
+    span = int(cols.max()) + 1
+    counts = np.bincount((cols + np.arange(len(SLANTS))[:, None] * span).ravel(), minlength=len(SLANTS) * span)
+    sharpness = np.square(counts.reshape(len(SLANTS), span).astype(np.float64)).sum(axis=1)
+    return float(SLANTS[int(np.argmax(sharpness))])
 
 
 def word_stroke(ink: np.ndarray) -> float:
@@ -69,7 +77,7 @@ def _measure(book: Book, workspace: Workspace) -> tuple[dict[int, float], dict[i
         image = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
         if image is None:
             continue
-        ink = (image < 128).astype(np.float32)
+        ink = (image < 128).view(np.uint8)
         for region in page.regions:
             if region.type not in TEXT_REGIONS or region.fallback_image is not None:
                 continue

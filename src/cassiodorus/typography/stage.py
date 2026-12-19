@@ -49,7 +49,7 @@ def rebuild_fonts(book: Book, env: RunEnv) -> Book:
     make_parts = env.tools.typography
     if make_parts is None:
         return with_flags(book, Flag(-1, "typography skipped: no font-loop parts chosen; original fonts not rebuilt"))
-    parts, work, loop_flags = make_parts(), copy.deepcopy(book), []
+    parts, work, loop_flags = make_parts(workers=env.workers), copy.deepcopy(book), []
     router = readers(work, env)
 
     def reread(refs: list[WordRef]) -> int:
