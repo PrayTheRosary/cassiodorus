@@ -284,8 +284,9 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    print whose cut is unusual is first found in the mean by template matching within half an x-height.
    When a letter's prints form two clear shapes (2-means on small thumbnails, the smaller group at
    least 10% and well apart), a capital keeps the group seen more in mixed-case words, which sets
-   small capitals apart from capitals; any other letter keeps the larger group. The best 85% of the
-   kept prints by correlation are averaged. The other group of a single character becomes a second
+   small capitals apart from capitals; any other letter keeps the larger group. The best 75% of the
+   kept prints by correlation are averaged (with prints aligned on the reduced canvas, 75% rather than
+   85% made Fraktur 0.784 → 0.789 and left the rest within 0.001; 65% did no better, 95% worse). The other group of a single character becomes a second
    glyph of its own (`E.alt`), averaged from all its prints, which the font maps to the private-use
    character U+F0000 plus the letter's code point (`model.alternate`); prints left out of the sample
    join whichever group's thumbnail they are nearer. On Le Cid the 101 lines without lowercase
