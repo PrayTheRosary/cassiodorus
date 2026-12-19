@@ -4,7 +4,8 @@ Words labelled with a script their recognizer does not read are read again by on
 typography loop revisits every one of these decisions. Blocks read with little confidence stay text only when
 their words are known (doubtful.py). Then printed decoration (rules, frames,
 ornaments, drop caps) is taken out of the text into an image layer per page (decorate.py; off with
-`--set decoration=0`). Then a second reader reads the lines again (second.py). Last, print that neither a word nor
+`--set decoration=0`). Then a second reader reads the lines again (second.py). On a
+born-digital PDF page the words then come from the PDF's own text, where it agrees with the read (textlayer.py). Last, print that neither a word nor
 an image holds is read, or kept as an image (leftovers.py; off with `--set recognize.leftovers=0`).
 """
 
@@ -27,6 +28,7 @@ from .initials import Cap, letter_caps
 from .leftovers import claim_leftovers, leftover_flags
 from .router import Router
 from .second import read_again
+from .textlayer import MIN_AGREEMENT
 
 log = logging.getLogger(__name__)
 UNSURE = "no backend read it with enough confidence"
@@ -132,6 +134,22 @@ def _second_reading(book: Book, env: RunEnv) -> tuple[Book, list[Flag]]:
     return read_again(book, reader, env.workspace, env.workers)
 
 
+def _own_text(book: Book, env: RunEnv) -> tuple[Book, list[Flag]]:
+    """The words of born-digital PDF pages from the PDF's own text, where it agrees with the read."""
+    layer = env.tools.text_layer
+    if layer is None or not layer.available():
+        return book, []
+    done = map_pages(env.workers, "PDF text", book.pages, lambda page: layer.correct(page, env.workspace))
+    flags = [Flag(page.index, f"PDF text not used: it shares {use.agreement:.0%} of its letters with the read, under "
+                              f"{MIN_AGREEMENT:.0%}") for page, use in done if use is not None and not use.used]
+    used = [use for _, use in done if use is not None and use.used]
+    if used:
+        flags.append(Flag(-1, f"PDF text: the words of {len(used)} of {len(done)} pages come from the PDF's own text "
+                              f"({sum(u.words for u in used)} words; it changed {sum(u.changed for u in used)} read "
+                              f"lines; {sum(u.unplaced for u in used)} of its words lie in no read line)"))
+    return replace(book, pages=[page for page, _ in done]), flags
+
+
 def _claim(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
     """Print that nothing holds into words or images."""
     height = book_line_height(book)
@@ -141,7 +159,7 @@ def _claim(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
     return replace(book, pages=pages), leftover_flags(pages, [d for _, d in done])
 
 
-@stage(3, "recognize", "6", slots=("recognizers", "second_reader", "script_tagger", "judge"),
+@stage(3, "recognize", "7", slots=("recognizers", "second_reader", "script_tagger", "judge", "text_layer"),
        reads=("tesseract", "recognize", "kraken", "fete"))
 def read_text(book: Book, env: RunEnv) -> Book:
     router = readers(book, env)
@@ -156,6 +174,8 @@ def read_text(book: Book, env: RunEnv) -> Book:
     if decorated:
         book, caps, dropped = _decorate(book, router, env)
     book, more = _second_reading(book, env)
+    flags += more
+    book, more = _own_text(book, env)
     flags += more
     if env.tools.settings.get("recognize.leftovers", "1") == "1":
         book, more = _claim(book, router, env)

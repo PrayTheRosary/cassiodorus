@@ -144,8 +144,7 @@ pixels wide), `pdfimages` copies it out unchanged; otherwise `pdftoppm` renders 
 A page with text of its own is rendered too, even when it draws one image: that image is a figure on
 a born-digital page, not the page. A page has text of its own when its content stream paints text
 (not in text rendering mode 3, which is how a scan's OCR layer is set) and its images cover less than
-80% of it; painted text on a page its images cover is taken to lie under a scan. The PDF's text is
-only counted, never used: every page is read from its picture.
+80% of it; painted text on a page its images cover is taken to lie under a scan.
 DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its own INFO chunk
 (`djvused`). A folder of images is taken in name order.
 
@@ -334,6 +333,23 @@ its own script, a script change can happen mid-line (`stages/recognize/boundarie
 Without a script tagger (the slot is empty), a Cyrillic word that a Latin-only model read as Latin
 letters is not caught here; the typography loop is meant to catch it, since it will match no Latin
 font well.
+
+**Born-digital pages** (`recognize/textlayer.py`, on by default, `--set text_layer=0` turns it off). On a PDF
+page with text of its own (stage 0), the words come from the PDF, read with `pdftotext -bbox`, not
+from the picture. The page is still rendered and read as any other: the read gives the lines,
+baselines and glyph boxes, and it checks the PDF's text, since a font with a wrong character table
+gives text unlike the page. Each of the PDF's words goes to the read line its centre lies in. Where
+the PDF's text and the read share at least 60% of their letters over a page, the PDF's words replace
+the read ones, each taking the read glyphs under it; otherwise the read stands and the page is
+flagged. A scan's OCR layer is never used. Measured on the first 10 pages each of a pdfTeX paper and
+an IRS booklet, after the second reader: the book's plain text holds 96.55% instead of 92.12% of the
+paper's words exactly as `pdftotext` gives them, and 98.50% instead of 95.50% of the booklet's. That
+is the text this step copies from, so it shows how much of it arrives, not that it is right. Limits:
+the PDF's words that lie in no read line (91 and 121; where they lie was not looked into) are still
+missing from the output;
+text over a full-page background picture is taken for a scan; right-to-left lines keep the read; no
+PDF with a wrong character table has been tried; and the page is still rendered and read, so no time
+is saved.
 
 **Second reading** (`recognize/second.py`, on by default when fête is installed; `--set second_reader=none` turns it
 off). [Fête](https://zenodo.org/records/24602222) is a transformer that sees the whole page and is asked for the lines

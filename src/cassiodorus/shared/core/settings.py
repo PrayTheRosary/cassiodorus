@@ -11,7 +11,7 @@ from dataclasses import dataclass
 SECTIONS: dict[str, tuple[str, ...]] = {
     "preprocess": ("dpi", "target_letter", "min_rotation", "flatten_spread"),
     "tesseract": ("image", "models", "fraktur", "latin", "frk", "tessdata"),
-    "recognize": ("engine", "second_reader", "decoration", "leftovers"),
+    "recognize": ("engine", "second_reader", "decoration", "leftovers", "text_layer"),
     "kraken": ("device", "latn", "latf"),
     "fete": ("device",),
     "typography": ("glyphs", "fonts", "check", "initials"),
@@ -23,6 +23,7 @@ FLAT = {
     "tesseract_fraktur": "tesseract.fraktur", "tesseract_latin": "tesseract.latin", "tesseract_frk": "tesseract.frk",
     "tessdata": "tesseract.tessdata",
     "engine": "recognize.engine", "second_reader": "recognize.second_reader", "decoration": "recognize.decoration",
+    "text_layer": "recognize.text_layer",
     "kraken_device": "kraken.device", "kraken_latn": "kraken.latn", "kraken_latf": "kraken.latf",
     "glyphs": "typography.glyphs",
 }

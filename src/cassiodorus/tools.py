@@ -57,6 +57,18 @@ class ScriptTagger(Protocol):
         """After reading: the region with each word's script (Word.script) estimated from its pixels."""
 
 
+class TextLayer(Protocol):
+    """Stage 3, after the regions are read: on a page whose source carries the text it is set in (a
+    born-digital PDF), put that text in place of the read one. Returns the page and a
+    recognize.textlayer.LayerUse, or the page as it was and None where there is no such text."""
+
+    name: str
+
+    def available(self) -> bool: ...
+
+    def correct(self, page: Page, workspace: Workspace) -> tuple[Page, object | None]: ...
+
+
 class StructureAnalyzer(Protocol):
     """Stage 5: headings, paragraphs, footnotes, line-end hyphens, running headers, cross-page joins."""
 
@@ -90,6 +102,7 @@ class Toolkit:
     recognizers: list[Recognizer] = field(default_factory=list)
     second_reader: PageReader | None = None
     judge: Judge | None = None
+    text_layer: TextLayer | None = None
     typography: Callable[..., TypographyParts] | None = None  # fresh font-loop parts for each run (workers=)
     structure: StructureAnalyzer | None = None
     cropper: Cropper | None = None
@@ -188,10 +201,13 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       (typography/initials.py); 0: they stay in the page's decoration, as an image;
     decoration = 1|0 (default 1): stage 3 takes rules, frames, ornaments and drop caps out of the text
       into an image layer per page, and puts each drop cap's letter back (recognize/decorate.py);
+    text_layer = 1|0 (default 1): stage 3 takes a born-digital PDF page's words from the PDF's own text, where that
+      agrees with the read (recognize/textlayer.py); without effect on scans;
     recognize.leftovers = 1|0 (default 1): stage 3 looks for print that neither a word nor an image holds and reads
       it, or keeps it as an image (recognize/leftovers.py);
     resources: from open_resources(); without them there is no second reader.
     """
+    from cassiodorus.stages.recognize.textlayer import PdfTextLayer
     from cassiodorus.stages.preprocess.opencv import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
     from cassiodorus.stages.ingest.sources import SourceExtractor
     from cassiodorus.shared.engines.tesseract import TesseractConfig, TesseractLayout, TesseractRecognizer
@@ -240,6 +256,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
         layout=layout,
         recognizers=recognizers,
         second_reader=second,
+        text_layer=PdfTextLayer() if get("recognize.text_layer", "1") == "1" else None,
         structure=FurnitureRules(),
         typography=typography,
         cropper=OpenCvCropper(),
