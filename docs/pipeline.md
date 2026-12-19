@@ -425,7 +425,13 @@ alone. CER on 40 gold pages per dev book, against the same books without it:
 | Other Antiqua (en, de, it, da, sv, pt, pl, ca, ro; 14 books changed) | 1.249% | 1.244% |
 | German Fraktur | 2.503% | 2.503% |
 
-It stays off by default. The false changes have two causes:
+**Since the first-pass re-cuts (Dec 19)**, the corrector is a clear net gain. On dev-v13's 850 core
+pages, rerunning stages 4-7 only: CER 4.421% → 4.404%, 29 books better, 4 marginally worse (Kafka
++0.003, Canada +0.005, an Italian table book +0.010, Vietnamese +0.015 points). A width-and-height
+check (a glyph may only become a letter of about its size) blocked more good changes than bad ones
+(4.408%) and was dropped. Turning the corrector on by default is the next step.
+
+It was off by default because of false changes, with two causes:
 
 - **The word list misses period spellings and inflected forms.** In Portuguese of 1912, "azas",
   "emfim" and "matto" were right; the modern list rejects them. In German, adjective endings in
