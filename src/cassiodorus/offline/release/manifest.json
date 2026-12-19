@@ -1,0 +1,46 @@
+{
+  "tag": "models-v1",
+  "url": "https://github.com/mkbertrand/cassiodorus/releases/download/models-v1/",
+  "files": [
+    {
+      "name": "Fraktur_ce4.traineddata",
+      "size": 17616471,
+      "sha256": "234f2d21c4977b2590adf9b97cd9934b94648ca1458ef2baa91e03fd8dcd0716"
+    },
+    {
+      "name": "Latin_ce.traineddata",
+      "size": 101402885,
+      "sha256": "233ce6304ff0d13e84ea959648669b43b20c119b81fc6e431343a99cd74d16f9"
+    },
+    {
+      "name": "Latin_vi.traineddata",
+      "size": 101615855,
+      "sha256": "03a47d59e155759a78e47a0e5bac914ee9944dcfc4bf24cca81f756e6cf52a76"
+    }
+  ],
+  "tessdata_best": {
+    "url": "https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/",
+    "files": [
+      {
+        "path": "script/Latin.traineddata",
+        "name": "Latin.traineddata",
+        "sha256": "cf7216998bf7f363f18e3def04cc6b28ae954d2a5a3bdad09f743c9d3538ef35"
+      },
+      {
+        "path": "script/Fraktur.traineddata",
+        "name": "Fraktur.traineddata",
+        "sha256": "29a867a25f1b00a5e9827356582515619d5102688bc1d14015789c78941116ee"
+      },
+      {
+        "path": "deu.traineddata",
+        "name": "deu.traineddata",
+        "sha256": "8407331d6aa0229dc927685c01a7938fc5a641d1a9524f74838cdac599f0d06e"
+      },
+      {
+        "path": "eng.traineddata",
+        "name": "eng.traineddata",
+        "sha256": "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba"
+      }
+    ]
+  }
+}

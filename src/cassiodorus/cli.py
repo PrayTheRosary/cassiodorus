@@ -99,6 +99,23 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_pack_models(args: argparse.Namespace) -> int:
+    from cassiodorus.offline.release.pack import pack_release
+
+    out = pack_release(args.tag, Path(args.out or f"dist/{args.tag}"))
+    print(f"wrote {out} and the manifest (src/cassiodorus/offline/release/manifest.json); then:\n"
+          f"  gh release create {args.tag} {out}/* --title 'Fine-tuned models ({args.tag})' --notes-file {out}/release-notes.md")
+    return 0
+
+
+def _cmd_fetch_models(_args: argparse.Namespace) -> int:
+    from cassiodorus.offline.release.fetch import fetch_models
+
+    for line in fetch_models():
+        print(line)
+    return 0
+
+
 def _cmd_stages(_args: argparse.Namespace) -> int:
     for s in STAGES:
         print(f"{s.number} {s.name} (v{s.version}): {s.__name__}")
@@ -178,6 +195,12 @@ def _parser() -> argparse.ArgumentParser:
     cmp_.add_argument("b")
     cmp_.add_argument("--runs", default="runs/bench")
     cmp_.set_defaults(func=_cmd_compare)
+    pack = add("pack-models", help="build a release folder of our fine-tuned models and rewrite the manifest")
+    pack.add_argument("--tag", required=True, help="release tag, e.g. models-v1")
+    pack.add_argument("--out", default="", help="folder to write (default: dist/TAG)")
+    pack.set_defaults(func=_cmd_pack_models)
+    add("fetch-models", help="download our fine-tuned models and the tessdata_best ones; set up models/")\
+        .set_defaults(func=_cmd_fetch_models)
     add("stages", help="list the stages").set_defaults(func=_cmd_stages)
     add("profiles", help="list the run profiles").set_defaults(func=_cmd_profiles)
     return ap

@@ -54,10 +54,27 @@ System programs used (installed with apt): `tesseract-ocr` with the `script-latn
 models, `poppler-utils`, `djvulibre-bin`, `potrace`, `fontforge`, LuaLaTeX from TeX Live.
 Python packages are in `pyproject.toml` (`uv sync`).
 
-Models (git-ignored, under `models/`): `tessdata_best/` holds Tesseract's float models from the
-tessdata_best repository (needed for fine-tuning); `tessdata_mixed/` is the system tessdata with those
-and our fine-tuned models on top. `kraken/` holds Kraken recognition models from Zenodo (CATMuS-Print
-Large, CC-BY 4.0; Austrian Newspapers Fraktur, CC-BY-SA 4.0).
+## Models
+
+Our fine-tuned Tesseract models are published as GitHub release files
+([releases](https://github.com/mkbertrand/cassiodorus/releases), tag `models-v1`, Apache-2.0 like the
+tessdata_best models they are trained from). After cloning, set up `models/` with
+
+```
+uv run cassiodorus fetch-models
+```
+
+It downloads them and the tessdata_best models they sit beside (`Latin`, `Fraktur`, `deu`, `eng`, tag
+4.1.0), checks every checksum against `src/cassiodorus/offline/release/manifest.json`, and links the
+system's Tesseract language models (apt: `tesseract-ocr` and its language packs) into
+`models/tessdata_mixed/`. The pipeline uses our models whenever they are there (`tools.FINE_TUNED`),
+and stock Tesseract otherwise. `cassiodorus pack-models --tag TAG` builds the files of a new release
+and rewrites the manifest.
+
+`models/` itself is git-ignored: `tessdata_best/` holds Tesseract's float models (needed for
+fine-tuning), `tessdata_mixed/` the system tessdata with those and our models on top, and `kraken/`
+Kraken recognition models from Zenodo (CATMuS-Print Large, CC-BY 4.0; Austrian Newspapers Fraktur,
+CC-BY-SA 4.0), needed only for the optional Kraken reader.
 
 Kraken runs from its own environment, `.venv-kraken` (Python 3.12, PyTorch for ROCm 6.4, git-ignored):
 `uv venv --python 3.12 .venv-kraken`, then install `torch==2.9.1+rocm6.4 torchvision==0.24.1+rocm6.4`
