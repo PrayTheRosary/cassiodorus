@@ -31,7 +31,21 @@ Handover, 2026-12-19. Read this before picking up work; [pipeline.md](pipeline.m
   - CER: `runs/fontlab/rebench.py NAME [key=value]` reruns stages 4-7 on copies of dev-v13's work
     folders, about 20 s plus the stage time. The baseline is `runs/bench/rb-base`.
 
+## Memory on large books (2026-12-19)
+
+An 825-page book (the Missale, 1.95M glyphs) froze the desktop in stage 4: the glyph corrector held a
+9 KB shape per glyph and Linux swapped instead of stopping the run. Fixed in 9bb165485a: the corrector
+keeps only 64-number projections and its neighbour search works in bounded blocks; every command now
+stops itself (exit 75, finished stages kept) when available memory falls under max(10% of RAM, 2 GiB)
+(`shared/core/memguard.py`). Dev CER unchanged. On the Missale, stage 4 then peaked at 10.5 GB with
+no swap through pass 1 and the corrector's shape step; the test was stopped during the corrector's
+neighbour search, which had run 25 minutes without finishing or logging progress.
+
 ## Next steps, in order
+
+0. **Speed up the corrector's neighbour search on large books** (memory is already bounded). It has no
+   progress line, and on the Missale it ran for 25+ minutes. Log progress, measure it, then consider a
+   cheaper search (e.g. neighbours only among glyphs of the few labels a shape is closest to).
 
 1. **Measure the decoration step on dev (task #22, mostly done).** Stage 3 now takes frames,
    ornaments and drop caps out of the text into an image layer per page, puts each drop cap's letter
