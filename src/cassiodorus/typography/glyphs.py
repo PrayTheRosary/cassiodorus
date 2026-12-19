@@ -415,6 +415,15 @@ class NeighbourCorrector:
         return changed
 
 
+class NoCorrections:
+    """Corrector that changes nothing: fonts are built, letters are left as read."""
+
+    changes: list = []
+
+    def correct(self, book: Book, matches: list[LineMatch], workspace: Workspace) -> int:
+        return 0
+
+
 class OneStyle:
     """Until fonts are built: the book keeps one text style; no word changes style or script."""
 
@@ -440,8 +449,11 @@ class ClusterFit:
         return LineMatch(line.id, self.clusterer.mean_fit(line))
 
 
-def glyph_parts() -> TypographyParts:
-    """Stage 4 parts for one book run: shape clusters and the neighbour corrector, fonts not yet built."""
+def glyph_parts(correct: bool = True, fonts: bool = False) -> TypographyParts:
+    """Stage 4 parts for one book run: shape clusters; the neighbour corrector when `correct`; fonts
+    traced from the clusters when `fonts` (typography/fonts.py), else placeholders."""
+    from .fonts import TracedFonts
+
     clusterer = ShapeClusterer()
-    return TypographyParts(OneStyle(), clusterer, PlaceholderFonts(), ClusterFit(clusterer),
-                           NeighbourCorrector(clusterer))
+    return TypographyParts(OneStyle(), clusterer, TracedFonts(clusterer) if fonts else PlaceholderFonts(),
+                           ClusterFit(clusterer), NeighbourCorrector(clusterer) if correct else NoCorrections())

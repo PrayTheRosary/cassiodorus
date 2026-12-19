@@ -216,8 +216,14 @@ runs on the CPU. Run training commands (`ketos train`) the same way, with `ROCR_
 
 ## Stage 4: Typography (the font loop)
 
-Status: `typography/loop.py` holds the loop's control flow, tested with stand-in parts; the parts
-themselves are not built, so the stage skips with a flag and the output uses a placeholder font.
+Status: `typography/loop.py` holds the loop's control flow. Off by default; two settings turn parts on:
+
+- `--set typography.glyphs=1`: shape clusters and the neighbour corrector (`typography/glyphs.py`;
+  results below).
+- `--set typography.fonts=1`: the font builder (`typography/fonts.py`, below). It builds one font for
+  the whole book and stage 7 sets the text in it.
+
+Styles (one style per book for now), the line comparer and re-reading by script are still stand-ins.
 
 Each pass of the loop:
 
@@ -243,6 +249,40 @@ Each pass of the loop:
 The loop stops when a pass changes no labels and no clusters and corrects nothing, or when the
 match with the scan improves by less than the profile's minimum gain. Otherwise it stops at the
 pass limit.
+
+### The font builder (`typography/fonts.py`)
+
+One font per style, from every glyph stage 3 and the clusterer labelled with a single letter:
+
+1. **Measure.** Each print is warped from the gray page onto a canvas of fixed scale: its line's
+   x-height (the median height of the line's glyph boxes, else its region's or page's) becomes
+   100 px, the baseline a fixed row, the baseline's slope removed. Each line's paper and ink levels
+   (90th and 2nd percentile of gray) map to 0 and 1, so a faint page weighs as much as a dark one. At
+   most 400 prints per letter, chosen evenly through the book.
+2. **Align and average.** Prints are centred on their ink centroid, then aligned to the mean by phase
+   correlation (at most 0.15 x-height). When a letter's prints form two clear shapes (2-means on
+   small thumbnails, the smaller group at least 10% and well apart), the group seen more in
+   mixed-case words is kept: this sets small capitals apart from capitals. The best 85% of the kept
+   prints by correlation are averaged.
+3. **Trace.** The mean is cut at 0.5. The glyph is the component with most ink between the median
+   cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
+   bitmap into curves, which become CFF outlines in font units (1000 per em, x-height 460).
+4. **Space.** Every word gives one equation: its measured ink width equals the sum of its letters'
+   ink widths plus their side bearings between them. Least squares (with a pull toward equal bearings
+   on symmetric letters and toward a tenth of the x-height for rare ones) gives each letter's left
+   and right bearing; the median remainder per letter pair, where large and seen often enough,
+   becomes a kerning pair. The space is the median word gap less the bearings around it.
+5. **Write.** fontTools writes an OpenType CFF font to `stages/04-typography/fonts/<style>-pass<n>.otf`
+   with its name, metrics (x-height, cap height) and kerning feature.
+
+On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), it builds 99 glyphs in about 55 s
+(cutting 8 s). A word set in the font from its letters predicts the measured word's ink width within
+2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
+lines cover the scan's ink with a median intersection-over-union of 0.60 per line (0.50 before the
+side bearings were used to place words, and lower in FreeSerif). Known gaps: accented letters with
+few prints are noisy; the hook of f and the right of é are slightly short; small capitals are left
+out rather than built as a style of their own; letters Tesseract misread ("[" for I) add stray
+prints.
 
 ### What the glyph experiments found
 
@@ -330,7 +370,12 @@ slot is empty: these regions are flagged and keep an empty image reference.
   clearly differs (a heading inside a block). Sizing by line-box height, as before, set 22% of the
   Missale's lines more than 20% off their page's size. Font, size, language and direction switch
   wherever a word or part of a word does: directions use LuaTeX's `\textdir`, languages use
-  polyglossia. Until rebuilt fonts exist, text is set in FreeSerif. Figures and image fallbacks are
+  polyglossia. With `typography.fonts=1`, words are set in the font stage 4 rebuilt for their style
+(words without one take the body style's when its script matches), with luaotfload falling back to
+FreeSerif for characters the font lacks; each word is placed so that its ink, not its first glyph's
+origin, starts at the measured edge, using the font's side bearings. Otherwise text is set in
+FreeSerif, which stays the main font either way, since polyglossia checks that it covers every
+script the book's languages use. Figures and image fallbacks are
   placed at their boxes. Each page's picture sits in a box of no height, so TeX never breaks a page
   itself and the PDF has exactly one page per scan. The `.tex` file is written but not compiled by
   the pipeline: compile it with `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX).

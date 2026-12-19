@@ -8,13 +8,21 @@ Figures and fallback regions are placed as images at their measured boxes.
 Inside a line, the font, size, language and direction switch wherever a word (or part of a word)
 changes style, language or script. Directions use LuaTeX's own \\textdir, so no bidi package is
 needed; languages use polyglossia, for hyphenation patterns and language-specific typesetting rules.
-Until rebuilt fonts exist, text is set in FreeSerif (in TeX Live), which covers all four scripts.
+Text is set in the fonts stage 4 rebuilt from the book (typography.fonts=1). A word without a style of
+its own takes the body style's (the book's first), when that font is for the word's script. Every
+rebuilt font falls back to FreeSerif (in TeX Live, all four scripts) for characters the book did not
+print often enough to rebuild. FreeSerif stays the main font: polyglossia wants the main font to cover
+every script the book's languages use. Without rebuilt fonts, all text is FreeSerif.
 """
 
 from __future__ import annotations
 
+import functools
 import statistics
 from pathlib import Path
+
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.ttLib import TTFont
 
 from ..model import TEXT_REGIONS, Book, Direction, Line, Page, Region, TextStyle, Word
 from ..text.scripts import POLYGLOSSIA, script_info
@@ -39,17 +47,71 @@ def _bp(px: float, dpi: float) -> float:
     return px * 72.0 / dpi
 
 
+def _font_options(path: Path) -> str:
+    return f"[Path={path.parent}/,RawFeature={{fallback=cefallback}}]"
+
+
+class _Bearings:
+    """Side bearings of a rebuilt font's glyphs, in em: a word is placed so that its ink, not its first
+    glyph's origin, starts at the measured left edge, and scaled so that its ink spans the measured width."""
+
+    def __init__(self, path: Path):
+        font = TTFont(str(path))
+        self._cmap = font.getBestCmap()
+        self._hmtx = font["hmtx"].metrics
+        self._glyphs = font.getGlyphSet()
+        self._upm = font["head"].unitsPerEm
+
+    @functools.lru_cache(maxsize=None)
+    def _bounds(self, ch: str) -> tuple[float, float] | None:
+        name = self._cmap.get(ord(ch)) if len(ch) == 1 else None
+        if name is None:
+            return None
+        pen = BoundsPen(self._glyphs)
+        self._glyphs[name].draw(pen)
+        if pen.bounds is None:
+            return None
+        advance = self._hmtx[name][0]
+        return pen.bounds[0] / self._upm, (advance - pen.bounds[2]) / self._upm
+
+    def left(self, text: str) -> float:
+        b = self._bounds(text[:1]) if text else None
+        return b[0] if b else 0.0
+
+    def right(self, text: str) -> float:
+        b = self._bounds(text[-1:]) if text else None
+        return b[1] if b else 0.0
+
+
+@functools.lru_cache(maxsize=8)
+def _bearings(path: str) -> _Bearings:
+    return _Bearings(Path(path))
+
+
+def _fallback(book: Book) -> list[str]:
+    """The fallback rebuilt fonts use for characters they lack."""
+    if not any(f.path for f in book.fonts):
+        return []
+    return [f'\\directlua{{luaotfload.add_fallback("cefallback", {{"{PLACEHOLDER_FONT}:mode=harf;"}})}}']
+
+
 def _font_commands(book: Book, root: Path) -> tuple[list[str], dict[str, str]]:
-    """\\newfontfamily for each rebuilt font; maps style id -> font switch command."""
+    """\\newfontfamily for each rebuilt font; maps style id -> font switch command, and each command
+    (as "@" + command) -> the font file."""
     preamble, by_style = [], {}
     fonts = {f.id: f for f in book.fonts if f.path}
     for i, font in enumerate(fonts.values()):
         path = (root / font.path).resolve()
         cmd = f"\\cefont{chr(ord('A') + i % 26)}{i // 26 or ''}"
-        preamble.append(f"\\newfontfamily{cmd}{{{path.name}}}[Path={path.parent}/]")
+        preamble.append(f"\\newfontfamily{cmd}{{{path.name}}}{_font_options(path)}")
+        by_style["@" + cmd] = str(path)
         for style in book.styles:
             if style.font_id == font.id:
                 by_style[style.id] = cmd
+    if book.styles and book.styles[0].id in by_style:
+        body = fonts[book.styles[0].font_id]
+        for script in body.scripts or ["*"]:
+            by_style[f"*{script}"] = by_style[book.styles[0].id]  # words without a style, by script
     return preamble, by_style
 
 
@@ -106,14 +168,24 @@ def _line_sizes(region: Region, dpi: float) -> dict[str, float]:
     return sizes
 
 
+def _word_fonts(word: Word, font_cmds: dict[str, str]) -> tuple[str, str]:
+    """The font files of the word's first and last letters ("" for the placeholder)."""
+    body = font_cmds.get(f"*{word.script}") or font_cmds.get("**", "")
+    runs = style_runs(word)
+    cmds = [font_cmds.get(r.style_id, "") if r.style_id else body for r in (runs[0], runs[-1])]
+    return font_cmds.get("@" + cmds[0], ""), font_cmds.get("@" + cmds[1], "")
+
+
 def _word_tex(word: Word, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
     """A word's text with a switch wherever its font, size, language or direction changes."""
     lang = _language(word)
     direction = script_info(word.script).direction if word.script else Direction.LTR
     groups: list[tuple[tuple[str, float | None, str, Direction], str]] = []
+    body = font_cmds.get(f"*{word.script}") or font_cmds.get("**", "")
     for run in style_runs(word):
         style = styles.get(run.style_id or "")
-        key = (font_cmds.get(run.style_id or "", ""), style.size_pt if style else None, lang, direction)
+        cmd = font_cmds.get(run.style_id, "") if run.style_id else body
+        key = (cmd, style.size_pt if style else None, lang, direction)
         if groups and groups[-1][0] == key:
             groups[-1] = (key, groups[-1][1] + tex_escape(run.text))
         else:
@@ -131,15 +203,22 @@ def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles
     if not words:
         return ""
     base_y = line.baseline.y_at(line.box.x) if line.baseline else line.box.bottom
-    x, y = _bp(words[0].box.x, dpi), _bp(page.height - base_y, dpi)
-    parts, cursor = [], words[0].box.x
+    y = _bp(page.height - base_y, dpi)
+    parts, x, cursor, past = [], None, words[0].box.x, 0.0
     for word in words:
-        gap = _bp(word.box.x - cursor, dpi)
-        if abs(gap) >= 0.01:
-            parts.append(f"\\kern{gap:.2f}bp")
-        width = max(_bp(word.box.w, dpi), 0.5)
+        # with a rebuilt font, a word's ink starts and ends inside its glyphs by their outer side bearings
+        first, last = _word_fonts(word, font_cmds)
+        left = _bearings(first).left(word.text) * size if first else 0.0
+        right = _bearings(last).right(word.text) * size if last else 0.0
+        if x is None:
+            x = _bp(word.box.x, dpi) - left
+        else:
+            gap = _bp(word.box.x - cursor, dpi) - left - past
+            if abs(gap) >= 0.01:
+                parts.append(f"\\kern{gap:.2f}bp")
+        width = max(_bp(word.box.w, dpi) + left + right, 0.5)
         parts.append(f"\\cew{{{width:.2f}bp}}{{{_word_tex(word, font_cmds, styles)}}}")
-        cursor = word.box.x + word.box.w
+        cursor, past = word.box.x + word.box.w, right
     return (f"\\put({x:.2f},{y:.2f}){{\\fontsize{{{size:.2f}bp}}{{{size * 1.2:.2f}bp}}\\selectfont "
             f"{''.join(parts)}}}")
 
@@ -183,6 +262,7 @@ def book_to_latex(book: Book, workspace_root: Path) -> str:
         "\\usepackage{graphicx}",
         "\\usepackage{polyglossia}",
         f"\\setmainfont{{{PLACEHOLDER_FONT}}}",
+        *_fallback(book),
         f"\\setdefaultlanguage{{{default}}}",
         *([f"\\setotherlanguages{{{','.join(others)}}}"] if others else []),
         *fonts,

@@ -7,6 +7,7 @@ except ingest: without a page extractor there is nothing to work on.
 from __future__ import annotations
 
 import contextlib
+import functools
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -161,7 +162,9 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       (dictionary words, text/lexicon.py) is kept; kraken_device = cuda:0 | cpu; kraken_latn, kraken_latf =
       model files under models/kraken/ in place of the defaults (engines/kraken.py KRAKEN_MODELS);
     glyphs = 1: stage 4 cuts and clusters glyphs by shape and corrects letters its nearest neighbours by
-      shape agree are another letter, where that makes a dictionary word (typography/glyphs.py).
+      shape agree are another letter, where that makes a dictionary word (typography/glyphs.py);
+    fonts = 1: stage 4 rebuilds the book's font from its glyphs (typography/fonts.py), and stage 7 sets
+      the text in it.
     resources: from open_resources(); needed for second_reader = kraken.
     """
     from .preprocess.opencv import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
@@ -191,10 +194,12 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
             recognizers = [SecondReader(r, device, models, pool=pool) if r.script in ("Latn", "Latf") else r
                            for r in recognizers]
     typography = None
-    if get("typography.glyphs") == "1":
+    correct, fonts = get("typography.glyphs") == "1", get("typography.fonts") == "1"
+    if correct or fonts:
         from .typography.glyphs import glyph_parts
 
-        typography = glyph_parts
+        typography = functools.partial(glyph_parts, correct=correct, fonts=fonts)
+        typography.__name__ = "glyph_parts" + ("+correct" if correct else "") + ("+fonts" if fonts else "")
     return Toolkit(
         page_extractor=SourceExtractor(),
         preprocessor=OpenCvPreprocessor(float(get("preprocess.target_letter", 0)),

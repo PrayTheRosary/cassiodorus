@@ -1,0 +1,615 @@
+"""Stage 4's font builder: one OpenType font per text style, rebuilt from the book's own glyphs.
+
+For each glyph cluster (for now: one per letter label):
+1. Instances are resampled from the gray page image onto a common canvas, at CANVAS_XH pixels per
+   x-height, with the line's baseline on a fixed row. Up to MAX_INSTANCES are used.
+2. Each instance is aligned to the cluster's mean by phase correlation (sub-pixel), the worst fits are
+   dropped, and the rest averaged again. Averaging dozens of aligned prints cancels wear, ink spread and
+   paper noise, and the sub-pixel offsets between them recover detail finer than one scan pixel.
+3. The mean is cut at half darkness, ink outside the glyph's own cut is removed (neighbours that often
+   stand beside it, "u" after "q"), and potrace traces the outline.
+4. Outlines are scaled so that x-height letters measure XHEIGHT_EM of the em, the ratio stage 7 assumes
+   when it sizes text from the scan's x-height, so a rebuilt font and the placeholder are sized alike.
+5. Side bearings come from the scan: every gap between two neighbouring letters is the right bearing of
+   the first plus the left bearing of the second, solved for all letters at once by least squares.
+   The space is the median gap between words less the bearings either side; pairs whose gaps stay off
+   the solution by more than KERN_MIN in KERN_PAIRS or more prints become kerning pairs.
+
+Fonts are CFF-flavoured OpenType (potrace draws cubic curves), written with fontTools.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import subprocess
+import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+from fontTools.fontBuilder import FontBuilder
+from fontTools.misc.bezierTools import calcCubicBounds
+from fontTools.pens.t2CharStringPen import T2CharStringPen
+
+from ..core.workspace import Workspace
+from ..model import Book, Font, Line, Page, TextStyle
+
+log = logging.getLogger(__name__)
+
+UPM = 1000
+XHEIGHT_EM = 0.46  # x-height per em of every font built here; stage 7 sizes text by this same ratio
+XHEIGHT_LETTERS = frozenset("acemnorsuvwxz")
+CANVAS_XH = 100  # canvas pixels per x-height
+CANVAS_EM = CANVAS_XH / XHEIGHT_EM
+CANVAS_ABOVE, CANVAS_BELOW = 1.05, 0.40  # canvas extent above and below the baseline, in em
+CANVAS_WIDTH = 1.7  # canvas width, in em
+MAX_INSTANCES = 400  # prints averaged per cluster
+MIN_XHEIGHT_SAMPLES = 3  # x-height letters a line needs for its own x-height
+SHIFT_LIMIT = 0.15  # largest alignment shift, in x-heights
+KEEP_SHARE = 0.85  # share of a cluster's prints kept after alignment (the best-fitting ones)
+CUT_MARGIN = 0.06  # ink this far outside the mean cut (in x-heights) still belongs to the glyph
+THUMB = 4  # thumbnails for splitting clusters: canvas reduced this many times
+SPLIT_MIN = 3  # prints each shape needs before a cluster is split...
+SPLIT_SHARE = 0.1  # ...and this share of the cluster's prints...
+SPLIT_DISTANCE = 1.0  # ...and the two shapes' distance, against their spread
+KERN_MIN = 12  # font units
+KERN_PAIRS = 4  # prints of a pair needed before it is kerned
+POTRACE = ("potrace", "--svg", "--turdsize", "4", "--alphamax", "1.0", "--opttolerance", "0.2", "-o", "-", "-")
+
+
+def _canvas_size() -> tuple[int, int]:
+    return int(round(CANVAS_WIDTH * CANVAS_EM)), int(round((CANVAS_ABOVE + CANVAS_BELOW) * CANVAS_EM))
+
+
+@dataclass
+class _Print:
+    """One printed instance of a glyph, located on its page."""
+
+    page: int
+    line: Line
+    label: str
+    x0: int  # the glyph's cut, in page pixels
+    x1: int
+    xh: float  # its line's x-height, in page pixels
+    in_mixed_case: bool  # its word has both capitals and lowercase letters
+    centre: float = 0.0  # ink centroid inside the cut, in page pixels: the canvas's middle column
+    shift: tuple[float, float] = (0.0, 0.0)  # alignment to its cluster's mean, in canvas pixels
+    score: float = 0.0  # correlation with its cluster's mean once aligned
+    thumb: np.ndarray | None = None  # the aligned print, small, for splitting clusters
+    group: int = 0  # 0: the shape the font takes for this label; 1: another shape under the same label
+    averaged: bool = False  # one of the prints the cluster's shape was averaged from
+
+    def page_x(self, canvas_u: float) -> float:
+        """Page x of a canvas column, for this print's placement (the baseline's slope ignored)."""
+        width, _ = _canvas_size()
+        return self.centre + (canvas_u - width / 2 - self.shift[0]) * self.xh / CANVAS_XH
+
+
+@dataclass
+class _Shape:
+    """A cluster's averaged shape on the canvas and what was traced from it."""
+
+    label: str
+    mean: np.ndarray
+    prints: int
+    cut: tuple[float, float]  # mean cut, in canvas columns
+    contours: list[list[tuple]] = field(default_factory=list)  # potrace path commands, in font units
+    x_min: float = 0.0  # ink extent, in font units from the canvas's middle column
+    x_max: float = 0.0
+    groups: tuple[int, int] = (0, 0)  # prints in the font's shape and in another shape under this label
+
+    def canvas_u(self, units: float) -> float:
+        return units * CANVAS_EM / UPM + _canvas_size()[0] / 2
+
+
+def _baseline_row() -> float:
+    return CANVAS_ABOVE * CANVAS_EM
+
+
+def _line_xheights(book: Book) -> dict[int, float]:
+    """x-height in page pixels for every text line (by id()): its own median when it has enough
+    x-height letters, else its region's, else its page's."""
+    out: dict[int, float] = {}
+    for page in book.pages:
+        page_heights: list[int] = []
+        regions = []
+        for region in page.regions:
+            per_line = {id(ln): [g.box.h for w in ln.words for g in w.glyphs
+                                 if g.text in XHEIGHT_LETTERS and g.box.h > 0] for ln in region.lines}
+            region_heights = [h for hs in per_line.values() for h in hs]
+            page_heights += region_heights
+            regions.append((region, per_line, region_heights))
+        page_xh = float(np.median(page_heights)) if page_heights else 0.0
+        for region, per_line, region_heights in regions:
+            region_xh = float(np.median(region_heights)) if len(region_heights) >= MIN_XHEIGHT_SAMPLES else page_xh
+            for ln in region.lines:
+                hs = per_line[id(ln)]
+                out[id(ln)] = float(np.median(hs)) if len(hs) >= MIN_XHEIGHT_SAMPLES else region_xh
+    return out
+
+
+def _darkness(gray: np.ndarray, line: Line) -> tuple[float, float]:
+    """Paper and ink gray levels around a line."""
+    band = gray[max(line.box.y, 0):line.box.bottom, max(line.box.x, 0):line.box.right]
+    if band.size == 0:
+        return 255.0, 0.0
+    paper, ink = np.percentile(band, 90), np.percentile(band, 2)
+    return float(paper), float(min(ink, paper - 32))
+
+
+def _warp(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> np.ndarray:
+    """The print resampled onto the canvas as darkness (0 paper .. 1 ink), its centre on the canvas's
+    middle column and its baseline on the baseline row, shifted by p.shift."""
+    centre = p.centre
+    width, height = _canvas_size()
+    s = CANVAS_XH / p.xh  # canvas pixels per page pixel
+    base = p.line.baseline
+    y0 = base.y_at(int(centre)) if base else float(p.line.box.bottom)
+    if base and len(base.points) >= 2:
+        (ax, ay), (bx, by) = base.points[0], base.points[-1]
+        angle = np.arctan2(by - ay, bx - ax) if bx != ax else 0.0
+    else:
+        angle = 0.0
+    c, sn = np.cos(angle), np.sin(angle)
+    u0, v0 = width / 2 + p.shift[0], _baseline_row() + p.shift[1]
+    # canvas (u, v) -> page (x, y): x = centre + (c*(u-u0) - sn*(v-v0)) / s, y = y0 + (sn*(u-u0) + c*(v-v0)) / s
+    m = np.array([[c / s, -sn / s, centre - (c * u0 - sn * v0) / s],
+                  [sn / s, c / s, y0 - (sn * u0 + c * v0) / s]], dtype=np.float64)
+    warped = cv2.warpAffine(gray, m, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                            borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+    paper, ink = levels
+    return np.clip((paper - warped.astype(np.float32)) / (paper - ink), 0.0, 1.0)
+
+
+def _centroid(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> float:
+    y0, y1 = max(p.line.box.y, 0), p.line.box.bottom
+    x0, x1 = max(p.x0, 0), min(p.x1, gray.shape[1])
+    paper, ink = levels
+    dark = np.clip((paper - gray[y0:y1, x0:x1].astype(np.float32)) / (paper - ink), 0.0, 1.0)
+    cols = dark.sum(axis=0)
+    total = float(cols.sum())
+    return x0 + (float((cols * np.arange(cols.size)).sum()) / total if total > 0 else (x1 - x0) / 2)
+
+
+def _phase_shift(mean: np.ndarray, img: np.ndarray) -> tuple[float, float]:
+    """Canvas shift that moves img onto mean."""
+    window = cv2.createHanningWindow(mean.shape[::-1], cv2.CV_32F)
+    (dx, dy), _ = cv2.phaseCorrelate(mean.astype(np.float32), img.astype(np.float32), window)
+    limit = SHIFT_LIMIT * CANVAS_XH
+    return float(np.clip(dx, -limit, limit)), float(np.clip(dy, -limit, limit))
+
+
+def _correlation(a: np.ndarray, b: np.ndarray) -> float:
+    a, b = a - a.mean(), b - b.mean()
+    d = float(np.sqrt((a * a).sum() * (b * b).sum()))
+    return float((a * b).sum()) / d if d > 0 else 0.0
+
+
+def _gray_pages(book: Book, workspace: Workspace, pages: set[int]):
+    for page in book.pages:
+        if page.index not in pages:
+            continue
+        rel = page.images.gray or page.images.master
+        gray = cv2.imread(str(workspace.abs(rel)), cv2.IMREAD_GRAYSCALE) if rel else None
+        if gray is not None:
+            yield page, gray
+
+
+def _split(ps: list[_Print]) -> None:
+    """Mark prints of a second shape under the same label (small capitals among capitals, a damaged
+    sort): 2-means on the aligned thumbnails, accepted when the two shapes lie further apart than
+    SPLIT_DISTANCE times their spread and the smaller holds SPLIT_SHARE of the prints. The font keeps
+    the shape seen more often in mixed-case words (a capital in running text, not in a small-caps heading)."""
+    thumbs = [p for p in ps if p.thumb is not None]
+    if len(thumbs) < 2 * SPLIT_MIN:
+        return
+    data = np.stack([p.thumb.ravel() for p in thumbs]).astype(np.float32)
+    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 50, 1e-3)
+    cv2.setRNGSeed(0)
+    _, labels, centres = cv2.kmeans(data, 2, None, criteria, 4, cv2.KMEANS_PP_CENTERS)
+    labels = labels.ravel()
+    sizes = np.bincount(labels, minlength=2)
+    if sizes.min() < max(SPLIT_MIN, SPLIT_SHARE * len(thumbs)):
+        return
+    spread = np.mean([np.linalg.norm(data[k] - centres[labels[k]]) for k in range(len(thumbs))])
+    if np.linalg.norm(centres[0] - centres[1]) < SPLIT_DISTANCE * spread:
+        return
+    mixed = [np.mean([p.in_mixed_case for p, l in zip(thumbs, labels) if l == g]) for g in (0, 1)]
+    keep = int(np.argmax([mixed[g] + 1e-3 * sizes[g] for g in (0, 1)]))
+    for p, l in zip(thumbs, labels):
+        p.group = 0 if l == keep else 1
+
+
+def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
+             every: list[_Print]) -> dict[str, _Shape]:
+    """Each cluster's aligned mean on the canvas. Every print gets its centre; the sampled ones their
+    alignment, score and shape group."""
+    width, height = _canvas_size()
+    sampled: dict[int, list[_Print]] = defaultdict(list)
+    for ps in prints.values():
+        for p in ps:
+            sampled[p.page].append(p)
+    everyone: dict[int, list[_Print]] = defaultdict(list)
+    for p in every:
+        everyone[p.page].append(p)
+    levels: dict[int, tuple[float, float]] = {}
+    sums = {label: np.zeros((height, width), np.float64) for label in prints}
+    # pass 1: every print's centre; the sampled ones averaged, centred
+    for page, gray in _gray_pages(book, workspace, set(everyone)):
+        for p in everyone[page.index]:
+            lv = levels.setdefault(id(p.line), _darkness(gray, p.line))
+            p.centre = _centroid(gray, p, lv)
+        for p in sampled[page.index]:
+            sums[p.label] += _warp(gray, p, levels[id(p.line)])
+    means = {label: sums[label] / max(len(prints[label]), 1) for label in prints}
+    # pass 2: align each sampled print to its cluster's mean
+    small = (width // THUMB, height // THUMB)
+    for page, gray in _gray_pages(book, workspace, set(sampled)):
+        for p in sampled[page.index]:
+            lv = levels[id(p.line)]
+            p.shift = _phase_shift(means[p.label], _warp(gray, p, lv))
+            img = _warp(gray, p, lv)
+            p.score = _correlation(means[p.label], img)
+            p.thumb = cv2.resize(img, small, interpolation=cv2.INTER_AREA)
+    for ps in prints.values():
+        _split(ps)
+    # pass 3: average the font's shape from its best-fitting prints
+    cutoff = {}
+    for label, ps in prints.items():
+        scores = sorted(p.score for p in ps if p.group == 0)
+        cutoff[label] = scores[int((1 - KEEP_SHARE) * len(scores))] if len(scores) >= 4 else -1.0
+    sums = {label: np.zeros((height, width), np.float64) for label in prints}
+    counts = {label: 0 for label in prints}
+    for page, gray in _gray_pages(book, workspace, set(sampled)):
+        for p in sampled[page.index]:
+            if p.group == 0 and p.score >= cutoff[p.label]:
+                sums[p.label] += _warp(gray, p, levels[id(p.line)])
+                counts[p.label] += 1
+                p.averaged = True
+    shapes = {}
+    for label, ps in prints.items():
+        if not counts[label]:
+            continue
+        mine = [p for p in ps if p.averaged]
+        cuts = [((p.x0 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0],
+                 (p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0]) for p in mine]
+        cut = (float(np.median([c[0] for c in cuts])), float(np.median([c[1] for c in cuts])))
+        groups = (sum(p.group == 0 for p in ps), sum(p.group == 1 for p in ps))
+        shapes[label] = _Shape(label, (sums[label] / counts[label]).astype(np.float32), counts[label], cut,
+                               groups=groups)
+    for p in every:
+        if p.label in shapes and p.thumb is None:
+            p.group = 0  # not sampled: taken to be the label's common shape
+    return shapes
+
+
+def _glyph_bitmap(shape: _Shape) -> np.ndarray:
+    """The mean cut at half darkness. The glyph is the ink component that covers most of the mean cut,
+    whatever its width (an "F" whose arm reaches past the cut), with every piece whose centre lies over
+    it or inside the cut (accents, dots, the halves of ";" or "%"). Ink beside it is a neighbour that
+    often stands there ("u" after "q")."""
+    ink = (shape.mean >= 0.5).astype(np.uint8)
+    n, labels, stats, centroids = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    if n <= 1:
+        return ink
+    lo, hi = int(max(shape.cut[0], 0)), int(min(shape.cut[1], ink.shape[1] - 1)) + 1
+    inside = [int((labels[:, lo:hi] == i).sum()) for i in range(n)]
+    main = 1 + int(np.argmax(inside[1:]))
+    if inside[main] == 0:
+        return np.zeros_like(ink)
+    margin = CUT_MARGIN * CANVAS_XH
+    left = min(stats[main, cv2.CC_STAT_LEFT], shape.cut[0]) - margin
+    right = max(stats[main, cv2.CC_STAT_LEFT] + stats[main, cv2.CC_STAT_WIDTH], shape.cut[1]) + margin
+    keep = np.zeros(n, bool)
+    keep[main] = True
+    for i in range(1, n):
+        keep[i] |= left <= centroids[i][0] <= right
+    return keep[labels].astype(np.uint8)
+
+
+def _parse_svg_paths(svg: str) -> list[list[tuple]]:
+    """potrace's SVG paths as contours of ("M"|"L"|"C", points...) in potrace's own coordinates
+    (y up, tenths of a pixel)."""
+    contours: list[list[tuple]] = []
+    for d in re.findall(r'<path d="([^"]+)"', svg):
+        tokens = re.findall(r"[MmLlCcZz]|-?\d+(?:\.\d+)?", d)
+        x = y = 0.0
+        start = (0.0, 0.0)
+        cmd = ""
+        i = 0
+        current: list[tuple] = []
+        while i < len(tokens):
+            t = tokens[i]
+            if t.isalpha():
+                cmd = t
+                i += 1
+                if cmd in "Zz":
+                    if current:
+                        contours.append(current)
+                    current = []
+                    x, y = start
+                continue
+            if cmd in "Mm":
+                nx, ny = float(tokens[i]), float(tokens[i + 1])
+                x, y = (nx, ny) if cmd == "M" else (x + nx, y + ny)
+                start = (x, y)
+                current = [("M", (x, y))]
+                cmd = "L" if cmd == "M" else "l"  # further pairs after a move are lines
+                i += 2
+            elif cmd in "Ll":
+                nx, ny = float(tokens[i]), float(tokens[i + 1])
+                x, y = (nx, ny) if cmd == "L" else (x + nx, y + ny)
+                current.append(("L", (x, y)))
+                i += 2
+            elif cmd in "Cc":
+                vals = [float(v) for v in tokens[i:i + 6]]
+                if cmd == "c":
+                    pts = [(x + vals[0], y + vals[1]), (x + vals[2], y + vals[3]), (x + vals[4], y + vals[5])]
+                else:
+                    pts = [(vals[0], vals[1]), (vals[2], vals[3]), (vals[4], vals[5])]
+                current.append(("C", *pts))
+                x, y = pts[2]
+                i += 6
+            else:
+                i += 1
+        if current:
+            contours.append(current)
+    return contours
+
+
+def _x_extent(contours: list[list[tuple]]) -> tuple[float, float]:
+    """Leftmost and rightmost ink of the outline: of the curves themselves, not their control points."""
+    xs: list[float] = []
+    for contour in contours:
+        here = contour[0][1]
+        for c in contour:
+            if c[0] == "C":
+                x0, _, x1, _ = calcCubicBounds(here, *c[1:])
+                xs += [x0, x1]
+            else:
+                xs.append(c[1][0])
+            here = c[-1]
+    return (min(xs), max(xs)) if xs else (0.0, 0.0)
+
+
+def _trace(shape: _Shape) -> None:
+    """Outline of the shape in font units, origin at the canvas centre column on the baseline."""
+    bitmap = _glyph_bitmap(shape)
+    if not bitmap.any():
+        return
+    height, width = bitmap.shape
+    pbm = f"P4\n{width} {height}\n".encode() + np.packbits(bitmap, axis=1).tobytes()
+    svg = subprocess.run(POTRACE, input=pbm, capture_output=True, check=True).stdout.decode()
+    k = UPM / CANVAS_EM  # font units per canvas pixel
+    base_native = height - _baseline_row()  # the baseline in potrace's coordinates (y up from the bottom)
+
+    def unit(pt: tuple[float, float]) -> tuple[float, float]:
+        return ((pt[0] / 10 - width / 2) * k, (pt[1] / 10 - base_native) * k)
+
+    shape.contours = [[(c[0], *[unit(pt) for pt in c[1:]]) for c in contour]
+                      for contour in _parse_svg_paths(svg)]
+    shape.x_min, shape.x_max = _x_extent(shape.contours)
+
+
+def _glyph_name(label: str) -> str:
+    if len(label) == 1:
+        cp = ord(label)
+        return f"uni{cp:04X}" if cp <= 0xFFFF else f"u{cp:05X}"
+    return "_".join(f"uni{ord(ch):04X}" for ch in label)
+
+
+@dataclass
+class _Spacing:
+    lsb: dict[str, float]
+    rsb: dict[str, float]
+    space: float
+    kerning: dict[tuple[str, str], float]
+
+
+SYMMETRIC = frozenset("ilmnouvwxzHIMNOTUVWXYAo0")
+
+
+def _edges(p: _Print, shapes: dict[str, _Shape]) -> tuple[float, float] | None:
+    """The print's left and right ink edges in page pixels, from its cluster's traced shape."""
+    s = shapes.get(p.label)
+    if s is None or not s.contours or p.group != 0:
+        return None
+    return p.page_x(s.canvas_u(s.x_min)), p.page_x(s.canvas_u(s.x_max))
+
+
+def _spacing(words: list[list[_Print]], shapes: dict[str, _Shape]) -> _Spacing:
+    """Side bearings, space and kerning from the gaps between neighbouring prints, in font units."""
+    labels = sorted(label for label, s in shapes.items() if s.contours)
+    index = {label: i for i, label in enumerate(labels)}
+    n = len(index)
+
+    def units(p: _Print, px: float) -> float:
+        return px * XHEIGHT_EM * UPM / p.xh
+
+    edges = {id(p): _edges(p, shapes) for w in words for p in w}
+    rows, rhs, pairs = [], [], []
+    for word in words:
+        for a, b in zip(word, word[1:]):
+            ea, eb = edges[id(a)], edges[id(b)]
+            if ea is None or eb is None:
+                continue
+            gap = units(a, eb[0] - ea[1])
+            row = np.zeros(2 * n)
+            row[n + index[a.label]] = 1.0  # rsb of a
+            row[index[b.label]] = 1.0  # lsb of b
+            rows.append(row)
+            rhs.append(gap)
+            pairs.append((a.label, b.label, gap))
+    # weak priors: symmetric letters have equal bearings; every bearing stays near a tenth of the x-height
+    for label, i in index.items():
+        if label in SYMMETRIC:
+            row = np.zeros(2 * n)
+            row[i], row[n + i] = 3.0, -3.0
+            rows.append(row)
+            rhs.append(0.0)
+        for j in (i, n + i):
+            row = np.zeros(2 * n)
+            row[j] = 0.05
+            rows.append(row)
+            rhs.append(0.05 * 0.1 * XHEIGHT_EM * UPM)
+    if not rows:
+        return _Spacing({}, {}, 0.25 * UPM, {})
+    solution = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)[0]
+    lsb = {label: float(solution[i]) for label, i in index.items()}
+    rsb = {label: float(solution[n + i]) for label, i in index.items()}
+    residuals: dict[tuple[str, str], list[float]] = defaultdict(list)
+    for a, b, gap in pairs:
+        residuals[(a, b)].append(gap - rsb[a] - lsb[b])
+    kerning = {pair: round(float(np.median(r))) for pair, r in residuals.items()
+               if len(r) >= KERN_PAIRS and abs(np.median(r)) >= KERN_MIN}
+    spaces = []
+    for left, right in zip(words, words[1:]):
+        a, b = left[-1], right[0]
+        ea, eb = edges[id(a)], edges[id(b)]
+        if a.line is b.line and ea and eb:
+            spaces.append(units(a, eb[0] - ea[1]) - rsb[a.label] - lsb[b.label])
+    space = float(np.median(spaces)) if spaces else 0.25 * UPM
+    return _Spacing(lsb, rsb, space, kerning)
+
+
+def _add_kerning(fb: FontBuilder, pairs: dict[tuple[str, str], float]) -> None:
+    if not pairs:
+        return
+    lines = ["languagesystem DFLT dflt;", "languagesystem latn dflt;", "feature kern {"]
+    lines += [f"    pos {a} {b} {int(v)};" for (a, b), v in sorted(pairs.items())]
+    lines.append("} kern;")
+    fb.addOpenTypeFeatures("\n".join(lines))
+
+
+def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Shape], spacing: _Spacing) -> int:
+    """The OpenType file; returns how many glyphs it holds (with .notdef and space)."""
+    traced = {label: s for label, s in shapes.items() if s.contours and len(label) == 1}
+    names = {label: _glyph_name(label) for label in traced}
+    order = [".notdef", "space", *sorted(names.values())]
+    charstrings, metrics = {}, {}
+
+    pen = T2CharStringPen(UPM // 2, None)
+    for x0, y0, x1, y1 in ((50, 0, 450, 700), (100, 50, 400, 650)):  # .notdef: a box
+        pen.moveTo((x0, y0))
+        pen.lineTo((x1, y0) if (x0, y0) == (50, 0) else (x0, y1))
+        pen.lineTo((x1, y1))
+        pen.lineTo((x0, y1) if (x0, y0) == (50, 0) else (x1, y0))
+        pen.closePath()
+    charstrings[".notdef"] = pen.getCharString()
+    metrics[".notdef"] = (UPM // 2, 50)
+    space = max(int(round(spacing.space)), 50)
+    pen = T2CharStringPen(space, None)
+    charstrings["space"] = pen.getCharString()
+    metrics["space"] = (space, 0)
+
+    y_min, y_max = 0.0, XHEIGHT_EM * UPM
+    for label, shape in traced.items():
+        lsb = spacing.lsb.get(label, 0.08 * XHEIGHT_EM * UPM)
+        rsb = spacing.rsb.get(label, 0.08 * XHEIGHT_EM * UPM)
+        dx = lsb - shape.x_min  # move the outline so its leftmost ink sits at the left bearing
+        advance = max(int(round(lsb + (shape.x_max - shape.x_min) + rsb)), 1)
+        pen = T2CharStringPen(advance, None)
+        for contour in shape.contours:
+            for c in contour:
+                pts = [(round(x + dx), round(y)) for x, y in c[1:]]
+                y_min = min(y_min, *(p[1] for p in pts))
+                y_max = max(y_max, *(p[1] for p in pts))
+                if c[0] == "M":
+                    pen.moveTo(pts[0])
+                elif c[0] == "L":
+                    pen.lineTo(pts[0])
+                else:
+                    pen.curveTo(*pts)
+            pen.closePath()
+        charstrings[names[label]] = pen.getCharString()
+        metrics[names[label]] = (advance, int(round(shape.x_min + dx)))
+
+    fb = FontBuilder(UPM, isTTF=False)
+    fb.setupGlyphOrder(order)
+    fb.setupCharacterMap({0x20: "space", **{ord(label): name for label, name in names.items()}})
+    ps_name = re.sub(r"[^A-Za-z0-9-]", "", f"{family}-{style_name}")[:63] or "Cassiodorus-Regular"
+    fb.setupCFF(ps_name, {"FullName": f"{family} {style_name}"}, charstrings, {})
+    fb.setupHorizontalMetrics(metrics)
+    ascent, descent = int(round(max(y_max, 0.7 * UPM))), int(round(min(y_min, -0.2 * UPM)))
+    fb.setupHorizontalHeader(ascent=ascent, descent=descent)
+    fb.setupNameTable({"familyName": family, "styleName": style_name, "fullName": f"{family} {style_name}",
+                       "psName": ps_name, "uniqueFontIdentifier": f"Cassiodorus: {ps_name}",
+                       "version": "Version 1.000"})
+    cap = shapes.get("H") or shapes.get("I") or shapes.get("E")
+    cap_height = int(round(0.68 * UPM))
+    if cap is not None and cap.contours:
+        cap_height = int(round(max(pt[1] for contour in cap.contours for c in contour for pt in c[1:])))
+    fb.setupOS2(sTypoAscender=ascent, sTypoDescender=descent, sTypoLineGap=0, usWinAscent=ascent,
+                usWinDescent=-descent, sxHeight=int(XHEIGHT_EM * UPM), sCapHeight=cap_height)
+    fb.setupPost()
+    if spacing.kerning:
+        _add_kerning(fb, {(names[a], names[b]): v for (a, b), v in spacing.kerning.items()
+                          if a in names and b in names})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fb.save(str(path))
+    return len(order)
+
+
+def _prints(book: Book, glyphs, style: TextStyle) -> tuple[dict[str, list[_Print]], list[list[_Print]]]:
+    """The style's prints by label (single characters, NFC), and every word's prints in order."""
+    xh = _line_xheights(book)
+    by_label: dict[str, list[_Print]] = defaultdict(list)
+    words: list[list[_Print]] = []
+    current: tuple | None = None
+    for g in glyphs.glyphs:
+        label = unicodedata.normalize("NFC", g.label)
+        if g.line.words[g.word].style_id not in (None, style.id) or xh.get(id(g.line), 0) <= 0:
+            continue
+        text = g.line.words[g.word].text
+        mixed = any(ch.isupper() for ch in text) and any(ch.islower() for ch in text)
+        p = _Print(g.page, g.line, label, g.x0, g.x1, xh[id(g.line)], mixed)
+        key = (g.page, id(g.line), g.word)
+        if key != current:
+            words.append([])
+            current = key
+        words[-1].append(p)
+        if len(label) == 1 and not label.isspace():
+            by_label[label].append(p)
+    rng = np.random.default_rng(0)
+    for label, ps in by_label.items():
+        if len(ps) > MAX_INSTANCES:
+            # measure edges on all, average a deterministic sample
+            pick = sorted(rng.choice(len(ps), MAX_INSTANCES, replace=False))
+            by_label[label] = [ps[i] for i in pick]
+    return dict(by_label), words
+
+
+def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Workspace,
+               family: str = "Cassiodorus") -> tuple[int, dict[str, _Shape], _Spacing]:
+    """Build the style's font from the book's cut glyphs (a ShapeClusterer's glyphs()); returns the glyph
+    count, the traced shapes and the spacing."""
+    prints, words = _prints(book, glyphs, style)
+    shapes = _average(book, workspace, prints, [p for w in words for p in w])
+    for shape in shapes.values():
+        _trace(shape)
+    spacing = _spacing(words, shapes)
+    count = _write_font(path, family, style.id, shapes, spacing)
+    return count, shapes, spacing
+
+
+class TracedFonts:
+    """FontBuilder: fonts traced from the clusterer's glyphs (see the module docstring)."""
+
+    def __init__(self, clusterer):
+        self.clusterer = clusterer
+
+    def build(self, book: Book, style: TextStyle, iteration: int, workspace: Workspace) -> Font:
+        glyphs = self.clusterer.glyphs()
+        if glyphs is None:
+            return Font(f"placeholder-{style.id}", "placeholder", iteration=iteration)
+        path = workspace.stage_dir(4, "typography") / "fonts" / f"{style.id}-pass{iteration}.otf"
+        count, _, _ = build_font(book, glyphs, style, path, workspace)
+        log.info("typography: font %s, %d glyphs", path.name, count)
+        scripts = Counter(w.script for p in book.pages for r in p.regions for ln in r.lines for w in ln.words
+                          if w.script and w.style_id in (None, style.id))
+        return Font(f"{style.id}-pass{iteration}", "Cassiodorus", style.id,
+                    scripts=[s for s, _ in scripts.most_common(1)], path=workspace.rel(path),
+                    glyph_count=count, iteration=iteration)

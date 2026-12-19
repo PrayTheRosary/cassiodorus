@@ -272,9 +272,9 @@ class WriterTest(unittest.TestCase):
         for name in ("lmroman10-regular.otf", "lmroman10-italic.otf", "FreeSerif.otf"):
             found = subprocess.run(["kpsewhich", name], capture_output=True, text=True).stdout.strip()
             shutil.copy(found, fonts_dir / name)
-        book.fonts = [Font("roman", "LM Roman", path="lmroman10-regular.otf"),
-                      Font("italic", "LM Roman", "Italic", path="lmroman10-italic.otf"),
-                      Font("cyrillic", "Rebuilt Cyrillic", path="FreeSerif.otf")]
+        book.fonts = [Font("roman", "LM Roman", scripts=["Latn"], path="lmroman10-regular.otf"),
+                      Font("italic", "LM Roman", "Italic", scripts=["Latn"], path="lmroman10-italic.otf"),
+                      Font("cyrillic", "Rebuilt Cyrillic", scripts=["Cyrl"], path="FreeSerif.otf")]
         book.styles = [TextStyle("s-roman", "roman", 11.0), TextStyle("s-italic", "italic", 11.0, italic=True),
                        TextStyle("s-cyr", "cyrillic", 11.0)]
         line = make_line("l9", ["see", "ibid", "and", "Москва", "or", "שָׁלוֹם"], 200, 600)
