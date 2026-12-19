@@ -42,8 +42,12 @@ DIMS = 64  # sharp shapes are compared after projection onto this many principal
 PCA_SAMPLE = 20000  # glyphs used to fit the projection
 NEIGHBOURS = 9
 MIN_CLUSTER = 5  # glyphs a label needs before it has an average shape
-POOR_FIT = 1.5  # a glyph fits poorly when its distance to its cluster exceeds this many times the median
+POOR_FIT = 1.2  # a glyph fits poorly when its distance to its cluster exceeds this many times the median
+MEASURE_BATCH = 256  # shapes compared at once
 RECUT_STEP = 3  # pixels between candidate boundaries
+RECUT_RANGE = 1  # a boundary moves at most this share of its two glyphs' width
+FIRST_RECUTS = 8  # rounds of recutting in the first pass, against average shapes from the recognizer's cuts
+FULL_RECUTS = 3  # ...of which the first revisit every boundary; later ones only those beside a moved glyph
 OWN_VOTES = 2  # a glyph is changed only when at most this many neighbours share its label
 SHARE = 0.6  # share of neighbours that must agree on the other label
 BOOK_WORD = 3  # a word printed this often in the book counts as a word, listed or not (names, inflections)
@@ -63,6 +67,7 @@ class _Glyph:
     fragment: bool  # its word is split by a line-end hyphen
     cut: np.ndarray | None = None  # cut-framed shape, flattened
     fit: float = 0.0  # distance to its cluster's average shape
+    cut_span: tuple[int, int] | None = None  # the bounds its cut was taken at
 
 
 @dataclass
@@ -145,11 +150,19 @@ def _shift_indices() -> np.ndarray:
 
 
 SHIFTS = _shift_indices()
+UNSHIFTS = np.argsort(SHIFTS, axis=1)  # each shift undone: <s[SHIFTS[k]], p> = <s, p[UNSHIFTS[k]]>
 
 
 def _shift_distance(shape: np.ndarray, proto: np.ndarray) -> float:
     """Squared distance between two cut-framed shapes, the best over small shifts."""
     return float((np.square(shape[SHIFTS] - proto)).sum(1).min())
+
+
+def _shift_distances(shapes: np.ndarray, proto: np.ndarray) -> np.ndarray:
+    """_shift_distance for each row of shapes. A wrapping shift keeps a shape's norm, so each distance is
+    |s|^2 + |p|^2 - 2 <s, p shifted back>: one product with the shifted prototypes."""
+    sq = np.einsum("ij,ij->i", shapes, shapes)[:, None] + float(proto @ proto)
+    return np.maximum(sq - 2.0 * (shapes @ proto[UNSHIFTS].T), 0.0).min(1)
 
 
 def _collect(book: Book) -> _BookGlyphs:
@@ -197,45 +210,62 @@ def _prototypes(data: _BookGlyphs) -> dict[str, np.ndarray]:
 
 
 def _measure(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarray]) -> None:
+    """Each glyph's cut (taken again only where its bounds moved) and its distance to its cluster."""
+    by_label: dict[str, list[_Glyph]] = {}
     for g in data.glyphs:
-        ink = inks.get(g.page)
-        g.cut = None if ink is None else _cut_shape(ink, g.line, g.x0, g.x1)
-        g.fit = _shift_distance(g.cut, protos[g.label]) if g.cut is not None and g.label in protos else 0.0
+        if g.cut_span != (g.x0, g.x1):
+            ink = inks.get(g.page)
+            g.cut = None if ink is None else _cut_shape(ink, g.line, g.x0, g.x1)
+            g.cut_span = (g.x0, g.x1)
+        g.fit = 0.0
+        if g.cut is not None and g.label in protos:
+            by_label.setdefault(g.label, []).append(g)
+    for label, members in by_label.items():
+        for k in range(0, len(members), MEASURE_BATCH):
+            batch = members[k:k + MEASURE_BATCH]
+            for g, fit in zip(batch, _shift_distances(np.stack([g.cut for g in batch]), protos[label])):
+                g.fit = float(fit)
 
 
-def _recut(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarray]) -> int:
-    """Move boundaries next to poorly fitting glyphs to where both neighbours best fit their clusters."""
+def _recut(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarray],
+           only: set[int] | None = None) -> set[int]:
+    """Move boundaries next to poorly fitting glyphs to where both neighbours best fit their clusters.
+    Only boundaries beside a glyph in `only`, when given. Returns the glyphs whose bounds moved."""
     fits: dict[str, list[float]] = {}
     for g in data.glyphs:
         if g.cut is not None and g.label in protos:
             fits.setdefault(g.label, []).append(g.fit)
     median = {label: float(np.median(v)) for label, v in fits.items()}
-    moved = 0
+    moved: set[int] = set()
     for (page, _, _), members in data.words.items():
         ink = inks.get(page)
         if ink is None:
             continue
         for left_i, right_i in zip(members, members[1:]):
+            if only is not None and left_i not in only and right_i not in only:
+                continue
             left, right = data.glyphs[left_i], data.glyphs[right_i]
             if left.label not in protos or right.label not in protos:
                 continue
             if left.fit <= POOR_FIT * median[left.label] and right.fit <= POOR_FIT * median[right.label]:
                 continue
-            x, r = left.x1, max(RECUT_STEP, (right.x1 - left.x0) // 6)
-            best, best_x = left.fit + right.fit, x
+            x, r = left.x1, max(RECUT_STEP, int((right.x1 - left.x0) * RECUT_RANGE))
+            cands, lefts, rights = [], [], []
             for cand in range(x - r // RECUT_STEP * RECUT_STEP, x + r + 1, RECUT_STEP):
                 if cand == x or not left.x0 + 2 <= cand <= right.x1 - 2:
                     continue
                 a = _cut_shape(ink, left.line, left.x0, cand)
                 b = _cut_shape(ink, right.line, cand, right.x1)
-                if a is None or b is None:
-                    continue
-                cost = _shift_distance(a, protos[left.label]) + _shift_distance(b, protos[right.label])
-                if cost < best - 1e-6:
-                    best, best_x = cost, cand
-            if best_x != x:
-                left.x1 = right.x0 = best_x
-                moved += 1
+                if a is not None and b is not None:
+                    cands.append(cand), lefts.append(a), rights.append(b)
+            if not cands:
+                continue
+            costs = (_shift_distances(np.stack(lefts), protos[left.label])
+                     + _shift_distances(np.stack(rights), protos[right.label]))
+            k = int(np.argmin(costs))
+            if costs[k] < left.fit + right.fit - 1e-6:
+                left.x1 = right.x0 = cands[k]
+                moved |= {left_i, right_i}
     return moved
 
 
@@ -355,10 +385,17 @@ class ShapeClusterer:
             self._data = _collect(book)
             _initial_cuts(self._data, self._inks)
             _measure(self._data, self._inks, {})
+            changed = None
+            for round_ in range(FIRST_RECUTS):  # the recognizer's cuts against first average shapes
+                protos = _prototypes(self._data)
+                _measure(self._data, self._inks, protos)
+                changed = _recut(self._data, self._inks, protos, changed if round_ >= FULL_RECUTS else None)
+                if not changed:
+                    break
         else:
             for g in self._data.glyphs:  # labels may have been corrected since the last pass
                 g.label = g.line.words[g.word].glyphs[g.index].text
-            moved = _recut(self._data, self._inks, self._protos)
+            moved = len(_recut(self._data, self._inks, self._protos))
         self._protos = _prototypes(self._data)
         _measure(self._data, self._inks, self._protos)
         _write_boxes(self._data, self._inks)
