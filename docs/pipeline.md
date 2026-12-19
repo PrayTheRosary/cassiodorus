@@ -457,7 +457,9 @@ slot is empty: these regions are flagged and keep an empty image reference.
   clearly differs (a heading inside a block). Sizing by line-box height, as before, set 22% of the
   Missale's lines more than 20% off their page's size. Font, size, language and direction switch
   wherever a word or part of a word does: directions use LuaTeX's `\textdir`, languages use
-  polyglossia. With `typography.fonts=1`, words are set in the font stage 4 rebuilt for their style
+  polyglossia. French is declared with polyglossia's `autospacing` and `autospaceguillemets` off: it put
+  a thin space of its own before ; : ! ? (24 px on the French dev book), on top of the scan's (line ink
+  IoU 0.765 → 0.768, Le Cid 0.822 → 0.828, Poincaré 0.843 → 0.848). With `typography.fonts=1`, words are set in the font stage 4 rebuilt for their style
 (words without one take the body style's when its script matches), with luaotfload falling back to
 FreeSerif (Italic, Bold) for characters the font lacks. A word whose letters stage 4 placed
 (`Glyph.origin`) is set letter by letter: each letter, or ligature, in a box of no width at its

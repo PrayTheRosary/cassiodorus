@@ -44,6 +44,9 @@ def tex_escape(text: str) -> str:
     return "".join(_TEX_ESCAPES.get(ch, ch) for ch in text)
 
 
+# polyglossia options: no space of its own before French ; : ! ? or inside guillemets (the scan's spacing
+# is set word by word)
+LANGUAGE_OPTIONS = {"french": "autospacing=false,autospaceguillemets=false"}
 TIGHT_SPACE = 0.2  # em: a gap between words narrower than this is written into the PDF's text as a space
 
 
@@ -139,6 +142,10 @@ def _font_commands(book: Book, root: Path) -> tuple[list[str], dict[str, str]]:
         for script in body.scripts or ["*"]:
             by_style[f"*{script}"] = by_style[book.styles[0].id]  # words without a style, by script
     return preamble, by_style
+
+
+def _language_options(lang: str) -> str:
+    return f"[{LANGUAGE_OPTIONS[lang]}]" if lang in LANGUAGE_OPTIONS else ""
 
 
 def _language(word: Word) -> str:
@@ -381,8 +388,10 @@ def book_to_latex(book: Book, workspace_root: Path) -> str:
         "\\usepackage{polyglossia}",
         f"\\setmainfont{{{PLACEHOLDER_FONT}}}",
         *_fallback(book),
-        f"\\setdefaultlanguage{{{default}}}",
-        *([f"\\setotherlanguages{{{','.join(others)}}}"] if others else []),
+        f"\\setdefaultlanguage{_language_options(default)}{{{default}}}",
+        *[f"\\setotherlanguage{_language_options(lang)}{{{lang}}}" for lang in others if lang in LANGUAGE_OPTIONS],
+        *([f"\\setotherlanguages{{{','.join(plain)}}}"] if (plain := [lang for lang in others if lang not in LANGUAGE_OPTIONS])
+          else []),
         *fonts,
         "\\setlength{\\unitlength}{1bp}",
         # \\cew{width}{word}: the word scaled horizontally to its measured width; a word with no height
