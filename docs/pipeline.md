@@ -261,9 +261,10 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    most 400 prints per letter, chosen evenly through the book.
 2. **Align and average.** Prints are centred on their ink centroid, then aligned to the mean by phase
    correlation (at most 0.15 x-height). When a letter's prints form two clear shapes (2-means on
-   small thumbnails, the smaller group at least 10% and well apart), the group seen more in
-   mixed-case words is kept: this sets small capitals apart from capitals. The best 85% of the kept
-   prints by correlation are averaged.
+   small thumbnails, the smaller group at least 10% and well apart), a capital keeps the group seen
+   more in mixed-case words, which sets small capitals apart from capitals; any other letter keeps the
+   larger group. The best half of the kept prints by correlation are averaged (85% did worse: Tesseract
+   mixes other letters into a label, and a mean of mixed shapes is faint).
 3. **Trace.** The mean is cut at the darkness that gives it the median ink area (inside the cut) of
    the prints it was averaged from, between 0.3 and 0.6: prints never line up exactly, so at half
    darkness the mean's thin strokes come out thinner than printed, or vanish (Fraktur hairlines). This
