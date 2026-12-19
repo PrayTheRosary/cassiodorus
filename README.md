@@ -70,6 +70,9 @@ test). `python3 -I corpus/download.py` fetches scans and gold transcriptions int
 (git-ignored): Wikisource scans with every page's wikitext, plus rendered gold for a sample of 12 pages
 per dev/test book (an index made of separate page images is saved as `images/NNNN.<ext>`); DTA page images with the TEI transcription from DTA's public bulk download.
 
+`corpus/samples-latin.csv` lists 16 more Latin-script books with harder layouts; pass `--list samples-latin.csv`
+to `download.py` and to `cassiodorus bench`.
+
 `corpus/excluded.csv` lists books whose gold cannot measure the pipeline (scan and transcription
 numbered differently; newspapers transcribed only in part), with the reason; the benchmark skips them.
 It also reports, instead of scoring, any page that matches another gold page better than its own or
@@ -140,6 +143,8 @@ the dev split and score the test split only at checkpoints.
 
 ## Open items
 
+- Harder Latin-script layouts (notes, apparatus, two columns, verse numbers, dirty scans): see
+  [docs/latin-samples.md](docs/latin-samples.md) for the ranked issue list from `corpus/samples-latin.csv`.
 - Typeface is chosen once per book by the probe; books that mix Antiqua and Fraktur need a per-region
   script tagger.
 - Badly degraded scans (Pataky's lexicon: bloated print where e, a, u, n merge) need context: choosing
