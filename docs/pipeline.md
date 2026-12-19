@@ -265,19 +265,21 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    Every print, not only the averaged sample, is then aligned to the mean by phase correlation (at most
    0.15 x-height), so that the spacing below measures every word from where its letters really are; a
    print whose cut is unusual is first found in the mean by template matching within half an x-height.
-   On the Fraktur fixture this raised the line ink IoU from 0.546 to 0.617 (F1 at 1 px 0.884 to 0.927);
-   English and French lost about 0.01 (0.606 to 0.596, 0.652 to 0.644), where the search sometimes
-   follows a misread letter to its neighbour. When a letter's prints form two clear shapes (2-means on
-   small thumbnails, the smaller group at least 10% and well apart), a capital keeps the group seen
-   more in mixed-case words, which sets small capitals apart from capitals; any other letter keeps the
-   larger group. The best 70% of the kept prints by correlation are averaged (Tesseract mixes other
-   letters into a label, and a mean of mixed shapes is faint). Aligned this way, a single print
-   matches its letter's averaged shape with an IoU of 0.76 to 0.82 (English dev pages).
+   When a letter's prints form two clear shapes (2-means on small thumbnails, the smaller group at
+   least 10% and well apart), a capital keeps the group seen more in mixed-case words, which sets
+   small capitals apart from capitals; any other letter keeps the larger group. The best 85% of the
+   kept prints by correlation are averaged. Aligned this way, a single print matches its letter's
+   averaged shape with an IoU of 0.76 to 0.82 (English dev pages).
+
+   The glyphs are taken in reading order and the sample is seeded, so a build is reproducible: before,
+   the clusterer's threads handed glyphs back in any order, and the 2-means splits and samples (and
+   the line ink IoU, by up to 0.02) changed from run to run. Measured reproducibly on the three dev
+   books (English, French, Fraktur), the template search is worth 0.581 → 0.596, 0.612 → 0.627 and
+   0.540 → 0.596; keeping 85% rather than 70% of the prints, 0.596 → 0.621, 0.627 → 0.629 and 0.596 →
+   0.615. Seeding the first mean from all prints, or splitting only capitals, did no better.
 3. **Trace.** The mean is cut at the darkness that gives it the median ink area (inside the cut) of
    the prints it was averaged from, between 0.3 and 0.6: prints never line up exactly, so at half
-   darkness the mean's thin strokes come out thinner than printed, or vanish (Fraktur hairlines). This
-   raised the line ink IoU from 0.501 to 0.525 on Fraktur, 0.585 to 0.590 on English, 0.642 to 0.652 on
-   French. The glyph is the component with most ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
+   darkness the mean's thin strokes come out thinner than printed, or vanish (Fraktur hairlines). The glyph is the component with most ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
    bitmap into curves, which become CFF outlines in font units (1000 per em, x-height 460).
 4. **Space.** Every word gives one equation: its measured ink width equals the sum of its letters'
    ink widths plus their side bearings between them. Least squares (with a pull toward equal bearings
@@ -294,13 +296,15 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
 6. **Write.** fontTools writes an OpenType CFF font to `stages/04-typography/fonts/<style>-pass<n>.otf`
    with its name, metrics (x-height, cap height), kerning and ligature features.
 
-On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), it builds 99 glyphs in about 55 s
-(cutting 8 s). A word set in the font from its letters predicts the measured word's ink width within
+On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 builds 99 glyphs in about 48 s,
+on one core (pages are read five times; phase correlation of each of the 21,000 prints is most of the
+rest). A word set in the font from its letters predicts the measured word's ink width within
 2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
-lines cover the scan's ink with a median intersection-over-union of 0.65 per line (FreeSerif: 0.44;
-0.50 before words were placed by their side bearings, 0.60 before lines stood on their letters' feet
-rather than Tesseract's baseline). `runs/fontlab/offsets.py WORK` measures this from a compiled
-`book.pdf`. Known gaps: accented letters with
+lines cover the scan's ink with a median intersection-over-union of 0.63 per line, and 0.86 counting
+ink within 1 px of the other's as matched (F1); FreeSerif: 0.44. On the English and Fraktur dev
+pages: 0.62 / 0.92 and 0.62 / 0.93 (FreeSerif 0.43 and 0.32). `runs/fontlab/offsets.py WORK` measures
+this from a compiled `book.pdf`; `runs/fontlab/exp.sh` runs all three. At 66 px x-height a 1 px
+shift of a line costs 0.07 IoU, so the IoU mostly measures placement to the pixel. Known gaps: accented letters with
 few prints are noisy; the hook of f and the right of é are slightly short; small capitals are left
 out rather than built as a style of their own; letters Tesseract misread ("[" for I) add stray
 prints.

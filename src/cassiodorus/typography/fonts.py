@@ -20,6 +20,7 @@ Fonts are CFF-flavoured OpenType (potrace draws cubic curves), written with font
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 import subprocess
@@ -46,12 +47,13 @@ CANVAS_XH = 100  # canvas pixels per x-height
 CANVAS_EM = CANVAS_XH / XHEIGHT_EM
 CANVAS_ABOVE, CANVAS_BELOW = 1.05, 0.40  # canvas extent above and below the baseline, in em
 CANVAS_WIDTH = 1.7  # canvas width, in em
-MAX_INSTANCES = 400  # prints averaged per cluster
+MAX_INSTANCES = 400  # prints averaged per cluster, at most
+SAMPLE_SEED = 0  # the sample of prints averaged per cluster is drawn the same way every run
 MIN_XHEIGHT_SAMPLES = 3  # x-height letters a line needs for its own x-height
 SHIFT_LIMIT = 0.15  # largest fine alignment shift, in x-heights
 SEARCH = 0.5  # x-heights either way a print's glyph is looked for in its cluster's mean
 TYPICAL_CUT = 0.3  # a cut this far from its label's usual width (as a share) is not used to seed the mean
-KEEP_SHARE = 0.7  # share of a cluster's prints kept after alignment (the best-fitting ones)
+KEEP_SHARE = 0.85  # share of a cluster's prints kept after alignment (the best-fitting ones)
 CUT_MARGIN = 0.06
 AREA_WINDOW = 0.0  # x-heights beside a print's cut counted in its ink area (neighbours crowd in)
 LEVEL_RANGE = (0.3, 0.6)  # darkness a glyph's mean may be cut at
@@ -190,10 +192,14 @@ def _centroid(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> float
     return x0 + (float((cols * (np.arange(cols.size) + 0.5)).sum()) / total if total > 0 else (x1 - x0) / 2)
 
 
+@functools.lru_cache(maxsize=4)
+def _window(shape: tuple[int, int]) -> np.ndarray:
+    return cv2.createHanningWindow(shape[::-1], cv2.CV_32F)
+
+
 def _phase_shift(mean: np.ndarray, img: np.ndarray) -> tuple[float, float]:
     """Canvas shift that moves img onto mean (OpenCV gives img's offset from mean: the opposite)."""
-    window = cv2.createHanningWindow(mean.shape[::-1], cv2.CV_32F)
-    (dx, dy), _ = cv2.phaseCorrelate(mean.astype(np.float32), img.astype(np.float32), window)
+    (dx, dy), _ = cv2.phaseCorrelate(mean.astype(np.float32), img.astype(np.float32), _window(mean.shape))
     limit = SHIFT_LIMIT * CANVAS_XH
     return float(np.clip(-dx, -limit, limit)), float(np.clip(-dy, -limit, limit))
 
@@ -317,8 +323,9 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
     # pass 1: every print's centre; the sampled ones whose cut is of the usual width averaged, centred
     for page, gray in _gray_pages(book, workspace, set(everyone)):
         for p in everyone[page.index]:
-            lv = levels.setdefault(id(p.line), _darkness(gray, p.line))
-            p.centre = _centroid(gray, p, lv)
+            if id(p.line) not in levels:
+                levels[id(p.line)] = _darkness(gray, p.line)
+            p.centre = _centroid(gray, p, levels[id(p.line)])
         for p in sampled[page.index]:
             if id(p) in reliable:
                 sums[p.label] += _warp(gray, p, levels[id(p.line)])
@@ -695,7 +702,10 @@ def _prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = fr
     bases: dict[int, Baseline | None] = {}
     words: list[list[_Print]] = []
     current: tuple | None = None
-    for g in glyphs.glyphs:
+    # in reading order: the clusterer's threads hand glyphs back in any order, and the sample below
+    # must not depend on it
+    order = sorted(glyphs.glyphs, key=lambda g: (g.page, g.line.box.y, g.line.box.x, g.word, g.index))
+    for g in order:
         label = unicodedata.normalize("NFC", g.label)
         if g.line.words[g.word].style_id not in (None, style.id) or xh.get(id(g.line), 0) <= 0:
             continue
@@ -724,7 +734,7 @@ def _prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = fr
         for p in word:
             if p.label in rare and p not in by_label[p.label]:
                 by_label[p.label].append(replace(p, clipped=True))
-    rng = np.random.default_rng(0)
+    rng = np.random.default_rng(SAMPLE_SEED)
     for label, ps in by_label.items():
         if len(ps) > MAX_INSTANCES:
             # measure edges on all, average a deterministic sample
