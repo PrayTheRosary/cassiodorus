@@ -4,7 +4,7 @@ Turns scanned book PDFs into a page-for-page LuaLaTeX edition, extracted images,
 OpenType versions of the book's typefaces, with no human in the loop.
 
 Status: first working pipeline. Stages 0-3 and 5 run with real tools (Poppler, DjVuLibre, OpenCV,
-scikit-image, Tesseract; Kraken as an option), scored against gold transcriptions with
+Tesseract; Kraken as an option), scored against gold transcriptions with
 `cassiodorus bench`. The typography loop, the judge and the cropper are still empty slots (see "Open
 items").
 

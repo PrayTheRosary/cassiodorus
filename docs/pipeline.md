@@ -61,7 +61,7 @@ flag that says what was skipped, and the flag reaches the quality report.
 DIR/
   source.pdf | source.djvu | source/   the input, never modified
   pages/0000/                          master.tif, gray.png, bilevel.png, cached Tesseract hOCR
-  stages/NN-name/book.json             the document model after stage NN
+  stages/NN-name/book.json             the document model after stage NN (compact JSON)
   stages/NN-name/manifest.json         what the stage ran on
   cache/remote/                        results of remote backends, keyed by content
   out/alto, out/latex, out/images, out/fonts, out/report
@@ -132,8 +132,9 @@ tool runs as a separate program; nothing is linked into this process.
 3. **Even out lighting.** When the paper's brightness varies by more than 40 gray levels across the
    central 80% of the page (a photographed page under uneven light), the page is divided by its
    background, estimated with a morphological closing at quarter size.
-4. **Binarize.** Sauvola thresholding (scikit-image) makes the black-and-white copy, in the gray
-   copy's frame.
+4. **Binarize.** Sauvola thresholding makes the black-and-white copy, in the gray copy's frame. The
+   local mean and spread come from OpenCV box filters; scikit-image's version gave the same pixels
+   but ran slower on several threads than on one.
 
 The master is kept untouched. Spreads (two pages in one image) are not split yet, curved pages are
 not dewarped, and dark scan edges are not cropped.
@@ -143,7 +144,8 @@ not dewarped, and dark scan edges are not cropped.
 Before any page is laid out, the **book probe** (`probe_book` in `engines/tesseract.py`)
 decides once for the whole book which Tesseract model to use:
 
-1. Pages at 35%, 50% and 65% of the book are read with Tesseract's Latin and Fraktur script models.
+1. Pages at 35%, 50% and 65% of the book are read with Tesseract's Latin and Fraktur script models,
+   all six reads at once.
 2. The book is Fraktur when the Fraktur read's mean word confidence leads by more than 0.05.
    Function words cannot decide this, since each model reads the other typeface well enough.
 3. Languages come from function-word rates (`text/language.py`), or for Vietnamese from its distinctive

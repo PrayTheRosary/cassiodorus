@@ -16,15 +16,14 @@ into the pipeline's own process.
 | --- | --- | --- | --- | --- |
 | NumPy | 2.5.5 | BSD-3-Clause (bundled parts: 0BSD, MIT, Zlib, CC0-1.0) | library | image arrays everywhere |
 | OpenCV (`opencv-python-headless`) | 5.1.0.95 | Apache-2.0 | library | deskew, lighting, binarization, crops (stages 1-3, training lines) |
-| scikit-image | 0.26.0 | BSD-3-Clause | library | Sauvola binarization (stage 1) |
 | Pillow | 13.0.0 | MIT-CMU (HPND) | library | reading and writing page images (stage 0, training) |
 | fontTools | 4.69.1 | MIT | library | installed for the font loop's font builder (stage 4); not used yet |
 | pikepdf | 10.18.4 | MPL-2.0 | library | installed for PDF inspection; not used yet |
 | lxml (dev group) | 6.2.1 | BSD-3-Clause | library | installed for TEI/ALTO work; not used yet (the code uses Python's ElementTree) |
 
-Pulled in by those: SciPy 1.18.1 (BSD-3-Clause), ImageIO 2.38.2 (BSD-2-Clause), tifffile 2026.12.12
-(BSD-3-Clause), NetworkX 3.7 (BSD-3-Clause), lazy-loader 0.6 (BSD-3-Clause), packaging 26.4
-(Apache-2.0 OR BSD-2-Clause). Python 3.12 itself is under the PSF License 2.0, and uv, which manages
+Pulled in by those: packaging 26.4 (Apache-2.0 OR BSD-2-Clause). scikit-image was used for Sauvola
+binarization until OpenCV box filters replaced it (the same pixels, 4-5 times faster); it and what it
+pulled in (SciPy, ImageIO, tifffile, NetworkX, lazy-loader) left the main environment. Python 3.12 itself is under the PSF License 2.0, and uv, which manages
 the environments, is MIT OR Apache-2.0.
 
 ## Kraken environment (`.venv-kraken`, separate process)
