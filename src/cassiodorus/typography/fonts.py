@@ -215,8 +215,9 @@ def _gray_pages(book: Book, workspace: Workspace, pages: set[int]):
 def _split(ps: list[_Print]) -> None:
     """Mark prints of a second shape under the same label (small capitals among capitals, a damaged
     sort): 2-means on the aligned thumbnails, accepted when the two shapes lie further apart than
-    SPLIT_DISTANCE times their spread and the smaller holds SPLIT_SHARE of the prints. The font keeps
-    the shape seen more often in mixed-case words (a capital in running text, not in a small-caps heading)."""
+    SPLIT_DISTANCE times their spread and the smaller holds SPLIT_SHARE of the prints. For a capital the font keeps the
+    shape seen more often in mixed-case words (a capital in running text, not in a small-caps heading);
+    for anything else, the more common shape."""
     thumbs = [p for p in ps if p.thumb is not None]
     if len(thumbs) < 2 * SPLIT_MIN:
         return
@@ -231,8 +232,11 @@ def _split(ps: list[_Print]) -> None:
     spread = np.mean([np.linalg.norm(data[k] - centres[labels[k]]) for k in range(len(thumbs))])
     if np.linalg.norm(centres[0] - centres[1]) < SPLIT_DISTANCE * spread:
         return
-    mixed = [np.mean([p.in_mixed_case for p, l in zip(thumbs, labels) if l == g]) for g in (0, 1)]
-    keep = int(np.argmax([mixed[g] + 1e-3 * sizes[g] for g in (0, 1)]))
+    if thumbs[0].label.isupper():  # capitals and small capitals: keep the capitals of running text
+        mixed = [np.mean([p.in_mixed_case for p, l in zip(thumbs, labels) if l == g]) for g in (0, 1)]
+        keep = int(np.argmax([mixed[g] + 1e-3 * sizes[g] for g in (0, 1)]))
+    else:  # anything else: the shape printed more often
+        keep = int(np.argmax(sizes))
     for p, l in zip(thumbs, labels):
         p.group = 0 if l == keep else 1
 
