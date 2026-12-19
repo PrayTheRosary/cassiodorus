@@ -1,7 +1,9 @@
 """Stage 3, recognize: first reading of every region, and the first estimate of each word's script.
 
 Words labelled with a script their recognizer does not read are read again by one that does. The
-typography loop revisits every one of these decisions.
+typography loop revisits every one of these decisions. Last, printed decoration (rules, frames,
+ornaments, drop caps) is taken out of the text into an image layer per page (decorate.py; off with
+`--set decoration=0`).
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from cassiodorus.shared.engines.base import for_book
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Flag, Page, Region, RegionType
 from cassiodorus.shared.text.scripts import Support, script_info
 from .boundaries import label_from_text, misread_scripts, reread_words, with_words
+from .decorate import book_line_height, decorate_page, decoration_flags, letter_caps
 from .router import Router
 
 log = logging.getLogger(__name__)
@@ -68,7 +71,26 @@ def _read_page(router: Router, tagger, page: Page, workspace: Workspace) -> tupl
     return replace(page, regions=regions), flags
 
 
-@stage(3, "recognize", "2", slots=("recognizers", "script_tagger", "judge"),
+def _decorate(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
+    """Rules, ornaments and drop caps out of the text, into a layer per page; drop caps lettered."""
+    from cassiodorus.shared.engines.tesseract import LANGUAGE_MODELS, SCRIPT_MODELS, book_script
+    from cassiodorus.shared.text.lexicon import lexicon
+
+    height = book_line_height(book)
+    # drop caps are read alone by the script model and the language models
+    models = tuple(dict.fromkeys([SCRIPT_MODELS.get(book_script(book.decisions), "Latin"),
+                                  *(LANGUAGE_MODELS[lang] for lang in book.languages if lang in LANGUAGE_MODELS)]))
+    done = map_pages(env.workers, "decoration", book.pages,
+                     lambda page: decorate_page(page, height, router, env.workspace, models))
+    caps = [c for _, page_caps, _ in done for c in page_caps]
+    book = replace(book, pages=[page for page, _, _ in done])
+    lexicons = [lexicon(LANGUAGE_MODELS[lang]) for lang in book.languages if lang in LANGUAGE_MODELS]
+    book, lettered = letter_caps(book, caps, lexicons)
+    found = sum(1 for page in book.pages for r in page.regions if r.id.endswith("-decoration"))
+    return book, decoration_flags(caps, lettered, sum(n for _, _, n in done), found)
+
+
+@stage(3, "recognize", "3", slots=("recognizers", "script_tagger", "judge"),
        reads=("tesseract", "recognize", "kraken"))
 def read_text(book: Book, env: RunEnv) -> Book:
     router = readers(book, env)
@@ -77,4 +99,8 @@ def read_text(book: Book, env: RunEnv) -> Book:
     flags = [f for _, page_flags in read for f in page_flags]  # in page order, whatever order pages finished in
     if tagger is None:
         flags.append(Flag(-1, "no script tagger chosen: first script estimate from recognized text only"))
-    return with_flags(replace(book, pages=[page for page, _ in read]), *flags)
+    book = replace(book, pages=[page for page, _ in read])
+    if env.tools.settings.get("recognize.decoration", "1") == "1":
+        book, more = _decorate(book, router, env)
+        flags += more
+    return with_flags(book, *flags)

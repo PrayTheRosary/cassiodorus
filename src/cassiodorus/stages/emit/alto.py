@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 from cassiodorus import __version__
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Line, LineEnd, Page, Region, TextStyle
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Line, LineEnd, Page, Region, TextStyle, with_initial
 from .runs import style_runs
 
 NS = "http://www.loc.gov/standards/alto/ns-v4#"
@@ -68,6 +68,8 @@ def _line(block: ET.Element, line: Line) -> None:
                       and runs[-1].text.endswith(("-", "\u00ad", "\u2010")))
         for j, run in enumerate(runs):
             content = run.text[:-1] if hyphenated and j == len(runs) - 1 else run.text
+            if i == 0 and j == 0 and line.initial:  # the drop cap's letter, printed beside the line
+                content = with_initial(line.initial, content)
             s = _sub(el, "String", run.box, ID=f"{line.id}-w{i}" + (f"-{j}" if len(runs) > 1 else ""),
                      CONTENT=content, WC=f"{word.confidence:.3f}", STYLEREFS=run.style_id or "",
                      LANG=word.language or "")
@@ -81,7 +83,7 @@ def _line(block: ET.Element, line: Line) -> None:
 
 def _region(space: ET.Element, region: Region) -> None:
     if region.fallback_image is not None or region.type not in TEXT_REGIONS:
-        kind = "fallback" if region.fallback_image is not None else region.type.value
+        kind = "fallback" if region.fallback_image is not None and region.type in TEXT_REGIONS else region.type.value
         _sub(space, "Illustration", region.box, ID=region.id, TYPE=kind, FILEID=region.fallback_image or "")
         return
     block = _sub(space, "TextBlock", region.box, ID=region.id)

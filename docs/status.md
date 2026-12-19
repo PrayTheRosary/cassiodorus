@@ -33,14 +33,18 @@ Handover, 2026-12-19. Read this before picking up work; [pipeline.md](pipeline.m
 
 ## Next steps, in order
 
-1. **Missale image regions (task #22).** Layout finds only text regions, and there is no cropper, so
-   emit draws empty `\framebox`es. Work needed:
-   - detect drop caps, ornaments and the page frame (OpenCV);
-   - implement the `cropper` slot;
-   - put each drop cap's letter back into its first word ("Espice" → "Respice");
-   - drop the frame fragments read as "|", "`" and "I".
+1. **Measure the decoration step on dev (task #22, mostly done).** Stage 3 now takes frames,
+   ornaments and drop caps out of the text into an image layer per page, puts each drop cap's letter
+   back (`Line.initial`), and stage 6 has a cropper (pipeline.md, "Printed decoration"). It is on by
+   default but **not yet measured on dev**: run `runs/ornaments/rebench3.py NAME` (stages 3-7 on
+   copies of dev-v13's work folders) with `decoration=0` and `decoration=1` and compare. Turn it off
+   by default if dev gets worse. Remaining Missale issues:
+   - a second capital touching the cap ("IN illo": the N goes into the cap's image);
+   - misread first words ("Nelina") leave the cap unlettered;
+   - chant staves are kept as ornaments; the ornament crops are the gray image, not the colour scan.
 
-   The user's full Missale run is in `test/` (`test/out/latex/book.pdf`).
+   The lab scripts are in `runs/ornaments/` (`probe.py` draws a page's decoration, `sheet.py` makes
+   contact sheets of caps and ornaments, `trial.py` runs the step on chosen pages).
 2. **Missale setting problems (task #23):**
    - single lines set at the wrong size ("Mundet et" huge, "populum" tiny);
    - letter-spaced headings;

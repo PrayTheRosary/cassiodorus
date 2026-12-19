@@ -149,6 +149,6 @@ flowchart TD
 - **Kraken engine.** With `stages.recognize.engine=kraken`, the layout slot holds `KrakenLayout` (its `probe`
   still calls `tesseract.probe_book`) and the recognizers are `KrakenRecognizer`. Otherwise the shape of
   the chart is the same.
-- **Empty slots.** The script tagger, judge and cropper slots are empty by default. The typography slot
+- **Empty slots.** The script tagger and judge slots are empty by default. The typography slot
   is filled by default (`typography.glyphs`, on unless set to 0); with `typography.glyphs=0` and fonts
   off, stage 4 flags "typography skipped" and returns.

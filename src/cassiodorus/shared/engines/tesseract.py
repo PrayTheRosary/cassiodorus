@@ -299,6 +299,25 @@ def _api(model: str, tessdata: str):
     return api
 
 
+CAPITALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def read_capital(image, model: str, tessdata: str = "") -> str:
+    """The one capital letter (A-Z) in a grayscale image (a uint8 array), as Tesseract reads a single
+    character (psm 10); "" when it reads none or more than one. Uses its own handle per thread, so the
+    letter whitelist never reaches the handles that read text."""
+    apis = _threads.__dict__.setdefault("capital_apis", {})
+    api = apis.get((model, tessdata))
+    if api is None:
+        where = {"path": str(Path(tessdata).resolve()) + "/"} if tessdata else {}
+        api = apis[(model, tessdata)] = tesserocr.PyTessBaseAPI(lang=model, psm=10, **where)
+        api.SetVariable("tessedit_char_whitelist", CAPITALS)
+    height, width = image.shape[:2]
+    api.SetImageBytes(image.tobytes(), width, height, 1, width)
+    text = api.GetUTF8Text().strip()
+    return text if len(text) == 1 and text in CAPITALS else ""
+
+
 def read_hocr(image: Path, model: str, psm: int, tessdata: str = "") -> str:
     """Tesseract's hOCR of an image file, as `tesseract IMAGE stdout -l MODEL --psm PSM -c hocr_char_boxes=1
     hocr` writes it."""

@@ -118,10 +118,28 @@ class Line:
     direction: Direction = Direction.LTR
     script: str | None = None  # ISO 15924; the majority of its words' scripts, None until detected
     line_end: LineEnd = LineEnd.UNKNOWN
+    # a drop cap printed beside the line: the first letter of its first word, which the line's words
+    # leave out (the cap is part of the page's decoration, set as an image)
+    initial: str = ""
 
     @property
     def text(self) -> str:
-        return " ".join(w.text for w in self.words)
+        texts = [w.text for w in self.words]
+        if self.initial and texts:
+            texts[0] = with_initial(self.initial, texts[0])
+        return " ".join(texts)
+
+
+def with_initial(initial: str, word: str) -> str:
+    """A word whose first letter was printed as a drop cap: "Q" + "Uos" -> "Quos", "I" + "N" -> "In",
+    "F" + "RATRES" -> "FRATRES". Printers set the letter after a drop cap as a capital; it is lowered
+    when the rest of the word is in lower case (case only: the spelling is never changed)."""
+    if not word:
+        return initial
+    first, rest = word[0], word[1:]
+    if first.isupper() and (not any(c.isalpha() for c in rest) or any(c.islower() for c in rest)):
+        first = first.lower()
+    return initial + first + rest
 
 
 @dataclass(frozen=True)

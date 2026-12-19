@@ -145,7 +145,7 @@ def _with_fine_tuned(chosen: Settings) -> Settings:
 def default_toolkit(resources: Resources | None = None, **options: str) -> Toolkit:
     """The approved tools wired into their slots: Poppler/DjVuLibre, OpenCV, Tesseract (Latin, then Fraktur).
 
-    Empty slots (script tagger, judge, typography, cropper) degrade as each stage describes.
+    Empty slots (script tagger, judge, and typography when its settings are off) degrade as each stage describes.
     Options (strings, for benchmark variants; core/settings.py names them by section, as in
     tesseract.image, and accepts these older flat names): tesseract_image = gray | bilevel;
     tesseract_models = script | lang | lang+script (see engines.tesseract.book_model);
@@ -165,12 +165,15 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       neighbours by shape agree are another letter, where that makes a dictionary word (typography/glyphs.py);
     fonts = 1: stage 4 rebuilds the book's font from its glyphs (typography/fonts.py), and stage 7 sets
       the text in it.
+    decoration = 1|0 (default 1): stage 3 takes rules, frames, ornaments and drop caps out of the text
+      into an image layer per page, and puts each drop cap's letter back (recognize/decorate.py);
     resources: from open_resources(); needed for second_reader = kraken.
     """
     from cassiodorus.stages.preprocess.opencv import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
     from cassiodorus.stages.ingest.sources import SourceExtractor
     from cassiodorus.shared.engines.tesseract import TesseractConfig, TesseractLayout, TesseractRecognizer
     from cassiodorus.stages.structure.furniture import FurnitureRules
+    from cassiodorus.stages.assets.opencv import OpenCvCropper
 
     chosen = _with_fine_tuned(settings(options))
     get = chosen.get
@@ -209,5 +212,6 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
         recognizers=recognizers,
         structure=FurnitureRules(),
         typography=typography,
+        cropper=OpenCvCropper(),
         settings=chosen,
     )

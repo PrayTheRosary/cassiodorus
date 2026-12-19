@@ -6,8 +6,8 @@ how a book moves through the pipeline, which tool does what at each stage, and w
 Licenses of every tool and model are in [dependencies.md](dependencies.md); commands, training and
 scoring are in the [README](../README.md).
 
-Status, December 2026: stages 0-3, 5 and 7 run with real tools. Stage 4 (the typography loop) has
-its control flow, but none of the parts that do its work, and stage 6 has no cropper yet. On the
+Status, December 2026: every stage runs with real tools. Stage 4 corrects letters by glyph shape and,
+with a setting, rebuilds the book's typefaces; stage 3 takes printed decoration out of the text. On the
 dev split the adjusted character error rate is about 0.5% on clean Antiqua, 2.5% on Fraktur and 4.6%
 over all milestone-1 books.
 
@@ -21,7 +21,7 @@ over all milestone-1 books.
 | 3 | Recognize | regions → words with glyph boxes, confidences and scripts | Tesseract; Kraken as optional second reader; lexicons from Tesseract's models | working |
 | 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | OpenCV, potrace, fontTools | glyph corrector on by default; font builder with a flag |
 | 5 | Structure | regions and lines → page furniture marked (headers, page numbers, line numbers) | rules in `stages/structure/furniture.py` | furniture only |
-| 6 | Assets | figures and fallback regions → cropped images | cropper slot | empty; flagged |
+| 6 | Assets | figures and fallback regions → cropped images | OpenCV (`stages/assets/opencv.py`) | working |
 | 7 | Emit | document model → ALTO 4, LuaLaTeX, quality report | Python's ElementTree (ALTO), LuaLaTeX with polyglossia and FreeSerif (output only) | working; text set in a placeholder font |
 
 ```
@@ -229,6 +229,56 @@ error rate for about twice the run time.
 it can see, including an integrated one the desktop needs. Each GPU process is started with
 `ROCR_VISIBLE_DEVICES` naming only GPUs with at least 2 GB of their own video memory. Without one, Kraken
 runs on the CPU. Run training commands (`ketos train`) the same way, with `ROCR_VISIBLE_DEVICES` set.
+
+### Printed decoration (`recognize/ornaments.py`, `recognize/decorate.py`)
+
+Tesseract's layout sees only text. On a decorated page (a missal's frames, a chapter's initial) it
+reads a frame's edges as "|", "I" or "`", an ornament as a block it cannot read, and a drop cap as a
+tall letter, often the wrong one, sometimes swallowing the word beside it ("Ratres:" read with the F
+as one "P"). So the last step of stage 3 (on by default; `--set decoration=0` turns it off) looks for
+decoration in each page's ink, in units of the page's line height (the book's, on pages with fewer
+than 10 lines; pages with fewer than 5 are skipped):
+
+- **Rules**: long straight strokes, found by morphological opening with long thin kernels (at least
+  12% of the page and 6 line heights long, at most 0.6 line heights thick).
+- **Blobs**: what remains, in connected pieces at least 1.7 line heights tall (or 4 wide), leaving
+  out thin slivers along the rules and pieces mostly inside words read with confidence 0.6 or more.
+- **Drop caps**: blobs of a letter's proportions, 1.7 to 9 line heights tall, with two or more rows
+  of ink just right of them (found from the ink, since the first word is often lost), the first level
+  with the cap's top, a line just above or below starting where the cap does, and no text to the left
+  unless a vertical rule separates it. A fleuron touching the initial below it is cut off at the
+  narrow waist between them.
+- **Ornaments**: the other blobs, except those inside a line of three or more words (large
+  handwritten letters).
+
+Then each page's words that are misreads of the decoration are dropped (those inside a cap, or
+starting inside it with low confidence; those with 60% of their ink in rules or ornaments), with the
+lines and regions left empty, and regions that fell back to an image but hold mostly decoration. When
+unread ink lies between a cap and the first word beside it, that stretch is read again and the words
+found there are put back. All the decoration becomes one figure region per page, a transparent image
+of its ink (`pages/NNNN/decoration.png`).
+
+Last, over the book, each drop cap's letter is chosen. Each letter A-Z is put before the first word
+beside the cap (`with_initial`: "Q" + "Uos" → "Quos"; the printed capital after a cap is lowered when
+the rest of the word is in lower case). A letter scores the number of times the book prints the
+resulting word elsewhere (first words beside caps left out, since Tesseract repeats the same misreading
+at every cap: "N illo" as "Nillo"), plus 3 when the word list has it too. Its score is multiplied by
+(1 + 2 × its reads): Tesseract's reads of the cap as one capital, in the page and alone (psm 10, scaled to 64 pixels, by the
+script model and each language model). Word counts alone cannot choose between "Quos", "Suos" and
+"Tuos". The best letter is kept when it scores at least 3 and twice the next. It is stored as the
+line's `initial`: the line's text, ALTO and the benchmark read the whole word, while the LaTeX sets
+the words as printed beside the cap's image.
+
+On the Missale Romanum of 1852 (825 pages), an earlier version of these rules found decoration on 772
+pages and 3,519 drop caps; 1,896 were lettered, and 13,599 misread words were dropped. On a sample of
+three pages, after the later fixes, 13 of 15 caps were lettered, 11 of them correctly. The two wrong
+ones were "Nillo" for "In illo": in that trial the counts still held the same misreading beside the
+other pages' caps. Still missing:
+
+- a second capital touching the cap ("IN illo": the N goes into the cap's image, and the text keeps
+  only "illo");
+- a misread first word ("Nclina" for "Inclina", read as "Nelina");
+- chant staves, which are kept as ornaments.
 
 ## Stage 4: Typography (the font loop)
 
@@ -462,8 +512,9 @@ are not yet analyzed.
 
 ## Stage 6: Assets
 
-Figures, and regions kept as images, are to be cropped from the page into `out/images/`. The cropper
-slot is empty: these regions are flagged and keep an empty image reference.
+Figures, and regions kept as images, are cropped from the page's cleaned grayscale image into
+`out/images/` (`stages/assets/opencv.py`). The decoration layer of stage 3 is already an image and is
+kept as it is.
 
 ## Stage 7: Emit
 

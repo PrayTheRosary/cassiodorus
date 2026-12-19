@@ -6,8 +6,10 @@ OpenType versions of the book's typefaces, with no human in the loop.
 Status: first working pipeline. Stages 0-5 run with real tools (Poppler, DjVuLibre, OpenCV,
 Tesseract; Kraken as an option), scored against gold transcriptions with
 `cassiodorus bench`. Stage 4 corrects misread letters by glyph shape by default (`--set glyphs=0` turns
-it off) and rebuilds the book's typefaces with `--set typography.fonts=1`. The judge and the cropper are still
-empty slots (see "Open items").
+it off) and rebuilds the book's typefaces with `--set typography.fonts=1`. Stage 3 takes printed
+decoration (frames, ornaments, drop caps) out of the text into an image layer and puts each drop cap's
+letter back into its word (`--set decoration=0` turns it off). The judge is still an empty slot (see
+"Open items").
 
 Documentation: [docs/pipeline.md](docs/pipeline.md) walks through the eight stages, the tools at
 each, caching and profiles; [docs/dependencies.md](docs/dependencies.md) lists every package, program,
@@ -176,4 +178,4 @@ the dev split and score the test split only at checkpoints.
 - Layout sometimes merges two lines on low-resolution scans and keeps only one.
 - Fraktur quotation marks (» «) are often read as a space or as ".
 - Preprocessing does not yet split spreads, dewarp or crop page edges.
-- Typography loop, judge and cropper slots are empty; output fonts are the placeholder.
+- The judge slot is empty; without `typography.fonts=1` the output fonts are the placeholder.

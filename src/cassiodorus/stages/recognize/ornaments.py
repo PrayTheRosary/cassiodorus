@@ -1,0 +1,249 @@
+"""Printed decoration on a page: rules and frames, ornaments, and drop caps (OpenCV).
+
+Tesseract's layout sees only text. On a decorated page (a missal's framed pages, a chapter's initial)
+it reads a frame's edges as "|" or "I", an ornament as a low-confidence block, and a drop cap as a tall
+letter, often the wrong one, sometimes swallowing the word beside it. This module finds the decoration
+in the page's ink so that stage 3 can make figure regions of it and leave it out of the text.
+
+All sizes are in units of the page's text line height, so the rules hold at any resolution.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+
+from cassiodorus.shared.model import Box
+
+RULE_LENGTH = 0.12  # a rule runs at least this share of the page's width (or height)...
+RULE_MIN_LINES = 6.0  # ...and at least this many line heights
+RULE_THICKNESS = 0.6  # at most this many line heights thick (a bold rule, two close lines)
+BIG = 1.7  # a blob this many line heights tall (or BIG_WIDE wide) is not body text
+BIG_WIDE = 4.0
+MERGE = 0.0  # blobs closer than this many line heights are one piece of decoration
+CAP_MAX = 9.0  # a drop cap is at most this many line heights tall...
+CAP_ASPECT = (0.35, 2.6)  # ...with a width/height ratio in this range
+CAP_GAP = 1.6  # text starts at most this many line heights right of a drop cap
+MIN_ORNAMENT = 0.8  # an ornament is at least this many line heights on its longer side
+SLIVER = 0.25  # a blob thinner than this many line heights is a rule's ragged edge, not an ornament
+TEXT_SHARE = 0.5  # a blob with this share of its ink inside well-read words is text
+
+
+@dataclass
+class Decoration:
+    """The decoration found on one page. Boxes are in page pixels."""
+
+    rules: list[Box] = field(default_factory=list)
+    ornaments: list[Box] = field(default_factory=list)
+    caps: list[Box] = field(default_factory=list)
+    mask: np.ndarray | None = None  # ink of all of it, page-sized, uint8 0/255
+
+    def boxes(self) -> list[tuple[str, Box]]:
+        return [("rule", b) for b in self.rules] + [("ornament", b) for b in self.ornaments] + \
+               [("cap", b) for b in self.caps]
+
+
+def _box(x, y, w, h) -> Box:
+    return Box(int(x), int(y), int(w), int(h))
+
+
+def _rules(ink: np.ndarray, line_height: float) -> tuple[np.ndarray, list[Box]]:
+    """Long straight horizontal and vertical strokes: the mask of their ink and one box per rule."""
+    height, width = ink.shape
+    mask = np.zeros_like(ink)
+    boxes = []
+    for horizontal in (True, False):
+        span = width if horizontal else height
+        length = max(int(span * RULE_LENGTH), int(line_height * RULE_MIN_LINES), 20)
+        # a short kernel finds strokes even where the scan bends them; length is checked on the pieces
+        k = max(length // 4, 10)
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, 1) if horizontal else (1, k))
+        opened = cv2.morphologyEx(ink, cv2.MORPH_OPEN, kernel)
+        # bridge small breaks along the rule, never across to the next line of text
+        bridge = cv2.getStructuringElement(cv2.MORPH_RECT, (k // 2, 1) if horizontal else (1, k // 2))
+        joined = cv2.morphologyEx(opened, cv2.MORPH_CLOSE, bridge)
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(joined, connectivity=8)
+        for i in range(1, n):
+            x, y, w, h, _ = stats[i]
+            long_side, thickness = (w, h) if horizontal else (h, w)
+            if long_side >= length and thickness <= max(line_height * RULE_THICKNESS, 4):
+                boxes.append(_box(x, y, w, h))
+                mask[labels == i] = 255
+    # the rule's full stroke: the opened mask loses its rounded ends and ragged edges
+    r = max(2, round(0.12 * line_height))
+    grown = cv2.dilate(mask, np.ones((2 * r + 1, 2 * r + 1), np.uint8))
+    return cv2.bitwise_and(grown, ink), boxes
+
+
+def _overlap(a: Box, b: Box) -> int:
+    w = min(a.right, b.right) - max(a.x, b.x)
+    h = min(a.bottom, b.bottom) - max(a.y, b.y)
+    return w * h if w > 0 and h > 0 else 0
+
+
+def _near(a: Box, b: Box, gap: float) -> bool:
+    return (a.x - gap <= b.right and b.x - gap <= a.right and a.y - gap <= b.bottom and b.y - gap <= a.bottom)
+
+
+def _merge(boxes: list[Box], gap: float) -> list[Box]:
+    """Boxes that touch or lie within gap of each other, joined until none do."""
+    boxes = list(boxes)
+    changed = True
+    while changed:
+        changed = False
+        out: list[Box] = []
+        for b in boxes:
+            for i, o in enumerate(out):
+                if _near(b, o, gap):
+                    out[i] = o.union(b)
+                    changed = True
+                    break
+            else:
+                out.append(b)
+        boxes = out
+    return boxes
+
+
+def _text_mask(shape, words: list[tuple[Box, str, float]], line_height: float, confidence: float = 0.6) -> np.ndarray:
+    """Where the page holds well-read words: two or more letters, and either text height or three or
+    more letters (a title's large type). A drop cap misread as one tall letter is not among them."""
+    mask = np.zeros(shape, np.uint8)
+    for b, t, c in words:
+        letters = sum(ch.isalpha() for ch in t)
+        if c >= confidence and letters >= 2 and (b.h <= 1.5 * line_height or letters >= 3):
+            mask[b.y:b.bottom, b.x:b.right] = 255
+    return mask
+
+
+def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[Box, str, float]],
+                    lines: list[tuple[Box, int]] = ()) -> Decoration:
+    """Rules, ornaments and drop caps on a page.
+
+    bilevel: the page in black (0) and white (255); line_height: the median height of its text lines in
+    pixels; words: every word read on the page as (box, text, confidence), which tells text from
+    decoration: ink mostly inside well-read words is text; lines: every line read as (box, number of
+    words): a blob inside a line of three or more words is a large letter of that line (handwriting).
+    """
+    ink = np.where(bilevel < 128, 255, 0).astype(np.uint8)
+    rule_mask, rules = _rules(ink, line_height)
+    rest = cv2.bitwise_and(ink, cv2.bitwise_not(rule_mask))
+    text = _text_mask(ink.shape, words, line_height)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(rest, connectivity=8)
+    big = []
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        if not (h >= BIG * line_height or (w >= BIG_WIDE * line_height and h >= 1.2 * line_height)):
+            continue
+        if min(w, h) < SLIVER * line_height:
+            continue
+        own = labels[y:y + h, x:x + w] == i
+        if np.count_nonzero(text[y:y + h, x:x + w][own]) >= TEXT_SHARE * area:
+            continue
+        big.append(_box(x, y, w, h))
+    blobs = _merge(big, MERGE * line_height)
+    caps, ornaments = [], []
+    for blob in blobs:
+        if max(blob.w, blob.h) < MIN_ORNAMENT * line_height:
+            continue
+        top, cap = _split_cap(blob, line_height, words, rest, rule_mask)
+        if cap is None and any(n >= 3 and _overlap(b, blob) >= 0.6 * blob.w * blob.h for b, n in lines):
+            continue
+        if top is not None:
+            ornaments.append(top)
+        if cap is not None:
+            caps.append(cap)
+        elif top is None:
+            ornaments.append(blob)
+    mask = rule_mask.copy()
+    text = _text_mask(ink.shape, words, line_height, confidence=0.3)  # rubrics are often read with less
+    for b in caps + ornaments:  # the blob's ink, and small pieces inside it that are not text
+        piece = labels[b.y:b.bottom, b.x:b.right]
+        keep = [i for i in np.unique(piece) if i and _inside(stats[i], b) and not _in_text(stats[i], text)]
+        mask[b.y:b.bottom, b.x:b.right][np.isin(piece, keep)] = 255
+    return Decoration(rules=rules, ornaments=ornaments, caps=caps, mask=mask)
+
+
+def _inside(stat, box: Box) -> bool:
+    x, y, w, h, _ = stat
+    return x >= box.x and y >= box.y and x + w <= box.right and y + h <= box.bottom
+
+
+def _in_text(stat, text: np.ndarray) -> bool:
+    x, y, w, h, _ = stat
+    return bool(text[y + h // 2, x + w // 2])
+
+
+def _rows_beside(blob: Box, line_height: float, ink: np.ndarray) -> list[tuple[int, int]]:
+    """Rows of ink just right of a blob, as (top, bottom) in page pixels: the lines of text a drop cap
+    stands beside. Read from the ink, not the words: Tesseract often swallows the cap's first word."""
+    x0, x1 = blob.right + round(0.15 * line_height), min(blob.right + round(4 * line_height), ink.shape[1])
+    y0, y1 = max(blob.y - round(0.4 * line_height), 0), min(blob.bottom + round(0.2 * line_height), ink.shape[0])
+    if x1 - x0 < line_height:
+        return []
+    profile = np.count_nonzero(ink[y0:y1, x0:x1], axis=1).astype(float)
+    k = max(1, round(0.1 * line_height))
+    profile = np.convolve(profile, np.ones(k) / k, mode="same")
+    if profile.max() < 0.05 * (x1 - x0):
+        return []
+    # a row is where the ink is dense (the letters' bodies); the thin bands between rows, where only
+    # ascenders and descenders reach, split them even in close-set text
+    inked = profile >= 0.3 * profile.max()
+    runs, start = [], None
+    for y, on in enumerate([*inked, False]):
+        if on and start is None:
+            start = y
+        elif not on and start is not None:
+            if runs and start - runs[-1][1] < 0.1 * line_height:
+                runs[-1] = (runs[-1][0], y)
+            else:
+                runs.append((start, y))
+            start = None
+    return [(y0 + a, y0 + b) for a, b in runs if b - a >= 0.25 * line_height]
+
+
+def _rule_left(blob: Box, x: int, rule_mask: np.ndarray) -> bool:
+    """A vertical rule stands between page column x and the blob, beside most of the blob's height."""
+    if blob.x <= x:
+        return False
+    band = rule_mask[blob.y:blob.bottom, x:blob.x]
+    return bool(band.size) and int(np.count_nonzero(band, axis=0).max()) >= 0.6 * blob.h
+
+
+def _split_cap(blob: Box, line_height: float, words, ink: np.ndarray,
+               rule_mask: np.ndarray) -> tuple[Box | None, Box | None]:
+    """(ornament above, drop cap) in a blob: a fleuron printed on the line above an initial often
+    touches it. The blob is cut at a narrow waist when the part below is a drop cap by itself."""
+    rows = np.count_nonzero(ink[blob.y:blob.bottom, blob.x:blob.right], axis=1)
+    for y in range(round(0.8 * line_height), blob.h - round(BIG * line_height) + 1):
+        if rows[y] > 0.08 * blob.w:
+            continue
+        lower = Box(blob.x, blob.y + y, blob.w, blob.h - y)
+        if _is_cap(lower, line_height, words, ink, rule_mask):
+            return Box(blob.x, blob.y, blob.w, y), lower
+    return None, blob if _is_cap(blob, line_height, words, ink, rule_mask) else None
+
+
+def _is_cap(blob: Box, line_height: float, words: list[tuple[Box, str, float]], ink: np.ndarray,
+            rule_mask: np.ndarray) -> bool:
+    """A drop cap: a letter-shaped blob two or more lines tall, whose top is level with the first of two
+    or more rows of text starting just to its right, with no text to its left in the same column."""
+    if not (BIG * line_height <= blob.h <= CAP_MAX * line_height):
+        return False
+    if not (CAP_ASPECT[0] <= blob.w / blob.h <= CAP_ASPECT[1]):
+        return False
+    # it stands at the column's edge: a line above or below it starts where it does (an ornament
+    # in a frame's corner juts out past the column)
+    aligned = [b for b, t, c in words if abs(b.x - blob.x) <= 0.8 * line_height and b.h <= 1.5 * line_height
+               and any(ch.isalpha() for ch in t) and (blob.y - 4 * line_height <= b.bottom <= blob.y
+                                                       or blob.bottom <= b.y <= blob.bottom + 4 * line_height)]
+    if not aligned:
+        return False
+    rows = _rows_beside(blob, line_height, ink)
+    if len(rows) < 2 or rows[0][0] > blob.y + 0.8 * line_height or rows[-1][1] - rows[0][0] > blob.h + 1.5 * line_height:
+        return False
+    left = [b for b, t, c in words if b.y < blob.bottom - 0.3 * line_height and b.bottom > blob.y + 0.3 * line_height
+            and b.right <= blob.x and blob.x - b.right <= line_height and c >= 0.6
+            and sum(ch.isalpha() for ch in t) >= 2 and not _rule_left(blob, b.right, rule_mask)]
+    return not left
