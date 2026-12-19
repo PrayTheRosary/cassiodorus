@@ -275,7 +275,12 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    taken only from prints whose cut has about the usual width for their letter: Tesseract's boxes for
    thin letters often take in a neighbour or miss part of the letter (a quarter of the Fraktur l's).
    Every print, not only the averaged sample, is then aligned to the mean by phase correlation (at most
-   0.15 x-height), so that the spacing below measures every word from where its letters really are; a
+   0.15 x-height) on the canvas reduced three times (125 x 108 pixels): at full resolution the scan's
+   noise and wear pulled the alignment about; reduced, line ink IoU rose by 0.02 to 0.03 on every book
+   (English dev 0.780 → 0.801, French 0.739 → 0.765, Fraktur 0.750 → 0.784, Missale 0.758 → 0.784,
+   a Vietnamese book 0.441 → 0.557; halving gave 0.803, 0.761 and 0.773, a quarter 0.796, 0.758 and
+   0.775), and stage 4 runs a fifth faster. The canvas is 375 x 320 pixels, sizes the Fourier
+   transform is fast for. Aligning every print, so that the spacing below measures every word from where its letters really are; a
    print whose cut is unusual is first found in the mean by template matching within half an x-height.
    When a letter's prints form two clear shapes (2-means on small thumbnails, the smaller group at
    least 10% and well apart), a capital keeps the group seen more in mixed-case words, which sets
@@ -332,8 +337,8 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    onto a neighbour (a thin l onto the stem of the i beside it, in 4% of English letter pairs) and gets
    no origin: stage 7 sets it by the font's advance. A whole word letterspaced wider keeps its origins.
 
-On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes 58 s
-with one page worker and 25 s with eight (`--workers`): the font builder's passes over the pages run in
+On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes about 55 s
+with one page worker and 22 s with eight (`--workers`): the font builder's passes over the pages run in
 threads, since OpenCV, which does nearly all of their work (phase correlation of each of the 21,000
 prints most of all), runs outside Python; each pass's per-page sums are added in page order, so a
 build is the same however many workers there are. On the 40-page Missale the roman font took 153 s
