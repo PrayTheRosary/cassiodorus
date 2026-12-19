@@ -47,8 +47,11 @@ def _bp(px: float, dpi: float) -> float:
     return px * 72.0 / dpi
 
 
-def _font_options(path: Path) -> str:
-    return f"[Path={path.parent}/,RawFeature={{fallback=cefallback}}]"
+PLACEHOLDER_ITALIC = "FreeSerifItalic"
+
+
+def _font_options(path: Path, italic: bool = False) -> str:
+    return f"[Path={path.parent}/,RawFeature={{fallback={'cefallbackit' if italic else 'cefallback'}}}]"
 
 
 class _Bearings:
@@ -92,7 +95,8 @@ def _fallback(book: Book) -> list[str]:
     """The fallback rebuilt fonts use for characters they lack."""
     if not any(f.path for f in book.fonts):
         return []
-    return [f'\\directlua{{luaotfload.add_fallback("cefallback", {{"{PLACEHOLDER_FONT}:mode=harf;"}})}}']
+    return [f'\\directlua{{luaotfload.add_fallback("cefallback", {{"{PLACEHOLDER_FONT}:mode=harf;"}})}}',
+            f'\\directlua{{luaotfload.add_fallback("cefallbackit", {{"{PLACEHOLDER_ITALIC}:mode=harf;"}})}}']
 
 
 def _font_commands(book: Book, root: Path) -> tuple[list[str], dict[str, str]]:
@@ -103,7 +107,8 @@ def _font_commands(book: Book, root: Path) -> tuple[list[str], dict[str, str]]:
     for i, font in enumerate(fonts.values()):
         path = (root / font.path).resolve()
         cmd = f"\\cefont{chr(ord('A') + i % 26)}{i // 26 or ''}"
-        preamble.append(f"\\newfontfamily{cmd}{{{path.name}}}{_font_options(path)}")
+        italic = any(s.italic for s in book.styles if s.font_id == font.id)
+        preamble.append(f"\\newfontfamily{cmd}{{{path.name}}}{_font_options(path, italic)}")
         by_style["@" + cmd] = str(path)
         for style in book.styles:
             if style.font_id == font.id:

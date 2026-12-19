@@ -57,17 +57,17 @@ KEEP_SHARE = 0.85  # share of a cluster's prints kept after alignment (the best-
 CUT_MARGIN = 0.06
 AREA_WINDOW = 0.0  # x-heights beside a print's cut counted in its ink area (neighbours crowd in)
 LEVEL_RANGE = (0.4, 0.6)  # darkness a glyph's mean may be cut at
-MAX_OVERHANG = 0.4  # x-heights a glyph may reach past its cut before it is taken to have caught a neighbour  # ink this far outside the mean cut (in x-heights) still belongs to the glyph
+MAX_OVERHANG = 0.4  # x-heights a glyph may reach past its cut before it is taken to have caught a neighbour
 THUMB = 4  # thumbnails for splitting clusters: canvas reduced this many times
 SPLIT_MIN = 3  # prints each shape needs before a cluster is split...
 SPLIT_SHARE = 0.1  # ...and this share of the cluster's prints...
 SPLIT_DISTANCE = 1.0  # ...and the two shapes' distance, against their spread
-KERN_MIN = 12
+KERN_MIN = 12  # font units
 # letter pairs often cast as one joined sort (roman fi, fl, ff; Fraktur ch, ck, tz, long-s pairs); a pair
 # becomes a ligature glyph when its prints, averaged, are one joined shape
 LIGATURE_CANDIDATES = frozenset({"ch", "ck", "tz", "ſt", "ſſ", "ſi", "ſl", "ſch", "ff", "fi", "fl", "ft", "ffi", "ffl"})
 MIN_LIGATURE = 5  # prints
-JOINED_SHARE = 0.85  # the largest piece of ink spans this share of the pair's ink  # font units
+JOINED_SHARE = 0.85  # the largest piece of ink spans this share of the pair's ink
 KERN_PAIRS = 4  # prints of a pair needed before it is kerned
 POTRACE = ("potrace", "--svg", "--turdsize", "4", "--alphamax", "1.0", "--opttolerance", "0.2", "-o", "-", "-")
 
@@ -395,7 +395,8 @@ def _glyph_bitmap(shape: _Shape) -> np.ndarray:
     """The mean cut at half darkness. The glyph is the ink component that covers most of the mean cut,
     whatever its width (an "F" whose arm reaches past the cut), with every piece whose centre lies over
     it or inside the cut (accents, dots, the halves of ";" or "%"). Ink beside it is a neighbour that
-    often stands there ("u" after "q")."""
+    often stands there ("u" after "q"); a piece cut by the canvas's top or bottom edge is from the line
+    above or below."""
     ink = (shape.mean >= shape.level).astype(np.uint8)
     n, labels, stats, centroids = cv2.connectedComponentsWithStats(ink, connectivity=8)
     if n <= 1:
@@ -411,7 +412,9 @@ def _glyph_bitmap(shape: _Shape) -> np.ndarray:
     keep = np.zeros(n, bool)
     keep[main] = True
     for i in range(1, n):
-        keep[i] |= left <= centroids[i][0] <= right
+        top, bottom = stats[i, cv2.CC_STAT_TOP], stats[i, cv2.CC_STAT_TOP] + stats[i, cv2.CC_STAT_HEIGHT]
+        from_next_line = top == 0 or bottom == ink.shape[0]  # the canvas edge cuts it: the line above or below
+        keep[i] |= left <= centroids[i][0] <= right and not from_next_line
     out = keep[labels].astype(np.uint8)
     cols = np.where(out.any(axis=0))[0]
     overhang = max(shape.cut[0] - cols[0], cols[-1] + 1 - shape.cut[1]) / CANVAS_XH if cols.size else 0.0

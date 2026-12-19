@@ -220,10 +220,18 @@ Status: `typography/loop.py` holds the loop's control flow. Off by default; two 
 
 - `--set typography.glyphs=1`: shape clusters and the neighbour corrector (`typography/glyphs.py`;
   results below).
-- `--set typography.fonts=1`: the font builder (`typography/fonts.py`, below). It builds one font for
-  the whole book and stage 7 sets the text in it.
+- `--set typography.fonts=1`: the font builder (`typography/fonts.py`, below). It builds one font per
+  style and stage 7 sets the text in them.
 
-Styles (one style per book for now), the line comparer and re-reading by script are still stand-ins.
+With the font builder, a book has a roman style and, when at least 20 words slant, an italic one
+(`typography/styles.py`). A word's slant is the horizontal shear, from -10° to 30°, that makes its
+ink columns sharpest. Roman and Fraktur words measure 0° (a few -2° to -10°: round letters), italic
+ones 11° to 23°: on the English dev pages, 1,505 of 1,592 words measured 0° and every italic word 9°
+or more; on the French and Fraktur dev pages, 2 of 4,173 words measured 8° or more. Words of 8° or
+more are italic, and so is a short word (under 3 letters) between two italic words. A font's fit
+cannot tell italic from heavily inked roman; slant can. Small capitals, bold and sizes are not told
+apart yet; the line comparer and re-reading by script are still stand-ins. Stage 7 falls back to
+FreeSerif Italic for a letter the italic font lacks.
 
 Each pass of the loop:
 
@@ -303,11 +311,16 @@ On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 builds
 on one core (pages are read five times; phase correlation of each of the 21,000 prints is most of the
 rest). A word set in the font from its letters predicts the measured word's ink width within
 2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
-lines cover the scan's ink with a median intersection-over-union of 0.66 per line, and 0.88 counting
+lines cover the scan's ink with a median intersection-over-union of 0.65 per line, and 0.87 counting
 ink within 1 px of the other's as matched (F1); FreeSerif: 0.44. On the English and Fraktur dev
-pages: 0.62 / 0.92 and 0.62 / 0.93 (FreeSerif 0.43 and 0.32). `runs/fontlab/offsets.py WORK` measures
-this from a compiled `book.pdf`; `runs/fontlab/exp.sh` runs all three. At 66 px x-height a 1 px
-shift of a line costs 0.07 IoU, so the IoU mostly measures placement to the pixel. Known gaps: accented letters with
+pages: 0.65 / 0.94 and 0.65 / 0.94 (FreeSerif 0.45 and 0.33). `runs/fontlab/offsets.py WORK` measures
+this from a compiled `book.pdf`, rasterized with pdftocairo: pdftoppm draws text 1 px higher than
+placed (a rule it draws exactly), which cost every line about 0.03 IoU and showed a baseline error
+that was not there. `runs/fontlab/exp.sh` runs all three books; the numbers above this paragraph were
+measured with pdftoppm and compare only with each other. At 66 px x-height a 1 px shift of a line
+costs 0.07 IoU, so the IoU mostly measures placement to the pixel: moving each word by its best
+whole-pixel shift would raise the median word's IoU by 0.03 to 0.07, and each letter by its own, by
+another 0.03 to 0.08. Known gaps: accented letters with
 few prints are noisy; the hook of f and the right of é are slightly short; small capitals are left
 out rather than built as a style of their own; letters Tesseract misread ("[" for I) add stray
 prints.
