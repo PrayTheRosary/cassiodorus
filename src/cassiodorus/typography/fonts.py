@@ -813,11 +813,34 @@ def _print_baseline(p: _Print) -> float:
     return line_y - p.shift[1] * p.xh / CANVAS_XH
 
 
+def _misplaced(off: list[float | None]) -> set[int]:
+    """Letters whose alignment put them far from both neighbours, by off[i], how far letter i stands from
+    where the font's advance from letter i - 1 puts it (None where either is unmeasured): more than
+    MISPLACED one way from the letter before and the other way from the one after; or, with one
+    measured neighbour (not misplaced itself), more than MISPLACED_LAST from it."""
+    n = len(off)
+    left = [off[i] if i >= 1 else None for i in range(n)]
+    right = [off[i + 1] if i + 1 < n else None for i in range(n)]
+    out = {i for i in range(n) if left[i] is not None and right[i] is not None
+           and abs(left[i]) > MISPLACED and abs(right[i]) > MISPLACED and left[i] * right[i] < 0}
+    for i in range(n):
+        if i in out:
+            continue
+        if right[i] is None and left[i] is not None and i - 1 not in out:
+            if abs(left[i]) > MISPLACED_LAST:
+                out.add(i)
+        elif left[i] is None and right[i] is not None and i + 1 not in out:
+            if abs(right[i]) > MISPLACED_LAST:
+                out.add(i)
+    return out
+
+
 def _set_origins(words: list[list[_Print]], shapes: dict[str, _Shape], spacing: _Spacing) -> None:
-    """Each print's glyph origin on the page, from its alignment to its cluster's traced shape, on the
-    book's Glyph: stage 7 sets each letter there. A ligature's later letters get none (set with the
-    first), and so does a letter its alignment put far from both neighbours (a thin letter aligned onto
-    the next one's stem): it goes where the font's advance puts it."""
+    """Each print's glyph origin on the page, from its alignment to its cluster's traced shape, and the
+    baseline it stands on, on the book's Glyph: stage 7 sets each letter there. A ligature's later
+    letters get none (set with the first). A letter its alignment put far from its neighbours (a thin
+    letter aligned onto the next one's stem) goes where the font's advance from a neighbour puts it, on
+    its line's baseline."""
     for word in words:
         origins: list[float | None] = []
         for p in word:
@@ -828,27 +851,25 @@ def _set_origins(words: list[list[_Print]], shapes: dict[str, _Shape], spacing: 
             # the font draws the outline with its leftmost ink at the left bearing: its origin lies that far
             # left of the ink
             origins.append(p.page_x(s.canvas_u(s.x_min - _left_bearing(spacing, p.label))))
-        # how far each letter stands from where the font's advance from the letter before would put it
+        steps = [_advance(shapes, spacing, a.label, b.label) / UPM * a.xh / XHEIGHT_EM
+                 if a.label in shapes and shapes[a.label].contours else None for a, b in zip(word, word[1:])]
         off: list[float | None] = [None] * len(word)
         for i in range(1, len(word)):
-            a, b = word[i - 1], word[i]
-            if origins[i - 1] is not None and origins[i] is not None:
-                em = a.xh / XHEIGHT_EM
-                off[i] = (origins[i] - origins[i - 1]) / em - _advance(shapes, spacing, a.label, b.label) / UPM
-        for i in range(1, len(word)):
-            here, after = off[i], off[i + 1] if i + 1 < len(word) else None
-            if here is None:
-                continue
-            if after is None and i == len(word) - 1:
-                outlier = abs(here) > MISPLACED_LAST
+            if origins[i - 1] is not None and origins[i] is not None and steps[i - 1] is not None:
+                off[i] = (origins[i] - origins[i - 1] - steps[i - 1]) / (word[i - 1].xh / XHEIGHT_EM)
+        misplaced = _misplaced(off)
+        for i in sorted(misplaced):  # left to right, each from a neighbour already in place
+            if i >= 1 and origins[i - 1] is not None and steps[i - 1] is not None:
+                origins[i] = origins[i - 1] + steps[i - 1]
+            elif i + 1 < len(word) and origins[i + 1] is not None and steps[i] is not None:
+                origins[i] = origins[i + 1] - steps[i]
             else:
-                outlier = after is not None and abs(here) > MISPLACED and abs(after) > MISPLACED and here * after < 0
-            if outlier:
                 origins[i] = None
-        for p, origin in zip(word, origins):
+        for i, (p, origin) in enumerate(zip(word, origins)):
             if p.glyphs:
                 p.glyphs[0].origin = round(origin, 2) if origin is not None else None
-                p.glyphs[0].baseline = round(_print_baseline(p), 2) if origin is not None else None
+                measured = origin is not None and i not in misplaced
+                p.glyphs[0].baseline = round(_print_baseline(p), 2) if measured else None
                 for g in p.glyphs[1:]:
                     g.origin = g.baseline = None
 

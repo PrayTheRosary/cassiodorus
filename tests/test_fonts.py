@@ -151,10 +151,18 @@ class OriginTest(unittest.TestCase):
         self.assertAlmostEqual(origins[1] - origins[0], step, delta=0.02)
 
     def test_letter_aligned_onto_a_neighbour_is_set_by_advance(self):
+        right = self.word("nonon")
         word = self.word("nonon", misplaced={2: 0.4})
-        _set_origins([word], self.shapes, self.spacing)
-        self.assertIsNone(word[2].glyphs[0].origin)
-        self.assertTrue(all(word[i].glyphs[0].origin is not None for i in (0, 1, 3, 4)))
+        _set_origins([right, word], self.shapes, self.spacing)
+        for a, b in zip(right, word):
+            self.assertAlmostEqual(a.glyphs[0].origin, b.glyphs[0].origin, delta=0.05)
+        self.assertIsNone(word[2].glyphs[0].baseline)  # on its line's baseline
+
+    def test_first_letter_far_from_the_rest(self):
+        right = self.word("nonon")
+        word = self.word("nonon", misplaced={0: -0.5})
+        _set_origins([right, word], self.shapes, self.spacing)
+        self.assertAlmostEqual(word[0].glyphs[0].origin, right[0].glyphs[0].origin, delta=0.05)
 
     def test_letterspaced_word_keeps_its_origins(self):
         word = self.word("nonon", misplaced={1: 0.2, 2: 0.4, 3: 0.6, 4: 0.8})  # every gap 0.2 em wider
