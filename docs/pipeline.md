@@ -65,7 +65,7 @@ DIR/
   stages/NN-name/book.json             the document model after stage NN (compact JSON)
   stages/NN-name/manifest.json         what the stage ran on
   run.log                              what every run did, with times and peak memory, and how it ended
-  out/alto, out/latex, out/images, out/fonts, out/report
+  out/alto, out/latex, out/text, out/images, out/fonts, out/report
 ```
 
 The code under `src/cassiodorus/` is grouped by folder:
@@ -83,6 +83,18 @@ offline/                        evaluation (benchmarks, gold text, scoring) and 
 Stage packages are not numbered: `pipeline.STAGES` holds the order, and `tests/test_imports.py` checks
 that the stage packages are listed in that order. Packages import each other by absolute name
 (`from cassiodorus.shared.model import Book`), so each import shows which group it reaches into.
+
+Nearly all of the folder is there so that a run can resume. `--keep outputs` deletes everything but `out/` and the
+logs once the last stage has run; the book then cannot be resumed.
+
+`cassiodorus batch FOLDER --out DIR` (`batch.py`) runs every PDF, DjVu file and folder of page images under a folder,
+one after another, each as a `cassiodorus run --keep outputs` in a process of its own, stopped after `--timeout`
+seconds (default one day). A book that crashes a tool or never ends costs that book only. Each book's result is one
+line of `DIR/results.jsonl`, written as soon as it ends: its status, wall and CPU seconds, peak memory, pages, flags
+and output sizes, and the end of its output when it did not finish. Books already there are skipped, so the same
+command resumes an interrupted batch. The status is `ok`; `incomplete` (finished, but the ink check found print
+missing); `blocked`; `memory` (stopped by the memory guard); `failed`; or `timeout`. It ends with a summary: counts by
+status, seconds per page, sizes, and the failures grouped by their last line of output.
 
 Each stage is a function in its package's `stage.py`, and `pipeline.py` calls them in order, each on
 the previous one's result. The `@stage` decorator (`shared/core/run.py`) handles the rest: the cache, the
@@ -912,6 +924,10 @@ script the book's languages use. Figures and image fallbacks are
   placed at their boxes, and rules are drawn as lines under them, in their ink. Each page's picture sits in a box of no height, so TeX never breaks a page
   itself and the PDF has exactly one page per scan. The `.tex` file is written but not compiled by
   the pipeline: compile it with `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX).
+- **Plain text** (`stages/emit/text.py`): `out/text/book.txt`, the words in reading order without their
+  places: one printed line per line, a blank line between regions, a form feed between pages; page
+  furniture and regions kept as images are left out. Printed line breaks stay, since line ends are
+  not analyzed yet; a line known to end inside a word would be joined to the next.
 - **Quality report** (`stages/emit/report.py`): every flag raised along the way, per page and region.
 - **Ink check** (`stages/emit/inkcheck.py`): the last step. It gives every piece of the ink of the black-and-white page
   images to the finished book's words, to its image files (which it opens: an image that was never cut holds nothing),

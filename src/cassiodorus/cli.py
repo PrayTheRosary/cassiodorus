@@ -15,6 +15,7 @@ from pathlib import Path
 from cassiodorus.shared.core.config import PROFILES, get_profile
 from cassiodorus.shared.core.memguard import guard_memory
 from cassiodorus.shared.core.settings import settings
+from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.pipeline import STAGES, run_pipeline
 from cassiodorus.tools import default_toolkit, open_resources
 
@@ -94,9 +95,27 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"{o.number} {o.name:11} {o.status}{': ' + o.detail if o.detail else ''}")
     if any(o.status == "blocked" for o in outcomes):
         return 1
-    if outcomes and outcomes[-1].name == "emit" and (missing := _missing_ink(Path(args.work))):
+    missing = _missing_ink(Path(args.work)) if outcomes and outcomes[-1].name == "emit" else ""
+    if args.keep == "outputs" and args.last == len(STAGES) - 1:
+        Workspace(Path(args.work)).keep_outputs()
+    if missing:
         print(f"cassiodorus: {missing}", file=sys.stderr)
         return 3
+    return 0
+
+
+def _cmd_batch(args: argparse.Namespace) -> int:
+    from cassiodorus.batch import run_batch
+
+    if not Path(args.folder).is_dir():
+        print(f"cassiodorus: no such folder: {args.folder}", file=sys.stderr)
+        return 2
+    try:
+        settings(dict(kv.split("=", 1) for kv in args.set))
+    except ValueError as e:
+        print(f"cassiodorus: {e}", file=sys.stderr)
+        return 2
+    print(run_batch(Path(args.folder), Path(args.out), args.workers, args.timeout, args.keep, args.set, args.limit))
     return 0
 
 
@@ -204,7 +223,21 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--workers", type=int, default=max(1, _cpus() - 2),
                      help="pages read at once (default: the CPUs this process may use, less two)")
     run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
+    run.add_argument("--keep", default="all", choices=["all", "outputs"],
+                     help="outputs: once the book is done, delete its page images, stage results and caches, "
+                          "leaving out/ (the book cannot be resumed)")
     run.set_defaults(func=_cmd_run)
+    batch = add("batch", help="convert every book under a folder, each in its own process")
+    batch.add_argument("folder", help="searched for PDF and DjVu files and folders of page images")
+    batch.add_argument("--out", required=True, help="results.jsonl and one work folder per book go here")
+    batch.add_argument("--workers", type=int, default=max(1, _cpus() - 2), help="pages read at once within a book")
+    batch.add_argument("--timeout", type=float, default=86400,
+                       help="seconds after which a book is stopped (default: one day)")
+    batch.add_argument("--keep", default="outputs", choices=["all", "outputs"],
+                       help="what a finished book's work folder keeps (default: its outputs only)")
+    batch.add_argument("--limit", type=int, default=0, help="at most this many books this time (0 = all)")
+    batch.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
+    batch.set_defaults(func=_cmd_batch)
     bench = add("bench", help="score the pipeline on gold pages of corpus books")
     bench.add_argument("--name", required=True, help="run name: results go to RUNS/NAME")
     bench.add_argument("--split", default="dev", choices=["dev", "test", "train"])

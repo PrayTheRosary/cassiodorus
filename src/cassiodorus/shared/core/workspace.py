@@ -7,7 +7,7 @@
   stages/NN-name/book.json   the document model after stage NN
   stages/NN-name/manifest.json  what the stage ran on: input hash, stage version, profile
   run.log                    what every run did and how it ended
-  out/alto, out/latex, out/images, out/fonts, out/report
+  out/alto, out/latex, out/text, out/images, out/fonts, out/report
 """
 
 from __future__ import annotations
@@ -103,6 +103,17 @@ class Workspace:
 
     def abs(self, rel: str) -> Path:
         return self.root / rel
+
+    def keep_outputs(self) -> None:
+        """Delete everything a finished book no longer needs: page images, the stages' books, caches and
+        the work folder's own link or copy of the source. out/ stays; the book cannot be resumed."""
+        for name in ("pages", "stages", "cache"):
+            shutil.rmtree(self.root / name, ignore_errors=True)
+        folder = self.root / "source"
+        if folder.is_symlink():
+            folder.unlink()  # the link, not the folder of images it points to
+        for copy in self.root.glob("source.*"):
+            copy.unlink()
 
     def read_manifest(self, number: int, name: str) -> StageManifest | None:
         p = self.stage_dir(number, name) / "manifest.json"
