@@ -289,12 +289,14 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    repeatably on the three dev books (English, French, Fraktur), the template search is worth 0.581 → 0.596, 0.612 → 0.627 and
    0.540 → 0.596; keeping 85% rather than 70% of the prints, 0.596 → 0.621, 0.627 → 0.629 and 0.596 →
    0.615. Seeding the first mean from all prints, or splitting only capitals, did no better.
-3. **Trace.** The mean is cut at the darkness that gives it the median ink area (inside the cut) of
-   the prints it was averaged from, between 0.4 and 0.6: prints never line up exactly, so at half
+3. **Trace.** The mean is cut at the darkness that gives it the median ink area (inside the cut, on
+   the bilevel page the preprocessor made) of the prints it was averaged from, between 0.4 and 0.6: prints never line up exactly, so at half
    darkness the mean's thin strokes come out thinner than printed, or vanish (Fraktur hairlines).
    Against a fixed 0.5: English 0.603 → 0.621, Fraktur 0.607 → 0.615, French 0.653 → 0.661 (with a
    floor of 0.3 rather than 0.4, French came out bold, at 0.629: tightly set letters bring their
-   neighbours' ink into the cut). The glyph is the component with most ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
+   neighbours' ink into the cut). The prints' area was first counted on the gray page at half
+   darkness, which left the Fraktur letters with 15% less ink than the bilevel page has (line ink IoU
+   0.702; counted on the bilevel page, 0.729; English and French unchanged). The glyph is the component with most ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
    bitmap into curves, which become CFF outlines in font units (1000 per em, x-height 460).
 4. **Space.** Every word gives one equation: its measured ink width equals the sum of its letters'
    ink widths plus their side bearings between them. Least squares (with a pull toward equal bearings
@@ -323,7 +325,7 @@ rest). A word set in the font from its letters predicts the measured word's ink 
 2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
 lines cover the scan's ink with a median intersection-over-union of 0.74 per line, and 0.93 counting
 ink within 1 px of the other's as matched (F1); FreeSerif: 0.44. On the English and Fraktur dev
-pages: 0.77 / 0.98 and 0.70 / 0.95 (FreeSerif 0.45 and 0.33); on the Missale (40 pages, local only),
+pages: 0.77 / 0.98 and 0.73 / 0.95 (FreeSerif 0.45 and 0.33); on the Missale (40 pages, local only),
 0.70 / 0.94. Setting each word whole, scaled to its measured width, gave 0.67, 0.67 and 0.65 (English,
 French, Fraktur); each letter at its origin, 0.74, 0.72 and 0.70; each also on its own baseline,
 0.77, 0.74 and 0.70. `runs/fontlab/offsets.py WORK` measures

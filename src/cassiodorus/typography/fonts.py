@@ -213,6 +213,23 @@ def _correlation(a: np.ndarray, b: np.ndarray) -> float:
     return float((a * b).sum()) / d if d > 0 else 0.0
 
 
+def _bilevel(page: Page, workspace: Workspace) -> np.ndarray | None:
+    """The page's ink as the preprocessor binarized it (True for ink), if it has a bilevel image."""
+    if not page.images.bilevel:
+        return None
+    image = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
+    return None if image is None else image < 128
+
+
+def _cut_ink(ink: np.ndarray, p: _Print) -> int:
+    """The print's ink area inside its cut and the canvas's height, from the page's bilevel image, in
+    canvas pixels."""
+    em = p.xh / XHEIGHT_EM
+    y = p.base.y_at(p.centre) if p.base else float(p.line.box.bottom)
+    y0, y1 = max(int(round(y - CANVAS_ABOVE * em)), 0), int(round(y + CANVAS_BELOW * em))
+    return int(ink[y0:y1, max(p.x0, 0):p.x1].sum() * (CANVAS_XH / p.xh) ** 2)
+
+
 def _gray_pages(book: Book, workspace: Workspace, pages: set[int]):
     for page in book.pages:
         if page.index not in pages:
@@ -365,15 +382,19 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
     areas: dict[str, list[int]] = defaultdict(list)
     window = AREA_WINDOW * CANVAS_XH
     for page, gray in _gray_pages(book, workspace, set(sampled)):
+        ink = _bilevel(page, workspace)
         for p in sampled[page.index]:
             if p.group == 0 and p.score >= cutoff[p.label]:
                 img = _warp(gray, p, levels[id(p.line)])
                 sums[p.label] += img
                 counts[p.label] += 1
                 p.averaged = True
-                lo = int(max((p.x0 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] - window, 0))
-                hi = int((p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] + window)
-                areas[p.label].append(int((img[:, lo:hi] >= 0.5).sum()))
+                if ink is not None:
+                    areas[p.label].append(_cut_ink(ink, p))
+                else:
+                    lo = int(max((p.x0 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] - window, 0))
+                    hi = int((p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] + window)
+                    areas[p.label].append(int((img[:, lo:hi] >= 0.5).sum()))
     shapes = {}
     clipped = {label: len(label) == 1 and any(p.clipped for p in ps) for label, ps in prints.items()}
     for label, ps in prints.items():
