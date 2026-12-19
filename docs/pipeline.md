@@ -19,7 +19,7 @@ over all milestone-1 books.
 | 1 | Preprocess | master → gray and black-and-white page images, deskewed | OpenCV, NumPy, scikit-image | working; no spread split, dewarp or edge crop yet |
 | 2 | Layout | page images → regions and lines; book probe picks typeface, language and model | Tesseract (or Kraken with `engine=kraken`) | working |
 | 3 | Recognize | regions → words with glyph boxes, confidences and scripts | Tesseract; Kraken as optional second reader; lexicons from Tesseract's models | working |
-| 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | planned: OpenCV, potrace, fontTools, FontForge | control flow only; skipped with a flag |
+| 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | OpenCV, potrace, fontTools | glyph corrector on by default; font builder with a flag |
 | 5 | Structure | regions and lines → page furniture marked (headers, page numbers, line numbers) | rules in `stages/structure/furniture.py` | furniture only |
 | 6 | Assets | figures and fallback regions → cropped images | cropper slot | empty; flagged |
 | 7 | Emit | document model → ALTO 4, LuaLaTeX, quality report | Python's ElementTree (ALTO), LuaLaTeX with polyglossia and FreeSerif (output only) | working; text set in a placeholder font |
@@ -232,10 +232,10 @@ runs on the CPU. Run training commands (`ketos train`) the same way, with `ROCR_
 
 ## Stage 4: Typography (the font loop)
 
-Status: `stages/typography/loop.py` holds the loop's control flow. Off by default; two settings turn parts on:
+Status: `stages/typography/loop.py` holds the loop's control flow. Two settings choose its parts:
 
-- `--set typography.glyphs=1`: shape clusters and the neighbour corrector (`stages/typography/glyphs.py`;
-  results below).
+- `typography.glyphs` (on by default; `--set typography.glyphs=0` turns it off): shape clusters and the
+  neighbour corrector (`stages/typography/glyphs.py`; results below).
 - `--set typography.fonts=1`: the font builder (`stages/typography/fonts.py`, below). It builds one font per
   style and stage 7 sets the text in them.
 
@@ -412,7 +412,7 @@ Each glyph is marked right or wrong by aligning the page's letters with gold.
   letters, 44 of them correctly (79%). The false changes are mostly capitals taken for lowercase
   ("La", "Il") and dropped accents ("où").
 
-### The glyph corrector on the dev books (`--set glyphs=1`)
+### The glyph corrector on the dev books (`glyphs`, on by default)
 
 Built into stage 4 (`stages/typography/glyphs.py`) with a stricter rule than the experiment: letters only, no
 change of case or accent, only a non-word may become a word, never a real word another real word, a
@@ -429,9 +429,9 @@ alone. CER on 40 gold pages per dev book, against the same books without it:
 pages, rerunning stages 4-7 only: CER 4.421% → 4.404%, 29 books better, 4 marginally worse (Kafka
 +0.003, Canada +0.005, an Italian table book +0.010, Vietnamese +0.015 points). A width-and-height
 check (a glyph may only become a letter of about its size) blocked more good changes than bad ones
-(4.408%) and was dropped. Turning the corrector on by default is the next step.
+(4.408%) and was dropped. The corrector has been on by default since.
 
-It was off by default because of false changes, with two causes:
+It was first off by default because of false changes, with two causes:
 
 - **The word list misses period spellings and inflected forms.** In Portuguese of 1912, "azas",
   "emfim" and "matto" were right; the modern list rejects them. In German, adjective endings in

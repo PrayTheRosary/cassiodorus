@@ -161,8 +161,8 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
     second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading
       (dictionary words, text/lexicon.py) is kept; kraken_device = cuda:0 | cpu; kraken_latn, kraken_latf =
       model files under models/kraken/ in place of the defaults (engines/kraken.py KRAKEN_MODELS);
-    glyphs = 1: stage 4 cuts and clusters glyphs by shape and corrects letters its nearest neighbours by
-      shape agree are another letter, where that makes a dictionary word (typography/glyphs.py);
+    glyphs = 1|0 (default 1): stage 4 cuts and clusters glyphs by shape and corrects letters its nearest
+      neighbours by shape agree are another letter, where that makes a dictionary word (typography/glyphs.py);
     fonts = 1: stage 4 rebuilds the book's font from its glyphs (typography/fonts.py), and stage 7 sets
       the text in it.
     resources: from open_resources(); needed for second_reader = kraken.
@@ -194,7 +194,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
             recognizers = [SecondReader(r, device, models, pool=pool) if r.script in ("Latn", "Latf") else r
                            for r in recognizers]
     typography = None
-    correct, fonts = get("typography.glyphs") == "1", get("typography.fonts") == "1"
+    correct, fonts = get("typography.glyphs", "1") == "1", get("typography.fonts") == "1"
     if correct or fonts:
         from cassiodorus.stages.typography.glyphs import glyph_parts
 

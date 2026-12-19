@@ -3,10 +3,11 @@
 Turns scanned book PDFs into a page-for-page LuaLaTeX edition, extracted images, ALTO XML and rebuilt
 OpenType versions of the book's typefaces, with no human in the loop.
 
-Status: first working pipeline. Stages 0-3 and 5 run with real tools (Poppler, DjVuLibre, OpenCV,
+Status: first working pipeline. Stages 0-5 run with real tools (Poppler, DjVuLibre, OpenCV,
 Tesseract; Kraken as an option), scored against gold transcriptions with
-`cassiodorus bench`. The typography loop, the judge and the cropper are still empty slots (see "Open
-items").
+`cassiodorus bench`. Stage 4 corrects misread letters by glyph shape by default (`--set glyphs=0` turns
+it off) and rebuilds the book's typefaces with `--set typography.fonts=1`. The judge and the cropper are still
+empty slots (see "Open items").
 
 Documentation: [docs/pipeline.md](docs/pipeline.md) walks through the eight stages, the tools at
 each, caching and profiles; [docs/dependencies.md](docs/dependencies.md) lists every package, program,
@@ -40,7 +41,8 @@ uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--bo
     # scores the pipeline on gold pages of downloaded corpus books; results in runs/bench/RUN/
     # --same-as RUN: exactly RUN's books, to compare variants while downloads continue
     # --set options: target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
-    #   tesseract_models=script|lang|lang+script, engine=kraken
+    #   tesseract_models=script|lang|lang+script, engine=kraken, glyphs=0 (no glyph corrector),
+    #   typography.fonts=1 (rebuild the typefaces)
 uv run cassiodorus lines --out corpus/lines/NAME [--pages 40]
     # training lines (crop + gold text) from train-split DTA and Wikisource books, aligned to the OCR lines
 uv run cassiodorus train-tess --lines corpus/lines/NAME --base models/tessdata_best/Fraktur.traineddata --name NEW

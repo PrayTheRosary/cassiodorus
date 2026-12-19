@@ -20,8 +20,8 @@ Handover, 2026-12-19. Read this before picking up work; [pipeline.md](pipeline.m
 
   The large gain came from re-cutting glyph boundaries in pass 1 (`stages/typography/glyphs.py`,
   `FIRST_RECUTS`).
-- **Glyph corrector** (`--set glyphs=1`). Now a net gain: dev core CER 4.421% → 4.404%. It is still
-  off by default.
+- **Glyph corrector**: on by default since 2026-12-19 (`--set glyphs=0` turns it off). Dev core CER
+  4.421% → 4.404%.
 - **Models release.** `dist/models-v1` is ready. Publish with `git push origin master`, then
   `gh release create models-v1 dist/models-v1/* --title 'Fine-tuned models (models-v1)' --notes-file dist/models-v1/release-notes.md`.
   A fresh clone sets up `models/` with `cassiodorus fetch-models`.
@@ -33,8 +33,7 @@ Handover, 2026-12-19. Read this before picking up work; [pipeline.md](pipeline.m
 
 ## Next steps, in order
 
-1. **Turn the glyph corrector on by default** (`glyphs=1`), and update pipeline.md and README.
-2. **Missale image regions (task #22).** Layout finds only text regions, and there is no cropper, so
+1. **Missale image regions (task #22).** Layout finds only text regions, and there is no cropper, so
    emit draws empty `\framebox`es. Work needed:
    - detect drop caps, ornaments and the page frame (OpenCV);
    - implement the `cropper` slot;
@@ -42,17 +41,17 @@ Handover, 2026-12-19. Read this before picking up work; [pipeline.md](pipeline.m
    - drop the frame fragments read as "|", "`" and "I".
 
    The user's full Missale run is in `test/` (`test/out/latex/book.pdf`).
-3. **Missale setting problems (task #23):**
+2. **Missale setting problems (task #23):**
    - single lines set at the wrong size ("Mundet et" huge, "populum" tiny);
    - letter-spaced headings;
    - the book is mostly bold but renders regular.
 
    Check with `typography.fonts=1`, and consider turning fonts on by default.
-4. **Fine-tune `lat` on Church Latin (task #21).** Needed: ǽ, ℣ and ℟, plus æ, œ and the acutes.
+3. **Fine-tune `lat` on Church Latin (task #21).** Needed: ǽ, ℣ and ℟, plus æ, œ and the acutes.
    - Orthography rules are in the memory note *church-latin-orthography*. Never normalize spelling.
    - Wikisource has few proofread Church Latin books; more sources are needed.
-5. **Container image** (Docker or Podman) and a devcontainer. Proposed to the user; not yet approved.
-6. **Font builder, remaining issues:**
+4. **Container image** (Docker or Podman) and a devcontainer. Proposed to the user; not yet approved.
+5. **Font builder, remaining issues:**
    - spurious alternates;
    - lines with no x-height letters;
    - display headings;

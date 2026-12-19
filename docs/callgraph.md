@@ -105,7 +105,7 @@ flowchart TD
   s4 --> readers
   s4 --> loop["stages.typography.loop.run_font_loop"]
   s4 --> inplace["_reread_in_place"] --> reread
-  s4 -.->|"typography (glyphs=1)"| gparts["glyphs.glyph_parts"]
+  s4 -.->|"typography (glyphs, on by default)"| gparts["glyphs.glyph_parts"]
   loop -.->|"labeler"| assign["OneStyle.assign"]
   loop -.->|"glyphs"| refine["ShapeClusterer.refine"]
   loop -.->|"fonts"| build["PlaceholderFonts.build"]
@@ -150,4 +150,5 @@ flowchart TD
   still calls `tesseract.probe_book`) and the recognizers are `KrakenRecognizer`. Otherwise the shape of
   the chart is the same.
 - **Empty slots.** The script tagger, judge and cropper slots are empty by default. The typography slot
-  is filled only with `stages.typography.glyphs=1`; without it, stage 4 flags "typography skipped" and returns.
+  is filled by default (`typography.glyphs`, on unless set to 0); with `typography.glyphs=0` and fonts
+  off, stage 4 flags "typography skipped" and returns.
