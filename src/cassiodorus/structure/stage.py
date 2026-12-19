@@ -6,7 +6,7 @@ from ..core.run import RunEnv, stage, with_flags
 from ..model import Book, Flag
 
 
-@stage(5, "structure", "1")
+@stage(5, "structure", "1", slots=("structure",))
 def mark_structure(book: Book, env: RunEnv) -> Book:
     if env.tools.structure is None:
         return with_flags(book, Flag(-1, "structure skipped: no structure analyzer chosen"))

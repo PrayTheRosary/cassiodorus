@@ -29,13 +29,13 @@ from pathlib import Path
 
 import cv2
 
-from ..core.paths import MODELS as REPO_MODELS
-from .base import RegionRead
-from ..text.language import LanguageGuess, identify
 from ..core.config import BackendKind
-from ..model import Baseline, Book, Box, Decisions, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
-from ..text.scripts import text_script
+from ..core.paths import MODELS as REPO_MODELS
 from ..core.workspace import Workspace
+from ..model import Baseline, Book, Box, Decisions, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
+from ..text.language import LanguageGuess, identify
+from ..text.scripts import text_script
+from .base import RegionRead
 
 log = logging.getLogger(__name__)
 
@@ -289,7 +289,8 @@ class TesseractConfig:
                   time.monotonic() - start)
         return done.stdout
 
-    def page_blocks(self, page: Page, workspace: Workspace, model: str) -> tuple[tuple[str, Box, RegionType, list[Line]], ...]:
+    def page_blocks(self, page: Page, workspace: Workspace,
+                    model: str) -> tuple[tuple[str, Box, RegionType, list[Line]], ...]:
         """The page's blocks from one full-page read (psm 3): (region id, box, type, lines)."""
         return _blocks(self.hocr(self.image_path(page, workspace), model, 3), f"p{page.index:04d}")
 

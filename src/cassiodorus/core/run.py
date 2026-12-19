@@ -1,10 +1,11 @@
 """Running a stage: the result cache, the --from/--to range, the network guard, timing and logs.
 
-A stage is a function `(book, env) -> book` decorated with `@stage(number, name, version)`. pipeline.py
-calls the stages in order, each on the previous one's result. What passes between them is a BookRef: a
-stage's output file, with the book itself when it was just made. A stage whose cached output was made
-from the same input, by the same stage version and the same code, is not run and its output is not
-loaded: the next stage gets the file, and loads it only if it has to run.
+A stage is a function `(book, env) -> book` decorated with `@stage(number, name, version, ...)`.
+pipeline.py calls the stages in order, each on the previous one's result. What passes between them is a
+BookRef: a stage's output file, with the book itself when it was just made. A stage whose cached output
+was made from the same input under the same key is not run and its output is not loaded: the next stage
+gets the file, and loads it only if it has to run. A stage's key: the profile, the stage's version, the
+code it can run (core/fingerprint.py), the tools in the slots it uses and the settings sections it reads.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from ..model import Book, Flag, dump_book, load_book
 from .config import Profile
+from .fingerprint import stage_code
 from .netguard import no_network
 from .workspace import StageManifest, Workspace, sha256_file, sha256_source
 
@@ -56,7 +58,6 @@ class Run:
     """One run's range and cache key, and what each stage did."""
 
     workspace: Workspace
-    key: str  # profile and code fingerprint: a cached stage output made under another key is stale
     first: int
     last: int
     force: bool = False
@@ -108,11 +109,18 @@ def with_flags(book: Book, *flags: Flag) -> Book:
     return replace(book, flags=[*book.flags, *flags])
 
 
-def stage(number: int, name: str, version: str):
-    """Make `fn(book, env) -> book` a pipeline stage taking and returning a BookRef. Bump `version` when
-    the stage's behaviour changes in a way the code fingerprint does not see."""
+def stage(number: int, name: str, version: str, slots: tuple[str, ...] = (), reads: tuple[str, ...] = ()):
+    """Make `fn(book, env) -> book` a pipeline stage taking and returning a BookRef. slots: the toolkit
+    slots it uses; reads: the settings sections it reads. Bump `version` when the stage's behaviour
+    changes in a way its key does not see (a model file replaced, say)."""
 
     def wrap(fn: Callable[[Book, RunEnv], Book]) -> Callable[[BookRef, RunEnv], BookRef]:
+        package = fn.__module__.split(".")[1]  # cassiodorus.<package>.stage
+
+        def key(env: RunEnv) -> str:
+            return "|".join((env.profile.name, stage_code(package), env.tools.describe(slots),
+                             env.tools.settings.describe(reads)))
+
         @functools.wraps(fn)
         def run_stage(src: BookRef, env: RunEnv) -> BookRef:
             run, ws = src.run, env.workspace
@@ -130,7 +138,8 @@ def stage(number: int, name: str, version: str):
             if src.missing:
                 return block(f"stage {number} needs stage {number - 1}'s output; run from an earlier stage")
             input_hash = src.hash()
-            wanted = StageManifest(name, version, input_hash, run.key, "")
+            stage_key = key(env)
+            wanted = StageManifest(name, version, input_hash, stage_key, "")
             cached = ws.read_manifest(number, name)
             if not run.force and cached is not None and cached.matches(wanted) and out.exists():
                 run.outcomes.append(StageOutcome(number, name, "cached"))
@@ -147,11 +156,12 @@ def stage(number: int, name: str, version: str):
                 return block(str(e))
             log.info("stage %d %s: done in %.1f s", number, name, time.monotonic() - start)
             dump_book(book, out)
-            ws.write_manifest(number, name, StageManifest(name, version, input_hash, run.key, sha256_file(out)))
+            ws.write_manifest(number, name, StageManifest(name, version, input_hash, stage_key, sha256_file(out)))
             run.outcomes.append(StageOutcome(number, name, "ran"))
             return BookRef(run, out, book)
 
         run_stage.number, run_stage.name, run_stage.version = number, name, version
+        run_stage.slots, run_stage.reads = slots, reads
         return run_stage
 
     return wrap

@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from .core.config import PROFILES, get_profile
+from .core.settings import settings
 from .pipeline import STAGES, run_pipeline
 from .tools import default_toolkit, open_resources
 
@@ -45,6 +46,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"cassiodorus: no such source: {args.source}", file=sys.stderr)
         return 2
     options = dict(kv.split("=", 1) for kv in args.set)
+    try:
+        settings(options)
+    except ValueError as e:
+        print(f"cassiodorus: {e}", file=sys.stderr)
+        return 2
     with open_resources() as resources:
         outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile),
                                 default_toolkit(resources, **options), first=args.first, last=args.last,
@@ -107,6 +113,9 @@ def _cmd_profiles(_args: argparse.Namespace) -> int:
     return 0
 
 
+SET_HELP = "a setting, section.key=value (core/settings.py), e.g. preprocess.min_rotation=0.15"
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-v", "--verbose", action="count", default=0,
@@ -126,7 +135,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--force", action="store_true", help="re-run stages even when cached")
     run.add_argument("--workers", type=int, default=max(1, _cpus() - 2),
                      help="pages read at once (default: the CPUs this process may use, less two)")
-    run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="toolkit option")
+    run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
     run.set_defaults(func=_cmd_run)
     bench = add("bench", help="score the pipeline on gold pages of corpus books")
     bench.add_argument("--name", required=True, help="run name: results go to RUNS/NAME")
@@ -135,7 +144,7 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--books", type=int, default=0, help="at most this many books (0 = all)")
     bench.add_argument("--pages", type=int, default=12, help="gold pages per book")
     bench.add_argument("--workers", type=int, default=max(1, _cpus() - 2))
-    bench.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="toolkit option")
+    bench.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
     bench.add_argument("--same-as", default="", help="score exactly the books of this earlier run")
     bench.add_argument("--corpus", default="corpus")
     bench.add_argument("--runs", default="runs/bench")
@@ -145,7 +154,7 @@ def _parser() -> argparse.ArgumentParser:
     lines.add_argument("--strata", default="")
     lines.add_argument("--pages", type=int, default=40, help="pages per book")
     lines.add_argument("--workers", type=int, default=max(1, _cpus() - 2))
-    lines.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="toolkit option")
+    lines.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
     lines.add_argument("--corpus", default="corpus")
     lines.set_defaults(func=_cmd_lines)
     tt = add("train-tess", help="fine-tune a Tesseract model on line pairs from `lines`")

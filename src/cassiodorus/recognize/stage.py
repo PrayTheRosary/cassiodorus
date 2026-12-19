@@ -12,9 +12,9 @@ from dataclasses import replace
 from ..core.pages import map_pages
 from ..core.run import RunEnv, stage, with_flags
 from ..core.workspace import Workspace
+from ..engines.base import for_book
 from ..model import TEXT_REGIONS, Book, Flag, Page, Region, RegionType
 from ..text.scripts import Support, script_info
-from ..engines.base import for_book
 from .boundaries import label_from_text, misread_scripts, reread_words, with_words
 from .router import Router
 
@@ -68,7 +68,8 @@ def _read_page(router: Router, tagger, page: Page, workspace: Workspace) -> tupl
     return replace(page, regions=regions), flags
 
 
-@stage(3, "recognize", "2")
+@stage(3, "recognize", "2", slots=("recognizers", "script_tagger", "judge"),
+       reads=("tesseract", "recognize", "kraken"))
 def read_text(book: Book, env: RunEnv) -> Book:
     router = readers(book, env)
     tagger = env.tools.script_tagger

@@ -27,13 +27,13 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..ingest.sources import extract_djvu_page, extract_pdf_page
 from ..core.config import get_profile
-from .scoring import PageScore, adjust, score_page, total
-from .gold import PageGold, tei_pages, wikisource_gold, wikitext_to_text
+from ..ingest.sources import extract_djvu_page, extract_pdf_page
 from ..model import FURNITURE, TEXT_REGIONS, Page, load_book
 from ..pipeline import STAGES, run_pipeline
 from ..tools import default_toolkit, open_resources
+from .gold import PageGold, tei_pages, wikisource_gold, wikitext_to_text
+from .scoring import PageScore, adjust, score_page, total
 
 GOLD_SAMPLE = 12
 MIN_BODY_CHARS = 300

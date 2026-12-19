@@ -10,7 +10,8 @@ from ..core.workspace import Workspace
 from ..model import Book, Flag, Page, Provenance, Region, RegionType
 
 
-def _crop_region(cropper, page: Page, region: Region, dest_dir: Path, workspace: Workspace) -> tuple[Region, list[Flag]]:
+def _crop_region(cropper, page: Page, region: Region, dest_dir: Path,
+                 workspace: Workspace) -> tuple[Region, list[Flag]]:
     wants_image = region.type == RegionType.FIGURE or region.fallback_image is not None
     if not wants_image or region.fallback_image:
         return region, []
@@ -23,7 +24,7 @@ def _crop_region(cropper, page: Page, region: Region, dest_dir: Path, workspace:
                    provenance=[*region.provenance, Provenance("assets", cropper.name)]), []
 
 
-@stage(6, "assets", "1")
+@stage(6, "assets", "1", slots=("cropper",))
 def crop_images(book: Book, env: RunEnv) -> Book:
     cropper, dest_dir = env.tools.cropper, env.workspace.out_dir("images")
     pages, flags = [], []

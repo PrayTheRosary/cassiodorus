@@ -10,7 +10,7 @@ from pathlib import Path
 from cassiodorus.engines.base import RegionRead
 from cassiodorus.core.config import BackendKind
 from cassiodorus.model import Baseline, Box, Glyph, Line, LineEnd, Page, Provenance, Region, RegionType, Word
-from cassiodorus.tools import ExtractedPage
+from cassiodorus.ingest.sources import ExtractedPage
 from cassiodorus.core.workspace import Workspace
 
 

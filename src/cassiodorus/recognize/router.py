@@ -12,9 +12,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..core.config import BackendKind, Profile
-from ..model import Page, Region, RegionType, Word
 from ..core.workspace import Workspace
 from ..engines.base import Judge, RegionRead, Recognizer
+from ..model import Page, Region, RegionType, Word
 
 _ORDER = {BackendKind.LOCAL: 0, BackendKind.GPU: 1, BackendKind.API: 2}
 

@@ -430,6 +430,30 @@ class PipelineTest(unittest.TestCase):
             stage.__wrapped__(book, env)
             self.assertEqual(book_to_dict(book), snapshot, stage.name)
 
+    def test_a_code_change_reruns_only_the_stages_it_can_affect(self):
+        from unittest import mock
+
+        from cassiodorus.core import run as run_module
+
+        recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
+        work, _ = self.run_fake("local", [recognizer])
+        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
+                        cropper=FakeCropper())
+        real = run_module.stage_code
+        with mock.patch.object(run_module, "stage_code", lambda p: real(p) + ("-new" if p == "emit" else "")):
+            outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
+        self.assertEqual([o.status for o in outcomes], ["cached"] * 7 + ["ran"])
+
+    def test_settings_by_section_and_by_old_name(self):
+        from cassiodorus.core.settings import settings
+
+        chosen = settings({"tesseract_image": "bilevel", "preprocess.min_rotation": "0.15"})
+        self.assertEqual(chosen.get("tesseract.image"), "bilevel")
+        self.assertEqual(chosen.get("min_rotation"), "0.15")
+        self.assertEqual(chosen.describe(("preprocess",)), "preprocess.min_rotation=0.15")
+        with self.assertRaises(ValueError):
+            settings({"tesseract.colour": "red"})
+
     def test_local_profile_blocks_network_inside_stages(self):
         with self.assertRaises(NetworkBlocked):
             self.run_fake("local", [FakeRecognizer("leaky", BackendKind.LOCAL, 0.95, network=True)])

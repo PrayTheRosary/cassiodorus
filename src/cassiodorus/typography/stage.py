@@ -43,7 +43,8 @@ def _reread_in_place(router: Router, book: Book, refs: list[WordRef], workspace:
     return changed, notes
 
 
-@stage(4, "typography", "2")
+@stage(4, "typography", "2", slots=("typography", "recognizers", "judge"),
+       reads=("typography", "tesseract", "recognize", "kraken"))
 def rebuild_fonts(book: Book, env: RunEnv) -> Book:
     make_parts = env.tools.typography
     if make_parts is None:

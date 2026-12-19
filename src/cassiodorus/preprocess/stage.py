@@ -9,7 +9,7 @@ from ..core.run import RunEnv, stage, with_flags
 from ..model import Book, Flag
 
 
-@stage(1, "preprocess", "1")
+@stage(1, "preprocess", "1", slots=("preprocessor",), reads=("preprocess",))
 def clean_pages(book: Book, env: RunEnv) -> Book:
     pre = env.tools.preprocessor
     if pre is None:

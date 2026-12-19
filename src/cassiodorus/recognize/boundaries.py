@@ -15,10 +15,10 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import replace
 
-from .router import Router
+from ..core.workspace import Workspace
 from ..model import Page, Region, Word
 from ..text.scripts import Support, mixed_scripts, script_info, text_script, to_script
-from ..core.workspace import Workspace
+from .router import Router
 
 
 def _compatible(a: str, b: str) -> bool:

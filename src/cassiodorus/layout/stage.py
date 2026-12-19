@@ -13,7 +13,7 @@ from ..model import Book, Box, Flag, Region, RegionType
 log = logging.getLogger(__name__)
 
 
-@stage(2, "layout", "1")
+@stage(2, "layout", "1", slots=("layout",), reads=("tesseract", "recognize", "kraken"))
 def find_regions(book: Book, env: RunEnv) -> Book:
     analyzers = [a for a in env.tools.layout if a.kind in env.profile.allowed and a.available()]
     if not analyzers:  # whole page as one region: it will fall back to an image

@@ -20,12 +20,12 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .base import RegionRead
 from ..core.config import BackendKind
 from ..core.gpu import gpu_env
-from ..model import Baseline, Book, Box, Decisions, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from ..core.workspace import Workspace
+from ..model import Baseline, Book, Box, Decisions, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from ..text.lexicon import known, lexicon
+from .base import RegionRead
 from .kraken_lines import KRAKEN, MODELS, KrakenLineReader, KrakenPool, _nfc
 from .tesseract import LANGUAGE_MODELS, TesseractConfig, TesseractRecognizer, book_script, probe_book
 

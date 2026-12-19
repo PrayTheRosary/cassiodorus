@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from typing import Protocol, TypeVar, runtime_checkable
 
 from ..core.config import BackendKind
-from ..model import Decisions, Line, Notation, Page, Provenance, Region, RegionType, Word
 from ..core.workspace import Workspace
+from ..model import Decisions, Line, Notation, Page, Provenance, Region, RegionType, Word
 
 T = TypeVar("T")
 

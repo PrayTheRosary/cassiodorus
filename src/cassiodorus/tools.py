@@ -13,18 +13,12 @@ from pathlib import Path
 from typing import Protocol
 
 from .core.paths import MODELS as REPO_MODELS
+from .core.settings import Settings, settings
+from .core.workspace import Workspace
 from .engines.base import Judge, LayoutAnalyzer, Recognizer
+from .ingest.sources import ExtractedPage
 from .model import Book, Page, Region
 from .typography.loop import TypographyParts
-from .core.workspace import Workspace
-
-
-@dataclass
-class ExtractedPage:
-    image: Path  # written inside the workspace
-    width: int
-    height: int
-    dpi: float
 
 
 class PageExtractor(Protocol):
@@ -88,19 +82,17 @@ class Toolkit:
     typography: Callable[[], TypographyParts] | None = None  # fresh font-loop parts for each run
     structure: StructureAnalyzer | None = None
     cropper: Cropper | None = None
-    options: dict[str, str] = field(default_factory=dict)
+    settings: Settings = Settings()
 
-    def describe(self) -> str:
-        """Tool names per slot and the options: part of the cache key of every stage."""
+    def describe(self, slots: tuple[str, ...]) -> str:
+        """The names of the tools in these slots: part of the cache key of the stages that use them."""
         def names(x) -> str:
             if x is None:
                 return "-"
             if isinstance(x, list):
                 return ",".join(names(i) for i in x)
             return getattr(x, "name", None) or getattr(x, "__name__", None) or type(x).__name__
-        slots = (self.page_extractor, self.preprocessor, self.layout, self.script_tagger, self.recognizers,
-                 self.judge, self.typography, self.structure, self.cropper)
-        return "|".join(names(x) for x in slots) + "|" + ",".join(f"{k}={v}" for k, v in sorted(self.options.items()))
+        return "|".join(f"{slot}={names(getattr(self, slot))}" for slot in slots)
 
 
 @dataclass(frozen=True)
@@ -128,31 +120,33 @@ MODELS = REPO_MODELS / "tessdata_mixed"
 # French, Danish, Polish and Catalan, so it serves German books until other languages have training lines.
 # Latin_vi, fine-tuned from Latin_ml on Vietnamese lines, reads Vietnamese best alone (dev 22.2% ->
 # 17.8%); with Tesseract's vie model beside it, 21.7%.
-FINE_TUNED = {"tesseract_fraktur": "Fraktur_ce4", "tesseract_latin": "vi:Latin_vi,de:Latin_ce,*:Latin"}
-FINE_TUNED_MODES = "vi:script,*:lang+script"  # tesseract_models with the fine-tuned models
+FINE_TUNED = {"tesseract.fraktur": "Fraktur_ce4", "tesseract.latin": "vi:Latin_vi,de:Latin_ce,*:Latin"}
+FINE_TUNED_MODES = "vi:script,*:lang+script"  # tesseract.models with the fine-tuned models
 
 
-def _with_fine_tuned(options: dict[str, str]) -> dict[str, str]:
-    """Options with our fine-tuned models filled in where present and not set; the result goes into the
-    toolkit description, so the stage cache tells the variants apart."""
-    out = dict(options)
+def _with_fine_tuned(chosen: Settings) -> Settings:
+    """Settings with our fine-tuned models filled in where present and not set; they go into the cache
+    keys of the stages that read with them, so the stage cache tells the variants apart."""
+    out = chosen.as_dict()
+
     def present(spec: str) -> bool:  # every model a spec names
         return all((MODELS / f"{item.split(':')[-1]}.traineddata").exists() for item in spec.split(","))
 
     found = {key: spec for key, spec in FINE_TUNED.items() if present(spec)}
-    if found and "tessdata" not in out:
-        out["tessdata"] = str(MODELS)
+    if found and "tesseract.tessdata" not in out:
+        out["tesseract.tessdata"] = str(MODELS)
         for key, spec in found.items():
             out.setdefault(key, spec)
-        out.setdefault("tesseract_models", FINE_TUNED_MODES)
-    return out
+        out.setdefault("tesseract.models", FINE_TUNED_MODES)
+    return settings(out)
 
 
 def default_toolkit(resources: Resources | None = None, **options: str) -> Toolkit:
     """The approved tools wired into their slots: Poppler/DjVuLibre, OpenCV, Tesseract (Latin, then Fraktur).
 
     Empty slots (script tagger, judge, typography, cropper) degrade as each stage describes.
-    Options (strings, for benchmark variants): tesseract_image = gray | bilevel;
+    Options (strings, for benchmark variants; core/settings.py names them by section, as in
+    tesseract.image, and accepts these older flat names): tesseract_image = gray | bilevel;
     tesseract_models = script | lang | lang+script (see engines.tesseract.book_model);
     tesseract_fraktur, tesseract_latin = the Tesseract script models for Fraktur and Antiqua books, one
       name or per language ("de:Latin_ce,*:Latin"); our fine-tuned models are the default when present
@@ -175,42 +169,40 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
     from .engines.tesseract import TesseractConfig, TesseractLayout, TesseractRecognizer
     from .structure.furniture import FurnitureRules
 
-    options = _with_fine_tuned(options)
-    config = TesseractConfig(image=options.get("tesseract_image", "gray"),
-                             mode=options.get("tesseract_models", "lang+script"),
-                             fraktur=options.get("tesseract_fraktur", "Fraktur"),
-                             latin=options.get("tesseract_latin", "Latin"),
-                             frk=options.get("tesseract_frk", "1") == "1",
-                             tessdata=options.get("tessdata", ""))
+    chosen = _with_fine_tuned(settings(options))
+    get = chosen.get
+    config = TesseractConfig(image=get("tesseract.image", "gray"), mode=get("tesseract.models", "lang+script"),
+                             fraktur=get("tesseract.fraktur", "Fraktur"), latin=get("tesseract.latin", "Latin"),
+                             frk=get("tesseract.frk", "1") == "1", tessdata=get("tesseract.tessdata", ""))
     scripts = ("Latn", "Latf", "Grek", "Cyrl", "Hebr")
-    if options.get("engine") == "kraken":
+    if get("recognize.engine") == "kraken":
         from .engines.kraken import KrakenLayout, KrakenRecognizer
 
-        kraken = KrakenLayout(config, options.get("kraken_device", "cuda:0"))
+        kraken = KrakenLayout(config, get("kraken.device", "cuda:0"))
         layout, recognizers = [kraken], [KrakenRecognizer(kraken, s) for s in scripts]
     else:
         layout, recognizers = [TesseractLayout(config)], [TesseractRecognizer(config, s) for s in scripts]
-        if options.get("second_reader") == "kraken":
+        if get("recognize.second_reader") == "kraken":
             from .engines.kraken import SecondReader
 
-            device = options.get("kraken_device", "cuda:0")
-            models = {k: options[o] for k, o in (("Latn", "kraken_latn"), ("Latf", "kraken_latf")) if options.get(o)}
+            device = get("kraken.device", "cuda:0")
+            models = {k: get(o) for k, o in (("Latn", "kraken.latn"), ("Latf", "kraken.latf")) if get(o)}
             pool = resources.kraken if resources else None
             recognizers = [SecondReader(r, device, models, pool=pool) if r.script in ("Latn", "Latf") else r
                            for r in recognizers]
     typography = None
-    if options.get("glyphs") == "1":
+    if get("typography.glyphs") == "1":
         from .typography.glyphs import glyph_parts
 
         typography = glyph_parts
     return Toolkit(
         page_extractor=SourceExtractor(),
-        preprocessor=OpenCvPreprocessor(float(options.get("target_letter", 0)),
-                                        float(options.get("min_rotation", MIN_ROTATION)),
-                                        float(options.get("flatten_spread", FLATTEN_SPREAD))),
+        preprocessor=OpenCvPreprocessor(float(get("preprocess.target_letter", 0)),
+                                        float(get("preprocess.min_rotation", MIN_ROTATION)),
+                                        float(get("preprocess.flatten_spread", FLATTEN_SPREAD))),
         layout=layout,
         recognizers=recognizers,
         structure=FurnitureRules(),
         typography=typography,
-        options=dict(options),
+        settings=chosen,
     )

@@ -15,8 +15,16 @@ from pathlib import Path
 
 from PIL import Image
 
-from ..tools import ExtractedPage
 from ..core.workspace import Workspace
+
+
+@dataclass
+class ExtractedPage:
+    image: Path  # written inside the workspace
+    width: int
+    height: int
+    dpi: float
+
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".jp2", ".bmp", ".pgm", ".ppm", ".pbm", ".webp"}
 RENDER_DPI = 400

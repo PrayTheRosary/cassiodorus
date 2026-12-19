@@ -11,7 +11,7 @@ from ..model import Book, Page, PageImages
 log = logging.getLogger(__name__)
 
 
-@stage(0, "ingest", "1")
+@stage(0, "ingest", "1", slots=("page_extractor",))
 def extract_pages(book: Book, env: RunEnv) -> Book:
     extractor = env.tools.page_extractor
     if extractor is None:
