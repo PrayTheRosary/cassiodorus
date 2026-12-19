@@ -316,7 +316,8 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    over the whole support instead, the Mormon dictionary did as well but the others lost up to 0.02;
    counting the print's ink only inside its cut but the mean's over the support made every glyph too
    thin. The glyph is the component with most ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
-   bitmap into curves, which become CFF outlines in font units (1000 per em, x-height 460).
+   bitmap into curves (corner threshold `alphamax` 0.5 rather than its default 1.0, which rounded off
+   serifs: English dev 0.801 → 0.805, Fraktur 0.789 → 0.796; 0.3 measured the same but looks faceted), which become CFF outlines in font units (1000 per em, x-height 460).
 4. **Space.** Every word gives one equation: its measured ink width equals the sum of its letters'
    ink widths plus their side bearings between them. Least squares (with a pull toward equal bearings
    on symmetric letters and toward a tenth of the x-height for rare ones) gives each letter's left

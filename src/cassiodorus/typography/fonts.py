@@ -78,7 +78,7 @@ KERN_PAIRS = 4  # prints of a pair needed before it is kerned
 MISPLACED = 0.1  # em a letter may stand from where the font's advances put it, both ways, before it is
 MISPLACED_LAST = 0.3  # ...taken to be misaligned and set by them (a word's last letter: this far)
 ALT = ".alt"  # a shape key's suffix: the label's second shape (small capitals among capitals)
-POTRACE = ("potrace", "--svg", "--turdsize", "4", "--alphamax", "1.0", "--opttolerance", "0.2", "-o", "-", "-")
+POTRACE = ("potrace", "--svg", "--turdsize", "4", "--alphamax", "0.5", "--opttolerance", "0.2", "-o", "-", "-")
 
 
 @functools.cache
