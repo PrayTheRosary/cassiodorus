@@ -43,15 +43,21 @@ def tex_escape(text: str) -> str:
     return "".join(_TEX_ESCAPES.get(ch, ch) for ch in text)
 
 
+TIGHT_SPACE = 0.2  # em: a gap between words narrower than this is written into the PDF's text as a space
+
+
 def _bp(px: float, dpi: float) -> float:
     return px * 72.0 / dpi
 
 
-PLACEHOLDER_ITALIC = "FreeSerifItalic"
+# what a rebuilt font falls back to for characters it lacks, by its style's slant and weight
+FALLBACKS = {(False, False): ("cefallback", PLACEHOLDER_FONT), (True, False): ("cefallbackit", "FreeSerifItalic"),
+             (False, True): ("cefallbackbf", "FreeSerifBold"), (True, True): ("cefallbackbi", "FreeSerifBoldItalic")}
 
 
-def _font_options(path: Path, italic: bool = False) -> str:
-    return f"[Path={path.parent}/,RawFeature={{fallback={'cefallbackit' if italic else 'cefallback'}}}]"
+def _font_options(path: Path, style: TextStyle | None = None) -> str:
+    name, _ = FALLBACKS[(style.italic, style.bold) if style else (False, False)]
+    return f"[Path={path.parent}/,RawFeature={{fallback={name}}}]"
 
 
 class _Bearings:
@@ -92,11 +98,15 @@ def _bearings(path: str) -> _Bearings:
 
 
 def _fallback(book: Book) -> list[str]:
-    """The fallback rebuilt fonts use for characters they lack."""
+    """With rebuilt fonts: the fallback fonts for characters they lack, and \\cetext{hex}{word}, which
+    marks a word set letter by letter with its text (PDF ActualText, UTF-16 in hex), so that the PDF's
+    text is the word's whatever the gaps between its letters."""
     if not any(f.path for f in book.fonts):
         return []
-    return [f'\\directlua{{luaotfload.add_fallback("cefallback", {{"{PLACEHOLDER_FONT}:mode=harf;"}})}}',
-            f'\\directlua{{luaotfload.add_fallback("cefallbackit", {{"{PLACEHOLDER_ITALIC}:mode=harf;"}})}}']
+    return [*(f'\\directlua{{luaotfload.add_fallback("{name}", {{"{font}:mode=harf;"}})}}'
+              for name, font in FALLBACKS.values()),
+            "\\newcommand\\cetext[2]{\\pdfextension literal page {/Span <</ActualText <#1>>> BDC}#2"
+            "\\pdfextension literal page {EMC}}"]
 
 
 def _font_commands(book: Book, root: Path) -> tuple[list[str], dict[str, str]]:
@@ -107,8 +117,8 @@ def _font_commands(book: Book, root: Path) -> tuple[list[str], dict[str, str]]:
     for i, font in enumerate(fonts.values()):
         path = (root / font.path).resolve()
         cmd = f"\\cefont{chr(ord('A') + i % 26)}{i // 26 or ''}"
-        italic = any(s.italic for s in book.styles if s.font_id == font.id)
-        preamble.append(f"\\newfontfamily{cmd}{{{path.name}}}{_font_options(path, italic)}")
+        style = next((s for s in book.styles if s.font_id == font.id), None)
+        preamble.append(f"\\newfontfamily{cmd}{{{path.name}}}{_font_options(path, style)}")
         by_style["@" + cmd] = str(path)
         for style in book.styles:
             if style.font_id == font.id:
@@ -198,6 +208,51 @@ def _word_tex(word: Word, font_cmds: dict[str, str], styles: dict[str, TextStyle
     return "".join(_run_tex(key, text, Direction.LTR) for key, text in groups)
 
 
+def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, str]] | None:
+    """Where the font builder measured the word's letters: (origin in page pixels, text) for each glyph
+    with an origin, a glyph without one (a ligature's later letters) going with the one before. None
+    when the word cannot be set letter by letter: its first glyph unmeasured, its glyphs not spelling
+    it, more than one style, not in a rebuilt font, or not left to right."""
+    glyphs = word.glyphs
+    if not glyphs or glyphs[0].origin is None or "".join(g.text for g in glyphs) != word.text:
+        return None
+    runs = style_runs(word)
+    if len(runs) != 1 or (word.script and script_info(word.script).direction != Direction.LTR):
+        return None
+    first, _ = _word_fonts(word, font_cmds)
+    if not first:
+        return None
+    units: list[tuple[float, str]] = []
+    for g in glyphs:
+        if g.origin is not None:
+            units.append((g.origin, tex_escape(g.text)))
+        else:
+            units[-1] = (units[-1][0], units[-1][1] + tex_escape(g.text))
+    return units
+
+
+def _actual_text(text: str) -> str:
+    return "FEFF" + text.encode("utf-16-be").hex().upper()
+
+
+def _placed_word_tex(word: Word, units: list[tuple[float, str]], dpi: float, font_cmds: dict[str, str],
+                     styles: dict[str, TextStyle], space: bool) -> str:
+    """The word with each unit in a box of no width at its origin: the pen ends at the last origin. Its
+    text (with a space after when `space`) is marked as the PDF's text for it."""
+    body = font_cmds.get(f"*{word.script}") or font_cmds.get("**", "")
+    run = style_runs(word)[0]
+    style = styles.get(run.style_id or "")
+    cmd = font_cmds.get(run.style_id, "") if run.style_id else body
+    parts = []
+    for i, (origin, text) in enumerate(units):
+        if i:
+            parts.append(f"\\kern{_bp(origin - units[i - 1][0], dpi):.2f}bp")
+        parts.append(f"\\rlap{{{text}}}")
+    tex = _run_tex((cmd, style.size_pt if style else None, _language(word), Direction.LTR), "".join(parts),
+                   Direction.LTR)
+    return f"\\cetext{{{_actual_text(word.text + (' ' if space else ''))}}}{{{tex}}}"
+
+
 def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
     """One \\put per line at its baseline; each word at its measured left edge, scaled to its measured width.
 
@@ -211,7 +266,22 @@ def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles
     base_y = base.y_at(line.box.x) if base else line.box.bottom
     y = _bp(page.height - base_y, dpi)
     parts, x, cursor, past = [], None, words[0].box.x, 0.0
-    for word in words:
+    for n, word in enumerate(words):
+        units = _placed_units(word, font_cmds)
+        rise = _bp(base_y - base.y_at(word.box.x + word.box.w / 2), dpi) if base else 0.0
+        if units:  # each letter where its print stands
+            if x is None:
+                x = _bp(units[0][0], dpi)
+            else:
+                gap = _bp(units[0][0] - cursor, dpi) - past
+                if abs(gap) >= 0.01:
+                    parts.append(f"\\kern{gap:.2f}bp")
+            # a reader of the PDF sees a space where the gap is wide; a tight one is written into the text
+            tight = n < len(words) - 1 and _bp(words[n + 1].box.x - word.box.right, dpi) < TIGHT_SPACE * size
+            tex = _placed_word_tex(word, units, dpi, font_cmds, styles, space=tight)
+            parts.append(f"\\raisebox{{{rise:.2f}bp}}{{{tex}}}" if abs(rise) >= 0.05 else tex)
+            cursor, past = units[-1][0], 0.0
+            continue
         # with a rebuilt font, a word's ink starts and ends inside its glyphs by their outer side bearings
         first, last = _word_fonts(word, font_cmds)
         left = _bearings(first).left(word.text) * size if first else 0.0
@@ -224,7 +294,6 @@ def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles
                 parts.append(f"\\kern{gap:.2f}bp")
         width = max(_bp(word.box.w, dpi) + left + right, 0.5)
         tex = f"\\cew{{{width:.2f}bp}}{{{_word_tex(word, font_cmds, styles)}}}"
-        rise = _bp(base_y - base.y_at(word.box.x + word.box.w / 2), dpi) if base else 0.0
         parts.append(f"\\raisebox{{{rise:.2f}bp}}{{{tex}}}" if abs(rise) >= 0.05 else tex)
         cursor, past = word.box.x + word.box.w, right
     return (f"\\put({x:.2f},{y:.2f}){{\\fontsize{{{size:.2f}bp}}{{{size * 1.2:.2f}bp}}\\selectfont "

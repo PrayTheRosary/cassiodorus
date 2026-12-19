@@ -89,6 +89,9 @@ class Glyph:
     confidence: float = 1.0
     cluster_id: str | None = None  # set by the typography loop: which glyph shape this is
     style_id: str | None = None  # only when it differs from its word's style: a change inside a word
+    # set by the font builder: page x (pixel edges) of the glyph's origin in its rebuilt font, where its
+    # print stands; None for a letter set as part of the ligature before it, or not measured
+    origin: float | None = None
 
 
 @dataclass

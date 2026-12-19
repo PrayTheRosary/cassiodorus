@@ -3,7 +3,7 @@ import unittest
 import cv2
 import numpy as np
 
-from cassiodorus.typography.styles import word_slant
+from cassiodorus.typography.styles import word_slant, word_stroke
 
 
 def _strokes(angle: float) -> np.ndarray:
@@ -25,6 +25,24 @@ class WordSlant(unittest.TestCase):
 
     def test_empty_image(self):
         self.assertEqual(word_slant(np.zeros((0, 5), np.float32)), 0.0)
+
+
+class WordStroke(unittest.TestCase):
+    def test_stroke_width(self):
+        ink = np.zeros((40, 120), np.uint8)
+        for x in range(20, 100, 20):
+            ink[5:35, x:x + 6] = 1  # strokes 6 px wide
+        self.assertAlmostEqual(word_stroke(ink), 6.0, delta=1.0)
+
+    def test_bold_is_heavier(self):
+        regular, bold = np.zeros((40, 120), np.uint8), np.zeros((40, 120), np.uint8)
+        for x in range(20, 100, 20):
+            regular[5:35, x:x + 4] = 1
+            bold[5:35, x:x + 8] = 1
+        self.assertGreater(word_stroke(bold), 1.5 * word_stroke(regular))
+
+    def test_no_ink(self):
+        self.assertEqual(word_stroke(np.zeros((10, 10), np.uint8)), 0.0)
 
 
 if __name__ == "__main__":

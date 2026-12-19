@@ -223,15 +223,19 @@ Status: `typography/loop.py` holds the loop's control flow. Off by default; two 
 - `--set typography.fonts=1`: the font builder (`typography/fonts.py`, below). It builds one font per
   style and stage 7 sets the text in them.
 
-With the font builder, a book has a roman style and, when at least 20 words slant, an italic one
-(`typography/styles.py`). A word's slant is the horizontal shear, from -10° to 30°, that makes its
+With the font builder, a book has a roman style and, when at least 20 words call for them, an italic
+and a bold one (`typography/styles.py`). A word's slant is the horizontal shear, from -10° to 30°, that makes its
 ink columns sharpest. Roman and Fraktur words measure 0° (a few -2° to -10°: round letters), italic
 ones 11° to 23°: on the English dev pages, 1,505 of 1,592 words measured 0° and every italic word 9°
 or more; on the French and Fraktur dev pages, 2 of 4,173 words measured 8° or more. Words of 8° or
 more are italic, and so is a short word (under 3 letters) between two italic words. A font's fit
-cannot tell italic from heavily inked roman; slant can. Small capitals, bold and sizes are not told
-apart yet; the line comparer and re-reading by script are still stand-ins. Stage 7 falls back to
-FreeSerif Italic for a letter the italic font lacks.
+cannot tell italic from heavily inked roman; slant can. A word is bold when its strokes (twice the
+median distance to the paper along the ink's ridges) are 1.3 times the book's median for their
+x-height: on the Missale, body words measure 0.22 to 0.26 x-height, its bold headings 0.30 to 0.50.
+The Missale's 68 bold words, set in their own font, raised the IoU of the 46 lines holding them from
+0.56 to 0.66, the rest unchanged. Small capitals and sizes are not told apart yet; the line comparer
+and re-reading by script are still stand-ins. Stage 7 falls back to FreeSerif Italic or Bold for a
+letter the style's font lacks.
 
 Each pass of the loop:
 
@@ -306,21 +310,29 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    and ſſ raised the line ink IoU from 0.486 to 0.499. (Fraktur ſt and tz are separate in that face.)
 6. **Write.** fontTools writes an OpenType CFF font to `stages/04-typography/fonts/<style>-pass<n>.otf`
    with its name, metrics (x-height, cap height), kerning and ligature features.
+7. **Place.** Every print's glyph origin in the font, where its alignment puts it on the page, is
+   written to its `Glyph.origin` (a ligature's on its first letter), and stage 7 sets each letter
+   there. A letter that stands more than 0.1 em from where the font's advance from each neighbour
+   would put it, one way from the letter before and the other way from the one after, was aligned
+   onto a neighbour (a thin l onto the stem of the i beside it, in 4% of English letter pairs) and gets
+   no origin: stage 7 sets it by the font's advance. A whole word letterspaced wider keeps its origins.
 
 On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 builds 99 glyphs in about 48 s,
 on one core (pages are read five times; phase correlation of each of the 21,000 prints is most of the
 rest). A word set in the font from its letters predicts the measured word's ink width within
 2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
-lines cover the scan's ink with a median intersection-over-union of 0.65 per line, and 0.87 counting
+lines cover the scan's ink with a median intersection-over-union of 0.72 per line, and 0.92 counting
 ink within 1 px of the other's as matched (F1); FreeSerif: 0.44. On the English and Fraktur dev
-pages: 0.65 / 0.94 and 0.65 / 0.94 (FreeSerif 0.45 and 0.33). `runs/fontlab/offsets.py WORK` measures
+pages: 0.74 / 0.97 and 0.70 / 0.96 (FreeSerif 0.45 and 0.33); on the Missale (40 pages, local only),
+0.64 / 0.92 before letters were set at their origins. Setting each word whole, scaled to its measured
+width, gave 0.67, 0.67 and 0.65; each letter at its origin, 0.74, 0.72 and 0.70. `runs/fontlab/offsets.py WORK` measures
 this from a compiled `book.pdf`, rasterized with pdftocairo: pdftoppm draws text 1 px higher than
 placed (a rule it draws exactly), which cost every line about 0.03 IoU and showed a baseline error
 that was not there. `runs/fontlab/exp.sh` runs all three books; the numbers above this paragraph were
 measured with pdftoppm and compare only with each other. At 66 px x-height a 1 px shift of a line
-costs 0.07 IoU, so the IoU mostly measures placement to the pixel: moving each word by its best
-whole-pixel shift would raise the median word's IoU by 0.03 to 0.07, and each letter by its own, by
-another 0.03 to 0.08. Known gaps: accented letters with
+costs 0.07 IoU, so the IoU mostly measures placement to the pixel: with words set whole, moving each
+word by its best whole-pixel shift would have raised the median word's IoU by 0.03 to 0.07, and each
+letter by its own, by another 0.03 to 0.08 (`runs/fontlab/decompose.py`). Known gaps: accented letters with
 few prints are noisy; the hook of f and the right of é are slightly short; small capitals are left
 out rather than built as a style of their own; letters Tesseract misread ("[" for I) add stray
 prints.
@@ -421,8 +433,14 @@ slot is empty: these regions are flagged and keep an empty image reference.
   wherever a word or part of a word does: directions use LuaTeX's `\textdir`, languages use
   polyglossia. With `typography.fonts=1`, words are set in the font stage 4 rebuilt for their style
 (words without one take the body style's when its script matches), with luaotfload falling back to
-FreeSerif for characters the font lacks; each word is placed so that its ink, not its first glyph's
-origin, starts at the measured edge, using the font's side bearings. Otherwise text is set in
+FreeSerif (Italic, Bold) for characters the font lacks. A word whose letters stage 4 placed
+(`Glyph.origin`) is set letter by letter: each letter, or ligature, in a box of no width at its
+origin, kerned from the one before, so that letterspacing, uneven setting and letters cut from worn
+sorts stand where the scan has them. Its text is marked as the PDF's text for it (ActualText, which
+poppler and Acrobat read), with a space after it where the gap to the next word is under 0.2 em, so
+copying and searching find whole words whatever the gaps between its letters. Other words are
+placed so that their ink, not their first glyph's origin, starts at the measured edge, using the
+font's side bearings, and scaled to their measured width. Otherwise text is set in
 FreeSerif, which stays the main font either way, since polyglossia checks that it covers every
 script the book's languages use. Figures and image fallbacks are
   placed at their boxes. Each page's picture sits in a box of no height, so TeX never breaks a page

@@ -12,8 +12,10 @@ from fontTools.ttLib import TTFont
 
 from cassiodorus.model import Baseline, Box, Glyph, Line, Word, ink_baseline
 from cassiodorus.typography import fonts
-from cassiodorus.typography.fonts import (CANVAS_XH, UPM, XHEIGHT_EM, _baseline_row, _canvas_size,
-                                          _parse_svg_paths, _Shape, _Spacing, _trace, _write_font)
+from cassiodorus.emit.latex_page import _placed_units, _placed_word_tex
+from cassiodorus.typography.fonts import (CANVAS_XH, UPM, XHEIGHT_EM, _advance, _baseline_row, _canvas_size,
+                                          _parse_svg_paths, _Print, _set_origins, _Shape, _Spacing, _trace,
+                                          _write_font)
 
 
 def ring(label: str, width_px: int, height_px: int = CANVAS_XH, accent: bool = False) -> _Shape:
@@ -113,6 +115,66 @@ class LigatureTest(unittest.TestCase):
             self.assertNotIn("uni0066_uni0069", font.getBestCmap().values())
             features = [r.FeatureTag for r in font["GSUB"].table.FeatureList.FeatureRecord]
             self.assertIn("liga", features)
+
+
+class OriginTest(unittest.TestCase):
+    """Stage 4 writes each letter's origin; stage 7 sets each letter there."""
+
+    def setUp(self):
+        self.shapes = {"o": ring("o", 90), "n": ring("n", 80)}
+        for s in self.shapes.values():
+            _trace(s)
+        self.spacing = _Spacing(lsb={"o": 20, "n": 40}, rsb={"o": 25, "n": 45}, space=300, kerning={})
+        self.em = CANVAS_XH / XHEIGHT_EM  # page pixels per em, for prints whose line x-height is CANVAS_XH
+
+    def word(self, labels: str, misplaced: dict[int, float] | None = None) -> list[_Print]:
+        """Prints standing where the font's advances put them, some moved by the given em."""
+        width, _ = _canvas_size()
+        line = Line("l", Box(0, 0, 1000, 100), [])
+        out, origin = [], 100.0
+        for i, ch in enumerate(labels):
+            s = self.shapes[ch]
+            at = origin + (misplaced or {}).get(i, 0.0) * self.em
+            u = s.canvas_u(s.x_min - self.spacing.lsb[ch])  # where the font's origin is on the canvas
+            out.append(_Print(0, line, ch, 0, 0, CANVAS_XH, False, None, centre=at - u + width / 2,
+                              glyphs=(Glyph(ch, Box(0, 0, 1, 1)),)))
+            after = labels[i + 1] if i + 1 < len(labels) else None
+            origin += _advance(self.shapes, self.spacing, ch, after) / UPM * self.em
+        return out
+
+    def test_origins_where_the_prints_stand(self):
+        word = self.word("non")
+        _set_origins([word], self.shapes, self.spacing)
+        origins = [p.glyphs[0].origin for p in word]
+        self.assertAlmostEqual(origins[0], 100.0, delta=0.01)
+        step = _advance(self.shapes, self.spacing, "n", "o") / UPM * self.em
+        self.assertAlmostEqual(origins[1] - origins[0], step, delta=0.02)
+
+    def test_letter_aligned_onto_a_neighbour_is_set_by_advance(self):
+        word = self.word("nonon", misplaced={2: 0.4})
+        _set_origins([word], self.shapes, self.spacing)
+        self.assertIsNone(word[2].glyphs[0].origin)
+        self.assertTrue(all(word[i].glyphs[0].origin is not None for i in (0, 1, 3, 4)))
+
+    def test_letterspaced_word_keeps_its_origins(self):
+        word = self.word("nonon", misplaced={1: 0.2, 2: 0.4, 3: 0.6, 4: 0.8})  # every gap 0.2 em wider
+        _set_origins([word], self.shapes, self.spacing)
+        self.assertTrue(all(p.glyphs[0].origin is not None for p in word))
+
+    def test_emit_sets_each_letter_at_its_origin(self):
+        glyphs = [Glyph("c", Box(0, 0, 1, 1), origin=10.0), Glyph("h", Box(0, 0, 1, 1)),  # ch: one ligature
+                  Glyph("e", Box(0, 0, 1, 1), origin=82.0)]
+        word = Word("che", Box(0, 0, 100, 30), glyphs=glyphs, style_id="s0")
+        cmds = {"s0": "\\cefontA", "@\\cefontA": "/fonts/s0.otf"}
+        units = _placed_units(word, cmds)
+        self.assertEqual(units, [(10.0, "ch"), (82.0, "e")])
+        tex = _placed_word_tex(word, units, 72.0, cmds, {}, space=False)  # 72 dpi: a pixel is a bp
+        self.assertIn("\\rlap{ch}\\kern72.00bp\\rlap{e}", tex)
+        self.assertTrue(tex.startswith("\\cetext{FEFF006300680065}"))  # the PDF's text: "che"
+
+    def test_emit_sets_unmeasured_words_whole(self):
+        word = Word("che", Box(0, 0, 100, 30), glyphs=[Glyph(c, Box(0, 0, 1, 1)) for c in "che"], style_id="s0")
+        self.assertIsNone(_placed_units(word, {"s0": "\\cefontA", "@\\cefontA": "/fonts/s0.otf"}))
 
 
 class InkBaselineTest(unittest.TestCase):

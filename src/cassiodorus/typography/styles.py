@@ -5,6 +5,10 @@ and Fraktur words come out at 0° (within a few degrees either way), italic ones
 the inking; a font's fit cannot tell italic from heavily inked roman, but slant can. On the English dev
 pages every italic word measured 9° or more and 1,505 of 1,592 words 0°; on the French and Fraktur dev
 pages, 2 of 4,173 words measured 8° or more.
+
+Bold is told by stroke width against x-height: twice the median of the distance transform along the
+ink's ridges, over the line's x-height, against the book's median. The Missale's body words measure
+0.22 to 0.26, its bold headings 0.30 to 0.50.
 """
 
 from __future__ import annotations
@@ -16,13 +20,15 @@ import numpy as np
 
 from ..core.workspace import Workspace
 from ..model import TEXT_REGIONS, Book, Font, TextStyle, Word
+from .fonts import _line_xheights
 from .loop import LabelPolicy, Labels
 
 log = logging.getLogger(__name__)
 
 SLANTS = np.arange(-10.0, 31.0, 1.0)  # shears tried, in degrees (positive leans right, as italic does)
 ITALIC_SLANT = 8.0  # degrees: a word slanting this much or more is italic
-MIN_LETTERS = 3  # letters a word needs for its slant to be measured
+MIN_LETTERS = 3  # letters a word needs for its slant or weight to be measured
+BOLD = 1.3  # a word whose strokes are this much heavier than the book's median (for its x-height) is bold
 
 
 def word_slant(ink: np.ndarray) -> float:
@@ -42,9 +48,21 @@ def word_slant(ink: np.ndarray) -> float:
     return angle
 
 
-def _slants(book: Book, workspace: Workspace) -> dict[int, float]:
-    """Slant of every text word with enough letters, by id()."""
-    out: dict[int, float] = {}
+def word_stroke(ink: np.ndarray) -> float:
+    """Stroke width in pixels of a binary image of a word (1 for ink): twice the median distance to the
+    paper along the ink's ridges."""
+    if ink.size == 0 or not ink.any():
+        return 0.0
+    dist = cv2.distanceTransform(ink.astype(np.uint8), cv2.DIST_L2, 3)
+    ridge = (dist >= cv2.dilate(dist, np.ones((3, 3), np.uint8))) & (ink > 0)
+    return 2.0 * float(np.median(dist[ridge]))
+
+
+def _measure(book: Book, workspace: Workspace) -> tuple[dict[int, float], dict[int, float]]:
+    """Slant, and stroke width over x-height, of every text word with enough letters, by id()."""
+    slants: dict[int, float] = {}
+    weights: dict[int, float] = {}
+    xheights = _line_xheights(book)
     for page in book.pages:
         if not page.images.bilevel:
             continue
@@ -56,12 +74,23 @@ def _slants(book: Book, workspace: Workspace) -> dict[int, float]:
             if region.type not in TEXT_REGIONS or region.fallback_image is not None:
                 continue
             for line in region.lines:
+                xh = xheights.get(id(line), 0.0)
                 for word in line.words:
                     if sum(ch.isalpha() for ch in word.text) < MIN_LETTERS:
                         continue
                     b = word.box
-                    out[id(word)] = word_slant(ink[max(b.y, 0):b.bottom, max(b.x, 0):b.right])
-    return out
+                    crop = ink[max(b.y, 0):b.bottom, max(b.x, 0):b.right]
+                    slants[id(word)] = word_slant(crop)
+                    if xh > 0:
+                        weights[id(word)] = word_stroke(crop) / xh
+    return slants, weights
+
+
+def _bold_words(weights: dict[int, float]) -> set[int]:
+    if not weights:
+        return set()
+    usual = float(np.median(list(weights.values())))
+    return {wid for wid, w in weights.items() if w >= BOLD * usual}
 
 
 def _italic_words(book: Book, slants: dict[int, float]) -> set[int]:
@@ -84,8 +113,8 @@ def _text_words(book: Book) -> list[Word]:
 
 
 class SlantStyles:
-    """BoundaryLabeler: roman (s0) and, when enough words slant, italic (s1). Decided once, on the first
-    pass, from the words' pixels; later passes keep it."""
+    """BoundaryLabeler: roman (s0) and, when enough words call for them, italic (s1) and bold (s2).
+    Decided once, on the first pass, from the words' pixels; later passes keep it."""
 
     def __init__(self) -> None:
         self.styles: list[TextStyle] | None = None
@@ -93,15 +122,18 @@ class SlantStyles:
     def assign(self, book: Book, fonts: list[Font], policy: LabelPolicy, workspace: Workspace) -> Labels:
         if self.styles is not None:
             return Labels(self.styles, 0, [])
-        roman = TextStyle("s0")
-        italic_ids = _italic_words(book, _slants(book, workspace))
-        if len(italic_ids) < policy.min_support:
-            log.info("typography: %d italic words, under %d: one style", len(italic_ids), policy.min_support)
-            self.styles = [roman]
-            return Labels(self.styles, 0, [])
-        italic = TextStyle("s1", italic=True)
-        for word in _text_words(book):
-            word.style_id = italic.id if id(word) in italic_ids else roman.id
-        log.info("typography: %d italic words", len(italic_ids))
-        self.styles = [roman, italic]
+        slants, weights = _measure(book, workspace)
+        italic, bold = _italic_words(book, slants), _bold_words(weights)
+        styles = [TextStyle("s0")]
+        found = {}
+        for style, ids in ((TextStyle("s1", italic=True), italic), (TextStyle("s2", bold=True), bold - italic)):
+            if len(ids) >= policy.min_support:
+                styles.append(style)
+                found[style.id] = ids
+            log.info("typography: %d %s words%s", len(ids), "italic" if style.italic else "bold",
+                     "" if len(ids) >= policy.min_support else f", under {policy.min_support}: no style")
+        if found:
+            for word in _text_words(book):
+                word.style_id = next((sid for sid, ids in found.items() if id(word) in ids), "s0")
+        self.styles = styles
         return Labels(self.styles, 0, [])  # the starting labels: nothing changed between passes

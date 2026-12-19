@@ -69,6 +69,8 @@ LIGATURE_CANDIDATES = frozenset({"ch", "ck", "tz", "ſt", "ſſ", "ſi", "ſl", 
 MIN_LIGATURE = 5  # prints
 JOINED_SHARE = 0.85  # the largest piece of ink spans this share of the pair's ink
 KERN_PAIRS = 4  # prints of a pair needed before it is kerned
+MISPLACED = 0.1  # em a letter may stand from where the font's advances put it, both ways, before it is
+MISPLACED_LAST = 0.3  # ...taken to be misaligned and set by them (a word's last letter: this far)
 POTRACE = ("potrace", "--svg", "--turdsize", "4", "--alphamax", "1.0", "--opttolerance", "0.2", "-o", "-", "-")
 
 
@@ -95,6 +97,7 @@ class _Print:
     group: int = 0  # 0: the shape the font takes for this label; 1: another shape under the same label
     averaged: bool = False  # one of the prints the cluster's shape was averaged from
     clipped: bool = False  # a letter inside a ligature
+    glyphs: tuple = ()  # the book's Glyph records it prints (a ligature's: each of its letters')
 
     def page_x(self, canvas_u: float) -> float:
         """Page x of a canvas column, for this print's placement (the baseline's slope ignored)."""
@@ -607,6 +610,11 @@ def _add_features(fb: FontBuilder, kerning: dict[tuple[str, str], float],
     fb.addOpenTypeFeatures("\n".join(lines))
 
 
+def _left_bearing(spacing: _Spacing, label: str) -> float:
+    """The glyph's left side bearing in font units: measured, else a small default."""
+    return spacing.lsb.get(label, 0.08 * XHEIGHT_EM * UPM)
+
+
 def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Shape], spacing: _Spacing) -> int:
     """The OpenType file; returns how many glyphs it holds (with .notdef and space)."""
     traced = {label: s for label, s in shapes.items() if s.contours}
@@ -632,7 +640,7 @@ def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Sha
 
     y_min, y_max = 0.0, XHEIGHT_EM * UPM
     for label, shape in traced.items():
-        lsb = spacing.lsb.get(label, 0.08 * XHEIGHT_EM * UPM)
+        lsb = _left_bearing(spacing, label)
         rsb = spacing.rsb.get(label, 0.08 * XHEIGHT_EM * UPM)
         dx = lsb - shape.x_min  # move the outline so its leftmost ink sits at the left bearing
         advance = max(int(round(lsb + (shape.x_max - shape.x_min) + rsb)), 1)
@@ -688,7 +696,8 @@ def _merge(word: list[_Print], ligatures: frozenset[str]) -> list[_Print]:
             label = "".join(p.label for p in run)
             if label in ligatures:
                 first = run[0]
-                out.append(replace(first, label=label, x0=min(p.x0 for p in run), x1=max(p.x1 for p in run)))
+                out.append(replace(first, label=label, x0=min(p.x0 for p in run), x1=max(p.x1 for p in run),
+                                   glyphs=tuple(g for p in run for g in p.glyphs)))
                 i += n
                 break
         else:
@@ -715,7 +724,8 @@ def _prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = fr
         mixed = any(ch.isupper() for ch in text) and any(ch.islower() for ch in text)
         if id(g.line) not in bases:
             bases[id(g.line)] = ink_baseline(g.line)
-        p = _Print(g.page, g.line, label, g.x0, g.x1, xh[id(g.line)], mixed, bases[id(g.line)])
+        p = _Print(g.page, g.line, label, g.x0, g.x1, xh[id(g.line)], mixed, bases[id(g.line)],
+                   glyphs=(g.line.words[g.word].glyphs[g.index],))
         key = (g.page, id(g.line), g.word)
         if key != current:
             words.append([])
@@ -769,6 +779,52 @@ def _ligatures(book: Book, glyphs, style: TextStyle, workspace: Workspace) -> fr
     return frozenset(label for label, s in shapes.items() if _joined(s))
 
 
+def _advance(shapes: dict[str, _Shape], spacing: _Spacing, label: str, after: str | None) -> float:
+    """The pen's move from one glyph's origin to the next's in the font, in font units, with kerning."""
+    s = shapes[label]
+    return (_left_bearing(spacing, label) + (s.x_max - s.x_min) + spacing.rsb.get(label, 0.08 * XHEIGHT_EM * UPM)
+            + (spacing.kerning.get((label, after), 0.0) if after else 0.0))
+
+
+def _set_origins(words: list[list[_Print]], shapes: dict[str, _Shape], spacing: _Spacing) -> None:
+    """Each print's glyph origin on the page, from its alignment to its cluster's traced shape, on the
+    book's Glyph: stage 7 sets each letter there. A ligature's later letters get none (set with the
+    first), and so does a letter its alignment put far from both neighbours (a thin letter aligned onto
+    the next one's stem): it goes where the font's advance puts it."""
+    for word in words:
+        origins: list[float | None] = []
+        for p in word:
+            s = shapes.get(p.label)
+            if s is None or not s.contours or p.group != 0:
+                origins.append(None)
+                continue
+            # the font draws the outline with its leftmost ink at the left bearing: its origin lies that far
+            # left of the ink
+            origins.append(p.page_x(s.canvas_u(s.x_min - _left_bearing(spacing, p.label))))
+        # how far each letter stands from where the font's advance from the letter before would put it
+        off: list[float | None] = [None] * len(word)
+        for i in range(1, len(word)):
+            a, b = word[i - 1], word[i]
+            if origins[i - 1] is not None and origins[i] is not None:
+                em = a.xh / XHEIGHT_EM
+                off[i] = (origins[i] - origins[i - 1]) / em - _advance(shapes, spacing, a.label, b.label) / UPM
+        for i in range(1, len(word)):
+            here, after = off[i], off[i + 1] if i + 1 < len(word) else None
+            if here is None:
+                continue
+            if after is None and i == len(word) - 1:
+                outlier = abs(here) > MISPLACED_LAST
+            else:
+                outlier = after is not None and abs(here) > MISPLACED and abs(after) > MISPLACED and here * after < 0
+            if outlier:
+                origins[i] = None
+        for p, origin in zip(word, origins):
+            if p.glyphs:
+                p.glyphs[0].origin = round(origin, 2) if origin is not None else None
+                for g in p.glyphs[1:]:
+                    g.origin = None
+
+
 def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Workspace,
                family: str = "Cassiodorus") -> tuple[int, dict[str, _Shape], _Spacing]:
     """Build the style's font from the book's cut glyphs (a ShapeClusterer's glyphs()); returns the glyph
@@ -782,6 +838,7 @@ def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Work
         _trace(shape)
     spacing = _spacing(words, shapes)
     count = _write_font(path, family, style.id, shapes, spacing)
+    _set_origins(words, shapes, spacing)
     return count, shapes, spacing
 
 
