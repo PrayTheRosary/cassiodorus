@@ -264,8 +264,11 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    small thumbnails, the smaller group at least 10% and well apart), the group seen more in
    mixed-case words is kept: this sets small capitals apart from capitals. The best 85% of the kept
    prints by correlation are averaged.
-3. **Trace.** The mean is cut at 0.5. The glyph is the component with most ink between the median
-   cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
+3. **Trace.** The mean is cut at the darkness that gives it the median ink area (inside the cut) of
+   the prints it was averaged from, between 0.3 and 0.6: prints never line up exactly, so at half
+   darkness the mean's thin strokes come out thinner than printed, or vanish (Fraktur hairlines). This
+   raised the line ink IoU from 0.501 to 0.525 on Fraktur, 0.585 to 0.590 on English, 0.642 to 0.652 on
+   French. The glyph is the component with most ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
    bitmap into curves, which become CFF outlines in font units (1000 per em, x-height 460).
 4. **Space.** Every word gives one equation: its measured ink width equals the sum of its letters'
    ink widths plus their side bearings between them. Least squares (with a pull toward equal bearings
@@ -285,7 +288,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
 On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), it builds 99 glyphs in about 55 s
 (cutting 8 s). A word set in the font from its letters predicts the measured word's ink width within
 2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
-lines cover the scan's ink with a median intersection-over-union of 0.64 per line (FreeSerif: 0.44;
+lines cover the scan's ink with a median intersection-over-union of 0.65 per line (FreeSerif: 0.44;
 0.50 before words were placed by their side bearings, 0.60 before lines stood on their letters' feet
 rather than Tesseract's baseline). `runs/fontlab/offsets.py WORK` measures this from a compiled
 `book.pdf`. Known gaps: accented letters with

@@ -51,6 +51,8 @@ MIN_XHEIGHT_SAMPLES = 3  # x-height letters a line needs for its own x-height
 SHIFT_LIMIT = 0.15  # largest alignment shift, in x-heights
 KEEP_SHARE = 0.85  # share of a cluster's prints kept after alignment (the best-fitting ones)
 CUT_MARGIN = 0.06
+AREA_WINDOW = 0.0  # x-heights beside a print's cut counted in its ink area (neighbours crowd in)
+LEVEL_RANGE = (0.3, 0.6)  # darkness a glyph's mean may be cut at
 MAX_OVERHANG = 0.4  # x-heights a glyph may reach past its cut before it is taken to have caught a neighbour  # ink this far outside the mean cut (in x-heights) still belongs to the glyph
 THUMB = 4  # thumbnails for splitting clusters: canvas reduced this many times
 SPLIT_MIN = 3  # prints each shape needs before a cluster is split...
@@ -109,6 +111,7 @@ class _Shape:
     x_max: float = 0.0
     groups: tuple[int, int] = (0, 0)  # prints in the font's shape and in another shape under this label
     clip: bool = False  # averaged from letters cut out of ligatures: its ink ends at its cut
+    level: float = 0.5  # darkness the mean is cut at: its ink area is then its prints' median ink area
 
     def canvas_u(self, units: float) -> float:
         return units * CANVAS_EM / UPM + _canvas_size()[0] / 2
@@ -234,6 +237,14 @@ def _split(ps: list[_Print]) -> None:
         p.group = 0 if l == keep else 1
 
 
+def _area_level(mean: np.ndarray, area: float) -> float:
+    """The darkness at which the mean has the given ink area, within LEVEL_RANGE: averaging prints that
+    never line up exactly thins their strokes at half darkness."""
+    values = np.sort(mean, axis=None)[::-1]
+    k = int(min(max(area, 1), values.size)) - 1
+    return float(np.clip(values[k], *LEVEL_RANGE))
+
+
 def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
              every: list[_Print]) -> dict[str, _Shape]:
     """Each cluster's aligned mean on the canvas. Every print gets its centre; the sampled ones their
@@ -277,12 +288,18 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
         cutoff[label] = scores[int((1 - KEEP_SHARE) * len(scores))] if len(scores) >= 4 else -1.0
     sums = {label: np.zeros((height, width), np.float64) for label in prints}
     counts = {label: 0 for label in prints}
+    areas: dict[str, list[int]] = defaultdict(list)
+    window = AREA_WINDOW * CANVAS_XH
     for page, gray in _gray_pages(book, workspace, set(sampled)):
         for p in sampled[page.index]:
             if p.group == 0 and p.score >= cutoff[p.label]:
-                sums[p.label] += _warp(gray, p, levels[id(p.line)])
+                img = _warp(gray, p, levels[id(p.line)])
+                sums[p.label] += img
                 counts[p.label] += 1
                 p.averaged = True
+                lo = int(max((p.x0 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] - window, 0))
+                hi = int((p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] + window)
+                areas[p.label].append(int((img[:, lo:hi] >= 0.5).sum()))
     shapes = {}
     clipped = {label: len(label) == 1 and any(p.clipped for p in ps) for label, ps in prints.items()}
     for label, ps in prints.items():
@@ -293,8 +310,10 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
                  (p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0]) for p in mine]
         cut = (float(np.median([c[0] for c in cuts])), float(np.median([c[1] for c in cuts])))
         groups = (sum(p.group == 0 for p in ps), sum(p.group == 1 for p in ps))
-        shapes[label] = _Shape(label, (sums[label] / counts[label]).astype(np.float32), counts[label], cut,
-                               groups=groups, clip=clipped.get(label, False))
+        mean = (sums[label] / counts[label]).astype(np.float32)
+        lo, hi = int(max(cut[0] - window, 0)), int(cut[1] + window)
+        shapes[label] = _Shape(label, mean, counts[label], cut, groups=groups, clip=clipped.get(label, False),
+                               level=_area_level(mean[:, lo:hi], float(np.median(areas[label]))))
     for p in every:
         if p.label in shapes and p.thumb is None:
             p.group = 0  # not sampled: taken to be the label's common shape
@@ -306,7 +325,7 @@ def _glyph_bitmap(shape: _Shape) -> np.ndarray:
     whatever its width (an "F" whose arm reaches past the cut), with every piece whose centre lies over
     it or inside the cut (accents, dots, the halves of ";" or "%"). Ink beside it is a neighbour that
     often stands there ("u" after "q")."""
-    ink = (shape.mean >= 0.5).astype(np.uint8)
+    ink = (shape.mean >= shape.level).astype(np.uint8)
     n, labels, stats, centroids = cv2.connectedComponentsWithStats(ink, connectivity=8)
     if n <= 1:
         return ink
