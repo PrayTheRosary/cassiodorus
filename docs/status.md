@@ -118,10 +118,11 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    they are no longer scored (pipeline.md, "Measuring"). Core CER 4.405% on 850 pages is 3.894% on the 838 left.
    Since then the gold also leaves out editors' notes and repeated footnotes: the same output scores 3.651% → 3.534%.
    Columns and print passed over (step 2) took it from 3.538% on the same pages to 3.473%.
-   **The baselines are now `runs/bench/st2-dev` (836 pages, core 3.426%) and `runs/bench/st2-var` (the new books, 213
-   pages, 5.745%)**, both with fonts and the word check. Without fonts they are `db3-dev` (3.473%) and `db3-var`
-   (5.867%, scored while the gold of Auckland page 71 still held wiki code, 0.1 points of it). Compare only runs scored by the same rules, and look for "Left out" under the table: a book that
-   failed in one run is not in its totals.
+   **The baselines are now `runs/bench/st2-dev` (836 pages, core 3.426%) and `runs/bench/st2-var` (the new books,
+   213 pages, 5.745%)**, both with fonts and the word check. Without fonts they are `db3-dev` (3.473%) and `db3-var`
+   (5.867%, scored while the gold of Auckland page 71 still held wiki code, 0.1 points of it). Compare only runs
+   scored by the same rules, and look for "Left out" under the table: a book that failed in one run is not in its
+   totals.
    - Headings, rubrics and paragraphs in speckled print that were read right but with little confidence were kept as
      pictures. They are text now when their words are known (pipeline.md, stage 3): 31 blocks on dev and the new books.
      Now and then a staff of music with a line of text still becomes text that way (Missale, page index 232).
@@ -182,6 +183,50 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    - lines with no x-height letters;
    - display headings;
    - Vietnamese thin print.
+
+## Plan: rules, dividers and tables (proposed 2026-12-22, not yet approved)
+
+Printed lines and tables should not end up as pictures. Today all rules, ornaments and drop caps of a page are one
+picture, and a block that nothing could read is another. Measured on 70 books (1,150 pages, runs `wc4-dev`, `wc4-var`):
+
+- Of 834 rules (these books and three liturgical ones), 87% are one plain straight stroke, 7% are broken by the
+  scan, 3% are double and 2% bend a little: nearly all can be drawn as lines.
+- Of 803 long strokes, 334 touch the edge of the page. Of 6 drawn at random 5 were the border of the scan and one a
+  printed frame, so the edge alone does not decide.
+- Of 519 text blocks kept as pictures because nothing read them, about 180 hold no ink, a rule or a strip of the page's
+  edge, 255 hold letters and 85 are mixed. Reading the letters again in other ways and taking what three readings agree
+  on gives back headings and page numbers ("Capítol 15.", "- 19 -"), but few of the errors: 27 blocks on dev.
+
+In this order, each step of use without the next:
+
+1. **What is not print is no picture**: scan borders, blocks without ink. Blocks of letters that three readings agree on
+   become text.
+2. **Rules as lines**: a page lists its rules (place, length, thickness, ink, single or double). LaTeX draws them
+   with `\rule`, ALTO names them `GraphicalElement`. What does not fit a straight stroke stays in the picture.
+   Checked by drawing them over the scan. It also takes the grain of the scan in the rules out of the PDF (rules and
+   drop caps together are nearly all of the Missale's 1 GB).
+3. **Dividers guide the reading**: nothing is joined across a vertical rule (stage 5 did once in 28 joins).
+4. **Tables as rows**: rows and columns from the rules and from aligned words, each cell read by itself, the text in row
+   order. The words keep their printed places, so LaTeX needs no table commands.
+5. **Cells in ALTO**, for readers who want the data. Only if the maintainer wants tables as data.
+
+## Findings on the open issues (2026-12-22)
+
+- **#6 dictionaries**: 64% of all dev errors are one book, Pataky, and they come from its scan: its compression swapped
+  letters in the image. Another scan of the same printing (archive.org `bub_gb_4ikPAAAAYAAJ`) scores 6.8% on 10 pages
+  where ours scores 30.8%. With it dev would be about 1.8%, by a change of material and not of the pipeline. Without
+  Pataky dev is 1.33%. Changing the scan is the maintainer's decision.
+- **#7 newspapers**: Marburger Zeitung is at 0.87% (7.8% when the issue was written).
+- **#8 tables**: Krafft is at 3.3% (8.3%), the Documenti at 2.7% (9.4%): side notes and page numbers of contents, not
+  tables, were most of it. The worst tables are now in the Sarawak Gazette, for the plan above.
+- **#4 Greek**: whole pages read with the installed `ell`, 6 pages a book: 8.2%, 10.4%, 11.3% and 36.8% (the
+  constitution of Crete). `grc` is not installed.
+- **#5 Cyrillic**: the same way, Kobrynska 2.4% with `ukr` and the psalms 9.6% with `rus` (18.0% with `ukr`), so the book
+  probe has to choose the model.
+- **#2 shared missal**: the Missale of 1852 (archive.org `10496511bsb`) is free to use. `corpus/download.py` cannot fetch
+  from archive.org yet, which #3 needs too.
+- **#9 Vietnamese**: 13.3% (16.1%), without new training.
+- **#10 corrector speed**: its search was made faster on 2026-12-21 ("Large books"). #1 has not been looked at.
 
 ## Working economically
 
