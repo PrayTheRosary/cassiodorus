@@ -107,12 +107,10 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    - about two stretches of ink per page still have no word (`runs/experiments/triage/lostink.py WORK` lists them).
 
    The lab scripts are in `runs/ornaments/` (`probe.py`, `sheet.py`, `trial.py`).
-5. **Missale setting problems (task #23):**
-   - single lines set at the wrong size ("Mundet et" huge, "populum" tiny);
-   - letter-spaced headings;
-   - the book is mostly bold but renders regular.
-
-   Check with `typography.fonts=1`, and consider turning fonts on by default.
+5. **Missale setting problems (task #23):** with `typography.fonts=1` the book is set in its own bold type. Left to
+   check: single lines at the wrong size and letter-spaced headings. Consider turning fonts on by default.
+   The page size is wrong in many books, because their scans claim an impossible resolution (72, 400 or 600 dpi: the
+   Missale's PDF pages are 25 x 42 inches). Estimate the resolution when the claimed one is implausible.
 6. **Fine-tune `lat` on Church Latin (task #21).** Needed: ǽ, ℣ and ℟, plus æ, œ and the acutes.
    - Orthography rules are in the memory note *church-latin-orthography*. Never normalize spelling.
    - Wikisource has few proofread Church Latin books; more sources are needed.

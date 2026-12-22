@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -12,7 +13,8 @@ from fontTools.ttLib import TTFont
 
 from cassiodorus.shared.model import Baseline, Box, Glyph, Line, Word, ink_baseline
 from cassiodorus.stages.typography import fontfile, fonts
-from cassiodorus.stages.emit.latex_page import _placed_units, _placed_word_tex
+from cassiodorus.stages.emit import latex_page
+from cassiodorus.stages.emit.latex_page import _placed_units, _placed_word_tex, _set_text
 from cassiodorus.stages.typography.fontfile import _Spacing, _write_font
 from cassiodorus.stages.typography.fonts import _advance, _set_origins
 from cassiodorus.stages.typography.outlines import _parse_svg_paths, _trace
@@ -119,6 +121,16 @@ class LigatureTest(unittest.TestCase):
             self.assertIn("liga", features)
 
 
+class _Letters:
+    """Stands in for a rebuilt font's file: the letters it has."""
+
+    def __init__(self, letters: str):
+        self.letters = letters
+
+    def has(self, ch: str) -> bool:
+        return ch in self.letters
+
+
 class OriginTest(unittest.TestCase):
     """Stage 4 writes each letter's origin; stage 7 sets each letter there."""
 
@@ -177,11 +189,20 @@ class OriginTest(unittest.TestCase):
                   Glyph("e", Box(0, 0, 1, 1), origin=82.0, baseline=49.0)]
         word = Word("che", Box(0, 0, 100, 30), glyphs=glyphs, style_id="s0")
         cmds = {"s0": "\\cefontA", "@\\cefontA": "/fonts/s0.otf"}
-        units = _placed_units(word, cmds)
+        with patch.object(latex_page, "_bearings", lambda path: _Letters("che")):
+            units = _placed_units(word, cmds)
         self.assertEqual(units, [(10.0, "ch", 50.0, None), (82.0, "e", 49.0, None)])
         tex = _placed_word_tex(word, units, 72.0, cmds, {}, space=False, rises=[0.0, 1.0])  # 72 dpi: px = bp
         self.assertIn("\\rlap{ch}\\kern72.00bp\\rlap{\\raisebox{1.00bp}{e}}", tex)
         self.assertTrue(tex.startswith("\\cetext{FEFF006300680065}"))  # the PDF's text: "che"
+
+    def test_a_letter_the_font_lacks_is_set_in_the_fallback_font(self):
+        cmds = {"s0": "\\cefontA", "@\\cefontA": "s0.otf", "!\\cefontA": "\\cefallback"}
+        with patch.object(latex_page, "_bearings", lambda path: _Letters("abc\u00e9")):
+            self.assertEqual(_set_text("ab\u0111\u0111c", "\\cefontA", cmds), "ab{\\cefallback \u0111\u0111}c")
+            self.assertEqual(_set_text("e\u0301a", "\\cefontA", cmds), "e\u0301a")  # the font has the accented letter
+            self.assertEqual(_set_text("ax\u0301", "\\cefontA", cmds), "a{\\cefallback x\u0301}")  # with its accent
+        self.assertEqual(_set_text("\u0111&", "", cmds), "\u0111\\&")  # no rebuilt font: all is FreeSerif
 
     def test_emit_sets_unmeasured_words_whole(self):
         word = Word("che", Box(0, 0, 100, 30), glyphs=[Glyph(c, Box(0, 0, 1, 1)) for c in "che"], style_id="s0")

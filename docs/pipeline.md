@@ -587,8 +587,11 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   polyglossia. French is declared with polyglossia's `autospacing` and `autospaceguillemets` off: it put
   a thin space of its own before ; : ! ? (24 px on the French dev book), on top of the scan's (line ink
   IoU 0.765 → 0.768, Le Cid 0.822 → 0.828, Poincaré 0.843 → 0.848). With `typography.fonts=1`, words are set in the font stage 4 rebuilt for their style
-(words without one take the body style's when its script matches), with luaotfload falling back to
-FreeSerif (Italic, Bold) for characters the font lacks. A word whose letters stage 4 placed
+(words without one take the body style's when its script matches); a letter the font lacks, with its accents,
+is switched to FreeSerif (Italic, Bold). LuaLaTeX loads the current font afresh at every new size, and FreeSerif
+takes 10 MB each time, so each line names its rebuilt font before its size, and no font carries a fallback of its
+own: the whole Missale (825 pages, 641 sizes) compiles in 1.5 GB and 9 minutes, where it had passed 15 GB
+at page 400. A word whose letters stage 4 placed
 (`Glyph.origin`) is set letter by letter: each letter, or ligature, in a box of no width at its
 origin, kerned from the one before and raised onto its own baseline (`Glyph.baseline`), so that letterspacing, uneven setting and letters cut from worn
 sorts stand where the scan has them; a letter printed in its font's second shape (`Glyph.variant`,
