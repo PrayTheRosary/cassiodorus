@@ -36,7 +36,7 @@ import cv2
 
 from cassiodorus.shared.core.config import BackendKind
 from cassiodorus.shared.core.paths import MODELS as REPO_MODELS
-from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.core.workspace import Workspace, is_current
 from cassiodorus.shared.model import Baseline, Book, Box, Decisions, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from cassiodorus.shared.text.language import LanguageGuess, identify
 from cassiodorus.shared.text.scripts import text_script
@@ -362,12 +362,22 @@ class TesseractConfig:
         rel = getattr(page.images, self.image) or page.images.gray or page.images.master
         return workspace.abs(rel)
 
+    def _file(self, model: str) -> Path:
+        return (Path(self.tessdata) if self.tessdata else SYSTEM_TESSDATA) / f"{model}.traineddata"
+
+    def model_files(self) -> list[Path]:
+        """Every model a book may be read with: which ones is decided by the book probe."""
+        chosen = {item.split(":")[-1] for spec in (self.latin, self.fraktur) for item in spec.split(",")}
+        return [self._file(m) for m in sorted(chosen | {"frk"} | set(LANGUAGE_MODELS.values())
+                                              | set(SCRIPT_MODELS.values()) | set(LATIN_LANGUAGE_PROBES)
+                                              | set(NON_LATIN_PROBES))]
+
     def hocr(self, image: Path, model: str, psm: int) -> str:
         """Tesseract's hOCR of the image; kept beside it, under a name made of the model and settings, and
-        reused while newer than the image."""
+        reused while newer than the image and the model files."""
         models = f"-{hashlib.sha256(self.tessdata.encode()).hexdigest()[:8]}" if self.tessdata else ""
         cached = image.with_name(f"{image.stem}.tess-{model}{models}-psm{psm}.hocr")
-        if cached.exists() and cached.stat().st_mtime >= image.stat().st_mtime:
+        if is_current(cached, image, [self._file(name) for name in model.split("+")]):
             log.debug("tesseract %s -l %s psm %d: cached", image.name, model, psm)
             return cached.read_text()
         start = time.monotonic()

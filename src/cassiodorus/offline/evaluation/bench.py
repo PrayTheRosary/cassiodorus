@@ -21,11 +21,14 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import time
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+import numpy as np
 
 from cassiodorus.shared.core.config import get_profile
 from cassiodorus.stages.ingest.sources import extract_djvu_page, extract_pdf_page
@@ -34,8 +37,10 @@ from cassiodorus.pipeline import STAGES, run_pipeline
 from cassiodorus.tools import default_toolkit, open_resources
 from .gold import PageGold, tei_pages, wikisource_gold, wikitext_to_text
 from .scoring import PageScore, adjust, score_page, total
+from .typeset import score_typeset
 
 GOLD_SAMPLE = 12
+ALL_PAGES = 10**6  # a sample size no book reaches
 MIN_BODY_CHARS = 300
 MISMATCH_CER = 0.25  # pages scoring worse than this are checked against the other gold pages
 PARTIAL = 2.0  # OCR text this many times the gold's length, holding nearly all gold words: partial gold
@@ -204,9 +209,25 @@ def _score_dict(s: PageScore) -> dict:
             "words": s.words, "word_errors": s.word_errors}
 
 
-def run_sample(book: BenchBook, out: Path, options: dict[str, str], last: int = LAST_STAGE):
+def _copy_base(base: Path, out: Path, first: int) -> None:
+    """Another run's sample and work folder of a book, without its results from stage `first` on. Real
+    copies (cloned where the filesystem can): stages rewrite page images in place."""
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    subprocess.run(["cp", "-a", "--reflink=auto", str(base / "src"), str(base / "work"), str(out)], check=True)
+    for folder in (out / "work" / "stages").iterdir():
+        if int(folder.name.split("-", 1)[0]) >= first:
+            shutil.rmtree(folder)
+
+
+def run_sample(book: BenchBook, out: Path, options: dict[str, str], last: int = LAST_STAGE, first: int = 0,
+               base: Path | None = None):
     """Run the pipeline on the book's gold pages, in out/work. Returns (book model, page numbers, problems);
-    the model is None when a stage was blocked (the reason is the last problem)."""
+    the model is None when a stage was blocked (the reason is the last problem). With base (the book's
+    folder in another run), only stages first..last run, on a copy of that run's work folder."""
+    if base is not None:
+        _copy_base(base, out, first)
     src = out / "src"
     if src.exists():
         shutil.rmtree(src)  # the sample may differ from the last run's
@@ -224,7 +245,7 @@ def run_sample(book: BenchBook, out: Path, options: dict[str, str], last: int = 
         return None, [], problems or ["no pages"]
     with open_resources() as resources:
         outcomes = run_pipeline(src, out / "work", get_profile("local"), default_toolkit(resources, **options),
-                                last=last)
+                                first=first, last=last)
     blocked = [o for o in outcomes if o.status == "blocked"]
     if blocked:
         return None, numbers, problems + [blocked[0].detail]
@@ -255,11 +276,23 @@ def _partial_gold(gold: str, body: str) -> bool:
             and len(words & _words(body)) >= 0.8 * len(words))
 
 
-def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[dict]:
-    """Run one book's gold pages through the pipeline and score them; one result dict per page."""
+def _typeset_result(book: BenchBook, final, out: Path) -> dict:
+    row = {"book": book.key, "stratum": book.row["stratum"], "role": book.row["role"]}
+    try:
+        return {**row, "typeset": asdict(score_typeset(final, out / "work"))}
+    except Exception as e:  # the text scores still count
+        return {**row, "error": f"not typeset: {type(e).__name__}: {e}"}
+
+
+def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str], first: int = 0,
+               base_run: Path | None = None, typeset: bool = False) -> list[dict]:
+    """Run one book's gold pages through the pipeline (from stage `first` on base_run's results, when
+    given) and score them: one result dict per page, and one for the book's typeset lines if `typeset`."""
     out = run_dir / "books" / book.key
     started = time.monotonic()
-    final, numbers, problems = run_sample(book, out, options)
+    base = base_run / "books" / book.key if base_run else None
+    final, numbers, problems = run_sample(book, out, options, last=len(STAGES) - 1 if typeset else LAST_STAGE,
+                                          first=first, base=base)
     if final is None:
         return [{"book": book.key, "stratum": book.row["stratum"], "error": "; ".join(problems)}]
     seconds = (time.monotonic() - started) / len(numbers)
@@ -297,6 +330,8 @@ def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str]) -> list[
         (out / "pages" / f"{n:04d}.txt").write_text(
             f"# gold body\n{gold_body}\n\n# hypothesis body\n{body}\n\n# gold furniture\n{gold.furniture}\n\n"
             f"# hypothesis furniture\n{furniture}\n\n# adjusted body differences\n{_diff(gold_body, body)}\n")
+    if typeset:
+        results.append(_typeset_result(book, final, out))
     for p in problems:
         results.append({"book": book.key, "stratum": book.row["stratum"], "error": p})
     return results
@@ -344,17 +379,44 @@ def summarize(results: list[dict]) -> str:
     if furn:
         s = total([PageScore(**r["furniture"]) for r in furn])
         lines += ["", f"Furniture (pages whose gold records it: {len(furn)}): adjusted CER {_rate(s.errors, s.chars)}"]
+    typeset = [r for r in results if r.get("typeset", {}).get("lines")]
+    if typeset:
+        lines += ["", "Typeset lines against the scan's ink (medians per book):", "",
+                  "| book | lines | IoU | F1 at 1 px |", "|---|---|---|---|"]
+        lines += [f"| {r['book']} | {r['typeset']['lines']} | {r['typeset']['iou']:.3f} | {r['typeset']['f1']:.3f} |"
+                  for r in typeset]
+        lines.append(f"| **mean of books** | | {np.mean([r['typeset']['iou'] for r in typeset]):.3f} | "
+                     f"{np.mean([r['typeset']['f1'] for r in typeset]):.3f} |")
     if errors:
         lines += ["", f"Not scored ({len(errors)}):"] + [f"- {r['book']}: {r['error']}" for r in errors]
     return "\n".join(lines) + "\n"
 
 
+def _sampled_in(base_run: Path, books: list[BenchBook]) -> list[BenchBook]:
+    """The books base_run has work folders for, each with exactly the gold pages sampled there."""
+    out = []
+    for b in books:
+        folder = base_run / "books" / b.key
+        if not (folder / "src").is_dir() or not (folder / "work").is_dir():
+            continue
+        pages = {int(f.stem) for f in (folder / "src").iterdir()}
+        gold = {n: g for n, g in b.gold.items() if n in pages}
+        if len(gold) == len(pages):
+            b.gold = gold
+            out.append(b)
+    return out
+
+
 def run_bench(corpus: Path, run_dir: Path, split: str, strata: set[str] | None, max_books: int, sample: int,
               workers: int, options: dict[str, str], same_as: Path | None = None,
-              listing: str = "milestone1.csv") -> str:
+              listing: str = "milestone1.csv", first: int = 0, typeset: bool = False) -> str:
     """Score the split's downloaded books. With same_as (another run's folder), exactly that run's books,
-    so two variants are compared on the same pages while downloads are still adding books."""
-    books = find_books(corpus, split, strata, sample, listing=listing)[:max_books or None]
+    so two variants are compared on the same pages while downloads are still adding books. With first > 0,
+    stages before it are taken from same_as as they are: only later ones run, on that run's pages."""
+    if first and same_as is None:
+        raise ValueError("starting at a later stage needs an earlier run to take the first stages from")
+    books = find_books(corpus, split, strata, ALL_PAGES if first else sample, listing=listing)
+    books = (_sampled_in(same_as, books) if first else books)[:max_books or None]
     if same_as is not None:
         keep = set((same_as / "books.txt").read_text().split())
         books = [b for b in books if b.key in keep]
@@ -362,7 +424,8 @@ def run_bench(corpus: Path, run_dir: Path, split: str, strata: set[str] | None, 
     (run_dir / "books.txt").write_text("".join(b.key + "\n" for b in books))
     results: list[dict] = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(bench_book, b, run_dir, options): b for b in books}
+        futures = {pool.submit(bench_book, b, run_dir, options, first, same_as if first else None, typeset): b
+                   for b in books}
         for fut in as_completed(futures):
             try:
                 results.extend(fut.result())
@@ -375,14 +438,15 @@ def run_bench(corpus: Path, run_dir: Path, split: str, strata: set[str] | None, 
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     summary = summarize(results)
     header = (f"# Bench {run_dir.name}: {listing}, split {split}, {len(books)} books, "
-              f"options {options or 'default'}\n\n")
+              f"options {options or 'default'}"
+              + (f", stages 0-{first - 1} from {same_as.name}" if first else "") + "\n\n")
     (run_dir / "summary.md").write_text(header + summary)
     return header + summary
 
 
 def _page_scores(run_dir: Path) -> dict[tuple[str, int], dict]:
     rows = (json.loads(line) for line in (run_dir / "results.jsonl").open())
-    return {(r["book"], r["page"]): r for r in rows if "error" not in r}
+    return {(r["book"], r["page"]): r for r in rows if "body" in r}
 
 
 def compare_runs(a_dir: Path, b_dir: Path) -> str:

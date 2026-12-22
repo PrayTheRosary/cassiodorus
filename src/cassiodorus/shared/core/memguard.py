@@ -36,6 +36,23 @@ def _meminfo() -> dict[str, int]:
     return out
 
 
+def reset_peak() -> None:
+    """Start measuring this process's peak memory anew (Linux; elsewhere the peak is since it started)."""
+    try:
+        Path("/proc/self/clear_refs").write_text("5")
+    except OSError:
+        pass
+
+
+def peak_bytes() -> int:
+    """This process's peak memory since reset_peak(), its child processes left out; 0 when not known."""
+    try:
+        status = Path("/proc/self/status").read_text()
+    except OSError:
+        return 0
+    return next((int(ln.split()[1]) * 1024 for ln in status.splitlines() if ln.startswith("VmHWM")), 0)
+
+
 def floor_bytes(total: int) -> int:
     return int(max(total * FLOOR_SHARE, FLOOR_MIN_GIB * 2**30))
 

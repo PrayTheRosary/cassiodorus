@@ -14,9 +14,10 @@ Each pass:
 5. re-set every line in the rebuilt fonts and compare it with the scan;
 6. correct glyphs whose image disagrees with their label (e.g. a cluster member that matches 'e' better).
 
-Stopping: once a pass changes no labels and no cluster membership, the loop ends when it also
-corrected nothing or when the mean
-match improved by less than the profile's minimum gain; otherwise it runs to the iteration cap. The
+Stopping: a pass that changed a word's style or script is always followed by another. Otherwise the loop
+ends when nothing changed at all, or when the mean match improved by less than the profile's minimum
+gain. Cuts still moving do not keep it going: a few hundred of them shift back and forth on every pass
+without improving the match, which took most books to the iteration cap for nothing. The
 control flow lives here; the parts that touch pixels and font files are protocols, so they can be
 chosen (and swapped) after the tool review.
 """
@@ -190,8 +191,8 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
         stats = PassStats(iteration, len(labels.styles), labels.restyled, len(labels.rescripted), reread_changed,
                           clusters, mean, corrections)
         report.passes.append(stats)
-        if stats.relabelled == 0 and clusters.changed == 0:
-            if corrections == 0:
+        if stats.relabelled == 0:
+            if corrections == 0 and clusters.changed == 0:
                 report.stopped_because = "stable: no labels, clusters or text changed"
                 break
             if previous is not None and mean - previous < min_gain:

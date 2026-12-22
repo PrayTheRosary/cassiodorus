@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from cassiodorus.shared.core.identity import describe, model_hashes, tool_modules
 from cassiodorus.shared.core.paths import MODELS as REPO_MODELS
 from cassiodorus.shared.core.settings import Settings, settings
 from cassiodorus.shared.core.workspace import Workspace
@@ -86,14 +87,14 @@ class Toolkit:
     settings: Settings = Settings()
 
     def describe(self, slots: tuple[str, ...]) -> str:
-        """The names of the tools in these slots: part of the cache key of the stages that use them."""
-        def names(x) -> str:
-            if x is None:
-                return "-"
-            if isinstance(x, list):
-                return ",".join(names(i) for i in x)
-            return getattr(x, "name", None) or getattr(x, "__name__", None) or type(x).__name__
-        return "|".join(f"{slot}={names(getattr(self, slot))}" for slot in slots)
+        """The tools in these slots, how they are set up and their models' contents: part of the cache key
+        of the stages that use them."""
+        tools = [getattr(self, slot) for slot in slots]
+        return "|".join([*(f"{slot}={describe(t)}" for slot, t in zip(slots, tools)), f"models={model_hashes(tools)}"])
+
+    def modules(self, slots: tuple[str, ...]) -> tuple[str, ...]:
+        """The modules the tools in these slots are written in."""
+        return tuple(sorted(tool_modules([getattr(self, slot) for slot in slots])))
 
 
 @dataclass(frozen=True)
@@ -202,7 +203,6 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
         from cassiodorus.stages.typography.glyphs import glyph_parts
 
         typography = functools.partial(glyph_parts, correct=correct, fonts=fonts)
-        typography.__name__ = "glyph_parts" + ("+correct" if correct else "") + ("+fonts" if fonts else "")
     return Toolkit(
         page_extractor=SourceExtractor(),
         preprocessor=OpenCvPreprocessor(float(get("preprocess.target_letter", 0)),

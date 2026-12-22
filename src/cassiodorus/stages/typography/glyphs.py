@@ -20,6 +20,7 @@ line's match is how well its glyphs fit their clusters.
 from __future__ import annotations
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import logging
@@ -45,6 +46,8 @@ SHAPE_BATCH = 4096  # sharp shapes cut and projected at once (memory: SHAPE_BATC
 NEIGHBOURS = 9
 PEERS_PER_LABEL = 5000  # neighbours are sought among at most this many glyphs of each label (all of a rare one)
 SEARCH_BYTES = 256 * 2**20  # memory for one block of the neighbour search
+SAY_EVERY = 30.0  # seconds between progress lines of a long search
+CUT_TYPE = np.float16  # cut-framed shapes as kept: values are 0..1
 MIN_CLUSTER = 5  # glyphs a label needs before it has an average shape
 POOR_FIT = 1.2  # a glyph fits poorly when its distance to its cluster exceeds this many times the median
 MEASURE_BATCH = 256  # shapes compared at once
@@ -59,7 +62,7 @@ EDGE_PUNCTUATION = ".,;:!?'’\"«»„“”()[]"
 HYPHENS = "-¬"
 
 
-@dataclass
+@dataclass(slots=True)
 class _Glyph:
     page: int
     line: Line
@@ -69,15 +72,33 @@ class _Glyph:
     x0: int
     x1: int
     fragment: bool  # its word is split by a line-end hyphen
-    cut: np.ndarray | None = None  # cut-framed shape, flattened
-    fit: float = 0.0  # distance to its cluster's average shape
-    cut_span: tuple[int, int] | None = None  # the bounds its cut was taken at
+    cut_span: tuple[int, int] | None = None  # the bounds its cut-framed shape was taken at
 
 
 @dataclass
 class _BookGlyphs:
+    """A book's glyphs: a small record each, and their images and fits in arrays with a row per glyph. (An
+    image of its own in every record took 5 GB on an 825-page book, and measured slower.)"""
+
     glyphs: list[_Glyph] = field(default_factory=list)
     words: dict[tuple[int, str, int], list[int]] = field(default_factory=dict)  # (page, line, word) -> glyphs
+    cuts: np.ndarray = field(default_factory=lambda: np.zeros((0, CUT_H * CUT_W), CUT_TYPE))  # cut-framed shapes
+    has_cut: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))  # False: no ink in its bounds
+    fit: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))  # distance to its average shape
+
+    def allocate(self) -> None:
+        """The arrays, once every glyph is in."""
+        n = len(self.glyphs)
+        self.cuts = np.zeros((n, CUT_H * CUT_W), CUT_TYPE)
+        self.has_cut, self.fit = np.zeros(n, bool), np.zeros(n, np.float32)
+
+    def with_cuts(self) -> dict[str, np.ndarray]:
+        """Rows of the glyphs that have a cut, by label, in order of the labels' first glyph."""
+        rows: dict[str, list[int]] = {}
+        for i, (g, has) in enumerate(zip(self.glyphs, self.has_cut.tolist())):
+            if has:
+                rows.setdefault(g.label, []).append(i)
+        return {label: np.array(r, np.int64) for label, r in rows.items()}
 
 
 @dataclass
@@ -189,6 +210,7 @@ def _collect(book: Book) -> _BookGlyphs:
                     for gi, g in enumerate(word.glyphs):
                         out.words[key].append(len(out.glyphs))
                         out.glyphs.append(_Glyph(page.index, line, wi, gi, g.text, g.box.x, g.box.right, fragment))
+    out.allocate()
     return out
 
 
@@ -206,47 +228,47 @@ def _initial_cuts(data: _BookGlyphs, inks: dict[int, _Ink]) -> None:
 
 
 def _prototypes(data: _BookGlyphs) -> dict[str, np.ndarray]:
-    sums: dict[str, np.ndarray] = {}
-    counts: Counter = Counter()
-    for g in data.glyphs:
-        if g.cut is not None:
-            if g.label not in sums:
-                sums[g.label] = np.zeros(CUT_H * CUT_W, np.float64)
-            sums[g.label] += g.cut
-            counts[g.label] += 1
-    return {label: (total / counts[label]).astype(np.float32) for label, total in sums.items()
-            if counts[label] >= MIN_CLUSTER}
+    out = {}
+    for label, rows in data.with_cuts().items():
+        if len(rows) >= MIN_CLUSTER:
+            total = np.zeros(CUT_H * CUT_W, np.float64)
+            for k in range(0, len(rows), SHAPE_BATCH):
+                total += data.cuts[rows[k:k + SHAPE_BATCH]].sum(0, dtype=np.float64)
+            out[label] = (total / len(rows)).astype(np.float32)
+    return out
 
 
-def _measure(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarray]) -> None:
-    """Each glyph's cut (taken again only where its bounds moved) and its distance to its cluster."""
-    by_label: dict[str, list[_Glyph]] = {}
-    for g in data.glyphs:
+def _measure(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarray], workers: int = 1) -> None:
+    """Each glyph's cut (taken again only where its bounds moved) and its distance to its cluster; the
+    distances `workers` batches at a time (threads: NumPy works outside Python)."""
+    for i, g in enumerate(data.glyphs):
         if g.cut_span != (g.x0, g.x1):
             ink = inks.get(g.page)
             cut = None if ink is None else _cut_shape(ink, g.line, g.x0, g.x1)
-            g.cut = None if cut is None else cut.astype(np.float16)  # half the memory; values are 0..1
+            data.has_cut[i] = cut is not None
+            if cut is not None:
+                data.cuts[i] = cut
             g.cut_span = (g.x0, g.x1)
-        g.fit = 0.0
-        if g.cut is not None and g.label in protos:
-            by_label.setdefault(g.label, []).append(g)
-    for label, members in by_label.items():
-        for k in range(0, len(members), MEASURE_BATCH):
-            batch = members[k:k + MEASURE_BATCH]
-            shapes = np.stack([g.cut for g in batch]).astype(np.float32)
-            for g, fit in zip(batch, _shift_distances(shapes, protos[label])):
-                g.fit = float(fit)
+    data.fit[:] = 0.0
+
+    def fit(batch: tuple[str, np.ndarray]) -> None:
+        label, rows = batch
+        data.fit[rows] = _shift_distances(data.cuts[rows].astype(np.float32), protos[label])
+
+    batches = [(label, rows[k:k + MEASURE_BATCH]) for label, rows in data.with_cuts().items() if label in protos
+               for k in range(0, len(rows), MEASURE_BATCH)]
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for _ in pool.map(fit, batches):
+            pass
 
 
 def _recut(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarray],
            only: set[int] | None = None) -> set[int]:
     """Move boundaries next to poorly fitting glyphs to where both neighbours best fit their clusters.
     Only boundaries beside a glyph in `only`, when given. Returns the glyphs whose bounds moved."""
-    fits: dict[str, list[float]] = {}
-    for g in data.glyphs:
-        if g.cut is not None and g.label in protos:
-            fits.setdefault(g.label, []).append(g.fit)
-    median = {label: float(np.median(v)) for label, v in fits.items()}
+    median = {label: float(np.median(data.fit[rows].astype(np.float64)))
+              for label, rows in data.with_cuts().items() if label in protos}
+    fit = data.fit.tolist()
     moved: set[int] = set()
     for (page, _, _), members in data.words.items():
         ink = inks.get(page)
@@ -258,7 +280,8 @@ def _recut(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarra
             left, right = data.glyphs[left_i], data.glyphs[right_i]
             if left.label not in protos or right.label not in protos:
                 continue
-            if left.fit <= POOR_FIT * median[left.label] and right.fit <= POOR_FIT * median[right.label]:
+            if (fit[left_i] <= POOR_FIT * median[left.label]
+                    and fit[right_i] <= POOR_FIT * median[right.label]):
                 continue
             x, r = left.x1, max(RECUT_STEP, int((right.x1 - left.x0) * RECUT_RANGE))
             cands, lefts, rights = [], [], []
@@ -274,7 +297,7 @@ def _recut(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarra
             costs = (_shift_distances(np.stack(lefts), protos[left.label])
                      + _shift_distances(np.stack(rights), protos[right.label]))
             k = int(np.argmin(costs))
-            if costs[k] < left.fit + right.fit - 1e-6:
+            if costs[k] < fit[left_i] + fit[right_i] - 1e-6:
                 left.x1 = right.x0 = cands[k]
                 moved |= {left_i, right_i}
     return moved
@@ -336,21 +359,37 @@ def _peers(labels: np.ndarray) -> np.ndarray:
     return np.sort(np.concatenate(keep)) if keep else np.zeros(0, np.int64)
 
 
-def _neighbours(z: np.ndarray, peers: np.ndarray | None = None, k: int = NEIGHBOURS) -> np.ndarray:
-    """For each row of z, the rows (among `peers`, default all) nearest to it, itself left out. Searched
-    in blocks small enough for SEARCH_BYTES."""
+def _neighbours(z: np.ndarray, peers: np.ndarray | None = None, k: int = NEIGHBOURS,
+                asked: np.ndarray | None = None, workers: int = 1) -> np.ndarray:
+    """For each row of z in `asked` (default all), the rows (among `peers`, default all) nearest to it,
+    itself left out. Searched `workers` blocks at a time (threads: NumPy works outside Python), which
+    share SEARCH_BYTES."""
     peers = np.arange(len(z)) if peers is None else peers
+    asked = np.arange(len(z)) if asked is None else asked
     where = np.full(len(z), -1, np.int64)
     where[peers] = np.arange(len(peers))
     ref = np.ascontiguousarray(z[peers].T)
-    chunk = max(1, SEARCH_BYTES // (len(peers) * 12))  # float32 similarities + int64 partition indices
-    out = np.zeros((len(z), k), np.int64)
-    for a in range(0, len(z), chunk):
-        sim = z[a:a + chunk] @ ref
-        rows = np.arange(sim.shape[0])
-        own = where[a:a + sim.shape[0]]
+    # a block holds float32 similarities + int64 partition indices
+    chunk = max(1, SEARCH_BYTES // (max(1, workers) * max(1, len(peers)) * 12))
+    out = np.zeros((len(asked), k), np.int64)
+
+    def search(a: int) -> int:
+        block = asked[a:a + chunk]
+        sim = z[block] @ ref
+        rows = np.arange(len(block))
+        own = where[block]
         sim[rows[own >= 0], own[own >= 0]] = -2.0  # not itself
         out[a:a + chunk] = peers[np.argpartition(sim, -k, axis=1)[:, -k:]]
+        return a + len(block)
+
+    began = said = time.monotonic()
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for done in pool.map(search, range(0, len(asked), chunk)):
+            now = time.monotonic()
+            if now - said >= SAY_EVERY:
+                said = now
+                log.info("glyphs: neighbour search: %d of %d, about %.0f min left", done, len(asked),
+                         (now - began) / done * (len(asked) - done) / 60)
     return out
 
 
@@ -377,17 +416,36 @@ def _book_words(book: Book) -> Counter:
                    for word in line.words for w in words(word.text))
 
 
+def _changeable(text: str, lexicons: list[frozenset[str]], book_words: Counter) -> bool:
+    """Whether the corrector may change a letter of this word: only a non-word made wholly of letters. A
+    word the book prints BOOK_WORD times or more is a real word even when the lists lack it."""
+    found = words(text)
+    return (_core(text).isalpha() and len(found) == 1 and book_words[found[0]] < BOOK_WORD
+            and not _is_word(text, lexicons))
+
+
 def _worth_changing(before: str, after: str, lexicons: list[frozenset[str]], book_words: Counter) -> bool:
-    """Only a non-word made wholly of letters becomes a word; changes the word lists cannot see (long s
-    for s) and changes between two real words are left alone: shape alone is too weak for those. A word
-    the book prints BOOK_WORD times or more is a real word even when the lists lack it."""
-    core = _core(before)
-    found = words(before)
-    if not core.isalpha() or found == words(after) or len(found) != 1:
-        return False
-    if _is_word(before, lexicons) or book_words[found[0]] >= BOOK_WORD:
-        return False
-    return _is_word(after, lexicons)
+    """Only a changeable word becomes a word of the lists; changes the word lists cannot see (long s for
+    s) and changes between two real words are left alone: shape alone is too weak for those."""
+    return (words(before) != words(after) and _changeable(before, lexicons, book_words)
+            and _is_word(after, lexicons))
+
+
+def _asked(data: _BookGlyphs, rows: list[int], lexicons: list[frozenset[str]], book_words: Counter) -> np.ndarray:
+    """Positions in `rows` of the glyphs the corrector may change: letters of changeable words. Neighbours
+    are searched for these alone (8% of the glyphs of an 825-page missal, 17% on the dev books)."""
+    verdicts: dict[str, bool] = {}
+    out = []
+    for r, i in enumerate(rows):
+        g = data.glyphs[i]
+        if g.fragment or not g.label.isalpha():
+            continue
+        text = "".join(x.text for x in g.line.words[g.word].glyphs)
+        if text not in verdicts:
+            verdicts[text] = _changeable(text, lexicons, book_words)
+        if verdicts[text]:
+            out.append(r)
+    return np.array(out, np.int64)
 
 
 def _set_letter(book: Book, g: _Glyph, letter: str) -> bool:
@@ -404,7 +462,8 @@ class ShapeClusterer:
 
     Keeps the book's cuts and average shapes between passes (one instance per book run)."""
 
-    def __init__(self) -> None:
+    def __init__(self, workers: int = 1) -> None:
+        self.workers = workers
         self._data: _BookGlyphs | None = None
         self._inks: dict[int, _Ink] = {}
         self._protos: dict[str, np.ndarray] = {}
@@ -421,13 +480,13 @@ class ShapeClusterer:
                      time.monotonic() - began)
             began = time.monotonic()
             _initial_cuts(self._data, self._inks)
-            _measure(self._data, self._inks, {})
+            _measure(self._data, self._inks, {}, self.workers)
             log.info("glyphs: first cuts measured (%.1f s)", time.monotonic() - began)
             changed = None
             for round_ in range(FIRST_RECUTS):  # the recognizer's cuts against first average shapes
                 began = time.monotonic()
                 protos = _prototypes(self._data)
-                _measure(self._data, self._inks, protos)
+                _measure(self._data, self._inks, protos, self.workers)
                 changed = _recut(self._data, self._inks, protos, changed if round_ >= FULL_RECUTS else None)
                 log.info("glyphs: recut round %d of at most %d: %d boundaries moved, %d letter shapes (%.1f s)",
                          round_ + 1, FIRST_RECUTS, len(changed), len(protos), time.monotonic() - began)
@@ -438,13 +497,13 @@ class ShapeClusterer:
                 g.label = g.line.words[g.word].glyphs[g.index].text
             moved = len(_recut(self._data, self._inks, self._protos))
         self._protos = _prototypes(self._data)
-        _measure(self._data, self._inks, self._protos)
+        _measure(self._data, self._inks, self._protos, self.workers)
         _write_boxes(self._data, self._inks)
         fits: dict[int, list[float]] = {}
-        for g in self._data.glyphs:
+        for g, has, fit in zip(self._data.glyphs, self._data.has_cut.tolist(), self._data.fit.tolist()):
             g.line.words[g.word].glyphs[g.index].cluster_id = g.label if g.label in self._protos else None
-            if g.cut is not None and g.label in self._protos:
-                fits.setdefault(id(g.line), []).append(1.0 / (1.0 + g.fit / (CUT_H * CUT_W) * 50))
+            if has and g.label in self._protos:
+                fits.setdefault(id(g.line), []).append(1.0 / (1.0 + fit / (CUT_H * CUT_W) * 50))
         self._line_fit = {k: float(np.mean(v)) for k, v in fits.items()}
         return ClusterChanges(len(self._protos), moved=moved)
 
@@ -504,17 +563,19 @@ class NeighbourCorrector:
         log.info("glyphs: corrector: %d shapes cut and projected (%.1f s)", len(rows), time.monotonic() - began)
         began = time.monotonic()
         labels = np.array([data.glyphs[i].label for i in rows])
-        near = _neighbours(z, _peers(labels))
-        log.info("glyphs: corrector: nearest neighbours found (%.1f s)", time.monotonic() - began)
         book_words = _book_words(book)
+        asked = _asked(data, rows, lexicons, book_words)
+        near = _neighbours(z, _peers(labels), asked=asked, workers=self.clusterer.workers)
+        log.info("glyphs: corrector: nearest neighbours of %d glyphs found (%.1f s)", len(asked),
+                 time.monotonic() - began)
         changed = 0
-        for r, i in enumerate(rows):
-            g = data.glyphs[i]
-            votes = Counter(labels[near[r]])
+        for r, nearest in zip(asked, near):
+            g = data.glyphs[rows[r]]
+            votes = Counter(labels[nearest])
             top, count = votes.most_common(1)[0]
-            if top == g.label or votes[g.label] > OWN_VOTES or g.fragment:
+            if top == g.label or votes[g.label] > OWN_VOTES:
                 continue
-            if not (g.label.isalpha() and top.isalpha()) or _base(g.label) == _base(top):
+            if not top.isalpha() or _base(g.label) == _base(top):
                 continue  # accents and case are fine detail that common plain letters outvote
             word = g.line.words[g.word]
             letters = [x.text for x in word.glyphs]
@@ -569,12 +630,12 @@ class ClusterFit:
 def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1) -> TypographyParts:
     """Stage 4 parts for one book run: shape clusters; the neighbour corrector when `correct`; when
     `fonts`, roman, italic and bold styles told from the words' pixels (typography/styles.py) and fonts
-    traced from the clusters (typography/fonts.py), reading `workers` pages at once; else one style and
-    placeholder fonts."""
+    traced from the clusters (typography/fonts.py); else one style and placeholder fonts. `workers` pages
+    or batches of glyphs are worked on at once."""
     from .fonts import TracedFonts
     from .styles import SlantStyles
 
-    clusterer = ShapeClusterer()
+    clusterer = ShapeClusterer(workers)
     return TypographyParts(SlantStyles() if fonts else OneStyle(), clusterer,
                            TracedFonts(clusterer, workers) if fonts else PlaceholderFonts(),
                            ClusterFit(clusterer), NeighbourCorrector(clusterer) if correct else NoCorrections())

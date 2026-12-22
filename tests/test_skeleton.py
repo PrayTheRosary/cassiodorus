@@ -176,11 +176,16 @@ class FontLoopTest(unittest.TestCase):
 
     def test_cluster_refinement_keeps_the_loop_going_and_sees_the_previous_pass(self):
         glyphs = Glyphs(unsettled=2)
-        _, report = self.loop([0.7, 0.7, 0.7], corrections=0, glyphs=glyphs)
+        _, report = self.loop([0.7, 0.8, 0.9], corrections=0, glyphs=glyphs)
         self.assertEqual([p.clusters.moved for p in report.passes], [2, 2, 0])
         self.assertEqual(report.stopped_because, "stable: no labels, clusters or text changed")
         # pass 1 seeds from labels alone; later passes get the previous fonts and line matches
         self.assertEqual([(i, f > 0, m > 0) for i, f, m in glyphs.seen], [(1, False, False), (2, True, True), (3, True, True)])
+
+    def test_moving_cuts_that_improve_nothing_do_not_keep_the_loop_going(self):
+        _, report = self.loop([0.7, 0.701], corrections=1, glyphs=Glyphs(unsettled=9))
+        self.assertEqual(len(report.passes), 2)
+        self.assertTrue(report.stopped_because.startswith("match gain"))
 
     def test_relabelled_words_are_reread_and_keep_the_loop_going(self):
         moved = [WordRef(0, "l0", 1)]
@@ -440,7 +445,7 @@ class PipelineTest(unittest.TestCase):
         tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
                         cropper=FakeCropper())
         real = run_module.stage_code
-        with mock.patch.object(run_module, "stage_code", lambda p: real(p) + ("-new" if p == "emit" else "")):
+        with mock.patch.object(run_module, "stage_code", lambda p, tools=(): real(p, tools) + ("-new" if p == "emit" else "")):
             outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
         self.assertEqual([o.status for o in outcomes], ["cached"] * 7 + ["ran"])
 

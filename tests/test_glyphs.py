@@ -116,11 +116,18 @@ class NeighbourSearchTest(unittest.TestCase):
         with mock.patch.object(glyphs, "SEARCH_BYTES", 1):
             near = _neighbours(self.z)
         self.assertEqual([set(r) for r in near], self.brute())
+        self.assertEqual([set(r) for r in _neighbours(self.z, workers=4)], self.brute())
 
     def test_never_its_own_neighbour_among_sampled_peers(self):
         peers = np.arange(0, 300, 2)
         near = _neighbours(self.z, peers)
         self.assertTrue(all(i not in row and set(row) <= set(peers) for i, row in enumerate(near)))
+
+    def test_asking_for_some_rows_gives_their_rows_of_the_full_search(self):
+        peers, asked = np.arange(0, 300, 2), np.array([3, 4, 250])
+        some, full = _neighbours(self.z, peers, asked=asked), _neighbours(self.z, peers)
+        self.assertEqual([set(r) for r in some], [set(full[i]) for i in asked])
+        self.assertEqual(_neighbours(self.z, peers, asked=np.zeros(0, np.int64)).shape, (0, glyphs.NEIGHBOURS))
 
     def test_peers_keep_rare_labels_whole_and_cap_common_ones(self):
         labels = np.array(["e"] * 50 + ["ſ"] * 3)

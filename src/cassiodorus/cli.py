@@ -18,6 +18,8 @@ from cassiodorus.pipeline import STAGES, run_pipeline
 from cassiodorus.tools import default_toolkit, open_resources
 
 
+log = logging.getLogger("cassiodorus.cli")
+LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 
 
@@ -37,9 +39,22 @@ def _share_threads(workers: int) -> None:
 def _logging(verbosity: int) -> None:
     """Warnings only by default; -v: progress (stages, pages, the book probe); -vv: every tool call and flag."""
     level = logging.WARNING if verbosity <= 0 else logging.INFO if verbosity == 1 else logging.DEBUG
-    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    logging.basicConfig(level=logging.WARNING, format=LOG_FORMAT, datefmt="%H:%M:%S")
+    for handler in logging.getLogger().handlers:
+        handler.setLevel(level)
     logging.getLogger("cassiodorus").setLevel(level)
+
+
+def _log_to(work: Path) -> None:
+    """Keep the run's progress in WORK/run.log as well, whatever -v shows: a run that ends early (killed, or
+    stopped for memory) leaves its last steps there. Runs add to the file."""
+    work.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(work / "run.log", encoding="utf-8")
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))  # with the date: a run can take days
+    ours = logging.getLogger("cassiodorus")
+    ours.addHandler(handler)
+    ours.setLevel(min(ours.level, logging.INFO))
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -52,10 +67,17 @@ def _cmd_run(args: argparse.Namespace) -> int:
     except ValueError as e:
         print(f"cassiodorus: {e}", file=sys.stderr)
         return 2
-    with open_resources() as resources:
-        outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile),
-                                default_toolkit(resources, **options), first=args.first, last=args.last,
-                                force=args.force, workers=args.workers)
+    _log_to(Path(args.work))
+    log.info("run started: stages %d-%d, settings %s", args.first, args.last, options or "default")
+    try:
+        with open_resources() as resources:
+            outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile),
+                                    default_toolkit(resources, **options), first=args.first, last=args.last,
+                                    force=args.force, workers=args.workers)
+    except BaseException as e:  # Ctrl-C too: the log says how the run ended
+        log.info("run ended: %s: %s", type(e).__name__, e)
+        raise
+    log.info("run finished: %s", ", ".join(f"{o.name} {o.status}" for o in outcomes))
     for o in outcomes:
         print(f"{o.number} {o.name:11} {o.status}{': ' + o.detail if o.detail else ''}")
     return 1 if any(o.status == "blocked" for o in outcomes) else 0
@@ -65,11 +87,15 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     _share_threads(args.workers)  # before numpy is imported
     from cassiodorus.offline.evaluation.bench import run_bench  # imports the tool adapters; keep plain commands fast
 
+    if args.first and (not args.same_as or args.same_as == args.name):
+        print("cassiodorus: bench --from needs --same-as RUN, another run to take the earlier stages from",
+              file=sys.stderr)
+        return 2
     options = dict(kv.split("=", 1) for kv in args.set)
     strata = set(args.strata.split(",")) if args.strata else None
     same_as = Path(args.runs) / args.same_as if args.same_as else None
     print(run_bench(Path(args.corpus), Path(args.runs) / args.name, args.split, strata, args.books, args.pages,
-                    args.workers, options, same_as, args.list))
+                    args.workers, options, same_as, args.list, args.first, args.typeset))
     return 0
 
 
@@ -164,6 +190,11 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--workers", type=int, default=max(1, _cpus() - 2))
     bench.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
     bench.add_argument("--same-as", default="", help="score exactly the books of this earlier run")
+    bench.add_argument("--from", dest="first", type=int, default=0, metavar="N",
+                       help="run only stages N and later, on copies of the --same-as run's work folders")
+    bench.add_argument("--typeset", action="store_true",
+                       help="also typeset the pages (stages 6-7, LuaLaTeX) and score their ink against the scan; "
+                            "with --set typography.fonts=1, this measures the rebuilt fonts")
     bench.add_argument("--corpus", default="corpus")
     bench.add_argument("--list", default="milestone1.csv",
                        help="book list in the corpus folder, e.g. samples-latin.csv (default: milestone1.csv)")

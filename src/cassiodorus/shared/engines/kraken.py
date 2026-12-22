@@ -22,7 +22,7 @@ from pathlib import Path
 
 from cassiodorus.shared.core.config import BackendKind
 from cassiodorus.shared.core.gpu import gpu_env
-from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.core.workspace import Workspace, is_current
 from cassiodorus.shared.model import Baseline, Book, Box, Decisions, Glyph, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from cassiodorus.shared.text.lexicon import known, lexicon
 from .base import RegionRead
@@ -111,6 +111,9 @@ class KrakenLayout:
     def available(self) -> bool:
         return KRAKEN.exists()
 
+    def model_files(self) -> list[Path]:
+        return [MODELS / m for m in KRAKEN_MODELS.values()]
+
     def probe(self, book: Book, workspace: Workspace, workers: int = 1) -> tuple[Decisions | None, list[str]]:
         return probe_book(self.config, book, workspace, workers)
 
@@ -128,7 +131,8 @@ class KrakenLayout:
         """Read every page not read yet in one Kraken run (loading the model and the GPU takes seconds);
         each page's read is kept as an ALTO file named after the model."""
         script = book_script(self.decisions)
-        todo = [p for p in pages if not self._alto(p, workspace).exists()]
+        todo = [p for p in pages if not is_current(self._alto(p, workspace), workspace.abs(p.images.gray),
+                                                      [MODELS / self.model])]
         if todo:
             pairs = [a for p in todo for a in ("-i", str(workspace.abs(p.images.gray)), str(self._alto(p, workspace)))]
             device, env = gpu_env(self.device, {**os.environ, "OMP_NUM_THREADS": "2"})
@@ -229,6 +233,9 @@ class SecondReader:
 
     def for_book(self, decisions: Decisions | None) -> SecondReader:
         return replace(self, primary=self.primary.for_book(decisions), decisions=decisions)
+
+    def model_files(self) -> list[Path]:
+        return [MODELS / m for m in {**KRAKEN_MODELS, **self.models}.values()]
 
     def _model(self, script: str) -> str:
         return {**KRAKEN_MODELS, **self.models}.get(script, self.models.get("Latn", KRAKEN_MODELS["Latn"]))

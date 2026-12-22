@@ -5,7 +5,8 @@ pipeline.py calls the stages in order, each on the previous one's result. What p
 BookRef: a stage's output file, with the book itself when it was just made. A stage whose cached output
 was made from the same input under the same key is not run and its output is not loaded: the next stage
 gets the file, and loads it only if it has to run. A stage's key: the profile, the stage's version, the
-code it can run (core/fingerprint.py), the tools in the slots it uses and the settings sections it reads.
+code it can run (core/fingerprint.py), the tools in the slots it uses with their setup and models
+(core/identity.py), and the settings sections it reads.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ from typing import TYPE_CHECKING
 from cassiodorus.shared.model import Book, Flag, dump_book, load_book
 from .config import Profile
 from .fingerprint import stage_code
+from .identity import describe
+from .memguard import peak_bytes, reset_peak
 from .netguard import no_network
 from .workspace import StageManifest, Workspace, sha256_file, sha256_source
 
@@ -112,13 +115,13 @@ def with_flags(book: Book, *flags: Flag) -> Book:
 def stage(number: int, name: str, version: str, slots: tuple[str, ...] = (), reads: tuple[str, ...] = ()):
     """Make `fn(book, env) -> book` a pipeline stage taking and returning a BookRef. slots: the toolkit
     slots it uses; reads: the settings sections it reads. Bump `version` when the stage's behaviour
-    changes in a way its key does not see (a model file replaced, say)."""
+    changes in a way its key does not see (a new version of an outside program, say)."""
 
     def wrap(fn: Callable[[Book, RunEnv], Book]) -> Callable[[BookRef, RunEnv], BookRef]:
         package = fn.__module__.split(".")[2]  # cassiodorus.stages.<package>.stage
 
         def key(env: RunEnv) -> str:
-            return "|".join((env.profile.name, stage_code(package), env.tools.describe(slots),
+            return "|".join((describe(env.profile), stage_code(package, env.tools.modules(slots)), env.tools.describe(slots),
                              env.tools.settings.describe(reads)))
 
         @functools.wraps(fn)
@@ -148,16 +151,18 @@ def stage(number: int, name: str, version: str, slots: tuple[str, ...] = (), rea
             book = src.load()
             log.info("stage %d %s: running%s", number, name, f" on {len(book.pages)} pages" if book.pages else "")
             guard = no_network() if not env.profile.allow_network else contextlib.nullcontext()
+            reset_peak()
             start = time.monotonic()
             try:
                 with guard:
                     book = fn(book, env)
             except MissingTool as e:
                 return block(str(e))
-            log.info("stage %d %s: done in %.1f s", number, name, time.monotonic() - start)
+            cost = f"{time.monotonic() - start:.1f} s, peak memory {peak_bytes() / 2**30:.1f} GB"
+            log.info("stage %d %s: done in %s", number, name, cost)
             dump_book(book, out)
             ws.write_manifest(number, name, StageManifest(name, version, input_hash, stage_key, sha256_file(out)))
-            run.outcomes.append(StageOutcome(number, name, "ran"))
+            run.outcomes.append(StageOutcome(number, name, "ran", cost))
             return BookRef(run, out, book)
 
         run_stage.number, run_stage.name, run_stage.version = number, name, version

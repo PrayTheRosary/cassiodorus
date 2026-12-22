@@ -42,6 +42,21 @@ def sha256_source(path: Path) -> str:
     return h.hexdigest()
 
 
+def _changed(path: Path) -> float:
+    """When the file came to be as it is: written, or put in place under this name."""
+    stat = path.stat()
+    return max(stat.st_mtime, stat.st_ctime)
+
+
+def is_current(cached: Path, image: Path, models: list[Path]) -> bool:
+    """Whether a cached read of `image` with these model files still holds: it exists and is newer than all
+    of them, so a model trained again under the same name is read with."""
+    if not cached.exists():
+        return False
+    made = cached.stat().st_mtime
+    return made >= image.stat().st_mtime and all(made >= _changed(m) for m in models if m.exists())
+
+
 @dataclass(frozen=True)
 class StageManifest:
     stage: str
