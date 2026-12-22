@@ -289,6 +289,15 @@ lines, baselines and text in one pass. Three things are done around it:
   words beside it, and so misread, gives way to them. What is found inside a word that was already read is a leftover of
   its letters.
 
+- **A caption beside other text is read alone** (`shared/engines/captions.py`), and so is that text. Tesseract reads
+  straight across from a caption to the text that runs around its picture, or from one caption to the next, and types
+  of two sizes in one line are misread as well. The place is known by a white strip that runs down between the two,
+  with a picture over the caption: ink of which little was read as words. The text on the other side has to keep the
+  edge that it has beside the picture; text that goes on under a picture in full width has a space there only by
+  chance. Each side counts as read alone unless that is clearly less sure than the mixed reading: then the cut went
+  through words. The caption makes a block of its own after the text beside it. Parts of a page that printed rules
+  divide are left as they are.
+
 Stage 3 takes the lines of each region from that read (the
 cached hOCR file) rather than reading the page again. With
 `engine=kraken`, Kraken's baseline segmenter does layout instead; the probe still picks the typeface.

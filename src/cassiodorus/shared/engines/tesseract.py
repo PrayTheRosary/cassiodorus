@@ -29,6 +29,7 @@ from cassiodorus.shared.core.config import BackendKind
 from cassiodorus.shared.core.workspace import Workspace, is_current
 from cassiodorus.shared.model import Book, Box, Decisions, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from .base import RegionRead
+from .captions import Beside, captions_beside, with_captions
 from .columns import Part, page_parts
 from .footnotes import footnotes_last
 from .hocr import mean_confidence, parse_hocr, within
@@ -59,6 +60,8 @@ def _import_tesserocr():
 
 tesserocr = _import_tesserocr()
 API_MODELS_PER_THREAD = 2  # Tesseract models kept loaded by each worker thread (100-300 MB each)
+APART_LESS_SURE = 0.05  # confidence that a caption and the text beside it may lose when each is read alone: a cut
+# through words loses far more
 HOCR_VARIABLES = (("tessedit_create_hocr", "1"), ("hocr_font_info", "0"), ("hocr_char_boxes", "1"))
 _HOCR_TAIL = " </body>\n</html>\n"
 _threads = threading.local()
@@ -219,6 +222,43 @@ def _blocks(parts: tuple[Part, ...], reads: tuple[Read, ...], again: tuple[tuple
                  for order, (box, rtype, lines) in enumerate(footnotes_last(read_parts)))
 
 
+@functools.lru_cache(maxsize=64)
+def _beside(bilevel: Path, source: Path, changed: int, parts: tuple[Part, ...], reads: tuple[Read, ...],
+            again: tuple[tuple[int, Read], ...], prefix: str) -> tuple[tuple[Beside, Path, Path], ...]:
+    """Where a caption and the text beside it were read as one, with an image of each side."""
+    blocks = [(box, rtype, lines) for _, box, rtype, lines in _blocks(parts, reads, again, prefix)]
+    lines = [ln for _, _, found in blocks for ln in found]
+    ink = (cv2.imread(str(bilevel), cv2.IMREAD_GRAYSCALE) < 128).view(np.uint8)
+    out = []
+    for found in captions_beside(ink, blocks, line_height(lines, lines)):
+        gray, paths = cv2.imread(str(source), cv2.IMREAD_GRAYSCALE), []
+        for b in (found.left, found.right):
+            paths.append(bilevel.parent / "crops" / f"beside-{b.x}-{b.y}-{b.w}-{b.h}.png")
+            _write_alone(paths[-1], gray[b.y:b.bottom, b.x:b.right])
+        out.append((found, *paths))
+    return tuple(out)
+
+
+@functools.lru_cache(maxsize=64)
+def _blocks_apart(parts: tuple[Part, ...], reads: tuple[Read, ...], again: tuple[tuple[int, Read], ...],
+                  sides: tuple[tuple[Beside, Read, Read], ...], prefix: str
+                  ) -> tuple[tuple[str, Box, RegionType, list[Line]], ...]:
+    """The page's blocks with captions and the text beside them apart, unless reading each alone was clearly less sure
+    than both together: then the cut went through words."""
+    blocks = [(box, rtype, lines) for _, box, rtype, lines in _blocks(parts, reads, again, prefix)]
+    kept = []
+    for n, (found, *read) in enumerate(sides):
+        area = found.left.union(found.right)
+        mixed = [ln for _, _, lines in blocks for ln in lines if area.y <= ln.box.y + ln.box.h / 2 < area.bottom
+                 and ln.box.x < area.right and ln.box.right > area.x]
+        left, right = ([ln for _, _, lines in _parse(r, f"{prefix}-s{n}{side}") for ln in lines]
+                       for side, r in zip("lr", read))
+        if left and right and mean_confidence(left + right) >= mean_confidence(mixed) - APART_LESS_SURE:
+            kept.append((found, left, right))
+    return tuple((f"{prefix}-r{order}", box, rtype, lines)
+                 for order, (box, rtype, lines) in enumerate(with_captions(blocks, kept)))
+
+
 @dataclass(frozen=True)
 class TesseractConfig:
     """How Tesseract is run for a book: which image, which models. Its reads are cached beside the image."""
@@ -268,7 +308,8 @@ class TesseractConfig:
     def page_blocks(self, page: Page, workspace: Workspace,
                     model: str) -> tuple[tuple[str, Box, RegionType, list[Line]], ...]:
         """The page's blocks (region id, box, type, lines) from one read of the full page (psm 3), or one of
-        each part when printed rules part its columns (columns.py), with what those left out (unread.py)."""
+        each part when printed rules part its columns (columns.py), with what those left out (unread.py). A
+        caption that was read together with the text beside it is read again, each alone (captions.py)."""
         source, prefix = self.image_path(page, workspace), f"p{page.index:04d}"
         if not page.images.bilevel:
             whole = Part(Box(0, 0, page.width, page.height))
@@ -282,7 +323,12 @@ class TesseractConfig:
         else:
             reads = ((self.hocr(source, model, 3), None),)
         again = tuple((n, (self.hocr(path, model, 6), area)) for n, area, path in _unread(*seen, reads))
-        return _blocks(tuple(part for part, _ in parts), reads, again, prefix)
+        read = tuple(part for part, _ in parts), reads, again
+        if len(parts) > 1:
+            return _blocks(*read, prefix)
+        sides = tuple((found, (self.hocr(left, model, 6), found.left), (self.hocr(right, model, 6), found.right))
+                      for found, left, right in _beside(*seen, *read, prefix))
+        return _blocks_apart(*read, sides, prefix) if sides else _blocks(*read, prefix)
 
     def read_crop(self, page: Page, box: Box, model: str, psm: int, tag: str,
                   workspace: Workspace) -> tuple[str, int, int]:
