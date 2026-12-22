@@ -152,4 +152,5 @@ flowchart TD
   the chart is the same.
 - **Empty slots.** The script tagger and judge slots are empty by default. The typography slot
   is filled by default (`typography.glyphs`, on unless set to 0); with `typography.glyphs=0` and fonts
-  off, stage 4 flags "typography skipped" and returns.
+  off, stage 4 flags "typography skipped" and returns. With fonts on, `FontWordCheck` runs after the last pass
+  (`typography.check`, on unless set to 0).

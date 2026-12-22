@@ -19,7 +19,7 @@ over all milestone-1 books.
 | 1 | Preprocess | master → gray and black-and-white page images, deskewed | OpenCV, NumPy, scikit-image | working; no spread split, dewarp or edge crop yet |
 | 2 | Layout | page images → regions and lines; book probe picks typeface, language and model | Tesseract (or Kraken with `engine=kraken`) | working |
 | 3 | Recognize | regions → words with glyph boxes, confidences and scripts | Tesseract; Kraken as optional second reader; lexicons from Tesseract's models | working |
-| 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | OpenCV, potrace, fontTools | glyph corrector on by default; font builder with a flag |
+| 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | OpenCV, potrace, fontTools | glyph corrector on by default; font builder and word check with a flag |
 | 5 | Structure | regions and lines → page furniture marked (headers, page numbers, line numbers) | rules in `stages/structure/furniture.py` | furniture only |
 | 6 | Assets | figures and fallback regions → cropped images | OpenCV (`stages/assets/opencv.py`) | working |
 | 7 | Emit | document model → ALTO 4, LuaLaTeX, quality report | Python's ElementTree (ALTO), LuaLaTeX with polyglossia and FreeSerif (output only) | working; text set in a placeholder font |
@@ -354,7 +354,8 @@ Status: `stages/typography/loop.py` holds the loop's control flow. Two settings 
 - `typography.glyphs` (on by default; `--set typography.glyphs=0` turns it off): shape clusters and the
   neighbour corrector (`stages/typography/glyphs.py`; results below).
 - `--set typography.fonts=1`: the font builder (`stages/typography/fonts.py`, below). It builds one font per
-  style and stage 7 sets the text in them.
+  style and stage 7 sets the text in them. The finished fonts then check the doubtful words
+  (`stages/typography/wordcheck.py`, below; `--set typography.check=0` leaves that out).
 
 With the font builder, a book has a roman style and, when at least 20 words call for them, an italic
 and a bold one (`stages/typography/styles.py`). A word's slant is the horizontal shear, from -10° to 30°, that makes its
@@ -405,7 +406,7 @@ After a pass that changes no word's style or script, the loop stops when no clus
 nothing was corrected, or when the match with the scan improved by less than the profile's minimum
 gain, even if some cuts still move (a few hundred shift back and forth on every pass without
 improving anything). Otherwise it stops at the
-pass limit.
+pass limit. After the last pass the finished fonts check the doubtful words once.
 
 ### The font builder (`stages/typography/fonts.py`)
 
@@ -571,6 +572,49 @@ It was first off by default because of false changes, with two causes:
 
 The good changes are the ones the scan supports: "Bölkern" to "Völkern", "Nichtung" to "Richtung",
 "gefommen" to "gekommen", "f" to "ſ" in Fraktur, "protundo" to "profundo", "yous" to "vous".
+
+### The word check (`stages/typography/wordcheck.py`, on when fonts are built)
+
+The glyph corrector votes on one letter at a time, and cannot turn "rn" into "m" or decide between two real words.
+Once the fonts are built, the word check takes whole words:
+
+1. **Other readings.** `confusions.py` lists the letters recognizers read for others, by script ("c" for "e", "m" for
+   "rn", "c" for "c'"). It is counted on train books alone:
+   `cassiodorus bench --name NAME --split train --pages 8`, then `cassiodorus confusions NAME`.
+2. **Likely ones.** A reading is tried when the book prints it at least three times as often as the word that was read;
+   being in a word list counts as one print. Words read with a confidence of 0.95 or more, single letters, and
+   the parts of a word split at a line's end are left alone, and so are numbers.
+3. **The scan decides.** The word's own ink is cut from the page: pieces that run in from the lines above and below,
+   from the words beside it or from a rule are left out. Each reading is drawn in the font of the word's style at
+   20 pixels per x-height, and its columns are matched with the scan's, a little stretch allowed. The word
+   changes when another reading is nearer by 5% (10% from a confidence of 0.9), or by less the more often the book
+   prints it, but never when it is farther. A reading that only takes an accent away must be nearer by 20%: that is the
+   direction in which old spellings ("cêra") would be modernized. The new letters take the place of the old ones by
+   their widths.
+
+With the fonts built, against the same runs without the check (2026-12-22):
+
+| Books | CER without | With | Books better, worse |
+| --- | --- | --- | --- |
+| dev, 836 core pages | 3.473% | 3.441% | 38, 1 (by 3 characters) |
+| the 18 new books, not used to set the limits | 5.867% | 5.838% | 15, 2 |
+
+The worst is a Sicilian-Italian dictionary (15 characters), where nearly every word is rare. On the whole Missale of
+1852 the check takes 22 s with 4 workers, needs no memory beyond the book, and changes 2,381 of 361,428 words. Of 84
+changes drawn at random and read against the scan, 67 were right, 1 broke a right word and 16 changed one misreading
+into another (a ℟ read as letters, "hoec" into "hoe" for "hoc").
+
+What the numbers behind it say (dev books, words judged against the gold):
+
+- Neither half is enough alone. Counts without the font broke more words than they mended (56 against 34 on 15 books,
+  below a confidence of 0.9), and by shape alone nearly one correct word in ten loses to some other word.
+- Stray ink was the largest source of wrong changes: it made words look wider, and the wider reading won ("Dómine" for
+  "Dómini"). Leaving it out took the check from 238 words mended and 52 broken to 365 and 50.
+- Readings that add or swap an accent are the surest (88 mended, 2 broken: "juž" → "już", "incît" → "încît").
+- The size at which words are compared, the blur and the stretch allowed hardly matter. Weights fitted to shape, counts
+  and confidence did no better than these limits on books left out of the fit.
+
+Changes are listed in the stage's `loop.json`, under `words`.
 
 ## Stage 5: Structure
 

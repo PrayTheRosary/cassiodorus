@@ -206,10 +206,11 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
                            for r in recognizers]
     typography = None
     correct, fonts = get("typography.glyphs", "1") == "1", get("typography.fonts") == "1"
+    check = get("typography.check", "1") == "1"  # the word check reads the fonts: without them it does nothing
     if correct or fonts:
         from cassiodorus.stages.typography.glyphs import glyph_parts
 
-        typography = functools.partial(glyph_parts, correct=correct, fonts=fonts)
+        typography = functools.partial(glyph_parts, correct=correct, fonts=fonts, check=check)
     return Toolkit(
         page_extractor=SourceExtractor(),
         preprocessor=OpenCvPreprocessor(float(get("preprocess.target_letter", 0)),

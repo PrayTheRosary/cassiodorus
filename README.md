@@ -6,7 +6,8 @@ OpenType versions of the book's typefaces, with no human in the loop.
 Status: first working pipeline. Stages 0-5 run with real tools (Poppler, DjVuLibre, OpenCV,
 Tesseract; Kraken as an option), scored against gold transcriptions with
 `cassiodorus bench`. Stage 4 corrects misread letters by glyph shape by default (`--set glyphs=0` turns
-it off) and rebuilds the book's typefaces with `--set typography.fonts=1`. Stage 3 takes printed
+it off) and rebuilds the book's typefaces with `--set typography.fonts=1`, then holds doubtful words, set in
+those fonts, against the scan. Stage 3 takes printed
 decoration (frames, ornaments, drop caps) out of the text into an image layer and puts each drop cap's
 letter back into its word (`--set decoration=0` turns it off). The judge is still an empty slot (see
 "Open items").
@@ -48,11 +49,14 @@ uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--bo
     # --set options: preprocess.dpi=N (the scans' true resolution, where what they claim is wrong),
     #   target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
     #   tesseract_models=script|lang|lang+script, engine=kraken, glyphs=0 (no glyph corrector),
-    #   typography.fonts=1 (rebuild the typefaces)
+    #   typography.fonts=1 (rebuild the typefaces and check doubtful words in them),
+    #   typography.check=0 (without the word check)
 uv run cassiodorus lines --out corpus/lines/NAME [--pages 40]
     # training lines (crop + gold text) from train-split DTA and Wikisource books, aligned to the OCR lines
 uv run cassiodorus train-tess --lines corpus/lines/NAME --base models/tessdata_best/Fraktur.traineddata --name NEW
     # fine-tunes a Tesseract float model on those lines; writes models/tessdata_mixed/NEW.traineddata
+uv run cassiodorus confusions RUN    # which letters are read for others, from a bench run of train books:
+    # rewrites the word check's table, stages/typography/confusions.py
 uv run cassiodorus stages            # the eight stages
 uv run cassiodorus profiles          # the run profiles (local)
 PYTHONPATH=src:tests .venv/bin/python -m unittest discover -s tests

@@ -15,6 +15,9 @@ Each pass:
 5. re-set every line in the rebuilt fonts and compare it with the scan;
 6. correct glyphs whose image disagrees with their label (e.g. a cluster member that matches 'e' better).
 
+After the last pass, the doubtful words are set in the finished fonts and held against the scan, each beside the
+other readings the book makes likely (WordChecker, wordcheck.py).
+
 Stopping: a pass that changed a word's style or script is always followed by another. Otherwise the loop
 ends when nothing changed at all, or when the mean match improved by less than the profile's minimum
 gain. Cuts still moving do not keep it going: a few hundred of them shift back and forth on every pass
@@ -106,6 +109,11 @@ class Corrector(Protocol):
         """Relabel suspect glyphs where another cluster fits the image better; return how many changed."""
 
 
+class WordChecker(Protocol):
+    def check(self, book: Book, fonts: list[Font], workspace: Workspace) -> int:
+        """Set doubtful words in the finished fonts and change those another reading fits better; return how many."""
+
+
 @dataclass
 class TypographyParts:
     labeler: BoundaryLabeler
@@ -115,6 +123,7 @@ class TypographyParts:
     corrector: Corrector
     fonts_each_pass: bool = True  # whether a part reads the fonts of the pass before; if none does, they are
     # built once, after the last pass: a book's fonts take minutes
+    words: WordChecker | None = None  # run once, on the last fonts
 
 
 @dataclass
@@ -137,6 +146,7 @@ class PassStats:
 class LoopReport:
     passes: list[PassStats] = field(default_factory=list)
     stopped_because: str = ""
+    words_changed: int = 0  # by the word check, after the last pass
 
 
 def _text_lines(book: Book) -> list[tuple[Page, Line]]:
@@ -213,7 +223,9 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
     else:
         report.stopped_because = "iteration cap"
     if not parts.fonts_each_pass:
-        build(labels.styles, len(report.passes))
+        fonts = build(labels.styles, len(report.passes))
+    if parts.words is not None:
+        report.words_changed = parts.words.check(book, fonts, workspace)
     log.info("typography: stopped after %d passes, %.1f s (%s)", len(report.passes), time.monotonic() - start,
              report.stopped_because)
     return report

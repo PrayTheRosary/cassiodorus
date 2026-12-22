@@ -22,6 +22,11 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   `FIRST_RECUTS`).
 - **Glyph corrector**: on by default since 2026-12-19 (`--set glyphs=0` turns it off). Dev core CER
   4.421% → 4.404%.
+- **Word check** (2026-12-22): once the fonts are built, doubtful words are set in them and held against the scan
+  (`stages/typography/wordcheck.py`; `--set typography.check=0` turns it off). Dev 3.473% → 3.441%, the new books 5.867% →
+  5.838%, 2,381 words changed on the Missale. It only runs with `typography.fonts=1`, which is off by default. Next for it:
+  a second round over the changed words ("hoec" → "hoe" → "hoc"), readings with two errors, more lost apostrophes, and
+  whether fonts rebuilt from the corrected text are worth another pass.
 - **Models release** `models-v1` is published on GitHub; a fresh clone sets up `models/` with
   `cassiodorus fetch-models`.
 - **Architecture review (2026-12-21)**, commits 086a7a2908 and 729671fbf9: whole-book stage 4, exact cache
@@ -158,9 +163,11 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
 7. **Text in the original's colors** (asked for by the maintainer, 2026-12-21; matters most in Catholic liturgical
    books, whose rubrics are red). Done: words, single letters, drop caps, ornaments and figures keep their color in the
    LaTeX, and words and letters in ALTO (pipeline.md, stage 6). Still to do:
-   - measure it: the share of words given the right ink, on pages marked by hand. This needs a public-domain
-     liturgical book with red print (issue 2); the maintainer is making a list of such books. The Missale can only be
-     checked on the maintainer's machine;
+   - measure it: the share of words given the right ink, on pages marked by hand. The maintainer listed eight
+     liturgical books for this on 2026-12-22, free to use by their decision: a Breviary of 1888 in four volumes (clean
+     print, red headings, ℣ and ℟, red and ornamental drop caps), Martyrologies of 1859 and 1902, the Missal of 1962,
+     and the Missal of 1852 that has been our whole-book test all along (archive.org `10496511bsb`). They are in
+     `corpus/data/ia/`; the downloader does not know this source yet, and none of them has a transcription;
    - books with a third ink, or with text on a tinted ground, have not been seen yet;
    - ALTO does not give the color of a drop cap's letter, which it reads as part of the first word.
 8. **Page clean-up beyond skew** (to be scoped with the maintainer). Stage 1 now paints the scanner bed as paper. Still
@@ -190,7 +197,7 @@ Agent sessions pay for their whole context on every call, so:
 Gemini (Google AI) may be used for bulk visual triage, comparing rendered pages with scans, and for
 draft transcriptions to cross-check against Tesseract and Kraken. The rules:
 - the user's key bills their account: try about 20 pages first and report the cost before doing more;
-- public-domain pages only, never `~/Documents/Library` or the Missale;
+- public-domain pages only, never `~/Documents/Library`;
 - the key is read from the environment variable `GEMINI_API_KEY`, never written to files or logs;
 - only from offline tools, never under the `local` profile;
 - plain HTTP from the standard library, with a generic User-Agent.

@@ -61,6 +61,7 @@ def rebuild_fonts(book: Book, env: RunEnv) -> Book:
     out = env.workspace.stage_dir(4, "typography") / "loop.json"
     out.write_text(json.dumps({"stopped_because": report.stopped_because,
                                "passes": [asdict(p) for p in report.passes],
-                               "corrections": getattr(parts.corrector, "changes", [])},
+                               "corrections": getattr(parts.corrector, "changes", []),
+                               "words": getattr(parts.words, "changes", [])},
                               indent=1, ensure_ascii=False))
     return with_flags(work, *loop_flags)

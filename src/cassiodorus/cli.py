@@ -109,6 +109,13 @@ def _cmd_lines(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_confusions(args: argparse.Namespace) -> int:
+    from cassiodorus.offline.training.confusions import learn
+
+    print(learn(Path(args.runs) / args.run, Path(args.corpus), Path(args.out)))
+    return 0
+
+
 def _cmd_train_tess(args: argparse.Namespace) -> int:
     from cassiodorus.offline.training.tesseract_train import train
 
@@ -208,6 +215,13 @@ def _parser() -> argparse.ArgumentParser:
     lines.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
     lines.add_argument("--corpus", default="corpus")
     lines.set_defaults(func=_cmd_lines)
+    conf = add("confusions", help="learn which letters are read for which others from a bench run of train books "
+                                  "(the word check's table)")
+    conf.add_argument("run", help="the run's name, scored with bench --split train")
+    conf.add_argument("--out", default="src/cassiodorus/stages/typography/confusions.py")
+    conf.add_argument("--runs", default="runs/bench")
+    conf.add_argument("--corpus", default="corpus")
+    conf.set_defaults(func=_cmd_confusions)
     tt = add("train-tess", help="fine-tune a Tesseract model on line pairs from `lines`")
     tt.add_argument("--lines", required=True, help="output folders of `cassiodorus lines`, comma-separated")
     tt.add_argument("--max-cer", type=float, default=0.25, help="leave out lines whose OCR and gold disagree more")
