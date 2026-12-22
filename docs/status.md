@@ -127,7 +127,11 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    Most of the step down from 3.447% is no progress of the pipeline: *Pataky* is now read from another scan
    (`corpus/scans.csv`; 26.7% → 5.6%), and its gold no longer holds the names that the DTA's editors put over each entry
    (→ 1.9%). The other 51 books went from 1.343% to 1.329%. Runs older than this have the book under its old name; a
-   comparison lists it as left out.
+   comparison lists it as left out. Headers known by their height and torn lines made whole then gave **1.331%
+   (`jn2-nb`; without Pataky 1.289%) and 5.682% on the new books (`jn2-var`)**. A new run from stage 1 on takes its pages
+   from `base-dev` (`--same-as base-dev`), which links to the books of `or2-dev` and the new Pataky.
+   Leveling lines that lean (stage 1) brings the 51 books to 1.257% (`ln3-dev`): 485 errors fewer in the Vietnamese
+   book, 39 more in the others together. Pataky and the new books have not been read with it yet.
    - Headings, rubrics and paragraphs in speckled print that were read right but with little confidence were kept as
      pictures. They are text now when their words are known (pipeline.md, stage 3): 31 blocks on dev and the new books.
      Now and then a staff of music with a line of text still becomes text that way (Missale, page index 232).
