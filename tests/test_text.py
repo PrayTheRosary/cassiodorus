@@ -67,6 +67,12 @@ class GoldTest(unittest.TestCase):
 </body></text></TEI>""")
         self.assertEqual([pages[n].left_out for n in (1, 2, 3)], ["a table", "", "a passage"])
 
+    def test_names_the_editors_put_over_entries_are_not_print(self):
+        pages = tei_pages(b"""<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><body><pb facs="#f0001"/>
+<div><head><supplied><persName>Anschel, Julie</persName></supplied></head><lb/><p><hi>Anschel,</hi> Julie, geb. Cappel.</p></div>
+<div><head>II. <supplied>T</supplied>eil.</head><p>Gedi<supplied>ch</supplied>te.</p></div></body></text></TEI>""")
+        self.assertEqual(pages[1].body, "Anschel, Julie, geb. Cappel.\nII. Teil.\nGedichte.")
+
     def test_editors_notes_are_not_print(self):
         self.assertEqual(html_to_text('<p>Fig. 1.</p><span class="Annotation">[Nicht gemeinfrei.]</span>'
                                       '<div class="error mw-ext-cite-error">Cite error: no list</div>'), "Fig. 1.")

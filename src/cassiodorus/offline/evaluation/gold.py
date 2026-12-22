@@ -173,6 +173,13 @@ BODY, NOTE, FW = "body", "note", "fw"
 _SMALL_GAPS = {"chars", "words"}  # units of a gap in the transcription that costs a few characters only
 
 
+def _is_editors_heading(el: ET.Element) -> bool:
+    """A heading of nothing but supplied text, which no page prints: the DTA puts each entry's name over it so, in a
+    lexicon. Supplied letters elsewhere stand in place of damaged print, and are kept."""
+    return (el.tag == f"{TEI}head" and len(el) > 0 and all(c.tag == f"{TEI}supplied" for c in el)
+            and not "".join([el.text or "", *(c.tail or "" for c in el)]).strip())
+
+
 class _TeiPages:
     """Walk a TEI text in document order, writing each piece into its page's body, notes or forme work."""
 
@@ -214,7 +221,7 @@ class _TeiPages:
                 self.walk_children(kept, stream)
         elif tag == "note" and (el.get("type") == "editorial" or self._is_repeat(el)):
             pass
-        elif tag in ("teiHeader", "figDesc", "gap", "milestone", "anchor"):
+        elif tag in ("teiHeader", "figDesc", "gap", "milestone", "anchor") or _is_editors_heading(el):
             pass
         else:
             inner = stream
