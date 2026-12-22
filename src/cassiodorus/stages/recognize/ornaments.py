@@ -29,6 +29,10 @@ CAP_GAP = 1.6  # text starts at most this many line heights right of a drop cap
 MIN_ORNAMENT = 0.8  # an ornament is at least this many line heights on its longer side
 SLIVER = 0.25  # a blob thinner than this many line heights is a rule's ragged edge, not an ornament
 TEXT_SHARE = 0.5  # a blob with this share of its ink inside well-read words is text
+MISREAD = 0.6  # a word with this share of its ink in decoration was read out of it
+WHOLE = 0.5  # what lies inside an ornament larger than this share of the page's width and height is the page
+END_WIDTH, END_HEIGHT = 1.2, 0.5  # a broken-off end of an ornament is this many line heights wide (no letter is)...
+END_GAP = 0.3  # ...tall, and this near
 
 
 @dataclass
@@ -117,6 +121,32 @@ def _text_mask(shape, words: list[tuple[Box, str, float]], line_height: float, c
     return mask
 
 
+def _inside(stat, box: Box) -> bool:
+    x, y, w, h, _ = stat
+    return x >= box.x and y >= box.y and x + w <= box.right and y + h <= box.bottom
+
+
+def _in_text(stat, text: np.ndarray) -> bool:
+    x, y, w, h, _ = stat
+    return bool(text[y + h // 2, x + w // 2])
+
+
+def _with_ends(ornament: Box, stats: np.ndarray, text: np.ndarray, line_height: float) -> Box:
+    """The ornament with the pieces of it that thin or broken strokes left apart, level with it."""
+    x, y, w, h = stats[1:, 0], stats[1:, 1], stats[1:, 2], stats[1:, 3]
+    pieces = stats[1:][(w >= END_WIDTH * line_height) & (h >= END_HEIGHT * line_height)]
+    changed = True
+    while changed:
+        changed = False
+        for piece in pieces:
+            x, y, w, h, _ = piece
+            near = x <= ornament.right + END_GAP * line_height and x + w >= ornament.x - END_GAP * line_height
+            level = min(y + h, ornament.bottom) - max(y, ornament.y) >= 0.7 * h
+            if near and level and not _inside(piece, ornament) and not _in_text(piece, text):
+                ornament, changed = ornament.union(_box(x, y, w, h)), True
+    return ornament
+
+
 def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[Box, str, float]],
                     lines: list[tuple[Box, int]] = ()) -> Decoration:
     """Rules, ornaments and drop caps on a page.
@@ -131,17 +161,20 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
     rest = cv2.bitwise_and(ink, cv2.bitwise_not(rule_mask))
     text = _text_mask(ink.shape, words, line_height)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(rest, connectivity=8)
-    big = []
+    big, ids = [], []
     for i in range(1, n):
         x, y, w, h, area = stats[i]
         if not (h >= BIG * line_height or (w >= BIG_WIDE * line_height and h >= 1.2 * line_height)):
             continue
         if min(w, h) < SLIVER * line_height:
             continue
+        if x == 0 or y == 0 or x + w == ink.shape[1] or y + h == ink.shape[0]:
+            continue  # it runs off the scan: the table under the book, the gutter's shadow
         own = labels[y:y + h, x:x + w] == i
         if np.count_nonzero(text[y:y + h, x:x + w][own]) >= TEXT_SHARE * area:
             continue
         big.append(_box(x, y, w, h))
+        ids.append(i)
     blobs = _merge(big, MERGE * line_height)
     caps, ornaments = [], []
     for blob in blobs:
@@ -156,23 +189,22 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
             caps.append(cap)
         elif top is None:
             ornaments.append(blob)
-    mask = rule_mask.copy()
-    text = _text_mask(ink.shape, words, line_height, confidence=0.3)  # rubrics are often read with less
+    shown = np.zeros(n, bool)
+    shown[[i for i in ids if any(_inside(stats[i], b) for b in caps + ornaments)]] = True
+    own = shown[labels]
+    # rubrics are often read with less confidence; but so is an ornament, as a word that would hide it
+    real = [(b, t, c) for b, t, c in words
+            if np.count_nonzero(own[b.y:b.bottom, b.x:b.right]) < MISREAD * max(np.count_nonzero(ink[b.y:b.bottom, b.x:b.right]), 1)]
+    text = _text_mask(ink.shape, real, line_height, confidence=0.3)
+    ornaments = _merge([_with_ends(b, stats, text, line_height) for b in ornaments], MERGE * line_height)
     for b in caps + ornaments:  # the blob's ink, and small pieces inside it that are not text
-        piece = labels[b.y:b.bottom, b.x:b.right]
-        keep = [i for i in np.unique(piece) if i and _inside(stats[i], b) and not _in_text(stats[i], text)]
-        mask[b.y:b.bottom, b.x:b.right][np.isin(piece, keep)] = 255
+        if b.w > WHOLE * ink.shape[1] and b.h > WHOLE * ink.shape[0]:
+            continue
+        for i in np.unique(labels[b.y:b.bottom, b.x:b.right]):
+            if i and _inside(stats[i], b) and not _in_text(stats[i], text):
+                shown[i] = True
+    mask = np.where(shown[labels], 255, rule_mask).astype(np.uint8)
     return Decoration(rules=rules, ornaments=ornaments, caps=caps, mask=mask)
-
-
-def _inside(stat, box: Box) -> bool:
-    x, y, w, h, _ = stat
-    return x >= box.x and y >= box.y and x + w <= box.right and y + h <= box.bottom
-
-
-def _in_text(stat, text: np.ndarray) -> bool:
-    x, y, w, h, _ = stat
-    return bool(text[y + h // 2, x + w // 2])
 
 
 def _rows_beside(blob: Box, line_height: float, ink: np.ndarray) -> list[tuple[int, int]]:

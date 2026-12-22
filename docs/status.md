@@ -92,14 +92,17 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    - Lost text: the Vietnamese book, and notes by Wikisource's editors that were never printed (*Prosector*).
    - Wrong place: captions beside text (Krafft), columns (the Marburg newspaper). Side notes (*Documenti principali*)
      were the largest part and are now read beside their paragraphs: core 3.886% → 3.798%.
-4. **Measure the decoration step on dev (task #22).** Stage 3 takes frames, ornaments and drop caps out of
-   the text (pipeline.md, "Printed decoration"). It is on by default but **not yet measured on dev**: run
-   `cassiodorus bench --same-as RUN --from 3` with `--set decoration=0` and `decoration=1`, and compare.
-   Turn it off by default if dev gets worse. Remaining Missale issues:
+4. **Decoration step (task #22)**: measured on dev (2026-12-22), and it stays on. Off, 18 pages get slightly worse; on, it
+   cost about 230 errors, nearly all on three photographed Vietnamese pages, where the dark table around the book was
+   taken for one ornament as large as the page. A dark mass that runs off the scan no longer counts, and that book reads
+   the same with the step on or off (13.5%): dev core CER is 3.664% with the step, 3.667% without it. Fixed at the same time, on the Missale: words deleted anywhere above or
+   below a drop cap, ornaments hidden by a misreading of themselves, hollow drop caps (pipeline.md, "Printed
+   decoration"). Remaining Missale issues:
    - a second capital touching the cap ("IN illo": the N goes into the cap's image);
    - misread first words ("Nelina") leave the cap unlettered;
    - chant staves are kept as ornaments;
-   - drop caps are read with Tesseract's stock models, not the ones the book probe chose.
+   - drop caps are read with Tesseract's stock models, not the ones the book probe chose;
+   - about two stretches of ink per page still have no word (`runs/experiments/triage/lostink.py WORK` lists them).
 
    The lab scripts are in `runs/ornaments/` (`probe.py`, `sheet.py`, `trial.py`).
 5. **Missale setting problems (task #23):**

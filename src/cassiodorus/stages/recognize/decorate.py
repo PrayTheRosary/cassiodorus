@@ -79,8 +79,13 @@ def _misread_cap(w, cap: Box) -> bool:
     if w.confidence >= 0.8 and sum(c.isalpha() for c in w.text) >= 3:
         return False  # a well-read word the cap's box reaches over (a heading above an ornate initial)
     area, inside = w.box.w * w.box.h, _overlap(w.box, cap)
-    starts = cap.x - 0.1 * cap.w <= w.box.x <= cap.right - 0.25 * cap.w
-    return inside >= IN_CAP * area or (starts and (inside >= STARTS_IN_CAP * area or w.confidence < 0.5))
+    if inside >= IN_CAP * area:
+        return True
+    if not inside or w.box.x < cap.x - 0.1 * cap.w:
+        return False
+    # a poorly read word that starts with the cap swallowed it; one that starts at its far edge stands beside it
+    return ((inside >= STARTS_IN_CAP * area and w.box.x <= cap.right - 0.25 * cap.w)
+            or (w.confidence < 0.5 and w.box.x <= cap.x + 0.5 * cap.w))
 
 
 def _clean(line: Line, caps: list[Box], other: np.ndarray, ink: np.ndarray, hints: dict[Box, tuple[int, str]]) -> Line:
@@ -151,7 +156,22 @@ def _reread(router, page: Page, region: Region, line: Line, cap: Box, workspace:
     return replace(line, words=words, box=enclosing([w.box for w in words]))
 
 
-def _layer(page: Page, deco: Decoration, workspace: Workspace) -> Region | None:
+def _filled(mask: np.ndarray, gray: np.ndarray, words: list[Box], line_height: float) -> np.ndarray:
+    """The decoration's ink with the inside of its broad strokes, which the black-and-white image leaves white: its
+    threshold follows the brightness around each pixel. Added are pixels between two strokes of the mask, about as
+    dark as those strokes and not in a word."""
+    k = max(3, round(line_height)) | 1
+    inside = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8)) > 0
+    for b in words:
+        inside[max(b.y, 0):b.bottom, max(b.x, 0):b.right] = False
+    on = (mask > 0).astype(np.float32)
+    amount = cv2.boxFilter(on, -1, (2 * k + 1, 2 * k + 1))
+    tone = cv2.boxFilter(gray * on, -1, (2 * k + 1, 2 * k + 1)) / np.maximum(amount, 1e-6)
+    paper = float(np.percentile(gray[::4, ::4], 90))
+    return np.where(inside & (amount > 1e-6) & (gray < (tone + paper) / 2), 255, mask).astype(np.uint8)
+
+
+def _layer(page: Page, deco: Decoration, workspace: Workspace, line_height: float) -> Region | None:
     """The page's decoration as one figure region: its ink from the cleaned grayscale image, transparent
     elsewhere, so that it can lie over or under the text without hiding any."""
     ys, xs = np.nonzero(deco.mask)
@@ -161,7 +181,9 @@ def _layer(page: Page, deco: Decoration, workspace: Workspace) -> Region | None:
     gray = cv2.imread(str(workspace.abs(page.images.gray)), cv2.IMREAD_GRAYSCALE)
     if gray is None or gray.shape != deco.mask.shape:
         return None
-    alpha = cv2.dilate(deco.mask, np.ones((3, 3), np.uint8))[box.y:box.bottom, box.x:box.right]
+    words = [w.box for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines for w in ln.words]
+    mask = _filled(deco.mask, gray, words, line_height)
+    alpha = cv2.dilate(mask, np.ones((3, 3), np.uint8))[box.y:box.bottom, box.x:box.right]
     tone = np.where(alpha > 0, gray[box.y:box.bottom, box.x:box.right], 255).astype(np.uint8)  # an even ground is small
     path = workspace.page_dir(page.index) / "decoration.png"
     cv2.imwrite(str(path), cv2.merge([tone, tone, tone, alpha]))
@@ -237,7 +259,7 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
             line_id = line.id
         page_read = hints.get(cap, (0, ""))[1]
         caps.append(Cap(page.index, cap, line_id, tuple(r for r in [page_read, *_read_cap(bilevel, cap, list(models))] if r)))
-    layer = _layer(page, deco, workspace)
+    layer = _layer(replace(page, regions=regions), deco, workspace, line_height)
     if layer is not None:
         regions.append(layer)
     return replace(page, regions=regions), caps, dropped

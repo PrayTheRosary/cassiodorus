@@ -264,14 +264,21 @@ than 10 lines; pages with fewer than 5 are skipped):
   unless a vertical rule separates it. A fleuron touching the initial below it is cut off at the
   narrow waist between them.
 - **Ornaments**: the other blobs, except those inside a line of three or more words (large
-  handwritten letters).
+  handwritten letters) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
+  and wider than a letter.
 
 Then each page's words that are misreads of the decoration are dropped (those inside a cap, or
-starting inside it with low confidence; those with 60% of their ink in rules or ornaments), with the
+starting at its left edge with low confidence; those with 60% of their ink in rules or ornaments), with the
 lines and regions left empty, and regions that fell back to an image but hold mostly decoration. When
 unread ink lies between a cap and the first word beside it, that stretch is read again and the words
 found there are put back. All the decoration becomes one figure region per page, a transparent image
-of its ink (`pages/NNNN/decoration.png`).
+of its ink (`pages/NNNN/decoration.png`). The black-and-white image leaves the inside of broad strokes white (its
+threshold follows the brightness around each pixel), so pixels between two strokes that are about as dark as they are
+belong to the layer too: otherwise solid drop caps came out hollow.
+
+Until 2026-12-22 a word read with confidence under 0.5 was dropped wherever it stood above or below a cap in its
+column: on nine Missale pages, 48 stretches of ink inside text lines had no word, 19 since. A misread ornament
+("SAEIA") also kept its own ornament out of the layer.
 
 Last, over the book, each drop cap's letter is chosen. Each letter A-Z is put before the first word
 beside the cap (`with_initial`: "Q" + "Uos" → "Quos"; the printed capital after a cap is lowered when

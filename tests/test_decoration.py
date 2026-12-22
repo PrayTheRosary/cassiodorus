@@ -13,7 +13,7 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Box, Line, Page, PageImages, Word, with_initial
 from cassiodorus.stages.assets.opencv import OpenCvCropper
-from cassiodorus.stages.recognize.decorate import cap_letter, fold
+from cassiodorus.stages.recognize.decorate import _filled, _misread_cap, cap_letter, fold
 from cassiodorus.stages.recognize.ornaments import find_decoration
 
 LH = 40  # line height of the synthetic page
@@ -53,6 +53,61 @@ class DecorationTest(unittest.TestCase):
         deco = find_decoration(img, LH, words, [])
         self.assertFalse(deco.caps)
         self.assertFalse(deco.ornaments)
+
+
+    def test_an_ornament_read_as_a_word_is_still_shown_with_its_ends(self):
+        img, words = _page()
+        cv2.ellipse(img, (450, 500), (150, 32), 0, 0, 360, 0, 6)  # an ornament between paragraphs...
+        cv2.ellipse(img, (640, 500), (32, 16), 0, 0, 360, 0, 5)  # ...and its end, broken off
+        strip = Box(296, 464, 384, 72)
+        deco = find_decoration(img, LH, [*words, (strip, "SAEIA", 0.33)], [(strip, 1)])
+        self.assertEqual(len(deco.ornaments), 1)
+        self.assertGreaterEqual(deco.ornaments[0].right, 672)
+        ink = img[464:536, 290:680] < 128
+        self.assertTrue((deco.mask[464:536, 290:680][ink] > 0).all())
+
+    def test_a_rubric_beside_an_ornament_stays_text(self):
+        img, words = _page()
+        cv2.ellipse(img, (450, 500), (150, 32), 0, 0, 360, 0, 6)
+        rubric = Box(610, 480, 110, 32)
+        for c in range(5):
+            cv2.rectangle(img, (610 + c * 22, 484), (624 + c * 22, 510), 0, -1)
+        deco = find_decoration(img, LH, [*words, (rubric, "verba", 0.35)], [])
+        self.assertFalse(deco.mask[rubric.y:rubric.bottom, rubric.x:rubric.right].any())
+
+    def test_the_dark_around_a_photographed_page_is_not_decoration(self):
+        img, words = _page()
+        img[:, :30] = img[1170:, :] = img[:, 870:] = 0  # the table under the book, on three sides
+        words[5] = (words[5][0], "v3rb4", 0.1)  # a word hardly read
+        deco = find_decoration(img, LH, words, [])
+        self.assertFalse(deco.ornaments)
+        self.assertEqual(int(deco.mask[1180:, 100:800].max()), 0)
+        b = words[5][0]
+        self.assertEqual(int(deco.mask[b.y:b.bottom, b.x:b.right].max()), 0)
+
+    def test_broad_strokes_are_filled_but_not_counters_or_words(self):
+        gray = np.full((400, 400), 235, np.uint8)
+        gray[100:200, 100:140] = 110  # a broad stem, its inside white in the black-and-white image
+        cv2.circle(gray, (220, 150), 40, 110, 8)  # a bowl with paper inside
+        gray[150:170, 146:156] = 90  # a word's letter close by
+        mask = np.where(gray == 110, 255, 0).astype(np.uint8)
+        mask[110:190, 108:132] = 0
+        filled = _filled(mask, gray, [Box(144, 145, 20, 30)], LH)
+        self.assertTrue((filled[100:200, 100:140] > 0).all())
+        self.assertEqual(int(filled[140:160, 210:230].max()), 0)
+        self.assertEqual(int(filled[150:170, 146:156].max()), 0)
+
+
+class MisreadCapTest(unittest.TestCase):
+    def test_only_words_at_the_cap_are_misreads_of_it(self):
+        cap = Box(100, 200, 80, 90)
+        self.assertTrue(_misread_cap(Word("Rl", Box(105, 205, 60, 80), 0.4), cap))
+        self.assertTrue(_misread_cap(Word("REpleti", Box(102, 240, 200, 32), 0.3), cap))  # with the word beside it
+        self.assertFalse(_misread_cap(Word("Quæsumus", Box(110, 700, 200, 40), 0.07), cap))  # far below, in its column
+        self.assertFalse(_misread_cap(Word("Jerosólymis", Box(155, 260, 300, 40), 0.03), cap))  # beside it, touching
+
+    def test_a_well_read_word_stays(self):
+        self.assertFalse(_misread_cap(Word("Oratio", Box(100, 190, 150, 40), 0.95), Box(100, 200, 80, 90)))
 
 
 class InitialTest(unittest.TestCase):
