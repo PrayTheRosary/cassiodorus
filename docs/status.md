@@ -123,15 +123,19 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    (5.867%, scored while the gold of Auckland page 71 still held wiki code, 0.1 points of it). Compare only runs
    scored by the same rules, and look for "Left out" under the table: a book that failed in one run is not in its
    totals.
+   **Later on 2026-12-22 the dev baseline became `runs/bench/nb-dev`: 836 pages, core 1.374%, without fonts.**
+   Most of the step down from 3.447% is no progress of the pipeline: *Pataky* is now read from another scan
+   (`corpus/scans.csv`; 26.7% → 5.6%), and its gold no longer holds the names that the DTA's editors put over each entry
+   (→ 1.9%). The other 51 books went from 1.343% to 1.329%. Runs older than this have the book under its old name; a
+   comparison lists it as left out.
    - Headings, rubrics and paragraphs in speckled print that were read right but with little confidence were kept as
      pictures. They are text now when their words are known (pipeline.md, stage 3): 31 blocks on dev and the new books.
      Now and then a staff of music with a line of text still becomes text that way (Missale, page index 232).
    - Dev did not show that running titles got lost (running titles are scored apart, and few dev books have rules
      between columns). After a change to the layout, also count them on a whole book.
-   - *Pataky* has 57% of what remains, at 27% CER. Its scan is damaged: lossy compression swapped letters for
-     look-alikes ("6ia Jugend"), and 72 regions were left as images because nothing read them with confidence. Look at
-     the other books by themselves (24,652 errors) or its noise hides every change. A better scan would be a
-     decision for the maintainer.
+   - *Pataky* had 57% of what remained, at 27% CER, because its scan was damaged: lossy compression swapped letters for
+     look-alikes ("6ia Jugend"). The maintainer agreed to Harvard's scan of the same printing on 2026-12-22. The damaged
+     one is kept as a stress test, outside dev: `bench --split dev --list stress.csv --pages 40`.
    - Of the other books' errors, 22% are misread letters, 22% lost text, 15% extra text, 14% text in the wrong place,
      10% garbled stretches; punctuation, digits, accents, spaces and case make up the rest.
    - Lost text: the Vietnamese book.
@@ -219,10 +223,9 @@ In this order, each step of use without the next:
 
 ## Findings on the open issues (2026-12-22)
 
-- **#6 dictionaries**: 64% of all dev errors are one book, Pataky, and they come from its scan: its compression swapped
-  letters in the image. Another scan of the same printing (archive.org `bub_gb_4ikPAAAAYAAJ`) scores 6.8% on 10 pages
-  where ours scores 30.8%. With it dev would be about 1.8%, by a change of material and not of the pipeline. Without
-  Pataky dev is 1.33%. Changing the scan is the maintainer's decision.
+- **#6 dictionaries**: 64% of all dev errors were one book, Pataky, and came from its scan: its compression swapped
+  letters in the image. Read from another scan of the same printing (archive.org `bub_gb_4ikPAAAAYAAJ`), and without the
+  names its editors added to the transcription, it is at 1.9% instead of 26.7%.
 - **#7 newspapers**: Marburger Zeitung is at 0.87% (7.8% when the issue was written).
 - **#8 tables**: Krafft is at 3.3% (8.3%), the Documenti at 2.7% (9.4%): side notes and page numbers of contents, not
   tables, were most of it. The worst tables are now in the Sarawak Gazette, for the plan above.
@@ -230,10 +233,34 @@ In this order, each step of use without the next:
   constitution of Crete). `grc` is not installed.
 - **#5 Cyrillic**: the same way, Kobrynska 2.4% with `ukr` and the psalms 9.6% with `rus` (18.0% with `ukr`), so the book
   probe has to choose the model.
-- **#2 shared missal**: the Missale of 1852 (archive.org `10496511bsb`) is free to use. `corpus/download.py` cannot fetch
-  from archive.org yet, which #3 needs too.
+- **#2 shared missal**: the Missale of 1852 (archive.org `10496511bsb`) is free to use. `corpus/download.py` fetches page
+  images from archive.org now, but only for books of the DTA that `corpus/scans.csv` lists; #3 needs it for whole books.
 - **#9 Vietnamese**: 13.3% (16.1%), without new training.
 - **#10 corrector speed**: its search was made faster on 2026-12-21 ("Large books"). #1 has not been looked at.
+
+## What other projects do (survey, 2026-12-22)
+
+Looked at for methods we could use; read about, not run. "Idea" means our own code after their method, without a new
+dependency. The rest needs the maintainer's approval.
+
+| Stage | Project (license) | What it has that we lack | Verdict |
+|---|---|---|---|
+| 3 | [fête](https://zenodo.org/records/24602222) (Apache-2.0, 250 MB), a model for Kraken 7.3, which we have | reads each line with the whole page in view, tolerates badly cut lines, 33 languages with Greek, Russian and Ukrainian. Its reported error rates mix handwriting and print, and test pages are not kept apart from training | **try first**, as second reader and for #4 and #5; needs approval as a model |
+| 3 | [AT-ST](https://arxiv.org/abs/2104.13037) | trains a second model on the lines the first one read with most confidence: up to 38% fewer errors on print | idea, with the Tesseract training we have; try on one long book |
+| 3, 4 | [shape redundancy](https://arxiv.org/abs/2508.14557) (code without a license) | corrects letters by the book's own shapes only. Helps a weak reader (33.2% → 32.0%) and *harms* a good one (6.1% → 6.6%), but flags a good one's errors better than chance | a shape may flag a letter, but something else (a known word) should agree before it is changed, as our word check asks |
+| 4 | [img2bez](https://github.com/fontgarden/img2bez) (Apache-2.0 or MIT, Rust) | outlines as a type designer draws them: points at the extremes, straight stems, few points; made for clean images | idea: do it on our averaged letters, after potrace; compare with the known typefaces |
+| 4 | [Uigurica](https://github.com/ozgur05/uiguricafont) (no license) | per letter: how often each pixel is inked, how much the edge varies, how sure the shape is | idea: report the same, so weak letters are known |
+| 5 | [Origami](https://ceur-ws.org/Vol-2723/long20.pdf), [eynollah](https://github.com/qurator-spk/eynollah) (Apache-2.0) | neural networks find printed rules (level, upright, and between table columns), and the reading order and the joining of blocks respect them; eynollah also learned the reading order | respecting rules is step 3 of the plan above, and Origami's three kinds of rule are worth copying; the networks would be large new dependencies: only to compare with, offline |
+| 5 | [TableVision](https://arxiv.org/abs/2610.17448) | checks a table's figures by its own printed totals | idea, if tables are wanted as data (step 5) |
+| 6, 7 | [archive-pdf-tools](https://github.com/internetarchive/archive-pdf-tools) (AGPL-3.0) | splits a page into black ink, its color and paper, each packed its own way: 3 to 15 times smaller | idea for the size of our PDFs |
+| after | [HIPE-OCRepair](https://arxiv.org/abs/2607.08143), [EditVeto](https://arxiv.org/abs/2611.05539) | language models that correct text; the best were trained on such text, all tend to change what was right, and their score ignores spelling conventions | not for us: they normalize, and see no image. EditVeto's gate, which judges each change by itself, is what our word check does |
+| all | [FineBooks](https://finebooks-bhl-ocr-leaderboard.static.hf.space/index.html), [a study of Greek editions](https://arxiv.org/abs/2605.27750) | open vision-language models read old Antiqua well, but invent fluent text and lose the place of words | not in the pipeline; perhaps offline, to find pages worth a look |
+
+For stage 1: [BookNet](https://arxiv.org/abs/2601.21938) flattens photographs of an open book with a neural network that
+looks at both pages together. [bleed-through-cleaner](https://github.com/AdrianoEttari/bleed-through-cleaner) (Apache-2.0)
+removes show-through from one side alone, without the other side of the leaf, by sorting a page's tones into groups: made
+for manuscripts, but worth comparing with our own step on a printed page. We found no project that rebuilds a book's
+typefaces and sets its pages again with them.
 
 ## Working economically
 
