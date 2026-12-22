@@ -23,6 +23,7 @@ from cassiodorus.shared.model import Page
 MAX_SKEW_DEG = 4.0
 BED_LEVEL = 0.55  # share of the paper's gray level under which an area is scanner bed, not paper
 BED_BAND = 0.15  # share of the scan's height and width, at each side, that bed may cover
+GLARE_LEVEL = 1.25  # share of the paper's gray level over which an area is a white background, not paper
 SKEW_SIZE = 1500  # longer side, in pixels, of the page skew is measured on
 SKEW_BORDER = 0.08, 0.1  # share of the height and of the width left out at each side
 SKEW_EDGES = 40_000  # stroke edges used, an even sample of more
@@ -50,9 +51,10 @@ def letter_height(gray: np.ndarray) -> float:
 
 
 def scanner_bed(gray: np.ndarray) -> tuple[np.ndarray, float]:
-    """Where the scan shows the dark bed around the page, and the paper's gray level: dark areas, wider than
-    print, that touch the scan's edge and lie wholly in its outer BED_BAND. One that reaches further in may
-    be a picture printed to the edge: it is left alone."""
+    """Where the scan shows the bed around the page, and the paper's gray level. A dark bed: dark areas, wider
+    than print, that touch the scan's edge and lie wholly in its outer BED_BAND. One that reaches further in may
+    be a picture printed to the edge: it is left alone. A white bed: areas much lighter than the paper, which
+    nothing printed is (but in a sharpened scan the paper beside each letter is: narrow areas are left alone)."""
     small = cv2.resize(gray, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
     h, w = small.shape
     paper = float(np.percentile(small[h // 5: h * 4 // 5, w // 5: w * 4 // 5], 85))
@@ -65,13 +67,16 @@ def scanner_bed(gray: np.ndarray) -> tuple[np.ndarray, float]:
     bed[edge] = True
     bed[np.unique(labels[dy:h - dy, dx:w - dx])] = False
     bed[0] = False  # the background: what is not dark
-    grown = cv2.dilate(bed[labels].astype(np.uint8), np.ones((k, k), np.uint8))  # with the page edge's shadow
+    light = cv2.morphologyEx((small > GLARE_LEVEL * paper).astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    grown = cv2.dilate(bed[labels].astype(np.uint8) | light, np.ones((k, k), np.uint8))  # with the page edge's shadow
     return cv2.resize(grown, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_NEAREST).astype(bool), paper
 
 
 def clear_bed(gray: np.ndarray) -> np.ndarray:
     """The page with its scanner bed painted as paper. Once a page is rotated its bed is no longer upright,
-    and Tesseract's layout then takes the whole page for one picture and loses words."""
+    and Tesseract's layout then takes the whole page for one picture and loses words. A white bed beside
+    toned paper is worse: Tesseract's threshold parts the white from the paper, the page is all ink to it and
+    nothing is read."""
     bed, paper = scanner_bed(gray)
     if bed.any():
         gray = gray.copy()

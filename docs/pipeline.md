@@ -154,6 +154,9 @@ DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its o
    paper. Once a page is turned, its bed is no longer upright; Tesseract then took whole pages for one
    picture and lost words (Kraszewski: 1.1% CER, 5.2% turned with its bed, 1.5% turned without). A dark area that
    reaches further in may be a picture, and in uneven light shadowed paper is as dark as a bed: both are left alone.
+   A white bed beside toned paper goes too, wherever it lies, since nothing printed is much lighter than its paper:
+   Tesseract's threshold parted the white from the paper and read nothing (Poincaré: 49.1% CER → 2.5%; a
+   Vietnamese schoolbook: nothing read → 7.5%). Only areas wider than the bright halos of a sharpened scan count.
 3. **Deskew.** At the right angle the tops of a line's strokes fall on the same few rows, and so do the
    bottoms. `measure_skew` finds each stroke edge to a fraction of a pixel, in the middle of the page
    (borders hold scanner bed and gutter), and takes the angle, up to 4 degrees, whose counts per row

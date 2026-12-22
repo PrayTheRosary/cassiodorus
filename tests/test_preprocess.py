@@ -57,6 +57,19 @@ class BedTest(unittest.TestCase):
         self.assertGreater(got[-40:].min(), 200)
         np.testing.assert_array_equal(got[150:1850, 150:1300], page[150:1850, 150:1300])
 
+    def test_a_white_bed_beside_toned_paper_becomes_paper(self):
+        page = np.minimum(_page(), 170)
+        scan = page.copy()
+        scan[:, :70] = 250
+        got = clear_bed(scan)
+        self.assertLess(got[:, :70].max(), 190)
+        np.testing.assert_array_equal(got[150:1850, 150:1300], page[150:1850, 150:1300])
+
+    def test_the_bright_halos_of_a_sharpened_scan_stay(self):
+        page = np.minimum(_page(), 170)
+        page[400:1200, 300:306] = 240
+        np.testing.assert_array_equal(clear_bed(page), page)
+
     def test_a_picture_printed_to_the_edge_stays(self):
         page = _page()
         page[1000:1700, 0:900] = 40
