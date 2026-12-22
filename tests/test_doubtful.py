@@ -1,6 +1,7 @@
 """Blocks read with little confidence (stages/recognize/doubtful.py)."""
 
 import unittest
+from dataclasses import replace
 
 from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
 from cassiodorus.stages.recognize.doubtful import is_text, settle
@@ -21,6 +22,14 @@ class DoubtfulTest(unittest.TestCase):
         self.assertFalse(is_text(_region("Va : zÈ . SOR", 0.5), self.known))
         self.assertFalse(is_text(_region("Filii tni inearnatióuem eoguóvimns", 0.5), self.known))
         self.assertFalse(is_text(_region("tui", 0.5), self.known))  # too short to tell
+
+    def test_a_paragraph_may_have_misread_words_but_no_strange_lines(self):
+        speckled = "Filii tui post Dominica dorniinca tui Filii post pentecosten"
+        self.assertTrue(is_text(_region(speckled, 0.59), self.known))
+        paragraph = _region(speckled, 0.59)
+        music = _region("Lan ie EEEL tst", 0.59).lines
+        self.assertFalse(is_text(replace(paragraph, lines=[*paragraph.lines, *music]), self.known))
+        self.assertTrue(is_text(replace(paragraph, lines=[*10 * paragraph.lines, *music]), self.known))
 
     def test_the_books_own_words_count_and_only_known_blocks_come_back(self):
         picture = [Region(name, RegionType.TEXT, BOX, fallback_reason="unsure", fallback_image="") for name in "ab"]

@@ -17,6 +17,10 @@ LEAST = 0.45  # confidence under which a block is a picture whatever was read (d
 KNOWN = 0.8  # share of a block's letters in known words at which it is text (dev: 20 blocks, one of them bad; 9% of the
 # letters wrong. At 0.7: 29 blocks, two bad, 16%. Reading the blocks again with other models brought no more good ones)
 LETTERS = 6  # letters a block has at least: a short word is easily found in noise
+LONG = 20  # letters from which chance matters less, and speckled print spoils a few words of any paragraph:
+KNOWN_LONG = 0.65  # the share for those (dev: none of the blocks it adds is bad; from 0.6 bad ones come in)
+STRANGE = 1 / 3  # a line with a smaller share is no text: a staff of music or an ornament, read as letters
+STRANGE_LINES = 0.1  # share of a long block's lines that may be so; a block with more stays a picture, music and all
 SURE = 0.8  # confidence at which a word read elsewhere in the book counts as one of its words
 WORD = re.compile(r"[^\W\d_]{3,}")
 
@@ -28,9 +32,13 @@ def _book_words(book: Book) -> set[str]:
 
 def is_text(region: Region, known: Container[str]) -> bool:
     """Whether most of the block's letters stand in known words (folded, see decorate.fold)."""
-    text = " ".join(w.text for line in region.lines for w in line.words)
-    letters = sum(c.isalnum() for c in text)
-    return letters >= LETTERS and sum(len(m) for m in WORD.findall(text) if fold(m) in known) >= KNOWN * letters
+    lines = [" ".join(w.text for w in line.words) for line in region.lines]
+    letters = [sum(c.isalnum() for c in line) for line in lines]
+    found = [sum(len(m) for m in WORD.findall(line) if fold(m) in known) for line in lines]  # letters in known words
+    strange = sum(f < STRANGE * n or not n for f, n in zip(found, letters))
+    if sum(letters) >= LONG and sum(found) >= KNOWN_LONG * sum(letters) and strange <= STRANGE_LINES * len(lines):
+        return True
+    return sum(letters) >= LETTERS and sum(found) >= KNOWN * sum(letters)
 
 
 def settle(book: Book, doubtful: dict[str, Region], lexicons: list[frozenset[str]]) -> tuple[Book, set[str]]:

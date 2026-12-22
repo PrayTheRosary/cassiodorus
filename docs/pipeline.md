@@ -259,7 +259,9 @@ Recognizers are unsure of good print too, above all of headings and rubrics in a
 once all pages are read, a region with a confidence of 0.45 or more becomes text after all when at least 80% of
 its letters stand in words that its languages' word lists or the rest of the book know (`stages/recognize/doubtful.py`).
 On dev 9% of the letters in such regions are wrong, against 29% in all regions between 0.45 and 0.6. Reading them
-again alone, or with Tesseract's stock models, did not help.
+again alone, or with Tesseract's stock models, did not help. From 20 letters on, 65% is enough, because speckled print
+spoils some words of every paragraph and chance finds matter less; but then no more than a tenth of the region's lines
+may be mostly unknown words. Staves of music read as letters are such lines, and must stay pictures.
 
 Tesseract's hOCR output gives every word its glyph boxes and confidences. Because every word carries
 its own script, a script change can happen mid-line (`stages/recognize/boundaries.py`):
