@@ -249,9 +249,15 @@ cached hOCR file) rather than reading the page again. With
 
 For each region, the router (`stages/recognize/router.py`) asks the recognizers its profile allows, in the
 order local, rented GPU, API. It moves on only while the best confidence is under the profile's
-retry threshold. A region whose best reading stays under the keep-as-image threshold is not
+retry threshold. A region whose best reading stays under the keep-as-image threshold (0.6) is not
 transcribed: it is cropped as an image and flagged. Regions in a script the pipeline does not yet
 fully support are treated the same way.
+
+Recognizers are unsure of good print too, above all of headings and rubrics in a type they were not trained on. So
+once all pages are read, a region with a confidence of 0.45 or more becomes text after all when at least 80% of
+its letters stand in words that its languages' word lists or the rest of the book know (`stages/recognize/doubtful.py`).
+On dev 9% of the letters in such regions are wrong, against 29% in all regions between 0.45 and 0.6. Reading them
+again alone, or with Tesseract's stock models, did not help.
 
 Tesseract's hOCR output gives every word its glyph boxes and confidences. Because every word carries
 its own script, a script change can happen mid-line (`stages/recognize/boundaries.py`):

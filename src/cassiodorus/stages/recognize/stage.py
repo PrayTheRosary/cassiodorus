@@ -1,7 +1,8 @@
 """Stage 3, recognize: first reading of every region, and the first estimate of each word's script.
 
 Words labelled with a script their recognizer does not read are read again by one that does. The
-typography loop revisits every one of these decisions. Last, printed decoration (rules, frames,
+typography loop revisits every one of these decisions. Blocks read with little confidence stay text only when
+their words are known (doubtful.py). Last, printed decoration (rules, frames,
 ornaments, drop caps) is taken out of the text into an image layer per page (decorate.py; off with
 `--set decoration=0`).
 """
@@ -19,9 +20,11 @@ from cassiodorus.shared.model import TEXT_REGIONS, Book, Flag, Page, Region, Reg
 from cassiodorus.shared.text.scripts import Support, script_info
 from .boundaries import label_from_text, misread_scripts, reread_words, with_words
 from .decorate import book_line_height, decorate_page, decoration_flags, letter_caps
+from .doubtful import LEAST, settle
 from .router import Router
 
 log = logging.getLogger(__name__)
+UNSURE = "no backend read it with enough confidence"
 
 
 def readers(book: Book, env: RunEnv) -> Router:
@@ -36,6 +39,7 @@ def _fall_back(page: Page, region: Region, reason: str) -> tuple[Region, list[Fl
 
 
 def _read_region(router: Router, tagger, page: Page, region: Region, workspace: Workspace) -> tuple[Region, list[Flag]]:
+    """The region as it was read, also with too little confidence (see _read_page), or kept as an image."""
     if region.type in (RegionType.FIGURE, RegionType.TABLE):
         return region, []  # figures are assets; tables wait for their own recognizer
     if tagger is not None and region.type in TEXT_REGIONS and region.script is None:
@@ -44,9 +48,9 @@ def _read_region(router: Router, tagger, page: Page, region: Region, workspace: 
         support = script_info(region.script).support
         if support != Support.FULL:
             return _fall_back(page, region, f"script {region.script} is {support.value}")
-    routed = router.read(page, region, workspace)
+    routed = router.read(page, region, workspace, min(LEAST, router.profile.fallback_below))
     if routed is None:
-        return _fall_back(page, region, "no backend read it with enough confidence")
+        return _fall_back(page, region, UNSURE)
     read = routed.read
     region = replace(region, lines=read.lines, notation=read.notation, confidence=read.confidence,
                      provenance=[*region.provenance, read.provenance])
@@ -62,13 +66,30 @@ def _read_region(router: Router, tagger, page: Page, region: Region, workspace: 
     return region, [Flag(page.index, note, region.id) for note in notes]
 
 
-def _read_page(router: Router, tagger, page: Page, workspace: Workspace) -> tuple[Page, list[Flag]]:
-    regions, flags = [], []
+def _read_page(router: Router, tagger, page: Page, workspace: Workspace) -> tuple[Page, list[Flag], dict[str, Region]]:
+    """The page as read, its flags, and the text of the blocks kept as images because it is doubtful, by region id."""
+    regions, flags, doubtful = [], [], {}
     for region in page.regions:
-        region, region_flags = _read_region(router, tagger, page, region, workspace)
-        regions.append(region)
+        read, region_flags = _read_region(router, tagger, page, region, workspace)
+        if read.lines and not read.fallback_reason and (read.confidence or 0) < router.profile.fallback_below:
+            doubtful[region.id] = read
+            read, region_flags = _fall_back(page, region, UNSURE)
+        regions.append(read)
         flags += region_flags
-    return replace(page, regions=regions), flags
+    return replace(page, regions=regions), flags, doubtful
+
+
+def _settle(book: Book, doubtful: dict[str, Region], flags: list[Flag]) -> tuple[Book, list[Flag]]:
+    """Doubtful blocks whose words are known, as text; the flags say so."""
+    from cassiodorus.shared.engines.models import LANGUAGE_MODELS
+    from cassiodorus.shared.text.lexicon import lexicon
+
+    if not doubtful:
+        return book, flags
+    lexicons = [lexicon(LANGUAGE_MODELS[lang]) for lang in book.languages if lang in LANGUAGE_MODELS]
+    book, kept = settle(book, doubtful, lexicons)
+    return book, [replace(f, reason=f"read with little confidence ({doubtful[f.region_id].confidence:.2f}), but its words "
+                                    "are known: kept as text") if f.region_id in kept else f for f in flags]
 
 
 def _decorate(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
@@ -96,10 +117,11 @@ def read_text(book: Book, env: RunEnv) -> Book:
     router = readers(book, env)
     tagger = env.tools.script_tagger
     read = map_pages(env.workers, "recognize", book.pages, lambda page: _read_page(router, tagger, page, env.workspace))
-    flags = [f for _, page_flags in read for f in page_flags]  # in page order, whatever order pages finished in
+    flags = [f for _, page_flags, _ in read for f in page_flags]  # in page order, whatever order pages finished in
     if tagger is None:
         flags.append(Flag(-1, "no script tagger chosen: first script estimate from recognized text only"))
-    book = replace(book, pages=[page for page, _ in read])
+    book = replace(book, pages=[page for page, _, _ in read])
+    book, flags = _settle(book, {i: region for _, _, doubtful in read for i, region in doubtful.items()}, flags)
     if env.tools.settings.get("recognize.decoration", "1") == "1":
         book, more = _decorate(book, router, env)
         flags += more

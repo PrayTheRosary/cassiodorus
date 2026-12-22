@@ -59,7 +59,8 @@ class Router:
         rec = next((r for r in self.recognizers if r.name == backend), None)
         return rec is None or not rec.scripts or script in rec.scripts
 
-    def read(self, page: Page, region: Region, workspace: Workspace) -> RoutedRead | None:
+    def read(self, page: Page, region: Region, workspace: Workspace, at_least: float | None = None) -> RoutedRead | None:
+        """The best answer, or None when its confidence is under at_least (default: the fallback threshold)."""
         reads: list[RegionRead] = []
         tried: list[str] = []
         for rec in self.candidates(region):
@@ -74,7 +75,7 @@ class Router:
             best = max(reads, key=lambda r: self.judge.score(page, region, r, workspace))
         else:
             best = max(reads, key=lambda r: r.confidence)
-        if best.confidence < self.profile.fallback_below:
+        if best.confidence < (self.profile.fallback_below if at_least is None else at_least):
             return None
         return RoutedRead(best, tried, judged)
 
