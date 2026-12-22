@@ -174,8 +174,9 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       model files under models/kraken/ in place of the defaults (engines/kraken.py KRAKEN_MODELS);
     glyphs = 1|0 (default 1): stage 4 cuts and clusters glyphs by shape and corrects letters its nearest
       neighbours by shape agree are another letter, where that makes a dictionary word (typography/glyphs.py);
-    fonts = 1: stage 4 rebuilds the book's font from its glyphs (typography/fonts.py), and stage 7 sets
-      the text in it.
+    typography.fonts = 1|0 (default 1): stage 4 rebuilds the book's typefaces from its glyphs (typography/fonts.py) and
+      holds doubtful words against the scan in them (typography.check = 0: not), and stage 7 sets the text in them;
+      0: the text is set in FreeSerif, and stage 4 takes a fraction of the time;
     typography.initials = 1|0 (default 1): stage 4 builds fonts from the book's drop caps and stage 7 sets them as text
       (typography/initials.py); 0: they stay in the page's decoration, as an image;
     decoration = 1|0 (default 1): stage 3 takes rules, frames, ornaments and drop caps out of the text
@@ -210,7 +211,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
             recognizers = [SecondReader(r, device, models, pool=pool) if r.script in ("Latn", "Latf") else r
                            for r in recognizers]
     typography = None
-    correct, fonts = get("typography.glyphs", "1") == "1", get("typography.fonts") == "1"
+    correct, fonts = get("typography.glyphs", "1") == "1", get("typography.fonts", "1") == "1"
     check = get("typography.check", "1") == "1"  # the word check reads the fonts: without them it does nothing
     if correct or fonts:
         from cassiodorus.stages.typography.glyphs import glyph_parts

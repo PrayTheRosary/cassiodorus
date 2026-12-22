@@ -6,8 +6,8 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
 
 - Code is grouped as `shared/`, `stages/` and `offline/` (see pipeline.md). `cli.py`, `pipeline.py`
   and `tools.py` stay at the top level.
-- **Font builder.** Stage 4 with `--set typography.fonts=1` rebuilds the book's typefaces. Line ink
-  IoU between our render and the scan (dev):
+- **Font builder** (on by default since 2026-12-22, `--set typography.fonts=0` turns it off). Stage 4 rebuilds the
+  book's typefaces. Line ink IoU between our render and the scan (dev):
 
   | Book | IoU |
   |---|---|
@@ -24,7 +24,7 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   4.421% → 4.404%.
 - **Word check** (2026-12-22): once the fonts are built, doubtful words are set in them and held against the scan
   (`stages/typography/wordcheck.py`; `--set typography.check=0` turns it off). Dev 3.473% → 3.441%, the new books 5.867% →
-  5.838%, 2,381 words changed on the Missale. It only runs with `typography.fonts=1`, which is off by default. Next for it:
+  5.838%, 2,381 words changed on the Missale. It runs whenever fonts are built. Next for it:
   a second round over the changed words ("hoec" → "hoe" → "hoc"), readings with two errors, more lost apostrophes, and
   whether fonts rebuilt from the corrected text are worth another pass.
 - **Models release** `models-v1` is published on GitHub; a fresh clone sets up `models/` with
@@ -37,7 +37,7 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
     books; `bookcheck.sh` and `full.sh` run other books and the Missale.
   - CER of later stages only: `cassiodorus bench --name NEW --same-as OLD --from 4` reruns stages 4 on, on
     copies of OLD's work folders. The baseline is `runs/bench/st2-dev`.
-  - Fonts: the same with `--typeset --set typography.fonts=1` gives line ink IoU per book.
+  - Fonts: the same with `--typeset` gives line ink IoU per book.
 
 ## Large books
 
@@ -69,7 +69,7 @@ Both runs shared the machine with benchmarks, so the times are rough.
   than 0.001.
 - Don't run a full recognition benchmark beside a whole-book run: the memory guard stopped the Missale that way.
 
-With rebuilt fonts (`typography.fonts=1`) the whole Missale takes 31 minutes from PDF to LaTeX (2026-12-22, 8 workers,
+With rebuilt fonts the whole Missale takes 31 minutes from PDF to LaTeX (2026-12-22, 8 workers,
 nothing beside it; `runs/missale-final`):
 
 | Stage | Time | Peak memory |
@@ -161,8 +161,8 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
      how to tell it from dirt.
 
    The lab scripts are in `runs/ornaments/` (`probe.py`, `sheet.py`, `trial.py`).
-5. **Missale setting problems (task #23):** with `typography.fonts=1` the book is set in its own bold type. Left to
-   check: single lines at the wrong size and letter-spaced headings. Consider turning fonts on by default.
+5. **Missale setting problems (task #23):** with rebuilt fonts the book is set in its own bold type. Left to
+   check: single lines at the wrong size and letter-spaced headings.
    The page size was wrong in many books, because their scans claim an impossible resolution (72, 400 or 600 dpi: the
    Missale's PDF pages were 25 x 42 inches). Stage 1 now estimates the resolution of such books (27 of the 70 dev books).
    An estimate cannot tell a folio from an octavo: state the Missale's own with `--set preprocess.dpi=N`, where N is

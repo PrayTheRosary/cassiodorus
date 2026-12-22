@@ -483,6 +483,18 @@ class PipelineTest(unittest.TestCase):
         outcomes = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), Toolkit())
         self.assertEqual((outcomes[0].status, len(outcomes)), ("blocked", 1))
 
+    def test_a_missing_font_program_blocks_cleanly(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "in.pdf").write_bytes(b"%PDF-1.4 stand-in")
+        parts = TypographyParts(Labeler(), Glyphs(), Builder(), ScriptedComparer([1.0]), None,
+                                programs=("no-such-program",))
+        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], cropper=FakeCropper(),
+                        recognizers=[FakeRecognizer("local", BackendKind.LOCAL, 0.95)],
+                        typography=lambda workers: parts)
+        outcomes = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools)
+        self.assertEqual((outcomes[-1].status, outcomes[-1].name), ("blocked", "typography"))
+        self.assertIn("no-such-program", outcomes[-1].detail)
+
 
 if __name__ == "__main__":
     unittest.main()

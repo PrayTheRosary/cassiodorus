@@ -830,4 +830,5 @@ def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1, che
                            ClusterFit(clusterer), NeighbourCorrector(clusterer) if correct else NoCorrections(),
                            fonts_each_pass=False,  # all of them go by the clusters
                            words=FontWordCheck(workers) if fonts and check else None,
-                           initials=functools.partial(build_initials, workers=workers) if initials else None)
+                           initials=functools.partial(build_initials, workers=workers) if initials else None,
+                           programs=("potrace",) if fonts or initials else ())

@@ -6,8 +6,8 @@ OpenType versions of the book's typefaces, with no human in the loop.
 Status: first working pipeline. Stages 0-5 run with real tools (Poppler, DjVuLibre, OpenCV,
 Tesseract; Kraken as an option), scored against gold transcriptions with
 `cassiodorus bench`. Stage 4 corrects misread letters by glyph shape by default (`--set glyphs=0` turns
-it off) and rebuilds the book's typefaces with `--set typography.fonts=1`, then holds doubtful words, set in
-those fonts, against the scan. Stage 3 takes printed
+it off), rebuilds the book's typefaces and holds doubtful words, set in those fonts, against the scan
+(`--set typography.fonts=0` turns both off, for quicker runs with the text in FreeSerif). Stage 3 takes printed
 decoration (frames, ornaments, drop caps) out of the text into an image layer and puts each drop cap's
 letter back into its word (`--set decoration=0` turns it off); drop caps that a book uses again and again
 become text in fonts of their own (`--set typography.initials=0` leaves them as images). The judge is still an empty slot (see
@@ -45,12 +45,12 @@ uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--bo
     # scores the pipeline on gold pages of downloaded corpus books; results in runs/bench/RUN/
     # --same-as RUN: exactly RUN's books, to compare variants while downloads continue
     # --from N: only stages N and later, on copies of the --same-as run's work folders (quick experiments)
-    # --typeset: also compile the LaTeX and score each line's ink against the scan (IoU); with
-    #   --set typography.fonts=1 this measures the rebuilt fonts
+    # --typeset: also compile the LaTeX and score each line's ink against the scan (IoU), which
+    #   measures the rebuilt fonts
     # --set options: preprocess.dpi=N (the scans' true resolution, where what they claim is wrong),
     #   target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
     #   tesseract_models=script|lang|lang+script, engine=kraken, glyphs=0 (no glyph corrector),
-    #   typography.fonts=1 (rebuild the typefaces and check doubtful words in them),
+    #   typography.fonts=0 (neither rebuilt typefaces nor the check of doubtful words in them),
     #   typography.check=0 (without the word check)
 uv run cassiodorus lines --out corpus/lines/NAME [--pages 40]
     # training lines (crop + gold text) from train-split DTA and Wikisource books, aligned to the OCR lines
@@ -204,4 +204,4 @@ the dev split and score the test split only at checkpoints.
 - Layout sometimes merges two lines on low-resolution scans and keeps only one.
 - Fraktur quotation marks (» «) are often read as a space or as ".
 - Preprocessing does not yet split spreads, dewarp or crop page edges.
-- The judge slot is empty; without `typography.fonts=1` the output fonts are the placeholder.
+- The judge slot is empty.

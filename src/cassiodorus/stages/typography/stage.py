@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 from dataclasses import asdict
 
-from cassiodorus.shared.core.run import RunEnv, stage, with_flags
+from cassiodorus.shared.core.run import MissingTool, RunEnv, stage, with_flags
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Flag, WordRef
 from cassiodorus.stages.recognize.boundaries import reread_words
@@ -48,6 +49,9 @@ def rebuild_fonts(book: Book, env: RunEnv) -> Book:
     if make_parts is None:
         return with_flags(book, Flag(-1, "typography skipped: no font-loop parts chosen; original fonts not rebuilt"))
     parts, work, loop_flags = make_parts(workers=env.workers), copy.deepcopy(book), []
+    if missing := [program for program in parts.programs if shutil.which(program) is None]:
+        raise MissingTool(f"stage 4 rebuilds the typefaces with {', '.join(missing)}, which is not installed "
+                          "(--set typography.fonts=0 --set typography.initials=0 does without)")
     router = readers(work, env)
 
     def reread(refs: list[WordRef]) -> int:

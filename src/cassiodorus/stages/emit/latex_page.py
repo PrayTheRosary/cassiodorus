@@ -8,7 +8,7 @@ Figures and fallback regions are placed as images at their measured boxes.
 Inside a line, the font, size, language and direction switch wherever a word (or part of a word)
 changes style, language or script. Directions use LuaTeX's own \\textdir, so no bidi package is
 needed; languages use polyglossia, for hyphenation patterns and language-specific typesetting rules.
-Text is set in the fonts stage 4 rebuilt from the book (typography.fonts=1). A word without a style of
+Text is set in the fonts stage 4 rebuilt from the book (typography.fonts, on by default). A word without a style of
 its own takes the body style's (the book's first), when that font is for the word's script. A letter the
 book did not print often enough to rebuild is set in FreeSerif (in TeX Live, all four scripts). FreeSerif
 stays the main font: polyglossia wants the main font to cover every script the book's languages use.

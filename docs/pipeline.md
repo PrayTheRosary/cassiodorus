@@ -19,10 +19,10 @@ over all milestone-1 books.
 | 1 | Preprocess | master → gray and black-and-white page images, deskewed | OpenCV, NumPy, scikit-image | working; no spread split, dewarp or edge crop yet |
 | 2 | Layout | page images → regions and lines; book probe picks typeface, language and model | Tesseract (or Kraken with `engine=kraken`) | working |
 | 3 | Recognize | regions → words with glyph boxes, confidences and scripts | Tesseract; Kraken as optional second reader; lexicons from Tesseract's models | working |
-| 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | OpenCV, potrace, fontTools | glyph corrector on by default; font builder and word check with a flag |
+| 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | OpenCV, potrace, fontTools | all on by default |
 | 5 | Structure | regions and lines → page furniture marked (headers, page numbers, line numbers) | rules in `stages/structure/furniture.py` | furniture only |
 | 6 | Assets | figures and fallback regions → cropped images | OpenCV (`stages/assets/opencv.py`) | working |
-| 7 | Emit | document model → ALTO 4, LuaLaTeX, quality report | Python's ElementTree (ALTO), LuaLaTeX with polyglossia and FreeSerif (output only) | working; text set in a placeholder font |
+| 7 | Emit | document model → ALTO 4, LuaLaTeX, quality report | Python's ElementTree (ALTO), LuaLaTeX with polyglossia and FreeSerif (output only) | working; text set in the rebuilt fonts |
 
 ```
 source.pdf / .djvu / images
@@ -429,8 +429,8 @@ Status: `stages/typography/loop.py` holds the loop's control flow. Two settings 
 
 - `typography.glyphs` (on by default; `--set typography.glyphs=0` turns it off): shape clusters and the
   neighbour corrector (`stages/typography/glyphs.py`; results below).
-- `--set typography.fonts=1`: the font builder (`stages/typography/fonts.py`, below). It builds one font per
-  style and stage 7 sets the text in them. The finished fonts then check the doubtful words
+- `typography.fonts` (on by default since 2026-12-22; `--set typography.fonts=0` turns it off): the font
+  builder (`stages/typography/fonts.py`, below). It builds one font per style and stage 7 sets the text in them. The finished fonts then check the doubtful words
   (`stages/typography/wordcheck.py`, below; `--set typography.check=0` leaves that out).
 
 With the font builder, a book has a roman style and, when at least 20 words call for them, an italic
@@ -829,8 +829,8 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   wherever a word or part of a word does: directions use LuaTeX's `\textdir`, languages use
   polyglossia. French is declared with polyglossia's `autospacing` and `autospaceguillemets` off: it put
   a thin space of its own before ; : ! ? (24 px on the French dev book), on top of the scan's (line ink
-  IoU 0.765 → 0.768, Le Cid 0.822 → 0.828, Poincaré 0.843 → 0.848). With `typography.fonts=1`, words are set in the font stage 4 rebuilt for their style
-(words without one take the body style's when its script matches); a letter the font lacks, with its accents,
+  IoU 0.765 → 0.768, Le Cid 0.822 → 0.828, Poincaré 0.843 → 0.848). Words are set in the font
+stage 4 rebuilt for their style (words without one take the body style's when its script matches); a letter the font lacks, with its accents,
 is switched to FreeSerif (Italic, Bold). LuaLaTeX loads the current font afresh at every new size, and FreeSerif
 takes 10 MB each time, so each line names its rebuilt font before its size, and no font carries a fallback of its
 own: the whole Missale (825 pages, 641 sizes) compiles in 1.5 GB and 9 minutes, where it had passed 15 GB
@@ -860,7 +860,8 @@ that grow with the book do not show on a sample.
 
 `cassiodorus bench --from N --same-as RUN` reruns only the later stages on copies of another run's work
 folders, and `--typeset` also compiles the pages and scores each text line's ink against the scan's
-(`offline/evaluation/typeset.py`); with `typography.fonts=1` that measures the rebuilt fonts.
+(`offline/evaluation/typeset.py`), which measures the rebuilt fonts. Experiments on stages 1-3 run faster with
+`--set typography.fonts=0`; compare only runs that agree in it, since the word check changes the text.
 
 `python -m cassiodorus.offline.evaluation.typefaces REBUILT.otf REFERENCE.otf` holds a rebuilt font against another font
 at the same x-height: proportions, stems and hairlines, and letter by letter the outlines (ink shared, weight, shape,

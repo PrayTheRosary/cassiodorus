@@ -125,6 +125,7 @@ class TypographyParts:
     # built once, after the last pass: a book's fonts take minutes
     words: WordChecker | None = None  # run once, on the last fonts
     initials: Callable[[Book, Workspace], int] | None = None  # sets the book's drop caps in fonts of their own
+    programs: tuple[str, ...] = ()  # system programs the parts run
 
 
 @dataclass
