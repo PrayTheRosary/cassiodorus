@@ -75,10 +75,11 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    Worse: Kraszewski 1.13% → 1.46% (one page: 30 → 118 errors), Marinetti 1.38% → 1.73% (one page: 17 → 100), the
    Latin *Historia* 11.4% → 12.9% (3 pages). Not done: resizing and rotating in one resampling, and recording the
    confidence as a flag.
-2. **New books against overfitting.** Pick US public-domain books (published 1930 or earlier) with
-   proofread text, from publishers, languages and layouts the corpus lacks. Keep a fixed part untouched
-   as a fresh check that nobody tunes on. The user has been told they will see the list before anything
-   is downloaded.
+2. **New books against overfitting.** `corpus/variety.csv` lists 30 books the maintainer approved on 2026-12-21, from
+   printing places, layouts and languages the corpus lacked (README, "Corpus"). Download them with
+   `python3 -I corpus/download.py --list variety.csv` (resumable; Wikisource answers HTTP 429 often, so it takes hours).
+   18 are `dev`; the other 12 are `test`, a fresh check that nobody scores or looks at before a checkpoint.
+   Next: a first score of the 18 (`bench --split dev --list variety.csv`), then their errors by cause (step 3's script).
 3. **Errors on dev by cause** (2026-12-22, `runs/bench/arch-stop`; script: `runs/experiments/triage/triage.py RUN OUT`).
    12 of the 850 core pages held 13% of the errors only because their transcription leaves out a table or a passage;
    they are no longer scored (pipeline.md, "Measuring"). Core CER 4.405% on 850 pages is 3.894% on the 838 left.

@@ -102,6 +102,12 @@ per dev/test book (an index made of separate page images is saved as `images/NNN
 `corpus/samples-latin.csv` lists 16 more Latin-script books with harder layouts; pass `--list samples-latin.csv`
 to `download.py` and to `cassiodorus bench`.
 
+`corpus/variety.csv` lists 30 more books that keep us from fitting the pipeline to the milestone-1 books: other printing
+places (Milwaukee, Kuching, Madras, Auckland, Buenos Aires), other layouts (cookbooks, gazetteers, statistical tables)
+and languages the corpus lacked (Norwegian, Finnish, Estonian, Czech, Croatian, Welsh, Breton, Basque, Esperanto).
+18 are `dev`. The other 12 are `test`, a fresh check: score them only at checkpoints, and never look at their errors to
+decide a change. Pass `--list variety.csv` to `corpus/download.py` and `cassiodorus bench`.
+
 `corpus/excluded.csv` lists books whose gold cannot measure the pipeline (scan and transcription
 numbered differently; newspapers transcribed only in part), with the reason; the benchmark skips them.
 It also reports, instead of scoring, any page that matches another gold page better than its own or
