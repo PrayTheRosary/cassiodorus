@@ -308,6 +308,28 @@ class InitialTest(unittest.TestCase):
 
 
 class CropperTest(unittest.TestCase):
+    def test_a_picture_of_a_toned_gray_scan_stands_on_white(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            page = np.full((1600, 1200), 175, np.uint8)
+            cv2.circle(page, (600, 800), 200, 40, 12)
+            cv2.imwrite(str(root / "g.png"), page)
+            scan = Page(0, 1200, 1600, 300.0, PageImages("g.png", gray="g.png"))
+            out = OpenCvCropper().crop(scan, (300, 500, 600, 600), root / "r.png", Workspace(root))
+            crop = cv2.imread(str(out), cv2.IMREAD_GRAYSCALE)
+            self.assertGreaterEqual(int(crop[0].min()), 250)
+            self.assertLess(int(crop.min()), 80)
+
+    def test_a_gray_page_that_is_white_already_is_cut_as_it_is(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            page = np.full((1600, 1200), 254, np.uint8)
+            page[500:1100, 300:900] = np.random.default_rng(2).integers(60, 235, (600, 600), np.uint8)
+            cv2.imwrite(str(root / "g.png"), page)
+            scan = Page(0, 1200, 1600, 300.0, PageImages("g.png", gray="g.png"))
+            out = OpenCvCropper().crop(scan, (250, 450, 700, 700), root / "r.png", Workspace(root))
+            self.assertTrue(np.array_equal(cv2.imread(str(out), cv2.IMREAD_GRAYSCALE), page[450:1150, 250:950]))
+
     def test_crop(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

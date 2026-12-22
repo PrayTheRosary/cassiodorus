@@ -10,16 +10,19 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Page
-from .color import color_page, on_white
+from cassiodorus.stages.preprocess.opencv import flatten
+from .color import color_page
 
 PAPER_PERCENTILE = 90  # of a page's pixels, channel by channel: its paper
 PAPER_LEVEL = 150  # a page whose lightest parts are darker on average shows no paper: a plate to its edges
+PAPER_WHITE = 250  # a gray page this light was made white by stage 1; a second time would lighten parts of its pictures
 
 
 def _whitened(image: np.ndarray) -> np.ndarray:
-    """The image with its paper made white; as it is when it shows none."""
+    """The page with its paper made white everywhere, whatever its stains and shadows, so that a picture cut from
+    it has no ground of its own on the finished page; as it is when it shows no paper."""
     paper = np.percentile(image[::4, ::4], PAPER_PERCENTILE, axis=(0, 1))
-    return np.rint(on_white(image, paper)).astype(np.uint8) if paper.mean() >= PAPER_LEVEL else image
+    return flatten(image) if paper.mean() >= PAPER_LEVEL else image
 
 
 class OpenCvCropper:
@@ -34,12 +37,12 @@ class OpenCvCropper:
     def _image(self, page: Page, workspace: Workspace) -> np.ndarray:
         if self._last is None or self._last[:2] != (workspace.root, page.index):
             image = color_page(page, workspace)
-            if image is not None:
-                image = _whitened(image)
-            else:
+            if image is None:
                 image = cv2.imread(str(workspace.abs(page.images.gray or page.images.master)), cv2.IMREAD_GRAYSCALE)
             if image is None:
                 raise RuntimeError(f"page {page.index}: no image to crop from")
+            if image.ndim == 3 or np.percentile(image[::4, ::4], PAPER_PERCENTILE) < PAPER_WHITE:
+                image = _whitened(image)
             self._last = workspace.root, page.index, image
         return self._last[2]
 

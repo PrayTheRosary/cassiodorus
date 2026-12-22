@@ -1,16 +1,21 @@
-"""Stage 1's skew estimate on drawn pages."""
+"""Stage 1 on drawn pages: skew, scanner bed, and paper made even."""
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import cv2
 import numpy as np
 
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import Page, PageImages
 from cassiodorus.stages.preprocess import opencv
-from cassiodorus.stages.preprocess.opencv import (MAX_SKEW_DEG, clear_bed, estimate_curl, estimate_lean,
-                                                    estimate_skew, measure_skew, rotate, straighten)
+from cassiodorus.stages.preprocess.opencv import (MAX_SKEW_DEG, OpenCvPreprocessor, clear_bed, clear_edges,
+                                                    clear_label, estimate_curl, estimate_lean, estimate_skew,
+                                                    flatten, measure_skew, paper_light, rotate, straighten)
 
 
 def _page(seed: int = 0) -> np.ndarray:
@@ -172,6 +177,78 @@ class CurlTest(unittest.TestCase):
         self.assertEqual(estimate_curl(np.full((2000, 1400), 235, np.uint8)), ())
 
 
+class SurroundingsTest(unittest.TestCase):
+    """What the scan shows beside the page is no part of the book."""
+
+    def test_a_librarys_label_strip_is_cleared(self):
+        page = _page().astype(int) + np.random.default_rng(1).integers(-9, 10, _page().shape)
+        page = np.clip(page, 0, 225).astype(np.uint8)
+        page[-24:] = 240
+        cv2.putText(page, "Library 2216", (4, page.shape[0] - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, 0, 2)
+        cleared = clear_label(page)
+        self.assertEqual(int(np.ptp(cleared[-24:])), 0)
+        self.assertTrue(np.array_equal(cleared[:-30], page[:-30]))
+
+    def test_the_edges_of_the_leaves_below_are_cleared(self):
+        page = _page()
+        page[page > 200] = 254
+        edged = page.copy()
+        for x in range(1340, 1400, 9):
+            cv2.line(edged, (x, 0), (x + 3, page.shape[0]), 120, 4)
+        self.assertGreater(int(clear_edges(edged)[:, 1330:].min()), 240)
+        self.assertTrue(np.array_equal(clear_edges(page), page))
+
+    def test_print_beside_the_edge_of_a_leaf_is_kept(self):
+        """Without a clean gap between them, a title at the top and line ends in the gutter went with the edge."""
+        page = _page()
+        page[page > 200] = 254
+        title = page.copy()
+        title[:14] = 120
+        for y in range(14, 90, 24):  # specks, so that no row between the edge and the title is clean
+            title[y:y + 6, ::14] = 150
+        cv2.putText(title, "Sammlung von Vortraegen fuer das Volk", (120, 130), cv2.FONT_HERSHEY_TRIPLEX, 1.7, 0, 4)
+        self.assertTrue(np.array_equal(clear_edges(title)[92:], title[92:]))
+        gutter = page[:, :1240].copy()  # its lines end about 40 pixels from the edge
+        gutter[:, 1212:] = np.linspace(225, 90, 28).astype(np.uint8)
+        done = clear_edges(gutter)
+        self.assertTrue(np.array_equal(done[:, :1205], gutter[:, :1205]))
+        self.assertGreater(int(done[:, -8:].min()), 240)
+
+    def test_the_last_staff_of_a_page_is_no_edge(self):
+        """The words under it stood between a long dark line and the scan's edge, and went with it (Missale 1962)."""
+        page = _page()
+        page[page > 200] = 254
+        page = cv2.resize(page, (800, 1158), interpolation=cv2.INTER_AREA)  # a small scan: little white between them
+        page[960:] = 254
+        for y in (1048, 1066, 1084, 1102):
+            page[y:y + 4, 28:780] = 20
+        for x in range(50, 300, 12):
+            page[1118:1136, x:x + 4] = page[1132:1136, x:x + 9] = 20
+        for x in range(270, 520, 9):  # a web site's name
+            page[1141:1151, x:x + 4] = 200
+        self.assertTrue(np.array_equal(clear_edges(page), page))
+
+    def test_a_dark_table_around_a_page_in_shadow_is_cleared(self):
+        """Left dark, it moves Tesseract's threshold and faint print is lost (Nam Kỳ: errors doubled)."""
+        page = _page().astype(float)
+        page *= np.linspace(0.35, 0.95, page.shape[0])[:, None]
+        page[:, 1290:] = 12
+        page[1880:] = 12
+        with tempfile.TemporaryDirectory() as d:
+            cv2.imwrite(str(Path(d) / "m.png"), page.astype(np.uint8))
+            [done] = OpenCvPreprocessor().process(Page(0, 1400, 2000, 300.0, PageImages("m.png")), Workspace(Path(d)))
+            gray = cv2.imread(str(Path(d) / "gray.png"), cv2.IMREAD_GRAYSCALE)
+        self.assertEqual((done.width, done.height), (1400, 2000))
+        self.assertGreater(int(np.percentile(gray[:, 1320:], 2)), 230)
+        self.assertGreater(int(np.percentile(gray[1910:], 2)), 230)
+        self.assertLess(int(gray[200:1800, 180:1200].min()), 90)
+
+    def test_print_cut_off_at_the_scans_edge_is_kept(self):
+        page = _page()
+        page[page > 200] = 254
+        self.assertTrue(np.array_equal(clear_edges(page[:, 300:]), page[:, 300:]))
+
+
 class StripsTest(unittest.TestCase):
     """Large pages are worked on a strip of rows at a time, which must not show."""
 
@@ -179,11 +256,65 @@ class StripsTest(unittest.TestCase):
         page = cv2.resize(_page(), (1237, 1811))  # no multiple of a strip, nor of the quarter-size copies
         page = (page * np.linspace(1, 0.75, 1811)[:, None]).astype(np.uint8)
         for image in (page, cv2.cvtColor(page, cv2.COLOR_GRAY2BGR)):
-            for step in (lambda im: straighten(im, 0.7, (0.6, -0.8)),):
+            for step in (flatten, lambda im: straighten(im, 0.7, (0.6, -0.8))):
                 strips = step(image).astype(int)
                 with mock.patch.object(opencv, "ROWS", 10_000):
                     whole = step(image)
                 self.assertLessEqual(int(np.abs(strips - whole).max()), 1)
+
+
+class PaperTest(unittest.TestCase):
+    """The paper is made evenly white; what is printed on it keeps its tones."""
+
+    def _shade(self, page: np.ndarray, lowest: float) -> np.ndarray:
+        """The page under light that falls off to `lowest` toward its right side."""
+        return np.clip(page * np.linspace(1, lowest, page.shape[1])[None, :], 0, 255).astype(np.uint8)
+
+    def _paper(self, page: np.ndarray) -> np.ndarray:
+        """Its tone in the margins, all around the print."""
+        sides = page[20:150], page[1850:1980], page[:, 20:150], page[:, 1250:1380]
+        return np.concatenate([side.ravel() for side in sides])
+
+    def test_toned_and_shaded_paper_becomes_white(self):
+        for page in (_page(), (_page() * 0.7).astype(np.uint8), self._shade(_page(), 0.6)):
+            self.assertGreaterEqual(int(np.percentile(self._paper(flatten(page)), 2)), 250)
+
+    def test_a_stain_goes_and_the_print_in_it_stays(self):
+        y, x = np.mgrid[0:2000, 0:1400]
+        stain = 1 - 0.35 * np.exp(-((y - 900) ** 2 + (x - 600) ** 2) / (2 * 250.0 ** 2))
+        even = flatten((_page() * stain).astype(np.uint8))
+        clean = flatten(_page())
+        self.assertLess(float(np.abs(even.astype(int) - clean).mean()), 3)
+
+    def test_a_dark_photograph_keeps_its_tones(self):
+        page = _page()
+        photo = np.tile(np.linspace(60, 140, 800, dtype=np.uint8), (900, 1))  # no paper shows in it
+        page[500:1400, 300:1100] = photo
+        for lowest in (1, 0.8):
+            got = flatten(self._shade(page, lowest))[500:1400, 300:1100].astype(float)
+            want = photo.astype(float) * 255 / 235
+            self.assertLess(float(np.abs(got - want)[60:-60, 60:-60].max()), 14)
+
+    def test_a_white_page_is_not_changed_again(self):
+        """Stage 6 whitens a gray scan's page that stage 1 made white: its pictures must not grow lighter."""
+        page = _page()
+        page[500:1400, 300:1100] = np.tile(np.linspace(60, 140, 800, dtype=np.uint8), (900, 1))
+        once = flatten(self._shade(page, 0.8))
+        self.assertLessEqual(int(np.abs(flatten(once).astype(int) - once).max()), 2)
+
+    def test_a_page_that_is_all_picture_is_left_alone(self):
+        page = np.full((2000, 1400), 235, np.uint8)
+        page[100:1900, 80:1320] = np.random.default_rng(1).integers(40, 120, (1800, 1240), np.uint8)
+        self.assertIsNone(paper_light(page))
+        self.assertTrue(np.array_equal(flatten(page), page))
+
+    def test_colors_lose_the_papers_cast_only(self):
+        page = cv2.cvtColor(_page(), cv2.COLOR_GRAY2BGR).astype(np.float32) * (0.72, 0.88, 0.94)
+        page[700:760, 300:900] = 0.9 * np.array((40, 40, 190))  # a red band
+        even = flatten(page.astype(np.uint8))
+        self.assertGreaterEqual(int(even[40:140, 40:1300].min()), 250)
+        b, g, r = even[730, 600].tolist()
+        self.assertTrue(r > 160 and b < 80 and g < 60, (b, g, r))
 
 
 if __name__ == "__main__":

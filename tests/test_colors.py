@@ -11,13 +11,13 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Book, Box, Glyph, Ink, Line, Page, PageImages, Region, RegionType, Word,
-                                       book_from_dict, book_to_dict)
+                                      book_from_dict, book_to_dict)
 from cassiodorus.stages.assets.color import color_page
 from cassiodorus.stages.assets.inks import find_inks
 from cassiodorus.stages.assets.opencv import OpenCvCropper
 from cassiodorus.stages.emit.alto import NS, page_to_alto
 from cassiodorus.stages.emit.latex_page import book_to_latex
-from cassiodorus.stages.preprocess.opencv import OpenCvPreprocessor
+from cassiodorus.stages.preprocess.opencv import OpenCvPreprocessor, flatten
 
 PAPER, BLACK, RED = (190, 220, 232), (45, 50, 55), (50, 45, 190)  # BGR: yellowed paper, scanned inks
 
@@ -124,7 +124,7 @@ class ColorPageTest(unittest.TestCase):
         [cleaned] = OpenCvPreprocessor().process(page, ws)
         self.assertAlmostEqual(cleaned.rotation, 1.0, delta=0.1)
         self.assertEqual(book_from_dict(book_to_dict(Book("b", "", "", pages=[cleaned]))).pages[0], cleaned)
-        color = cv2.cvtColor(color_page(cleaned, ws), cv2.COLOR_BGR2GRAY).astype(int)
+        color = flatten(cv2.cvtColor(color_page(cleaned, ws), cv2.COLOR_BGR2GRAY)).astype(int)  # as stage 1 evens it
         gray = cv2.imread(str(ws.abs(cleaned.images.gray)), cv2.IMREAD_GRAYSCALE).astype(int)
         self.assertLess(np.abs(color - gray)[50:-50, 50:-50].mean(), 2.0)
 

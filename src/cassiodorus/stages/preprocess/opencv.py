@@ -1,4 +1,4 @@
-"""Stage 1 with OpenCV and NumPy: grayscale, scale, deskew, even out uneven lighting,
+"""Stage 1 with OpenCV and NumPy: grayscale, scale, deskew, make the paper evenly white,
 black-and-white copy.
 
 Scale: small print on low-resolution scans is enlarged so its letters reach about TARGET_LETTER pixels
@@ -24,6 +24,19 @@ MAX_SKEW_DEG = 4.0
 BED_LEVEL = 0.55  # share of the paper's gray level under which an area is scanner bed, not paper
 BED_BAND = 0.15  # share of the scan's height and width, at each side, that bed may cover
 GLARE_LEVEL = 1.25  # share of the paper's gray level over which an area is a white background, not paper
+EDGE_BAND = 0.08  # share of the scan's height and width, at each side, that the edges of the leaves below may cover
+EDGE_SIZE = 620  # pixels of the page's longer side at which these edges are looked for, at least a quarter of the scan
+EDGE_BUSY = 0.5  # share of a row or column along the scan's edge that is dark where there is no page any more
+EDGE_CLEAN = 0.05  # ...and up to which it is clean paper
+EDGE_LONG = 0.15  # share of the side from which a stroke along it counts: the edge of a leaf, not print beside it
+EDGE_STROKES = 0.2  # share of the row such strokes must cover: faint print is as dark in all, but in short strokes
+EDGE_INK = 0.75  # share of the paper's brightness under which a short stroke is print, not the gray beside a leaf
+                 # (dev, 937 pages: 1 word covered; 5 at 0.65, 16 at 0.55; the edges equally clean)
+EDGE_PRINT = 0.006  # share of a row with such strokes from which print begins
+EDGE_PRINTED = 0.4  # share of a row's dark that they make up in a line of print outside the shadow (0.6 to 0.8), not in
+                    # the grain of a table (dev: up to 0.26)
+LABEL_EVEN = 3  # gray levels a strip added to the scan (a library's label) varies by at most, its text aside
+LABEL_STEP = 0.04  # share of the paper's brightness by which its tone is another
 SKEW_SIZE = 1500  # longer side, in pixels, of the page skew is measured on
 SKEW_BORDER = 0.08, 0.1  # share of the height and of the width left out at each side
 SKEW_EDGES = 40_000  # stroke edges used, an even sample of more
@@ -59,10 +72,15 @@ MAX_SCALE = 3.0
 MIN_ROTATION = 0.15  # degrees of skew below which the page is not rotated: smaller skew drifts a few pixels
 # across a column, which Tesseract absorbs, while rotating resamples every pixel (Missale sample: 0.05° rotations
 # cost 1 to 4 points of CER; dev, 850 pages: 0.15 a little better than 0.2, 4.421% -> 4.419%)
+PAPER_SLOPE = 3.0  # shares of its brightness the paper may lose over the page's length: the steepest shadow or stain
+PAPER_EDGE = 0.12  # share of the paper's brightness by which an area is darker than that: a picture
+PAPER_BARE = 0.88  # share of the paper's brightness from which a spot has no print on it
+PAPER_HIDDEN = 0.6  # share of the page under pictures from which its paper is not known
+SHADOW_SPREAD = 40  # gray levels of background variation above which the page lies in shadow (dev:
+# one photographed Vietnamese book at 68; all other books 34 or less)
 ROWS = 256  # rows of a page worked on at a time where a step needs several numbers per pixel: large pages have
 # 30 million pixels, and several are cleaned at once
-FLATTEN_SPREAD = 40  # gray levels of background variation above which the lighting is evened out (dev:
-# one photographed Vietnamese book at 68; all other books 34 or less)
+FLATTEN_SPREAD = -1  # the variation above which the paper is evened out; -1 = always
 
 
 def letter_height(gray: np.ndarray) -> float:
@@ -107,6 +125,64 @@ def clear_bed(gray: np.ndarray) -> np.ndarray:
         gray = gray.copy()
         gray[bed] = round(paper)
     return gray
+
+
+def clear_label(gray: np.ndarray) -> np.ndarray:
+    """The page with the strips at its edges painted as paper that were added to the scan, with a library's label
+    on them or none: scanned paper is never one even tone from side to side."""
+    paper = float(np.percentile(gray[::8, ::8], 60))
+    out = gray
+    for side in range(4):
+        view = np.rot90(out, side)  # each side in turn on top
+        low, tone, high = np.percentile(view[:int(len(view) * BED_BAND), ::4], (25, 50, 90), axis=1)
+        added = (high - low <= LABEL_EVEN) & (np.abs(tone - paper) > LABEL_STEP * paper)
+        deep = len(added) if added.all() else int(added.argmin())
+        if deep:
+            if out is gray:
+                out = gray.copy()
+                view = np.rot90(out, side)
+            view[:deep + 2] = round(float(np.median(view[deep + 2:deep + 22])))  # the paper beside it, light or dark
+    return out
+
+
+def clear_edges(gray: np.ndarray) -> np.ndarray:
+    """An evenly white page with the edges of the leaves below it, or of the scanner, painted as paper: narrow
+    strips along the scan's edge that are dark over most of its length, as far as clean paper, or as print."""
+    scale = min(max(0.25, EDGE_SIZE / max(gray.shape)), 1.0)  # on a small scan a quarter runs the letters together
+    small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    paper = float(np.percentile(small, 60))
+    dark, ink = (small < 0.93 * paper).astype(np.float32), small < EDGE_INK * paper
+    out = gray
+    for side in range(4):
+        turned = np.ascontiguousarray(np.rot90(dark, side))
+        gap = max(len(turned) // 100, 3)
+        turned = turned[:int(len(turned) * EDGE_BAND) + gap]
+        along = np.ones((1, max(int(EDGE_LONG * turned.shape[1]), 3)), np.uint8)
+        strokes = cv2.morphologyEx(turned, cv2.MORPH_OPEN, along)
+        print_share = (np.rot90(ink, side)[:len(turned)] & (strokes == 0)).mean(1)
+        share = turned.mean(1)
+        clean = np.convolve(share <= EDGE_CLEAN, np.ones(gap), "valid") >= gap
+        deep = int(clean.argmax()) if clean.any() else len(share)
+        lines = np.flatnonzero((print_share[:deep] > EDGE_PRINT) & (print_share[:deep] > EDGE_PRINTED * share[:deep]))
+        if len(lines):  # what stands further in than a line of print is printed too: a staff, a rule
+            deep = int(lines[0])
+        busy = np.flatnonzero((share[:deep] - print_share[:deep] >= EDGE_BUSY)
+                              & (strokes[:deep].mean(1) >= EDGE_STROKES))
+        if not len(busy):
+            continue
+        printed = np.flatnonzero(print_share[busy[-1] + 1:deep] > EDGE_PRINT)
+        if len(printed):  # lines that begin or end in the shadow
+            rows = int((busy[-1] + 1 + printed[0]) / scale)
+        elif len(lines):
+            rows = int(deep / scale)
+        elif clean.any():
+            rows = int((deep + 1) / scale)
+        else:
+            continue
+        if out is gray:
+            out = gray.copy()
+        np.rot90(out, side)[:rows] = round(paper)
+    return out
 
 
 def _stroke_edges(gray: np.ndarray, border: tuple[float, float] = SKEW_BORDER,
@@ -321,12 +397,12 @@ def _background(gray: np.ndarray) -> np.ndarray:
     """The paper without its ink, at a quarter of the size: a closing wider than a letter removes the
     dark text and keeps the slow changes of lighting."""
     small = cv2.resize(gray, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
-    k = max(small.shape) // 25 | 1
+    k = max(small.shape[:2]) // 25 | 1
     return cv2.morphologyEx(small, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
 
 
-def uneven(gray: np.ndarray, spread: float = FLATTEN_SPREAD) -> bool:
-    """Whether the paper's brightness varies by more than FLATTEN_SPREAD gray levels across the central
+def uneven(gray: np.ndarray, spread: float = SHADOW_SPREAD) -> bool:
+    """Whether the paper's brightness varies by more than `spread` gray levels across the central
     80% of the page (5th to 95th percentile): a photographed page under uneven light."""
     bg = _background(gray)
     h, w = bg.shape
@@ -334,11 +410,79 @@ def uneven(gray: np.ndarray, spread: float = FLATTEN_SPREAD) -> bool:
     return float(np.percentile(middle, 95) - np.percentile(middle, 5)) > spread
 
 
-def flatten(gray: np.ndarray) -> np.ndarray:
-    """Divide the page by its background, so the paper is evenly white and ink keeps its contrast."""
-    bg = cv2.GaussianBlur(_background(gray).astype(np.float32), (0, 0), 3)
-    bg = cv2.resize(bg, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_LINEAR)
-    return np.clip(gray.astype(np.float32) / np.maximum(bg, 1) * 255, 0, 255).astype(np.uint8)
+def _hidden(level: np.ndarray) -> np.ndarray:
+    """Where a picture hides the paper, on a small copy of the page without its print. Light, shadow and stains
+    change the paper's tone gradually; a picture starts at an edge. So an area is a picture when it is darker than the
+    paper around it could have become over that distance, or is enclosed by such an area."""
+    paper = float(np.percentile(level, 85))
+    step = PAPER_SLOPE * paper / max(level.shape)
+    could = level.astype(np.float32)  # the darkest the paper can be at each place, by the paper around it
+    for _ in range(int(paper / step) + 1):
+        could = np.maximum(could, cv2.dilate(could, np.ones((3, 3), np.uint8)) - step)
+    dark = cv2.dilate((level < could - PAPER_EDGE * paper).astype(np.uint8), np.ones((3, 3), np.uint8))
+    outlines, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    return cv2.drawContours(dark, outlines, -1, 1, cv2.FILLED).astype(bool)
+
+
+def _across(level: np.ndarray, hidden: np.ndarray) -> np.ndarray:
+    """level with its hidden parts filled from what surrounds them, smoothly: each scale of blur fills what the
+    finer ones left."""
+    seen = (~hidden).astype(np.float32)
+    seen_in = seen[..., None] if level.ndim == 3 else seen
+    out, left, sigma = level.astype(np.float32).copy(), hidden.copy(), 2.0
+    while left.any() and sigma < 2 * max(level.shape):
+        amount = cv2.GaussianBlur(seen, (0, 0), sigma)
+        tone = cv2.GaussianBlur(level.astype(np.float32) * seen_in, (0, 0), sigma)
+        now = left & (amount > 0.05)
+        weight = np.maximum(amount, 1e-6)
+        out[now] = (tone / (weight[..., None] if level.ndim == 3 else weight))[now]
+        left &= ~now
+        sigma *= 2
+    soft = cv2.GaussianBlur(out, (0, 0), 2)
+    out[hidden] = soft[hidden]
+    return out
+
+
+def paper_light(image: np.ndarray) -> np.ndarray | None:
+    """The paper's tone all over the page (gray, or each color channel), as if nothing were printed on it, at a
+    quarter of the page's size; None when pictures hide most of the page, so that its paper cannot be known."""
+    tone = _background(image)
+    level = tone if tone.ndim == 2 else cv2.cvtColor(tone, cv2.COLOR_BGR2GRAY)
+    size = max(tone.shape[1] // 4, 8), max(tone.shape[0] // 4, 8)
+    hidden = _hidden(cv2.resize(level, size, interpolation=cv2.INTER_AREA))
+    if hidden.mean() > PAPER_HIDDEN:
+        return None
+    light = _across(cv2.resize(tone, size, interpolation=cv2.INTER_AREA), hidden)
+    light = cv2.resize(light, (tone.shape[1], tone.shape[0]), interpolation=cv2.INTER_LINEAR)
+    # beside a picture the paper's own fine changes are known; under it only the smooth ones are
+    cover = cv2.resize(hidden.astype(np.float32), (tone.shape[1], tone.shape[0]), interpolation=cv2.INTER_LINEAR)
+    cover = cover if tone.ndim == 2 else cover[..., None]
+    light = cv2.GaussianBlur(tone.astype(np.float32) * (1 - cover) + light * cover, (0, 0), 3)
+    # the closing follows the brightest grain of the paper: white is its usual tone
+    small = cv2.resize(image, (tone.shape[1], tone.shape[0]), interpolation=cv2.INTER_AREA) / np.maximum(light, 1)
+    bare = small[(small if small.ndim == 2 else small.min(2)) > PAPER_BARE]
+    if len(bare):
+        light *= np.minimum(np.median(bare, axis=0), 1).astype(np.float32)
+    return light
+
+
+def flatten(image: np.ndarray) -> np.ndarray:
+    """The page over its paper's tone: the paper is evenly white, ink keeps its contrast and pictures their tones."""
+    light = paper_light(image)
+    if light is None:
+        return image
+    light = np.maximum(light, 1)
+    h, w = image.shape[:2]
+    down, across = light.shape[0] / h, light.shape[1] / w
+    x = (np.arange(w, dtype=np.float32) + 0.5) * across - 0.5  # as cv2.resize lays a small image over a large one
+    out = np.empty_like(image)
+    for top in range(0, h, ROWS):
+        part = image[top:top + ROWS]
+        y = (np.arange(top, top + len(part), dtype=np.float32) + 0.5) * down - 0.5
+        tone = cv2.remap(light, np.tile(x, (len(part), 1)), np.tile(y[:, None], (1, w)), cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_REPLICATE)
+        out[top:top + ROWS] = np.clip(part / tone * 255, 0, 255)
+    return out
 
 
 def sauvola(gray: np.ndarray, dpi: float, k: float = 0.2) -> np.ndarray:
@@ -393,8 +537,15 @@ class OpenCvPreprocessor:
                 factor = min(self.target_letter / letters, MAX_SCALE)
                 gray = cv2.resize(gray, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
                 dpi *= factor
-        if not uneven(gray, self.flatten_spread):  # in shadow, paper is as dark as a scanner bed
+        gray = clear_label(gray)
+        shadowed = uneven(gray)
+        if not shadowed:  # in shadow, paper is as dark as a scanner bed: there it is cleared once the paper is even
             gray = clear_bed(gray)
+        if uneven(gray, self.flatten_spread):  # Tesseract's own threshold loses text at the dark side of such pages
+            gray = flatten(gray)
+            if shadowed:
+                gray = clear_bed(gray)
+            gray = clear_edges(gray)
         angle = estimate_skew(gray)
         if abs(angle) < self.min_rotation:
             angle = 0.0
@@ -404,8 +555,6 @@ class OpenCvPreprocessor:
             level = straighten(gray, angle, lean)
         curl = estimate_curl(level)
         gray = straighten(gray, angle, lean, curl) if curl else level
-        if uneven(gray, self.flatten_spread):  # Tesseract's own global threshold loses text at the dark side of such pages
-            gray = flatten(gray)
         out = master.parent
         _write_if_changed(out / "gray.png", gray)
         _write_if_changed(out / "bilevel.png", sauvola(gray, dpi))

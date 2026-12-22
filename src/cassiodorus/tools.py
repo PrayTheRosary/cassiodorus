@@ -163,7 +163,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       when that cannot be true, stages/preprocess/resolution.py);
     target_letter = median letter height in pixels that small print is scaled up to (0 = off);
     min_rotation = degrees of skew below which a page is not rotated; flatten_spread = background
-      brightness spread (gray levels) above which uneven lighting is evened out;
+      brightness spread (gray levels) above which the paper is evened out (default: always);
     tessdata = folder of Tesseract models to use instead of the system ones;
     engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface);
     second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading

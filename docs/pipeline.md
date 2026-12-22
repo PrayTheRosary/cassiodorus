@@ -199,15 +199,30 @@ estimate is 11% off at the median. A large folio cannot be told from its pixels:
    the gutter. Known limit: where the white gap between
    two columns is not recognized (4 of 59 pages of the Missale), the columns are measured as one, and one of them may
    be moved as a whole by a pixel or two (index 38: 2 px).
-4. **Even out lighting.** When the paper's brightness varies by more than 40 gray levels across the
-   central 80% of the page (a photographed page under uneven light), the page is divided by its
-   background, estimated with a morphological closing at quarter size.
+4. **Make the paper white.** Every page is divided by the tone of its paper, so shadows, stains and yellowing go
+   and what is cut from the page has no ground of its own on the finished one (`paper_light`, `flatten`). The tone comes
+   from a morphological closing at quarter size, which takes the print away. A dark picture would pass for dark
+   paper there and be bleached. But light and stains change gradually and a picture starts at an edge: an area darker
+   than the paper around it could have become over that distance counts as a picture, and the paper under it is
+   filled in from what surrounds it. A page that is mostly picture is left as it is. The three liturgical
+   books with red print keep their inks (at most 2 red letters more or fewer on a page).
+   **What lies outside the page** goes with it, since on white paper it would be read or cut out as a picture: the
+   scanner bed (on a page in shadow only once the paper is even: before, the paper is as dark as the bed, and left
+   dark, a table around the page moves Tesseract's threshold until faint print breaks up), strips added to the scan
+   with a library's label (`clear_label`: one even tone from side to side), and the edges of the leaves below
+   (`clear_edges`: narrow strips along the scan's edge, dark over most of its length, up to clean paper or print). A
+   long dark line with print on its outer side is no such edge but a staff or a rule, and stays: without this check the
+   words under the last staff of a missal's page went with it. Known limit: on a small scan, letters that stand in the
+   gutter's shadow can lose about 3 pixels (Missale 1962, p. 342). Dirt that does not reach the scan's edge, or runs
+   along less than half of it, also stays. This
+   step comes first, so that the turn, the lean and the curl are measured on the clean page.
+   `--set preprocess.flatten_spread=40` evens only pages whose brightness varies by more than 40 gray levels, as before.
 5. **Binarize.** Sauvola thresholding makes the black-and-white copy, in the gray copy's frame. The
    local mean and spread come from OpenCV box filters; scikit-image's version gave the same pixels
    but ran slower on several threads than on one.
 
 The master is kept untouched. Spreads (two pages in one image) are not split yet, a page is not
-dewarped beyond its lean and curl, and the scan's edges are not cropped.
+dewarped beyond its lean and curl, and margins are left as they are on each scan.
 
 ## Stage 2: Layout, and the book probe
 
@@ -717,8 +732,9 @@ Paragraphs, headings, footnote links and line-end hyphens are not yet analyzed.
 
 Figures, and regions kept as images, are cropped into `out/images/` (`stages/assets/opencv.py`): from the
 master, turned and scaled as stage 1 did it, when the scan is in color (`stages/assets/color.py`), else from the
-cleaned grayscale image. The page's paper is made white, except on a page that shows none (a dark plate to its
-edges). The decoration layer of stage 3 keeps its transparency and gets the page's colors.
+cleaned grayscale image. The page's paper is made white as in stage 1, channel by channel, wherever the page is
+stained or in shadow, except on a page that shows none (a dark plate to its edges). The decoration layer of stage 3
+keeps its transparency and gets the page's colors.
 
 **Inks** (`stages/assets/inks.py`). Rubrics are red in liturgical books, and the finished book has to show it:
 
