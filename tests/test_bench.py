@@ -1,12 +1,13 @@
-"""The benchmark's reruns from a later stage, and the typeset score."""
+"""The benchmark's reruns from a later stage, comparing runs, and the typeset score."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 import numpy as np
 
-from cassiodorus.offline.evaluation.bench import _copy_base, run_bench
+from cassiodorus.offline.evaluation.bench import _copy_base, compare_runs, run_bench
 from cassiodorus.offline.evaluation.typeset import line_overlap
 
 
@@ -28,6 +29,19 @@ class RerunTest(unittest.TestCase):
     def test_a_later_start_needs_a_base_run(self):
         with self.assertRaises(ValueError):
             run_bench(Path("corpus"), Path("unused"), "dev", None, 0, 12, 1, {}, first=4)
+
+
+class CompareTest(unittest.TestCase):
+    def test_a_book_that_failed_in_one_run_is_named(self):
+        page = {"page": 1, "role": "core", "body": {"chars": 100, "errors": 4}}
+        with tempfile.TemporaryDirectory() as tmp:
+            for run, rows in (("old", [{"book": "a", **page}, {"book": "b", **page}, {"book": "c", "error": "no scan"}]),
+                              ("new", [{"book": "a", **page}, {"book": "b", "error": "ValueError: empty"}])):
+                (Path(tmp) / run).mkdir()
+                (Path(tmp) / run / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            out = compare_runs(Path(tmp) / "old", Path(tmp) / "new")
+        self.assertIn("b failed in new: ValueError: empty", out)
+        self.assertNotIn("c failed", out)  # scored in neither
 
 
 class LineOverlapTest(unittest.TestCase):

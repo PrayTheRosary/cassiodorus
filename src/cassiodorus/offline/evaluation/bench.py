@@ -452,8 +452,16 @@ def _page_scores(run_dir: Path) -> dict[tuple[str, int], dict]:
     return {(r["book"], r["page"]): r for r in rows if "body" in r}
 
 
+def _failures(run_dir: Path) -> dict[str, str]:
+    """The books of a run of which no page was scored, and why."""
+    rows = [json.loads(line) for line in (run_dir / "results.jsonl").open()]
+    scored = {r["book"] for r in rows if "body" in r}
+    return {r["book"]: r["error"] for r in rows if "error" in r and r["book"] not in scored}
+
+
 def compare_runs(a_dir: Path, b_dir: Path) -> str:
-    """Adjusted CER of two runs, per book and in total, on the pages both scored."""
+    """Adjusted CER of two runs, per book and in total, on the pages both scored; and which books failed in only
+    one of them, since the totals leave them out."""
     a, b = _page_scores(a_dir), _page_scores(b_dir)
     common = sorted(a.keys() & b.keys())
     books: dict[str, list[tuple[str, int]]] = defaultdict(list)
@@ -470,6 +478,10 @@ def compare_runs(a_dir: Path, b_dir: Path) -> str:
         row(book[:60], books[book])
     core = [k for k in common if a[k]["role"] == "core"]
     row("**core**", core)
+    for run, other in ((a_dir, b), (b_dir, a)):
+        scored = {book for book, _ in other}
+        lines += [f"\n**Left out:** {book} failed in {run.name}: {why}"
+                  for book, why in sorted(_failures(run).items()) if book in scored]
     return "\n".join(lines)
 
 
