@@ -124,6 +124,11 @@ numbered differently; newspapers transcribed only in part), with the reason; the
 It also reports, instead of scoring, any page that matches another gold page better than its own or
 whose gold covers only part of the page, by its own account (a table left out) or judging by what was read.
 
+`corpus/typefaces.csv` says which typeface a book is set in, as far as we could tell (so far 11 books, a pilot):
+`level` is `exact face`, `family` (a design many foundries sold) or `class only`, with the evidence, the nearest
+free font to compare ours with, and what would settle the question. The Missale of 1852 in it is a test book
+outside the corpus.
+
 ## Training
 
 Recognizers are fine-tuned on the train split only. `cassiodorus lines` runs the pipeline on train
@@ -183,7 +188,7 @@ the dev split and score the test split only at checkpoints.
 | `src/cassiodorus/stages/assets/` | Stage 6: crops of figures and of regions kept as images |
 | `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX, quality report |
 | `src/cassiodorus/tools.py` | Tool slots (`Toolkit`), their interfaces, `default_toolkit` (the approved tools) and `open_resources` |
-| `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the typeset pages' ink against the scan, the benchmark runner |
+| `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the typeset pages' ink against the scan, rebuilt fonts against reference fonts, the benchmark runner |
 | `src/cassiodorus/offline/training/` | Training lines from gold pages; Tesseract fine-tuning |
 | `corpus/` | Catalog, selection and download scripts for the gold-standard corpus |
 

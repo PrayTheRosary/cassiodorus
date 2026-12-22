@@ -782,6 +782,15 @@ that grow with the book do not show on a sample.
 folders, and `--typeset` also compiles the pages and scores each text line's ink against the scan's
 (`offline/evaluation/typeset.py`); with `typography.fonts=1` that measures the rebuilt fonts.
 
+`python -m cassiodorus.offline.evaluation.typefaces REBUILT.otf REFERENCE.otf` holds a rebuilt font against another font
+at the same x-height: proportions, stems and hairlines, and letter by letter the outlines (ink shared, weight, shape,
+rounded corners), widths and side bearings, with the letters missing or mistaken. `--work WORK --style s0` also holds
+both against the letters on the book's own pages, and `--picture OUT.png` draws them side by side. The nearest free
+font for a book is in `corpus/typefaces.csv`, but a revival is a redrawing: only a page set in a known font shows
+what the font builder itself changes. `--typeset` scores against the black-and-white page, where sharp gray scans get
+up to a quarter more ink than half way between paper and ink (Kafka 1925: 24%), so there it prefers a font that is too
+fat; this comparison reads the gray page.
+
 `cassiodorus bench` runs stages 0-5 on gold pages of corpus books and scores body text and page
 furniture separately with strict and adjusted character error rates; "perfect" means zero adjusted
 errors. Gold is the text printed on the page, so `offline/evaluation/gold.py` drops what a transcription adds: notes

@@ -106,6 +106,17 @@ binding and stay separate programs.
 | --- | --- | --- | --- |
 | FreeSerif (GNU FreeFont) | TeX Live; also `fonts-freefont-otf` 20211204 | GPL-3.0-or-later with the font exception (embedding in documents does not make them GPL) | placeholder text font in the LaTeX output until rebuilt fonts exist |
 
+Fonts that rebuilt fonts are compared with (`offline/evaluation/typefaces.py`, `corpus/typefaces.csv`). None is part of
+the project or needed to run it; those from the Google Fonts repository are loaded from a downloaded file.
+
+| Font | Source | License |
+| --- | --- | --- |
+| Old Standard | TeX Live `oldstandard` | OFL-1.1 |
+| yfrak | TeX Live `yfonts-otf` | OFL-1.1 |
+| UnifrakturMaguntia | Google Fonts repository | OFL-1.1 |
+| IM Fell English | TeX Live `imfellenglish` | OFL-1.1 |
+| Libre Caslon Text | Google Fonts repository | OFL-1.1 |
+
 ## Models
 
 All models are git-ignored and live under `models/`.
