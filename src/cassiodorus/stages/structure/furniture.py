@@ -36,6 +36,7 @@ LINE_NUMBER = re.compile(r"^\d{1,4}$")  # a verse or line count printed in the m
 NUMBER_GAP = 2.5  # ...set off from its line's text by at least this many line heights
 COLUMN = 3  # numbers under each other that show whether they count lines...
 NEIGHBOURS = 1.5  # ...which they do not when they stand this few line pitches apart, on neighbouring rows
+SPECK = 0.6  # one or two letters read with less confidence than this, alone on their line, are a mark on the paper
 EDGE = 2.0  # line heights by which the starts of the lines to the right of such a column differ
 
 
@@ -76,6 +77,14 @@ def _rows(lines: list[Line]) -> list[list[Line]]:
     return rows
 
 
+def _is_speck(line: Line) -> bool:
+    """A mark on the paper read as a line: signs without a letter or figure, or one or two letters read badly."""
+    text = line.text.strip()
+    if len(text) > 2 or NUMBER.match(text):
+        return False
+    return not any(ch.isalnum() for ch in text) or max((w.confidence for w in line.words), default=0.0) < SPECK
+
+
 def _furniture_lines(lines: list[Line], page_height: int, book_top: float | None = None,
                      capitals: bool = False) -> dict[str, RegionType]:
     """Line id -> furniture type, for the lines at the page's top and bottom edges.
@@ -83,7 +92,8 @@ def _furniture_lines(lines: list[Line], page_height: int, book_top: float | None
     At each edge, furniture is the shortest run of rows of short lines (at most MAX_TOP or MAX_BOTTOM
     rows) set off from the text block by at least PITCH normal line pitches (top to top). A top run must
     start in the page's TOP_BAND, or near book_top, where the book's pages usually begin (scans with wide
-    margins). capitals: the book's running headers are set in capitals (`_capital_headers`).
+    margins). capitals: the book's running headers are set in capitals (`_capital_headers`). At the top,
+    specks count for nothing: one below a header would fill the gap that sets it off.
     """
     if len(lines) < 4:
         return {}
@@ -99,14 +109,16 @@ def _furniture_lines(lines: list[Line], page_height: int, book_top: float | None
     top = TOP_BAND * page_height
     if book_top is not None:
         top = max(top, book_top + TOP_SLACK * page_height)
-    for k in range(min(MAX_TOP, len(rows) - 1)):
-        run = [ln for row in rows[:k + 1] for ln in row]
-        if ys[0] > top:
+    clean = _rows([ln for ln in lines if not _is_speck(ln)])
+    starts = [min(ln.box.y for ln in row) for row in clean]
+    for k in range(min(MAX_TOP, len(clean) - 1)):
+        run = [ln for row in clean[:k + 1] for ln in row]
+        if starts[0] > top:
             break
         # a header with its page number at one end may be as long as a text line
         if not all(len(ln.text) <= SHORT * chars or EDGE_NUMBER.search(ln.text) for ln in run):
             break
-        gap = ys[k + 1] - ys[k]
+        gap = starts[k + 1] - starts[k]
         kinds = {ln.id: _kind_at_top(ln.text, capitals) for ln in run}
         if gap >= PITCH * pitch or (gap >= HEADER_PITCH * pitch and all(kinds.values())):
             if all(kinds.values()):

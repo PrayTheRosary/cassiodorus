@@ -643,7 +643,9 @@ either:
   capitals.
 
 At most two rows at the top and two at the bottom are considered. Numbers standing alone in the margin
-beside the text are verse or line numbers.
+beside the text are verse or line numbers. A mark on the paper read as a line (signs only, or one or two letters read
+with less than 0.6) counts for nothing at the top: between a header and the text it filled the gap that sets the header
+off, and three dev pages had theirs in the text.
 
 Numbers under each other can also belong to the text: the page numbers of a table of contents, the figures of a table.
 Line numbers count lines, so they never stand on neighbouring rows, nor rise faster than the lines between them. A

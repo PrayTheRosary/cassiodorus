@@ -148,6 +148,19 @@ class FurnitureTest(unittest.TestCase):
         page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
         self.assertEqual(mark_furniture(page)[1], 0)
 
+    def test_a_speck_under_a_header_does_not_hide_it(self):
+        body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
+
+        def kinds(mark: str, confidence: float) -> list[RegionType]:
+            speck = Line("s", Box(700, 230, 40, 30), [Word(mark, Box(700, 230, 40, 30), confidence=confidence)])
+            region = Region("r0", RegionType.TEXT, Box(100, 160, 1500, 1500),
+                            [_line(0, 160, "116 Alexander Hamilton."), speck] + body, reading_order=0)
+            page, _ = mark_furniture(Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region]))
+            return [r.type for r in page.regions]
+        for mark, confidence in (("©", 0.9), ("==", 0.4), ("Q", 0.3)):
+            self.assertEqual(kinds(mark, confidence), [RegionType.RUNNING_HEADER, RegionType.TEXT], mark)
+        self.assertEqual(kinds("Q", 0.9), [RegionType.TEXT])  # a letter read well may be a heading
+
     def test_spaced_header_number_stays_with_header(self):
         body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
         header = Line("h", Box(100, 160, 2300, 50), [Word("12", Box(100, 160, 80, 50)),
