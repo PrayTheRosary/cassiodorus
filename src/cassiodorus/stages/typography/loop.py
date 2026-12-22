@@ -10,7 +10,8 @@ Each pass:
    as a map of where the fit is poor, and reassign glyphs to their best prototype, split clusters
    holding two shapes, merge clusters whose prototypes converged, re-cut glyphs that are touching or
    broken, and set aside outliers (blots, damage) so they do not blur a prototype;
-4. build one OpenType font per style from its clusters (merged shapes, traced outlines, metrics);
+4. build one OpenType font per style from its clusters (merged shapes, traced outlines, metrics); only after
+   the last pass while no part reads the fonts of the pass before (TypographyParts.fonts_each_pass);
 5. re-set every line in the rebuilt fonts and compare it with the scan;
 6. correct glyphs whose image disagrees with their label (e.g. a cluster member that matches 'e' better).
 
@@ -112,6 +113,8 @@ class TypographyParts:
     fonts: FontBuilder
     comparer: LineComparer
     corrector: Corrector
+    fonts_each_pass: bool = True  # whether a part reads the fonts of the pass before; if none does, they are
+    # built once, after the last pass: a book's fonts take minutes
 
 
 @dataclass
@@ -146,6 +149,16 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
                   reread: Callable[[list[WordRef]], int] | None = None) -> LoopReport:
     """Run the passes described above. `reread` reads the given words again and returns how many changed."""
     report = LoopReport()
+
+    def build(styles: list[TextStyle], iteration: int) -> list[Font]:
+        began = time.monotonic()
+        fonts = [parts.fonts.build(book, style, iteration, workspace) for style in styles]
+        for style, font in zip(styles, fonts):
+            style.font_id = font.id
+        book.styles, book.fonts = styles, fonts
+        log.info("typography pass %d: %d fonts built (%.1f s)", iteration, len(fonts), time.monotonic() - began)
+        return fonts
+
     lines = _text_lines(book)
     if not lines:
         report.stopped_because = "no text lines"
@@ -176,11 +189,9 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
         clusters = parts.glyphs.refine(book, fonts, matches, iteration, workspace)
         log.info("typography pass %d: %d clusters, %d cuts moved (%s)", iteration, clusters.clusters,
                  clusters.moved, took())
-        fonts = [parts.fonts.build(book, style, iteration, workspace) for style in labels.styles]
-        for style, font in zip(labels.styles, fonts):
-            style.font_id = font.id
-        book.styles, book.fonts = labels.styles, fonts
-        log.info("typography pass %d: %d fonts built (%s)", iteration, len(fonts), took())
+        if parts.fonts_each_pass:
+            fonts = build(labels.styles, iteration)
+            took()
         matches = [parts.comparer.compare(page, line, fonts, workspace) for page, line in lines]
         mean = sum(m.score for m in matches) / len(matches)
         log.info("typography pass %d: %d lines compared, mean match %.4f (%s)", iteration, len(matches), mean,
@@ -201,6 +212,8 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
         previous = mean
     else:
         report.stopped_because = "iteration cap"
+    if not parts.fonts_each_pass:
+        build(labels.styles, len(report.passes))
     log.info("typography: stopped after %d passes, %.1f s (%s)", len(report.passes), time.monotonic() - start,
              report.stopped_because)
     return report

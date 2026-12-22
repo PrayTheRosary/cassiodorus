@@ -65,8 +65,9 @@ Both runs shared the machine with benchmarks, so the times are rough.
 - Don't run a full recognition benchmark beside a whole-book run: the memory guard stopped the Missale that way.
 
 With rebuilt fonts (`typography.fonts=1`), the whole Missale runs through all stages (2026-12-22). Stage 4 took 1,923 s,
-and 1,617 s once prints were aligned in worker processes (same document; peak memory 8.8 GB). Aligning on the
-reduced canvas has since been added and is not in that figure. The finished LaTeX compiles in 1.5 GB (pipeline.md,
+1,617 s once prints were aligned in worker processes, and 1,285 s once they were aligned on the reduced canvas (peak
+memory 9.6 GB; each time a benchmark ran beside it). Fonts are now built once, after the last pass, not in each: about
+300 s less, not yet in that figure. The finished LaTeX compiles in 1.5 GB (pipeline.md,
 stage 7). Pages look close to the scans; what shows most is lines left as pictures, first words missing
 beside drop caps, and ǽ set as æ or left out (step 6).
 

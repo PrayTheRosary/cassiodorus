@@ -159,10 +159,10 @@ class ScriptedCorrector:
 
 
 class FontLoopTest(unittest.TestCase):
-    def loop(self, scores, corrections, labeler=None, reread=None, glyphs=None):
+    def loop(self, scores, corrections, labeler=None, reread=None, glyphs=None, fonts_each_pass=True):
         comparer = ScriptedComparer(scores)
         parts = TypographyParts(labeler or Labeler(), glyphs or Glyphs(), Builder(), comparer,
-                                ScriptedCorrector(comparer, corrections))
+                                ScriptedCorrector(comparer, corrections), fonts_each_pass)
         book = sample_book()
         return book, run_font_loop(book, Workspace(Path(tempfile.mkdtemp())), parts, 10, 0.002, POLICY, reread)
 
@@ -170,6 +170,12 @@ class FontLoopTest(unittest.TestCase):
         book, report = self.loop([0.80, 0.90, 0.9005], corrections=2)
         self.assertEqual([round(p.mean_match, 4) for p in report.passes], [0.8, 0.9, 0.9005])
         self.assertTrue(report.stopped_because.startswith("match gain"))
+        self.assertEqual((book.styles[0].font_id, book.fonts[0].iteration), ("f3", 3))
+
+    def test_fonts_no_part_reads_are_built_once(self):
+        labeler = Labeler()
+        book, report = self.loop([0.80, 0.90, 0.9005], corrections=2, labeler=labeler, fonts_each_pass=False)
+        self.assertEqual((len(report.passes), labeler.seen_fonts), (3, [0, 0, 0]))
         self.assertEqual((book.styles[0].font_id, book.fonts[0].iteration), ("f3", 3))
 
     def test_stops_when_stable(self):

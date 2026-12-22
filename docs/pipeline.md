@@ -350,6 +350,8 @@ Each pass of the loop:
    - set aside outliers (blots, damage).
 4. **Builds one OpenType font per style** from the clusters: merged shapes, outlines traced with
    potrace, metrics, kerning and mark anchors, written with fontTools.
+   Today's parts go by the clusters and never read the fonts of the pass before, so the fonts are built once,
+   after the last pass (`TypographyParts.fonts_each_pass`); the document is the same as with a build in each.
 5. **Re-sets every line** in the rebuilt fonts at its measured position and compares it with the scan.
 6. **Corrects glyphs** whose image fits another cluster better than its label (a "c" that is
    really an "e").

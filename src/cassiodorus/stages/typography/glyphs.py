@@ -822,4 +822,5 @@ def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1) -> 
     clusterer = ShapeClusterer(workers)
     return TypographyParts(SlantStyles() if fonts else OneStyle(), clusterer,
                            TracedFonts(clusterer, workers) if fonts else PlaceholderFonts(),
-                           ClusterFit(clusterer), NeighbourCorrector(clusterer) if correct else NoCorrections())
+                           ClusterFit(clusterer), NeighbourCorrector(clusterer) if correct else NoCorrections(),
+                           fonts_each_pass=False)  # all of them go by the clusters
