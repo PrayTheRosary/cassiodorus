@@ -146,6 +146,14 @@ DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its o
 
 ## Stage 1: Preprocess
 
+Many scans claim a resolution that cannot be true: a default of 72 dpi, which would make the pages 34 inches high, or 600
+dpi and pages as small as playing cards (27 of the 70 dev books). It gives the finished pages their size, and the
+black-and-white copy its window. When the claim would make a page's letters higher than 2.9 mm, or the page
+lower than 4.5 or higher than 24 inches, `stages/preprocess/resolution.py` estimates the resolution from the heights
+of letters and page, which vary little from book to book, and flags it. On the 43 books with believable claims the
+estimate is 11% off at the median. A large folio cannot be told from its pixels: state its resolution with
+`--set preprocess.dpi=N`.
+
 `stages/preprocess/opencv.py` makes the gray and black-and-white copies that later stages read:
 
 1. **Grayscale and scale.** Small print on low-resolution scans is enlarged until letters reach the

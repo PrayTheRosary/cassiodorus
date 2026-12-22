@@ -45,7 +45,8 @@ uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--bo
     # --from N: only stages N and later, on copies of the --same-as run's work folders (quick experiments)
     # --typeset: also compile the LaTeX and score each line's ink against the scan (IoU); with
     #   --set typography.fonts=1 this measures the rebuilt fonts
-    # --set options: target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
+    # --set options: preprocess.dpi=N (the scans' true resolution, where what they claim is wrong),
+    #   target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
     #   tesseract_models=script|lang|lang+script, engine=kraken, glyphs=0 (no glyph corrector),
     #   typography.fonts=1 (rebuild the typefaces)
 uv run cassiodorus lines --out corpus/lines/NAME [--pages 40]

@@ -159,6 +159,8 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       name or per language ("de:Latin_ce,*:Latin"); our fine-tuned models are the default when present
       (FINE_TUNED), unless tessdata is set;
     tesseract_frk = 1|0: add frk to the Fraktur model for German;
+    preprocess.dpi = the scans' true resolution, when what they claim is wrong (default: what they claim, or an estimate
+      when that cannot be true, stages/preprocess/resolution.py);
     target_letter = median letter height in pixels that small print is scaled up to (0 = off);
     min_rotation = degrees of skew below which a page is not rotated; flatten_spread = background
       brightness spread (gray levels) above which uneven lighting is evened out;

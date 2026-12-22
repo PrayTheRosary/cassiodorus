@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 SECTIONS: dict[str, tuple[str, ...]] = {
-    "preprocess": ("target_letter", "min_rotation", "flatten_spread"),
+    "preprocess": ("dpi", "target_letter", "min_rotation", "flatten_spread"),
     "tesseract": ("image", "models", "fraktur", "latin", "frk", "tessdata"),
     "recognize": ("engine", "second_reader", "decoration"),
     "kraken": ("device", "latn", "latf"),
