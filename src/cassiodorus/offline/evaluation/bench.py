@@ -302,6 +302,9 @@ def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str], first: i
     (out / "pages").mkdir(exist_ok=True)
     for page, n in zip(final.pages, numbers):
         gold = book.gold[n]
+        if gold.left_out:  # decided by the transcription alone, whatever was read
+            problems.append(f"page {n}: the gold leaves out {gold.left_out}")
+            continue
         body, furniture = _texts(page)
         prev_g, next_g = book.neighbours.get(n - 1), book.neighbours.get(n + 1)
         gold_body = split_word_adjust(gold.body, body, prev_g.body if prev_g else None,

@@ -22,7 +22,7 @@ from html.parser import HTMLParser
 _BLOCK = {"p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "table", "center", "dd", "dt",
           "blockquote", "pre", "hr", "ul", "ol", "dl", "section"}
 _SKIP_CLASSES = ("prp-page-qualityheader", "mw-editsection", "reference-text-hidden", "noprint", "ws-noexport",
-                 "mw-empty-elt", "mw-cite-backlink")
+                 "mw-empty-elt", "mw-cite-backlink", "Annotation")  # the last: notes by Wikisource's editors, not print
 _VOID = {"br", "hr", "img", "meta", "link", "input", "wbr", "col", "area", "base", "source"}
 
 
@@ -92,6 +92,7 @@ class PageGold:
 
     body: str
     furniture: str = ""
+    left_out: str = ""  # what the transcription itself says it does not hold ("a table"); "" when complete
 
 
 def wikisource_gold(full_html: str, body_html: str | None) -> PageGold:
@@ -118,6 +119,7 @@ _TEI_BLOCK = {"p", "head", "l", "lg", "item", "list", "table", "row", "cell", "t
               "byline", "docImprint", "argument", "closer", "opener", "salute", "signed", "dateline", "trailer",
               "quote", "sp", "speaker", "stage", "div", "figure", "label", "bibl"}
 BODY, NOTE, FW = "body", "note", "fw"
+_SMALL_GAPS = {"chars", "words"}  # units of a gap in the transcription that costs a few characters only
 
 
 class _TeiPages:
@@ -125,6 +127,7 @@ class _TeiPages:
 
     def __init__(self) -> None:
         self.parts: dict[tuple[int, str], list[str]] = {}
+        self.left_out: dict[int, str] = {}
         self.page: int | None = None
 
     def write(self, text: str, stream: str) -> None:
@@ -134,6 +137,11 @@ class _TeiPages:
     def walk(self, el: ET.Element, stream: str) -> None:
         tag = el.tag.removeprefix(TEI)
         tail = el.tail or ""
+        if self.page is not None:
+            if tag == "table" and not "".join(el.itertext()).strip():  # <table><row><cell/></row></table>
+                self.left_out[self.page] = "a table"
+            elif tag == "gap" and el.get("unit") not in _SMALL_GAPS:
+                self.left_out.setdefault(self.page, "a passage")
         if tag == "pb":
             m = re.match(r"#f(\d+)", el.get("facs", ""))
             self.page = int(m.group(1)) if m else (self.page or 0) + 1
@@ -182,7 +190,7 @@ def tei_pages(xml_bytes: bytes) -> dict[int, PageGold]:
         walker.walk_children(text, BODY)
     pages = sorted({n for n, _ in walker.parts})
     return {n: PageGold(_clean(walker.parts.get((n, BODY), []) + ["\n"] + walker.parts.get((n, NOTE), [])),
-                        _clean(walker.parts.get((n, FW), []))) for n in pages}
+                        _clean(walker.parts.get((n, FW), [])), walker.left_out.get(n, "")) for n in pages}
 
 
 # Raw wikitext of Wikisource pages (train books, which have no rendered gold): a plain reading good

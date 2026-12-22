@@ -105,7 +105,7 @@ to `download.py` and to `cassiodorus bench`.
 `corpus/excluded.csv` lists books whose gold cannot measure the pipeline (scan and transcription
 numbered differently; newspapers transcribed only in part), with the reason; the benchmark skips them.
 It also reports, instead of scoring, any page that matches another gold page better than its own or
-whose gold covers only part of the page.
+whose gold covers only part of the page, by its own account (a table left out) or judging by what was read.
 
 ## Training
 

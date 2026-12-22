@@ -87,9 +87,17 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    proofread text, from publishers, languages and layouts the corpus lacks. Keep a fixed part untouched
    as a fresh check that nobody tunes on. The user has been told they will see the list before anything
    is downloaded.
-3. **Error triage on dev.** Group errors by cause with a script, then work on the largest group. The
-   weakest milestone-1 strata: dictionaries 18.9%, Vietnamese 16.1%, Church Latin 11.4%, Italian 5.5%
-   (its tables), Fraktur 2.5%.
+3. **Errors on dev by cause** (2026-12-22, `runs/bench/arch-stop`; script: `runs/experiments/triage/triage.py RUN OUT`).
+   12 of the 850 core pages held 13% of the errors only because their transcription leaves out a table or a passage;
+   they are no longer scored (pipeline.md, "Measuring"). Core CER 4.405% on 850 pages is 3.894% on the 838 left.
+   - *Pataky* has 57% of what remains, at 27% CER. Its scan is damaged: lossy compression swapped letters for
+     look-alikes ("6ia Jugend"), and 72 regions were left as images because nothing read them with confidence. Look at
+     the other books by themselves (24,652 errors) or its noise hides every change. A better scan would be a
+     decision for the maintainer.
+   - Of the other books' errors, 22% are misread letters, 22% lost text, 15% extra text, 14% text in the wrong place,
+     10% garbled stretches; punctuation, digits, accents, spaces and case make up the rest.
+   - Lost text: the Vietnamese book, and notes by Wikisource's editors that were never printed (*Prosector*).
+   - Wrong place: side notes (*Documenti principali*), captions beside text (Krafft), columns (the Marburg newspaper).
 4. **Measure the decoration step on dev (task #22).** Stage 3 takes frames, ornaments and drop caps out of
    the text (pipeline.md, "Printed decoration"). It is on by default but **not yet measured on dev**: run
    `cassiodorus bench --same-as RUN --from 3` with `--set decoration=0` and `decoration=1`, and compare.

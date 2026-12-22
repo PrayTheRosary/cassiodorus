@@ -56,6 +56,17 @@ class GoldTest(unittest.TestCase):
         self.assertEqual(pages[1].furniture, "1")
         self.assertEqual((pages[2].body, pages[2].furniture), ("Zweite Seite.", "Wort"))
 
+    def test_tei_pages_say_what_they_leave_out(self):
+        pages = tei_pages(b"""<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><body>
+<pb facs="#f0001"/><p>Die Tabelle gibt an:</p><table><row><cell/></row></table>
+<pb facs="#f0002"/><p>Mit <gap reason="illegible" unit="chars" quantity="2"/>en.</p><table><row><cell>1</cell></row></table>
+<pb facs="#f0003"/><p>Anzeigen.</p><gap reason="insignificant"/>
+</body></text></TEI>""")
+        self.assertEqual([pages[n].left_out for n in (1, 2, 3)], ["a table", "", "a passage"])
+
+    def test_editors_notes_are_not_print(self):
+        self.assertEqual(html_to_text('<p>Fig. 1.</p><span class="Annotation">[Nicht gemeinfrei.]</span>'), "Fig. 1.")
+
     def test_html_text_and_furniture_split(self):
         full = ('<div class="prp-page-qualityheader">validated</div><div><p>116</p><p>Hamilton.</p></div>'
                 '<p>Erste<br/>Zweite <i>Zeile</i></p>')
