@@ -519,24 +519,34 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    repeatably on the three dev books (English, French, Fraktur), the template search is worth 0.581 → 0.596, 0.612 → 0.627 and
    0.540 → 0.596; keeping 85% rather than 70% of the prints, 0.596 → 0.621, 0.627 → 0.629 and 0.596 →
    0.615. Seeding the first mean from all prints, or splitting only capitals, did no better.
-3. **Trace.** The mean is cut at the darkness (0.20 to 0.70, in steps of 0.02) where it best matches
-   its prints as the preprocessor binarized them: each averaged print's bilevel ink is warped onto the
-   canvas as its gray was, and the level kept is the one with the most pixels shared over pixels in
-   either, summed over the prints, counted inside the print's cut and the letter's support (where its
-   first mean is at least 0.1 dark, widened by 0.05 x-height). Prints never line up exactly, so at
-   half darkness the mean's thin strokes come out thinner than printed, or vanish (Fraktur
-   hairlines); the levels chosen run from about 0.3 (a heavily inked English book) to 0.5. On the
-   canvas, rows beyond the print's line box (plus 0.05 x-height) are paper: averaged, the lines above
-   and below left a faint band that a low cut turned into a bar, which stage 7 then drew along the
-   baseline of the line above. Before, the level was the one giving the prints' median ink area,
-   within 0.4 to 0.6 (still used without a bilevel page). Against that: English dev 0.777 → 0.780,
-   Fraktur 0.739 → 0.750, French 0.739, Missale 0.755 → 0.758, an English dictionary (Book of
-   Mormon) 0.775 → 0.817; the render's ink is now within 2 to 5% of the scan's on every book. Counted
-   over the whole support instead, the Mormon dictionary did as well but the others lost up to 0.02;
-   counting the print's ink only inside its cut but the mean's over the support made every glyph too
-   thin. The glyph is the component with most ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. potrace turns the
-   bitmap into curves (corner threshold `alphamax` 0.5 rather than its default 1.0, which rounded off
-   serifs: English dev 0.801 → 0.805, Fraktur 0.789 → 0.796; 0.3 measured the same but looks faceted), which become CFF outlines in font units (1000 per em, x-height 460).
+3. **Sharpen and trace.** The mean is as soft as the scan, and softer where its prints never line up exactly, so no
+   single darkness cuts it right: low, a sharp scan's letters come out too fat; high, thin strokes break or vanish on
+   a soft one. The blur is therefore taken out first (`stages/typography/sharpen.py`; Richardson and Lucy's method, 40
+   rounds: the ink that, blurred again, gives the mean) and the letter is cut at half darkness. All letters of a font
+   have the scan's blur; it is read from the steepest edges of those with 20 prints or more.
+   Tested on pages set in two known fonts (Old Standard with its italic, UnifrakturMaguntia) and made into clean, worn
+   and soft scans, by the ink a letter shares with the font's own (median IoU of its letters):
+
+   | | roman | | | italic | | | Fraktur | |
+   |---|---|---|---|---|---|---|---|---|
+   | | clean | worn | soft | clean | worn | soft | clean | worn |
+   | cut where the mean fits the black-and-white page | 0.835 | 0.700 | 0.723 | 0.769 | 0.668 | 0.696 | 0.874 | 0.816 |
+   | sharpened, cut at half darkness | 0.914 | 0.785 | 0.799 | 0.814 | 0.739 | 0.810 | 0.870 | 0.893 |
+
+   An outline now lies at most 0.006 x-heights too far out or in (0.015 before). The worn pages were made with ink that
+   spread by about 0.014, so there the letters are a little thinner than their print. Reading the darkness of full ink
+   from the letters too, instead of taking each line's own level for it, did better on clean pages and worse on soft
+   ones (mean 0.80 to 0.81, against 0.83).
+   On real books (four German ones, two in Fraktur) the typeset lines were 4 to 25% heavier than the scan's ink and are
+   now 1 to 9% lighter. Where the scan is soft, its ink cut at half darkness is no fair measure: it has the eyes of the
+   letters filled. With each typeset page blurred as its scan is, its lines correlate better with the scan in all four
+   (0.946 → 0.954, 0.928 → 0.940, 0.947 → 0.958, 0.956 → 0.960).
+   On the canvas, rows beyond the print's line box (plus 0.05 x-height) are paper: averaged, the lines above and below
+   left a faint band, which stage 7 then drew along the baseline of the line above. The glyph is the component with most
+   ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. It is enlarged
+   four times and potrace turns it into curves, which become CFF outlines in font units (1000 per em, x-height 460).
+   At the canvas's own size potrace follows the pixels: it needed a corner threshold (`alphamax`) of 0.5, which left
+   the outlines faceted; enlarged, its default of 1.0 keeps the serifs.
 4. **Space.** Every word gives one equation: its measured ink width equals the sum of its letters'
    ink widths plus their side bearings between them. Least squares (with a pull toward equal bearings
    on symmetric letters and toward a tenth of the x-height for rare ones) gives each letter's left

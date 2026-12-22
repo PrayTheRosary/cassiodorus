@@ -13,7 +13,9 @@ from .shapes import CANVAS_EM, CANVAS_XH, CUT_MARGIN, UPM, _baseline_row, _Shape
 
 
 MAX_OVERHANG = 0.4  # x-heights a glyph may reach past its cut before it is taken to have caught a neighbour
-POTRACE = ("potrace", "--svg", "--turdsize", "4", "--alphamax", "0.5", "--opttolerance", "0.2", "-o", "-", "-")
+ENLARGED = 4  # times the canvas a letter is traced at: potrace's outline would show the canvas's pixels as steps
+POTRACE = ("potrace", "--svg", "--turdsize", str(4 * ENLARGED ** 2), "--alphamax", "1.0", "--opttolerance", "0.2",
+           "-o", "-", "-")
 
 
 def _glyph_bitmap(shape: _Shape) -> np.ndarray:
@@ -49,6 +51,17 @@ def _glyph_bitmap(shape: _Shape) -> np.ndarray:
         out[:, :max(int(shape.cut[0] - margin), 0)] = 0
         out[:, int(shape.cut[1] + margin) + 1:] = 0
     return out
+
+
+def _enlarged(shape: _Shape) -> np.ndarray:
+    """The shape's bitmap at ENLARGED times the canvas, its edge as fine as the mean's grays tell."""
+    kept = _glyph_bitmap(shape)
+    if not kept.any():
+        return kept
+    size = kept.shape[1] * ENLARGED, kept.shape[0] * ENLARGED
+    fine = cv2.resize(shape.mean, size, interpolation=cv2.INTER_CUBIC) >= shape.level
+    near = cv2.resize(cv2.dilate(kept, np.ones((3, 3), np.uint8)), size, interpolation=cv2.INTER_NEAREST) > 0
+    return (fine & near).astype(np.uint8)
 
 
 def _parse_svg_paths(svg: str) -> list[list[tuple]]:
@@ -118,14 +131,14 @@ def _x_extent(contours: list[list[tuple]]) -> tuple[float, float]:
 
 def _trace(shape: _Shape) -> None:
     """Outline of the shape in font units, origin at the canvas centre column on the baseline."""
-    bitmap = _glyph_bitmap(shape)
+    bitmap = _enlarged(shape)
     if not bitmap.any():
         return
     height, width = bitmap.shape
     pbm = f"P4\n{width} {height}\n".encode() + np.packbits(bitmap, axis=1).tobytes()
     svg = subprocess.run(POTRACE, input=pbm, capture_output=True, check=True).stdout.decode()
-    k = UPM / CANVAS_EM  # font units per canvas pixel
-    base_native = height - _baseline_row()  # the baseline in potrace's coordinates (y up from the bottom)
+    k = UPM / CANVAS_EM / ENLARGED  # font units per pixel of the bitmap
+    base_native = height - _baseline_row() * ENLARGED  # the baseline in potrace's coordinates (y up from the bottom)
 
     def unit(pt: tuple[float, float]) -> tuple[float, float]:
         return ((pt[0] / 10 - width / 2) * k, (pt[1] / 10 - base_native) * k)

@@ -293,22 +293,10 @@ draft transcriptions to cross-check against Tesseract and Kraken. The rules:
   sampled pages of that book, 2 of 68 of the 1852 Missale). The dev books do not show it. A fix with a test is written in
   the branch's worktree, not committed yet. The run `wp-dev` still uses the faulty rule: compare the old and new rule on
   the dev pages, then reread the books that change. Every clearing step is to be checked on the missal samples too.
-- **Captions beside text:** the rule (`shared/engines/captions.py`) finds the five real cases on dev (Krafft 23, 102 and
-  162, Versluys 18 and 20), one page of newspaper advertisements, and nothing on the new books. It is connected to
-  `tesseract.py` and being measured (`cap1-dev` against `wp-dev`), not committed yet. CER shows little of it, because a
-  caption counts as wrong wherever the gold puts it elsewhere: compare its text as well.
 - **Margins of finished pages:** measured, not built, waits for the maintainer (`runs/experiments/margins/notes.md`).
-- **Rebuilt letters are too fat on sharp scans, and break on soft ones** (typeface pilot, `corpus/typefaces.csv`,
-  `offline/evaluation/typefaces.py`, pictures and scripts in `runs/experiments/typefaces/`). `shapes._average` cuts an
-  averaged letter at the level that fits the black-and-white page best, and that page holds up to 24% more ink than the
-  gray one (Kafka: stems 0.213 of the x-height, 0.177 in the scan; Hoefer, the Missale). On soft scans nothing allows for
-  the blur, so thin strokes fall under the level (Drude's italic). A page set in a known font shows both.
-  What the pilot tried on three such pages of one roman font: sharpen each averaged letter by its own blur, cut it at
-  half its darkness, enlarge it four times before potrace. Ink shared with the true letters: clean 0.829 → 0.900, worn
-  0.684 → 0.908, soft 0.704 → 0.815. Cutting by the ink alone makes the soft page worse (0.664), so not without the
-  sharpening. Open: the made-up blur is of the kind the method undoes, it depends on the estimated blur (soft page 0.72
-  to 0.87), and italic and Fraktur were only looked at. `typeset.py` scores against the black-and-white page and prefers
-  letters that are too fat, so it has to score against the gray page first.
+- **Rebuilt letters, what is left:** sharpened letters are in (docs/pipeline.md, "The font builder"). They come out 1 to 9%
+  lighter than the scan's ink; `typeset.py` compares with the scan's ink cut at half darkness, which is unfair on soft
+  scans, so it should blur our page as the scan is before it compares.
 - **Initials as a typeface of their own** (asked for by the maintainer on 2026-12-22). Drop caps are set as images today,
   and their letter is known for only 2,523 of the 3,885 in the Missale of 1852. They are to be set as text, in a font of
   their own and in red or black as printed; only pictorial or single ones stay images. A study on 150 pages

@@ -18,6 +18,7 @@ import numpy as np
 from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Baseline, Book, Box, Line, Page
+from .sharpen import sharpen, usual_blur
 
 log = logging.getLogger(__name__)
 
@@ -36,17 +37,13 @@ SEARCH = 0.5  # x-heights either way a print's glyph is looked for in its cluste
 TYPICAL_CUT = 0.3  # a cut this far from its label's usual width (as a share) is not used to seed the mean
 KEEP_SHARE = 0.75  # share of a cluster's prints kept after alignment (the best-fitting ones)
 CUT_MARGIN = 0.06
-AREA_WINDOW = 0.0  # x-heights beside a print's cut counted in its ink area (neighbours crowd in)
-LEVEL_RANGE = (0.4, 0.6)  # darkness a glyph's mean may be cut at, chosen by ink area (no bilevel page)
-LEVELS = np.round(np.arange(0.2, 0.701, 0.02), 2)  # darkness a glyph's mean may be cut at, chosen by fit
 LINE_MARGIN = 0.05  # x-heights beyond its line's box a print's ink is taken from
-SUPPORT_LEVEL = 0.1  # a letter's prints are compared with it where its first mean is at least this dark...
-SUPPORT_MARGIN = 0.05  # ...or this many x-heights from there
 POOL_PRINTS = 100_000  # prints from which worker processes, slow to start, beat threads
 THUMB = 4  # thumbnails for splitting clusters: canvas reduced this many times
 SPLIT_MIN = 3  # prints each shape needs before a cluster is split...
 SPLIT_SHARE = 0.1  # ...and this share of the cluster's prints...
 SPLIT_DISTANCE = 1.0  # ...and the two shapes' distance, against their spread
+MANY = 20  # prints a letter has at least for the scan's blur to be read from its mean
 ALT = ".alt"  # a shape key's suffix: the label's second shape (small capitals among capitals)
 
 
@@ -103,7 +100,7 @@ class _Shape:
     x_max: float = 0.0
     groups: tuple[int, int] = (0, 0)  # prints in the font's shape and in another shape under this label
     clip: bool = False  # averaged from letters cut out of ligatures: its ink ends at its cut
-    level: float = 0.5  # darkness the mean is cut at: its ink area is then its prints' median ink area
+    level: float = 0.5  # darkness the mean is cut at: half, once its blur is taken out
 
     def canvas_u(self, units: float) -> float:
         return units * CANVAS_EM / UPM + _canvas_size()[0] / 2
@@ -234,40 +231,6 @@ def _correlation(a: np.ndarray, b: np.ndarray) -> float:
     return float((a * b).sum()) / d if d > 0 else 0.0
 
 
-def _bilevel(page: Page, workspace: Workspace) -> np.ndarray | None:
-    """The page as the preprocessor binarized it (0 ink, 255 paper), if it has a bilevel image."""
-    if not page.images.bilevel:
-        return None
-    return cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
-
-
-def _support(mean: np.ndarray) -> np.ndarray:
-    """Where a letter's prints have their ink: the canvas around its first mean's ink. Ink elsewhere in
-    a print's cut belongs to a neighbour, or to the lines above and below."""
-    near = int(round(SUPPORT_MARGIN * CANVAS_XH))
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * near + 1, 2 * near + 1))
-    return cv2.dilate((mean >= SUPPORT_LEVEL).astype(np.uint8), kernel) > 0
-
-
-def _overlaps(mean: np.ndarray, ink: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """For the mean cut at each of LEVELS: the pixels it shares with a print's ink (a boolean image of
-    the same pixels), and the pixels of either."""
-    on = np.sort(mean[ink])
-    every = np.sort(mean, axis=None)
-    shared = on.size - np.searchsorted(on, LEVELS)
-    drawn = every.size - np.searchsorted(every, LEVELS)
-    return shared, drawn + on.size - shared
-
-
-def _print_overlaps(bilevel: np.ndarray, p: _Print, mean: np.ndarray, support: np.ndarray, lo: int, hi: int
-                    ) -> tuple[np.ndarray, np.ndarray]:
-    """_overlaps of the mean with the print's ink from the page's bilevel image, aligned as the print is:
-    within canvas columns lo..hi (its cut) and the letter's support."""
-    ink = _warp(bilevel, p, (255.0, 0.0))[:, lo:hi] >= 0.5
-    keep = support[:, lo:hi]
-    return _overlaps(mean[:, lo:hi][keep], ink[keep])
-
-
 def _split(ps: list[_Print]) -> tuple[np.ndarray, np.ndarray] | None:
     """Mark prints of a second shape under the same label (small capitals among capitals, a damaged
     sort): 2-means on the aligned thumbnails, accepted when the two shapes lie further apart than
@@ -346,13 +309,6 @@ def _coarse_shift(template: np.ndarray, lo: int, img: np.ndarray) -> float:
     scores = cv2.matchTemplate(img[:, a:b].astype(np.float32), template, cv2.TM_CCOEFF_NORMED).ravel()
     found = a + int(np.argmax(scores))
     return float(lo - found)  # moving the print by this brings its glyph onto the mean's
-
-
-def _area_level(mean: np.ndarray, area: float) -> float:
-    """The darkness at which the mean has the given ink area, not clamped."""
-    values = np.sort(mean, axis=None)[::-1]
-    k = int(min(max(area, 1), values.size)) - 1
-    return float(values[k])
 
 
 PROGRESS_EVERY = 30.0  # seconds between progress lines of a long walk over the pages
@@ -542,7 +498,6 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
     for _, part in _by_page(book, workspace, set(sampled), seed, workers, "averaging: summing first means"):
         _add(sums, counts, part)
     means = {label: sums[label] / max(counts[label], 1) for label in prints}
-    supports = {label: _support(mean) for label, mean in means.items()}
     targets = _Targets({label: _half(mean) for label, mean in means.items()},
                        {label: _template(means[label], _canvas_span([p for p in ps if id(p) in reliable]))
                         for label, ps in prints.items()})
@@ -582,17 +537,10 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
     keys = [*prints, *(label + ALT for label in split if len(label) == 1)]
     sums = {key: np.zeros((height, width), np.float64) for key in keys}
     counts = {key: 0 for key in keys}
-    areas: dict[str, list[int]] = defaultdict(list)
-    window = AREA_WINDOW * CANVAS_XH
-
-    def columns(p: _Print) -> tuple[int, int]:
-        lo = int(max((p.x0 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] - window, 0))
-        return lo, int((p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] + window)
 
     def average(page: Page, gray: np.ndarray):
         part_sums: dict[str, np.ndarray] = {}
         part_counts: dict[str, int] = defaultdict(int)
-        part_areas: list[tuple[str, int]] = []
         for p in unsampled[page.index]:
             thumb = cv2.resize(_warp(gray, p, levels[id(p.line)]), small, interpolation=cv2.INTER_AREA).ravel()
             ours, other = split[p.label]
@@ -603,38 +551,17 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
                 part_sums[p.key] = part_sums[p.key] + img if p.key in part_sums else img.astype(np.float64)
                 part_counts[p.key] += 1
                 p.averaged = True
-                lo, hi = columns(p)
-                part_areas.append((p.key, int((img[:, lo:hi] >= 0.5).sum())))
-        return (part_sums, part_counts), part_areas
+        return part_sums, part_counts
 
     drawn = set(sampled) | {page for page, ps in unsampled.items() if ps}
-    for _, (part, part_areas) in _by_page(book, workspace, drawn, average, workers, "averaging: summing prints"):
+    for _, part in _by_page(book, workspace, drawn, average, workers, "averaging: summing prints"):
         _add(sums, counts, part)
-        for label, area in part_areas:
-            areas[label].append(area)
     finals = {key: (sums[key] / counts[key]).astype(np.float32) for key in keys if counts[key]}
 
-    # pass 4: the darkness each mean is cut at: where it best matches its prints' ink as the preprocessor
-    # binarized it (summed over the prints, the pixels both have over the pixels either has)
-    def fit(page: Page, gray: np.ndarray):
-        bilevel = _bilevel(page, workspace)
-        part: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-        if bilevel is None:
-            return part
-        for p in sampled[page.index]:
-            if p.averaged and p.key in finals:
-                shared, either = _print_overlaps(bilevel, p, finals[p.key], supports[p.label], *columns(p))
-                if p.key in part:
-                    shared, either = part[p.key][0] + shared, part[p.key][1] + either
-                part[p.key] = (shared, either)
-        return part
-
-    fits: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-    for _, part in _by_page(book, workspace, set(sampled), fit, workers, "averaging: fitting darkness"):
-        for key, (shared, either) in part.items():
-            fits[key] = (fits[key][0] + shared, fits[key][1] + either) if key in fits else (shared, either)
+    # every letter has the scan's blur: taken out, its edge is at half its darkness (sharpen.py)
+    often = [finals[key] for key in finals if len(key) == 1 and key.isalpha() and counts[key] >= MANY]
+    blur = usual_blur(often or finals.values())
     shapes = {}
-    raw: list[float] = []
     clipped = {label: len(label) == 1 and any(p.clipped for p in ps) for label, ps in prints.items()}
     for key in keys:
         label = key[0] if _is_alt(key) else key
@@ -646,19 +573,9 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
                  (p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0]) for p in mine]
         cut = (float(np.median([c[0] for c in cuts])), float(np.median([c[1] for c in cuts])))
         groups = (sum(p.group == 0 for p in ps), sum(p.group == 1 for p in ps))
-        mean = finals[key]
-        if key in fits and fits[key][1].max() > 0:
-            shared, either = fits[key]
-            level = float(LEVELS[int(np.argmax(shared / np.maximum(either, 1)))])
-        else:  # no bilevel page: the darkness that gives the prints' median ink area, within LEVEL_RANGE
-            # (averaging prints that never line up exactly thins their strokes at half darkness)
-            lo, hi = int(max(cut[0] - window, 0)), int(cut[1] + window)
-            level = float(np.clip(_area_level(mean[:, lo:hi], float(np.median(areas[key]))), *LEVEL_RANGE))
-        raw.append(level)
-        shapes[key] = _Shape(key, mean, counts[key], cut, groups=groups, clip=clipped.get(key, False), level=level)
-    if raw:
-        log.debug("typography: %d shapes cut at darkness %.2f median (%.2f to %.2f)", len(raw), np.median(raw),
-                  min(raw), max(raw))
+        shapes[key] = _Shape(key, sharpen(finals[key], blur), counts[key], cut, groups=groups,
+                             clip=clipped.get(key, False))
+    log.info("typography: %d shapes sharpened by %.1f canvas pixels", len(shapes), blur)
     for p in every:
         if p.label in shapes and p.thumb is None and p.label not in split:
             p.group = 0  # not sampled: taken to be the label's common shape
