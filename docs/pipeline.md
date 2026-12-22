@@ -324,7 +324,8 @@ Each pass of the loop:
      shapes from the recognizer's cuts. Each boundary beside a glyph that fits its letter's average
      shape poorly (1.2 times the median distance) moves to wherever both neighbours fit best, anywhere
      between the two glyphs' outer edges. The first three rounds revisit every boundary; later rounds
-     revisit only those beside a glyph that moved. Tesseract's boxes often hand a letter's edge to its
+     revisit only those beside a glyph that moved. Running sums along the line give all of a boundary's
+     candidate shapes at once, and a large book's pages are recut in `--workers` processes. Tesseract's boxes often hand a letter's edge to its
      neighbour (the "o" of "Mon-" drawn inside the "n"). Line ink IoU: English dev 0.806 → 0.822,
      French 0.768 → 0.778, Fraktur 0.796 → 0.834, Le Cid 0.830 → 0.861, Colón 0.824 → 0.855,
      Vietnamese 0.558 → 0.594, Missale 0.789 → 0.804;

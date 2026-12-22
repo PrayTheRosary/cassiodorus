@@ -44,25 +44,25 @@ command stops itself (exit 75, finished stages kept) when available memory falls
 - the corrector searches neighbours only for letters it may change (8% of the Missale's glyphs);
 - glyph images are bytes in one array, and searches run on all `--workers`;
 - the font loop stops when a pass no longer improves the match (most dev books: 2 passes, not 5).
+- boundaries are re-cut from running sums, and pages are shared among processes (`shared/core/processes.py`).
 
-### Checks still open when this was written (2026-12-21, 23:00)
+Measured on 2026-12-21, after which no check is open:
 
-Delete each once settled. Work folders and logs are git-ignored.
+| Stage 4 on the whole Missale | Before the faster re-cut | After |
+|---|---|---|
+| Pass 1 | 1,187 s | 353 s |
+| Pass 2 | 519 s | 173 s |
+| Whole stage | 1,747 s | 561 s |
+| Peak memory | 7.2 GB | 7.3 GB |
+| Mean match after each pass | 0.5184, 0.5188 | 0.5184, 0.5188 |
+| Letters corrected | 251 | 252 |
 
-1. **Stage 4 on the whole Missale** has never finished. It is running, or has ended, in
-   `runs/missale-check` (its `run.log` says which). At the first look it used 6 GB; re-cut round 1 of at
-   most 8 took 188 s on 5 workers and moved 763,300 boundaries. `_recut` is a one-core Python loop and
-   now looks like the slowest part of stage 4. Restart it with
-   `cassiodorus run runs/missale-check/source.pdf --work runs/missale-check --from 4 --to 4 --workers 5`.
-2. **Fonts under the new stopping rule**: compare mean line IoU of `runs/bench/arch-fonts-split` (new
-   rule: 0.819 over six books) with `runs/bench/arch-fonts-oldrule`. If the old rule is clearly better,
-   use the new one only when `typography.fonts` is off. The old rule is 78ee293827's `loop.py`.
-3. **Glyph images as bytes** (not bit-identical by design): `cassiodorus compare arch-stop arch-bytes`, on
-   every third dev book. If that run is missing:
-   `cassiodorus bench --name arch-bytes --same-as arch-third --from 4`.
+Both runs shared the machine with benchmarks, so the times are rough.
 
-Already settled: corrector filter byte-identical on 26 books, arrays on 29; the stopping rule took dev core
-CER from 4.404% to 4.405%.
+- Dev core CER with glyph images as bytes and the faster re-cut: 4.405%, as before; no book got worse.
+- The new stopping rule stays: mean line IoU over six books is 0.819 under both rules, and no book differs by more
+  than 0.001.
+- Don't run a full recognition benchmark beside a whole-book run: the memory guard stopped the Missale that way.
 
 ## Next steps, in order
 

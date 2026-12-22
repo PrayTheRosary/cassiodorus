@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
 
 from cassiodorus.shared.core import gpu, memguard
+from cassiodorus.shared.core.netguard import NetworkBlocked, no_network
+from cassiodorus.shared.core.processes import process_pool
 from cassiodorus.stages.typography import glyphs
 from cassiodorus.stages.typography.glyphs import _ink_rows, _neighbours, _peers, _word_edges, _worth_changing
 from cassiodorus.shared.model import Box
@@ -43,6 +47,86 @@ class CutTest(unittest.TestCase):
         cols[25] = 0  # far inside the first letter: not a candidate
         edges = _word_edges(cols, [Box(20, 0, 30, 10), Box(50, 0, 30, 10)])
         self.assertTrue(40 <= edges[1] <= 60)
+
+
+def _connect(_job: int) -> None:
+    socket.create_connection(("127.0.0.1", 9), timeout=1)
+
+
+class ProcessPoolTest(unittest.TestCase):
+    def test_workers_may_not_use_the_network_either(self):
+        with process_pool(1, int) as pool, self.assertRaises(NetworkBlocked):
+            list(pool.map(_connect, [0]))
+
+
+class RecutTest(unittest.TestCase):
+    """Recutting against a plain reference: a resize for every candidate cut."""
+
+    @staticmethod
+    def _book(height: int, words: int = 12) -> tuple[glyphs._BookGlyphs, dict, dict]:
+        """Words "abab" of blocks and bars on one page, their cuts off by up to 5 columns."""
+        rng = np.random.default_rng(1)
+        page = np.zeros((height + 20, words * 160), np.uint8)
+        data = glyphs._BookGlyphs()
+        line = SimpleNamespace(box=Box(0, 10, page.shape[1], height))
+        for w in range(words):
+            edges = [w * 160 + 10 + 30 * k for k in range(5)]
+            for k in range(4):
+                a = edges[k]
+                page[14:height + 4, a + 4:a + (10 if k % 2 else 26)] = 1
+                page[14:20, a + 4:a + 26] = 1
+            cuts = [edges[0], *(e + int(rng.integers(-5, 6)) for e in edges[1:4]), edges[4]]
+            data.words[(0, "l", w)] = list(range(4 * w, 4 * w + 4))
+            data.glyphs += [glyphs._Glyph(0, line, w, k, "ab"[k % 2], cuts[k], cuts[k + 1], False) for k in range(4)]
+        data.allocate()
+        inks = {0: glyphs._Ink(np.packbits(page, axis=1), page.shape[1])}
+        glyphs._measure(data, inks, {})
+        protos = glyphs._prototypes(data)
+        glyphs._measure(data, inks, protos)
+        return data, inks, protos
+
+    def test_shapes_equal_a_resize_for_each_cut(self):
+        for height in (24, 32, 57):  # enlarged, unchanged, shrunk
+            data, inks, _ = self._book(height)
+            starts, ends = np.array([10, 12, 40]), np.array([41, 97, 73])
+            rows = inks[0].rows(10, 10 + height)
+            got = glyphs._WordInk(rows, height, 10, 130).shapes(starts, ends)
+            for shape, a, b in zip(got, starts, ends):
+                want = glyphs._framed(rows, height, a, b).reshape(glyphs.CUT_H, glyphs.CUT_W).T.ravel()
+                np.testing.assert_allclose(shape, want, atol=1e-4)
+
+    def test_moves_improve_the_fit_and_neighbours_stay_joined(self):
+        data, inks, protos = self._book(57)
+        before = float(data.fit.sum())
+        moved = glyphs._recut(data, inks, protos)
+        self.assertTrue(moved)
+        for members in data.words.values():
+            for a, b in zip(members, members[1:]):
+                self.assertEqual(data.glyphs[a].x1, data.glyphs[b].x0)
+        glyphs._measure(data, inks, protos)
+        self.assertLess(float(data.fit.sum()), before)
+
+    def test_processes_give_the_same_cuts(self):
+        results = []
+        for workers in (1, 2):
+            data, inks, protos = self._book(57)
+            with mock.patch.object(glyphs, "POOL_GLYPHS", 0), no_network():  # as in a `local` run
+                moved = glyphs._recut(data, inks, protos, workers=workers)
+            results.append((moved, [(g.x0, g.x1) for g in data.glyphs]))
+        self.assertEqual(*results)
+
+    def test_processes_give_the_same_projections(self):
+        data, inks, _ = self._book(57, words=24)  # more glyphs than DIMS
+        rows, z = glyphs._sharp_projections(data, inks)
+        with mock.patch.object(glyphs, "POOL_GLYPHS", 0), no_network():
+            pooled_rows, pooled = glyphs._sharp_projections(data, inks, workers=2)
+        self.assertEqual(rows, list(range(len(data.glyphs))))
+        self.assertEqual(rows, pooled_rows)
+        np.testing.assert_array_equal(z, pooled)
+
+    def test_only_boundaries_beside_the_named_glyphs_move(self):
+        data, inks, protos = self._book(57)
+        self.assertLessEqual(glyphs._recut(data, inks, protos, only={5}), {4, 5, 6})
 
 
 class InkRowsTest(unittest.TestCase):

@@ -20,6 +20,7 @@ line's match is how well its glyphs fit their clusters.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -30,6 +31,7 @@ import unicodedata
 import cv2
 import numpy as np
 
+from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.models import LANGUAGE_MODELS
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, Line, Page, TextStyle
@@ -48,6 +50,7 @@ PEERS_PER_LABEL = 5000  # neighbours are sought among at most this many glyphs o
 SEARCH_BYTES = 256 * 2**20  # memory for one block of the neighbour search
 SAY_EVERY = 30.0  # seconds between progress lines of a long search
 CUT_LEVELS = 255  # cut-framed shapes are kept as bytes, 0..CUT_LEVELS for 0..1
+MIN_INK = 4  # inked pixels a glyph's cut needs to have a shape
 MIN_CLUSTER = 5  # glyphs a label needs before it has an average shape
 POOR_FIT = 1.2  # a glyph fits poorly when its distance to its cluster exceeds this many times the median
 MEASURE_BATCH = 256  # shapes compared at once
@@ -55,6 +58,7 @@ RECUT_STEP = 3  # pixels between candidate boundaries
 RECUT_RANGE = 1  # a boundary moves at most this share of its two glyphs' width
 FIRST_RECUTS = 8  # rounds of recutting in the first pass, against average shapes from the recognizer's cuts
 FULL_RECUTS = 3  # ...of which the first revisit every boundary; later ones only those beside a moved glyph
+POOL_GLYPHS = 100_000  # glyphs from which a book's pages are shared among processes
 OWN_VOTES = 2  # a glyph is changed only when at most this many neighbours share its label
 SHARE = 0.6  # share of neighbours that must agree on the other label
 BOOK_WORD = 3  # a word printed this often in the book counts as a word, listed or not (names, inflections)
@@ -110,7 +114,9 @@ class _Ink:
     _cache: tuple[int, int, np.ndarray] | None = None
 
     def band(self, line: Line) -> np.ndarray:
-        y0, y1 = line.box.y, line.box.bottom
+        return self.rows(line.box.y, line.box.bottom)
+
+    def rows(self, y0: int, y1: int) -> np.ndarray:
         if self._cache is None or self._cache[:2] != (y0, y1):
             rows = np.unpackbits(self.packed[y0:y1], axis=1, count=self.width)
             self._cache = (y0, y1, rows)
@@ -138,11 +144,12 @@ def _word_edges(cols: np.ndarray, boxes: list[Box]) -> list[int]:
     return edges
 
 
-def _cut_shape(ink: _Ink, line: Line, x0: int, x1: int) -> np.ndarray | None:
-    band = ink.band(line)[:, x0:x1].astype(np.float32)
-    if x1 <= x0 or band.sum() < 4:
+def _framed(rows: np.ndarray, height: int, x0: int, x1: int) -> np.ndarray | None:
+    """Columns x0..x1 of a line's ink (`rows`, of a line box `height` tall) as a cut-framed shape."""
+    band = rows[:, x0:x1].astype(np.float32)
+    if x1 <= x0 or band.sum() < MIN_INK:
         return None
-    scale = CUT_H / max(line.box.h, 1)
+    scale = CUT_H / max(height, 1)
     w = max(1, min(CUT_W, round(band.shape[1] * scale)))
     out = np.zeros((CUT_H, CUT_W), np.float32)
     off = (CUT_W - w) // 2
@@ -150,11 +157,16 @@ def _cut_shape(ink: _Ink, line: Line, x0: int, x1: int) -> np.ndarray | None:
     return out.ravel()
 
 
-def _sharp_shape(ink: _Ink, line: Line, x0: int, x1: int) -> np.ndarray | None:
-    band = ink.band(line)[:, x0:x1].astype(np.float32)
-    if x1 <= x0 or band.sum() < 4:
+def _cut_shape(ink: _Ink, line: Line, x0: int, x1: int) -> np.ndarray | None:
+    return _framed(ink.band(line), line.box.h, x0, x1)
+
+
+def _sharp_shape(ink: _Ink, top: int, bottom: int, x0: int, x1: int) -> np.ndarray | None:
+    """The ink of columns x0..x1 of a line (its box's rows top..bottom), centred, blurred, of length 1."""
+    band = ink.rows(top, bottom)[:, x0:x1].astype(np.float32)
+    if x1 <= x0 or band.sum() < MIN_INK:
         return None
-    w = max(1, round(band.shape[1] * SHARP / max(line.box.h, 1)))
+    w = max(1, round(band.shape[1] * SHARP / max(bottom - top, 1)))
     small = cv2.resize(band, (w, SHARP), interpolation=cv2.INTER_AREA)
     cx = (small.sum(0) * np.arange(w)).sum() / max(small.sum(), 1e-6)
     out = np.zeros((SHARP, SHARP), np.float32)
@@ -174,6 +186,7 @@ def _shift_indices() -> np.ndarray:
     return np.stack([np.roll(np.roll(grid, dy, 0), dx, 1).ravel() for dy in (-1, 0, 1) for dx in (-2, -1, 0, 1, 2)])
 
 
+COLUMN_EDGES = np.arange(CUT_W + 1)
 SHIFTS = _shift_indices()
 UNSHIFTS = np.argsort(SHIFTS, axis=1)  # each shift undone: <s[SHIFTS[k]], p> = <s, p[UNSHIFTS[k]]>
 
@@ -183,11 +196,16 @@ def _shift_distance(shape: np.ndarray, proto: np.ndarray) -> float:
     return float((np.square(shape[SHIFTS] - proto)).sum(1).min())
 
 
-def _shift_distances(shapes: np.ndarray, proto: np.ndarray) -> np.ndarray:
-    """_shift_distance for each row of shapes. A wrapping shift keeps a shape's norm, so each distance is
+def _distances(shapes: np.ndarray, shifted: np.ndarray, square: float) -> np.ndarray:
+    """_shift_distance for each row of shapes, given the prototype under every shift (a column each) and
+    its squared norm. A wrapping shift keeps a shape's norm, so each distance is
     |s|^2 + |p|^2 - 2 <s, p shifted back>: one product with the shifted prototypes."""
-    sq = np.einsum("ij,ij->i", shapes, shapes)[:, None] + float(proto @ proto)
-    return np.maximum(sq - 2.0 * (shapes @ proto[UNSHIFTS].T), 0.0).min(1)
+    sq = np.einsum("ij,ij->i", shapes, shapes)[:, None] + square
+    return np.maximum(sq - 2.0 * (shapes @ shifted), 0.0).min(1)
+
+
+def _shift_distances(shapes: np.ndarray, proto: np.ndarray) -> np.ndarray:
+    return _distances(shapes, proto[UNSHIFTS].T, float(proto @ proto))
 
 
 def _collect(book: Book) -> _BookGlyphs:
@@ -262,44 +280,167 @@ def _measure(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndar
             pass
 
 
-def _recut(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarray],
-           only: set[int] | None = None) -> set[int]:
-    """Move boundaries next to poorly fitting glyphs to where both neighbours best fit their clusters.
-    Only boundaries beside a glyph in `only`, when given. Returns the glyphs whose bounds moved."""
+class _WordInk:
+    """A word's ink, ready to give the cut-framed shapes of many candidate cuts at once: shrinking by area
+    is an average over columns, so with running sums along the line a shape is one difference per column.
+    (A resize per candidate took most of the font loop.) The same shapes as _framed, to rounding."""
+
+    def __init__(self, rows: np.ndarray, height: int, x0: int, x1: int):
+        self.x0, self.rows, self.height = max(x0, 0), rows, max(height, 1)  # height: the line box's
+        band = rows[:, self.x0:max(x1, self.x0 + 1)].astype(np.float32)
+        self.ink = np.concatenate(([0.0], np.cumsum(band.sum(0))))
+        self.sums: np.ndarray | None = None
+        if len(rows) >= CUT_H and band.shape[1]:  # OpenCV interpolates where it enlarges: no running sums there
+            small = cv2.resize(band, (band.shape[1], CUT_H), interpolation=cv2.INTER_AREA)
+            self.sums = np.zeros((band.shape[1] + 1, CUT_H), np.float32)
+            np.cumsum(small.T, 0, out=self.sums[1:])
+
+    def inked(self, starts: np.ndarray, ends: np.ndarray) -> np.ndarray:
+        """Which of the cuts starts..ends hold enough ink to have a shape."""
+        last = len(self.ink) - 1
+        return self.ink[np.clip(ends - self.x0, 0, last)] - self.ink[np.clip(starts - self.x0, 0, last)] >= MIN_INK
+
+    def shapes(self, starts: np.ndarray, ends: np.ndarray) -> np.ndarray:
+        """The inked cuts starts..ends as shapes, a row each, column by column (see _by_columns)."""
+        if self.sums is None:
+            return np.stack([_framed(self.rows, self.height, a, b).reshape(CUT_H, CUT_W).T.ravel()
+                             for a, b in zip(starts.tolist(), ends.tolist())])
+        last = len(self.sums) - 1
+        starts, ends = np.clip(starts - self.x0, 0, last), np.clip(ends - self.x0, 0, last)
+        width = ends - starts
+        w = np.clip(np.rint(width * (CUT_H / self.height)), 1, CUT_W)
+        step = width / w  # line columns to a column of the shape
+        at = starts[:, None] + np.clip(COLUMN_EDGES - ((CUT_W - w) // 2)[:, None], 0, w[:, None]) * step[:, None]
+        whole = at.astype(np.int64)
+        below = self.sums[whole]
+        edge = below + (self.sums[np.minimum(whole + 1, last)] - below) * (at - whole).astype(np.float32)[..., None]
+        out = edge[:, 1:] - edge[:, :-1]
+        out /= step.astype(np.float32)[:, None, None]
+        return out.reshape(len(starts), -1)
+
+
+@dataclass
+class _RecutWord:
+    """What recutting needs of a word, small enough to send to another process."""
+
+    top: int  # the rows of its line's box
+    bottom: int
+    rows: list[int]  # its glyphs' rows in the book
+    labels: list[str]
+    fits: list[float]
+    x0: list[int]
+    x1: list[int]
+
+
+@dataclass
+class _Averages:
+    """The clusters as recutting uses them."""
+
+    shifted: dict[str, np.ndarray]  # each average shape under every small shift, column by column
+    square: dict[str, float]
+    median: dict[str, float]  # median distance of a cluster's glyphs
+
+
+def _by_columns(proto: np.ndarray) -> np.ndarray:
+    """A prototype under every shift (one to a column of the result), its pixels in _WordInk's order."""
+    shifted = proto[UNSHIFTS].reshape(-1, CUT_H, CUT_W)
+    return np.ascontiguousarray(shifted.transpose(0, 2, 1).reshape(len(shifted), -1).T)
+
+
+def _averages(data: _BookGlyphs, protos: dict[str, np.ndarray]) -> _Averages:
     median = {label: float(np.median(data.fit[rows].astype(np.float64)))
               for label, rows in data.with_cuts().items() if label in protos}
-    fit = data.fit.tolist()
-    moved: set[int] = set()
-    for (page, _, _), members in data.words.items():
-        ink = inks.get(page)
-        if ink is None:
+    return _Averages({label: _by_columns(p) for label, p in protos.items()},
+                     {label: float(p @ p) for label, p in protos.items()}, median)
+
+
+def _recut_word(word: _RecutWord, ink: _Ink, averages: _Averages, only: set[int] | None) -> list[tuple[int, int]]:
+    """The word's moved boundaries: (position of the glyph on the left, new column)."""
+    n, moved = len(word.rows), []
+    x0, x1, seen = list(word.x0), list(word.x1), None
+    for k in range(n - 1):
+        if only is not None and word.rows[k] not in only and word.rows[k + 1] not in only:
             continue
-        for left_i, right_i in zip(members, members[1:]):
-            if only is not None and left_i not in only and right_i not in only:
-                continue
-            left, right = data.glyphs[left_i], data.glyphs[right_i]
-            if left.label not in protos or right.label not in protos:
-                continue
-            if (fit[left_i] <= POOR_FIT * median[left.label]
-                    and fit[right_i] <= POOR_FIT * median[right.label]):
-                continue
-            x, r = left.x1, max(RECUT_STEP, int((right.x1 - left.x0) * RECUT_RANGE))
-            cands, lefts, rights = [], [], []
-            for cand in range(x - r // RECUT_STEP * RECUT_STEP, x + r + 1, RECUT_STEP):
-                if cand == x or not left.x0 + 2 <= cand <= right.x1 - 2:
-                    continue
-                a = _cut_shape(ink, left.line, left.x0, cand)
-                b = _cut_shape(ink, right.line, cand, right.x1)
-                if a is not None and b is not None:
-                    cands.append(cand), lefts.append(a), rights.append(b)
-            if not cands:
-                continue
-            costs = (_shift_distances(np.stack(lefts), protos[left.label])
-                     + _shift_distances(np.stack(rights), protos[right.label]))
-            k = int(np.argmin(costs))
-            if costs[k] < fit[left_i] + fit[right_i] - 1e-6:
-                left.x1 = right.x0 = cands[k]
-                moved |= {left_i, right_i}
+        left, right = word.labels[k], word.labels[k + 1]
+        if left not in averages.shifted or right not in averages.shifted:
+            continue
+        # a cluster whose glyphs all lack cuts has no median, and no poor fits either
+        if (word.fits[k] <= POOR_FIT * averages.median.get(left, 0.0)
+                and word.fits[k + 1] <= POOR_FIT * averages.median.get(right, 0.0)):
+            continue
+        x, r = x1[k], max(RECUT_STEP, int((x1[k + 1] - x0[k]) * RECUT_RANGE))
+        cands = np.arange(x - r // RECUT_STEP * RECUT_STEP, x + r + 1, RECUT_STEP)
+        cands = cands[(cands != x) & (cands >= x0[k] + 2) & (cands <= x1[k + 1] - 2)]
+        if not len(cands):
+            continue
+        if seen is None:
+            seen = _WordInk(ink.rows(word.top, word.bottom), word.bottom - word.top, min(x0), max(x1))
+        start, end = np.full(len(cands), x0[k]), np.full(len(cands), x1[k + 1])
+        ok = seen.inked(start, cands) & seen.inked(cands, end)
+        cands, start, end = cands[ok], start[ok], end[ok]
+        if not len(cands):
+            continue
+        shapes = seen.shapes(np.concatenate((start, cands)), np.concatenate((cands, end)))
+        costs = (_distances(shapes[:len(cands)], averages.shifted[left], averages.square[left])
+                 + _distances(shapes[len(cands):], averages.shifted[right], averages.square[right]))
+        best = int(np.argmin(costs))
+        if costs[best] < word.fits[k] + word.fits[k + 1] - 1e-6:
+            x1[k] = x0[k + 1] = int(cands[best])
+            moved.append((k, x1[k]))
+    return moved
+
+
+_shared: tuple[_Averages, set[int] | None] | None = None  # what a recutting process was started with
+
+
+def _share(averages: _Averages, only: set[int] | None) -> None:
+    global _shared
+    _shared = averages, only
+
+
+def _recut_page(job: tuple[_Ink, list[_RecutWord]]) -> list[list[tuple[int, int]]]:
+    ink, page_words = job
+    return [_recut_word(word, ink, *_shared) for word in page_words]
+
+
+def _recut(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndarray],
+           only: set[int] | None = None, workers: int = 1) -> set[int]:
+    """Move boundaries next to poorly fitting glyphs to where both neighbours best fit their clusters.
+    Only boundaries beside a glyph in `only`, when given. Returns the glyphs whose bounds moved. A word is
+    recut on its own, so a large book's pages are shared among `workers` processes (the many small steps
+    hold Python's lock: threads gain nothing), with the same result."""
+    fit = data.fit
+    pages: dict[int, list[list[int]]] = {}  # the glyphs of each word to look at
+    for (page, _, _), members in data.words.items():
+        if page in inks and len(members) > 1 and (only is None or not only.isdisjoint(members)):
+            pages.setdefault(page, []).append(members)
+    shared = _averages(data, protos), only
+
+    def job(page: int) -> tuple[_Ink, list[_RecutWord]]:
+        page_words = []
+        for members in pages[page]:
+            glyphs = [data.glyphs[i] for i in members]
+            box = glyphs[0].line.box
+            page_words.append(_RecutWord(box.y, box.bottom, members, [g.label for g in glyphs],
+                                         fit[members].tolist(), [g.x0 for g in glyphs], [g.x1 for g in glyphs]))
+        return inks[page], page_words
+
+    jobs = map(job, pages)
+    moved: set[int] = set()
+
+    def apply(results: Iterable[list[list[tuple[int, int]]]]) -> None:
+        for page_words, found in zip(pages.values(), results):
+            for members, cuts in zip(page_words, found):
+                for k, x in cuts:
+                    left, right = members[k], members[k + 1]
+                    data.glyphs[left].x1 = data.glyphs[right].x0 = x
+                    moved.update((left, right))
+
+    if workers > 1 and sum(len(members) for page_words in pages.values() for members in page_words) >= POOL_GLYPHS:
+        with process_pool(workers, _share, *shared) as pool:
+            apply(in_order(pool, _recut_page, jobs, 2 * workers))
+    else:
+        apply([_recut_word(word, ink, *shared) for word in page_words] for ink, page_words in jobs)
     return moved
 
 
@@ -333,12 +474,16 @@ def _write_boxes(data: _BookGlyphs, inks: dict[int, _Ink]) -> None:
 
 
 def _principal_axes(sample: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Mean and leading principal axes of a sample of sharp shapes."""
+    """Mean and leading principal axes of a sample of sharp shapes. Works on SHAPE_BATCH shapes at a time: a
+    centred float64 copy of the whole sample is twice its size."""
     mean = sample.mean(0)
     # the leading eigenvectors of the sample's scatter matrix: the SVD's leading right singular
     # vectors, 9 times faster to find (the SVD of the 20000 x 2304 sample took most of the font loop)
-    centred = (sample - mean).astype(np.float64)
-    _, vectors = np.linalg.eigh(centred.T @ centred)
+    scatter = np.zeros((sample.shape[1], sample.shape[1]))
+    for a in range(0, len(sample), SHAPE_BATCH):
+        centred = (sample[a:a + SHAPE_BATCH] - mean).astype(np.float64)
+        scatter += centred.T @ centred
+    _, vectors = np.linalg.eigh(scatter)
     return mean, vectors[:, ::-1][:, :DIMS].astype(np.float32)
 
 
@@ -487,7 +632,8 @@ class ShapeClusterer:
                 began = time.monotonic()
                 protos = _prototypes(self._data)
                 _measure(self._data, self._inks, protos, self.workers)
-                changed = _recut(self._data, self._inks, protos, changed if round_ >= FULL_RECUTS else None)
+                changed = _recut(self._data, self._inks, protos, changed if round_ >= FULL_RECUTS else None,
+                                 self.workers)
                 log.info("glyphs: recut round %d of at most %d: %d boundaries moved, %d letter shapes (%.1f s)",
                          round_ + 1, FIRST_RECUTS, len(changed), len(protos), time.monotonic() - began)
                 if not changed:
@@ -495,7 +641,7 @@ class ShapeClusterer:
         else:
             for g in self._data.glyphs:  # labels may have been corrected since the last pass
                 g.label = g.line.words[g.word].glyphs[g.index].text
-            moved = len(_recut(self._data, self._inks, self._protos))
+            moved = len(_recut(self._data, self._inks, self._protos, workers=self.workers))
         self._protos = _prototypes(self._data)
         _measure(self._data, self._inks, self._protos, self.workers)
         _write_boxes(self._data, self._inks)
@@ -518,29 +664,67 @@ class ShapeClusterer:
         return self._inks
 
 
-def _sharp_projections(data: _BookGlyphs, inks: dict[int, _Ink]) -> tuple[list[int], np.ndarray]:
-    """The glyphs that have a sharp shape, and each one's projection onto the principal axes of a sample
-    of them. Shapes are cut SHAPE_BATCH at a time, so only the projections (DIMS numbers a glyph) are
-    kept: a whole book's sharp shapes (9 KB each) would not fit in memory."""
+_axes: tuple[np.ndarray, np.ndarray] | None = None  # mean and axes a projecting process was started with
 
-    def shape(i: int) -> np.ndarray | None:
-        g = data.glyphs[i]
-        ink = inks.get(g.page)
-        return None if ink is None else _sharp_shape(ink, g.line, g.x0, g.x1)
+
+def _share_axes(mean: np.ndarray, axes: np.ndarray) -> None:
+    global _axes
+    _axes = mean, axes
+
+
+def _project_page(ink: _Ink, cuts: list[tuple[int, int, int, int]], mean: np.ndarray,
+                  axes: np.ndarray) -> tuple[list[int], np.ndarray]:
+    """Which of a page's cuts have a sharp shape, and those shapes' projections. SHAPE_BATCH at a time."""
+    rows, parts = [], [np.zeros((0, DIMS), np.float32)]
+    for a in range(0, len(cuts), SHAPE_BATCH):
+        got = [(k, s) for k, cut in enumerate(cuts[a:a + SHAPE_BATCH], a) if (s := _sharp_shape(ink, *cut)) is not None]
+        if got:
+            rows.extend(k for k, _ in got)
+            parts.append(_project(np.array([s for _, s in got], np.float32), mean, axes))
+    return rows, np.concatenate(parts)
+
+
+def _project_job(job: tuple[_Ink, list[tuple[int, int, int, int]]]) -> tuple[list[int], np.ndarray]:
+    return _project_page(*job, *_axes)
+
+
+def _sharp_projections(data: _BookGlyphs, inks: dict[int, _Ink], workers: int = 1) -> tuple[list[int], np.ndarray]:
+    """The glyphs that have a sharp shape, and each one's projection onto the principal axes of a sample
+    of them. Shapes are cut a page at a time (a large book's pages in `workers` processes), so only the
+    projections (DIMS numbers a glyph) are kept: a whole book's sharp shapes (9 KB each) would not fit in
+    memory."""
+
+    def cut(g: _Glyph) -> tuple[int, int, int, int]:
+        return g.line.box.y, g.line.box.bottom, g.x0, g.x1
 
     rng = np.random.default_rng(0)
     order = rng.permutation(len(data.glyphs))[:PCA_SAMPLE]
-    sample = [s for s in map(shape, order) if s is not None]
-    if not sample:
+    sample, taken = np.zeros((len(order), SHARP * SHARP), np.float32), 0
+    for g in (data.glyphs[i] for i in order):
+        if g.page in inks and (shape := _sharp_shape(inks[g.page], *cut(g))) is not None:
+            sample[taken], taken = shape, taken + 1
+    if not taken:
         return [], np.zeros((0, DIMS), np.float32)
-    mean, axes = _principal_axes(np.array(sample, np.float32))
+    mean, axes = _principal_axes(sample[:taken])
+    del sample  # 180 MB
+    pages: dict[int, list[int]] = {}
+    for i, g in enumerate(data.glyphs):
+        if g.page in inks:
+            pages.setdefault(g.page, []).append(i)
+    jobs = ((inks[page], [cut(data.glyphs[i]) for i in members]) for page, members in pages.items())
     rows, parts = [], []
-    for a in range(0, len(data.glyphs), SHAPE_BATCH):
-        got = [(i, s) for i in range(a, min(a + SHAPE_BATCH, len(data.glyphs))) if (s := shape(i)) is not None]
-        if got:
-            rows.extend(i for i, _ in got)
-            parts.append(_project(np.array([s for _, s in got], np.float32), mean, axes))
-    return rows, np.concatenate(parts) if parts else np.zeros((0, DIMS), np.float32)
+
+    def gather(results: Iterable[tuple[list[int], np.ndarray]]) -> None:
+        for members, (found, z) in zip(pages.values(), results):
+            rows.extend(members[k] for k in found)
+            parts.append(z)
+
+    if workers > 1 and len(data.glyphs) >= POOL_GLYPHS:
+        with process_pool(workers, _share_axes, mean, axes) as pool:
+            gather(in_order(pool, _project_job, jobs, 2 * workers))
+    else:
+        gather(_project_page(ink, cuts, mean, axes) for ink, cuts in jobs)
+    return rows, np.concatenate(parts)
 
 
 class NeighbourCorrector:
@@ -557,7 +741,7 @@ class NeighbourCorrector:
         if data is None or not lexicons:
             return 0
         began = time.monotonic()
-        rows, z = _sharp_projections(data, inks)
+        rows, z = _sharp_projections(data, inks, self.clusterer.workers)
         if len(rows) <= NEIGHBOURS * 10:
             return 0
         log.info("glyphs: corrector: %d shapes cut and projected (%.1f s)", len(rows), time.monotonic() - began)
