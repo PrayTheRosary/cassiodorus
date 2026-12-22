@@ -42,6 +42,14 @@ def _probe_confidence(config: TesseractConfig, pages: list[Page], model: str, wo
     return mean_confidence(lines)
 
 
+def _typeface(lead: float, guesses: dict[str, LanguageGuess]) -> str:
+    """The script model, "Latin" or "Fraktur", that fits the book: by how far the Fraktur model's mean word confidence
+    leads the Latin one's, unless only the other model's read shows a language. When neither does, the shares of
+    function words are chance hits and say nothing: by them a Vietnamese book was read as Fraktur throughout."""
+    best, other = ("Fraktur", "Latin") if lead > FRAKTUR_LEAD else ("Latin", "Fraktur")
+    return other if guesses[other].languages and not guesses[best].languages else best
+
+
 def probe_book(config: TesseractConfig, book: Book, workspace: Workspace,
                workers: int = 1) -> tuple[Decisions | None, list[str]]:
     """Book probe: decide the book's script, languages and Tesseract model from a few pages read with each
@@ -61,9 +69,7 @@ def probe_book(config: TesseractConfig, book: Book, workspace: Workspace,
     # reads the other typeface well enough (dev: Fraktur books +0.10 to +0.18 for the Fraktur model,
     # Antiqua books -0.01 to -0.08).
     lead = confidence("Fraktur") - confidence("Latin")
-    best = "Fraktur" if lead > FRAKTUR_LEAD and guesses["Fraktur"].languages else "Latin"
-    if not guesses[best].languages:
-        best = max(guesses, key=lambda m: guesses[m].rate)
+    best = _typeface(lead, guesses)
     script = "Latn" if best == "Latin" else "Latf"
     if not guesses[best].languages and script == "Latn":
         # the Latin model drops the stacked marks some languages' function words need (Vietnamese)

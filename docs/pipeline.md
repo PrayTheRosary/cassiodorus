@@ -239,7 +239,8 @@ decides once for the whole book which Tesseract model to use:
 1. Pages at 35%, 50% and 65% of the book are read with Tesseract's Latin and Fraktur script models,
    all six reads at once.
 2. The book is Fraktur when the Fraktur read's mean word confidence leads by more than 0.05.
-   Function words cannot decide this, since each model reads the other typeface well enough.
+   Function words cannot decide this, since each model reads the other typeface well enough. Only when just one of the
+   two reads shows a language is it that one.
 3. Languages come from function-word rates (`shared/text/language.py`), or for Vietnamese from its distinctive
    letters (ơ ư đ and the stacked tone marks).
 4. If no language is found, the Vietnamese model is tried. It wins only if it finds a language, reads
