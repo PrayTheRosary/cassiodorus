@@ -149,20 +149,30 @@ DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its o
 
 1. **Grayscale and scale.** Small print on low-resolution scans is enlarged until letters reach the
    target height (`target_letter`, off by default); Tesseract reads best at about 20-40 pixels.
-2. **Deskew.** The rotation that makes the row profile of the ink sharpest. A page is rotated only
+2. **Clear the scanner bed.** Dark areas that touch the scan's edge and stay in its outer 15% are painted as
+   paper. Once a page is turned, its bed is no longer upright; Tesseract then took whole pages for one
+   picture and lost words (Kraszewski: 1.1% CER, 5.2% turned with its bed, 1.5% turned without). A dark area that
+   reaches further in may be a picture, and in uneven light shadowed paper is as dark as a bed: both are left alone.
+3. **Deskew.** At the right angle the tops of a line's strokes fall on the same few rows, and so do the
+   bottoms. `measure_skew` finds each stroke edge to a fraction of a pixel, in the middle of the page
+   (borders hold scanner bed and gutter), and takes the angle, up to 4 degrees, whose counts per row
+   are the most concentrated. When it beats every clearly different angle by less than 6%, the page is
+   left as it is. Checked against the slope of recognized lines on 423 dev pages: median error 0.017
+   degrees and 23 pages off by more than 0.15 (sharpness of the whole page's row profile, used until
+   2026-12-21: 0.084 and 68). The idea of scoring stroke edges comes from papero-engine. A page is rotated only
    when that is 0.15 degrees or more (`preprocess.min_rotation`): a smaller skew drifts a few pixels
    across a column, which Tesseract absorbs, while rotating resamples every pixel. On the Missale
    sample (pages skewed 0.05-0.1 degrees) rotating cost 1 to 4 points of CER. On dev, 0.15 did a
    little better than 0.2 (36 errors fewer, 6 more, in 850 pages).
-3. **Even out lighting.** When the paper's brightness varies by more than 40 gray levels across the
+4. **Even out lighting.** When the paper's brightness varies by more than 40 gray levels across the
    central 80% of the page (a photographed page under uneven light), the page is divided by its
    background, estimated with a morphological closing at quarter size.
-4. **Binarize.** Sauvola thresholding makes the black-and-white copy, in the gray copy's frame. The
+5. **Binarize.** Sauvola thresholding makes the black-and-white copy, in the gray copy's frame. The
    local mean and spread come from OpenCV box filters; scikit-image's version gave the same pixels
    but ran slower on several threads than on one.
 
 The master is kept untouched. Spreads (two pages in one image) are not split yet, curved pages are
-not dewarped, and dark scan edges are not cropped.
+not dewarped, and the scan's edges are not cropped.
 
 ## Stage 2: Layout, and the book probe
 

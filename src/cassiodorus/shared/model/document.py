@@ -192,6 +192,7 @@ class Page:
     dpi: float
     images: PageImages
     label: str = ""  # printed page number, once known
+    rotation: float = 0.0  # degrees the (scaled) master was turned by, about its centre, to make the cleaned images
     regions: list[Region] = field(default_factory=list)
 
     def lines(self) -> list[Line]:

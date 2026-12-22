@@ -68,21 +68,13 @@ Both runs shared the machine with benchmarks, so the times are rough.
 
 The aim now is continuous improvement on dev, and new books so that we do not overfit to it.
 
-1. **Skew detection in stage 1** (from a review of [papero-engine](https://github.com/joshpuckett/papero-engine),
-   MIT; nothing changed yet). `estimate_skew` in `stages/preprocess/opencv.py` scores the whole page,
-   scan borders included, and always answers. On 235 dev pages it differs from Papero's scoring by more
-   than 0.15° on 46 and more than 0.5° on 7. Krafft page 12, with a large engraving, gets 4.5° (Papero's:
-   0.7°), past our own 4° limit. CER has not been measured.
-   - First: leave the borders out of the estimate and clamp the angle.
-   - Then: score how well stroke tops and bottoms line up, and return 0 when no angle clearly wins. The
-     port without that rejection gave -1.73° on a Vietnamese page it had almost no confidence in.
-   - Then: resize and rotate in one resampling; record the angle and its confidence as a flag; find the
-     page edge (6 of 235 pages show a dark strip) and ignore what lies outside.
-   - Leave out its contrast, sharpening, show-through and centring steps: they can erase faint strokes or
-     move the print.
-   - Measure each on dev, watching Krafft, Civilprozessordnung, Kraszewski and the Vietnamese books, and
-     tune `MIN_ROTATION` again. Closely ported code needs its copyright notice and a line in
-     dependencies.md. Test scripts: `runs/experiments/papero/`.
+1. **Skew detection in stage 1**: done (2026-12-22), with ideas from
+   [papero-engine](https://github.com/joshpuckett/papero-engine) but our own code (pipeline.md, stage 1). Dev core CER
+   3.886% → 3.803%: 2,420 errors fewer on 111 pages, 1,180 more on 117.
+   Better: Vietnamese 16.1% → 14.1%, *Prosector* 16.4% → 15.2%, the Marburg newspaper 2.2% → 1.4%, Keller 3.3% → 2.8%.
+   Worse: Kraszewski 1.13% → 1.46% (one page: 30 → 118 errors), Marinetti 1.38% → 1.73% (one page: 17 → 100), the
+   Latin *Historia* 11.4% → 12.9% (3 pages). Not done: resizing and rotating in one resampling, and recording the
+   confidence as a flag.
 2. **New books against overfitting.** Pick US public-domain books (published 1930 or earlier) with
    proofread text, from publishers, languages and layouts the corpus lacks. Keep a fixed part untouched
    as a fresh check that nobody tunes on. The user has been told they will see the list before anything
