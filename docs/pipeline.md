@@ -237,8 +237,8 @@ lines, baselines and text in one pass. Three things are done around it:
   word shows where Tesseract left some out: beside drop caps, between rules, at the edge of a narrow column. Each such
   area is read by itself, without the read words, drop caps and rules around it. What reads with a confidence of 0.7 or
   more joins its line or block, or makes a block of its own; noise and pictures read at 0.6 or less, and only lines of
-  4 letters or more that read clearly are kept from such an area. Within a line that is kept, doubtful words of 3 letters
-  or more stay too. When a part of the page has few lines or none, the page's usual line height says what a letter is:
+  4 letters or more that read clearly are kept from such an area, or whose surest words do. Within a line that is
+  kept, doubtful words of 3 letters or more stay too. When a part of the page has few lines or none, the page's usual line height says what a letter is:
   in the strip above the columns that holds only the running title, Tesseract often reads nothing. A drop cap that was run together with the
   words beside it, and so misread, gives way to them. What is found inside a word that was already read is a leftover of
   its letters.

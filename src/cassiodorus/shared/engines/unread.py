@@ -24,7 +24,8 @@ WORD_GAP, LINE_GAP = 1.2, 0.9  # ...and these in one area
 MARGIN = 3  # pixels above and below an area
 SIDES = 0.6  # line heights on both sides of an area, for a worn or broken letter at a line's end
 MIN_CONFIDENCE = 0.7  # under it an area holds no print, or little that can be read (dev: noise reads at 0.6 or less)...
-MIN_LINE, LINE_LETTERS = 0.6, 4  # ...only its lines read with this confidence, and with this many letters, are kept
+MIN_LINE, LINE_LETTERS = 0.6, 4  # ...only its lines read with this confidence, and with this many letters, are kept...
+MIN_SURE = 0.8  # ...or whose sure words were read with this: "Festa Junii." with one word at 0 (dev: 3 lines, 14% wrong)
 MIN_WORD = 0.5  # and no line without a word read with this confidence; the line's other words are kept with it...
 WORD_LETTERS = 3  # ...when they have this many letters (dev: one letter in six is wrong in those; shorter ones are noise)
 TALL = 1.6  # times the usual line's height from which print is no letter of the text but a drop cap, a rule...
@@ -125,8 +126,10 @@ def confident(lines: list[Line]) -> list[Line]:
     clear, out = mean_confidence(lines) >= MIN_CONFIDENCE, []
     for line in lines:
         letters = [(w, sum(c.isalnum() for c in w.text)) for w in line.words]
-        sure = sum(n for w, n in letters if w.confidence >= MIN_WORD)
-        if sure and (clear or mean_confidence([line]) >= MIN_LINE and sure >= LINE_LETTERS):
+        sure = [w for w, n in letters if n and w.confidence >= MIN_WORD]
+        enough = sum(n for w, n in letters if w.confidence >= MIN_WORD) >= LINE_LETTERS
+        if sure and (clear or enough and (mean_confidence([line]) >= MIN_LINE
+                                          or mean_confidence([replace(line, words=sure)]) >= MIN_SURE)):
             out.append(replace(line, words=[w for w, n in letters
                                             if n and (w.confidence >= MIN_WORD or n >= WORD_LETTERS)]))
     return out

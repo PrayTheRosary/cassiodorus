@@ -86,6 +86,8 @@ class ConfidentTest(unittest.TestCase):
         words = [Word(t, Box(0, 0, 10, 10), c) for t, c in (("Dominica", 0.32), ("ii.", 0.95), ("Adventus.", 0.94))]
         self.assertEqual([ln.text for ln in confident([Line("l", Box(0, 0, 10, 10), words)])], ["Dominica ii. Adventus."])
         self.assertEqual(confident([Line("l", Box(0, 0, 10, 10), words[:1])]), [])
+        title = [Word(t, Box(0, 0, 10, 10), c) for t, c in (("Festa", 0.0), ("Junii.", 0.94))]
+        self.assertEqual([ln.text for ln in confident([Line("l", Box(0, 0, 10, 10), title)])], ["Festa Junii."])
 
     def test_noise_goes_whole(self):
         words = [Word(t, Box(0, 0, 10, 10), c) for t, c in (("Dg", 0.55), ("yii", 0.6), ("OSE", 0.4))]
