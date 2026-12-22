@@ -380,6 +380,9 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    0.775), and stage 4 runs a fifth faster. The canvas is 375 x 320 pixels, sizes the Fourier
    transform is fast for. Every print is aligned so that the spacing below measures every word from where its letters really are; a
    print whose cut is unusual is first found in the mean by template matching within half an x-height.
+   Each print is drawn straight onto the reduced canvas for this, which takes less than half the time of drawing
+   it in full and reducing it, and puts 95% of prints within 0.5% of an x-height of the same place (mean line IoU over
+   15 dev books 0.8056 → 0.8060, no book more than 0.003 apart).
    When a letter's prints form two clear shapes (2-means on small thumbnails, the smaller group at
    least 10% and well apart), a capital keeps the group seen more in mixed-case words, which sets
    small capitals apart from capitals; any other letter keeps the larger group. The best 75% of the
@@ -441,7 +444,9 @@ On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes 
 with one page worker and 22 s with eight (`--workers`): the font builder's passes over the pages run in
 threads, since OpenCV, which does nearly all of their work (phase correlation of each of the 21,000
 prints most of all), runs outside Python; each pass's per-page sums are added in page order, so a
-build is the same however many workers there are. On the 40-page Missale the roman font took 153 s
+build is the same however many workers there are. From 100,000 prints on, centring and aligning run in worker
+processes instead: their many small steps hold Python's lock, and a print took over twice as long to align
+with eight threads as with one. On the 40-page Missale the roman font took 153 s
 on one core, phase correlation 89 s of it. A word set in the font from its letters predicts the measured word's ink width within
 2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
 lines cover the scan's ink with a median intersection-over-union of 0.74 per line, and 0.93 counting

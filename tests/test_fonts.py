@@ -11,8 +11,9 @@ import numpy as np
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
-from cassiodorus.shared.model import Baseline, Box, Glyph, Line, Word, ink_baseline
-from cassiodorus.stages.typography import fontfile, fonts
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import Baseline, Book, Box, Glyph, Line, Page, PageImages, Word, ink_baseline
+from cassiodorus.stages.typography import fontfile, fonts, shapes
 from cassiodorus.stages.emit import latex_page
 from cassiodorus.stages.emit.latex_page import _placed_units, _placed_word_tex, _set_text
 from cassiodorus.stages.typography.fontfile import _Spacing, _write_font
@@ -207,6 +208,42 @@ class OriginTest(unittest.TestCase):
     def test_emit_sets_unmeasured_words_whole(self):
         word = Word("che", Box(0, 0, 100, 30), glyphs=[Glyph(c, Box(0, 0, 1, 1)) for c in "che"], style_id="s0")
         self.assertIsNone(_placed_units(word, {"s0": "\\cefontA", "@\\cefontA": "/fonts/s0.otf"}))
+
+
+class AverageTest(unittest.TestCase):
+    """Prints aligned and averaged into their letter's shape."""
+
+    def _average(self, folder: Path, workers: int) -> tuple[list[_Print], dict]:
+        """Rings printed at uneven places on two pages, and their mean."""
+        book, prints = Book("b", "", ""), []
+        for n in range(2):
+            image = np.full((120, 900), 235, np.uint8)
+            line = Line(f"l{n}", Box(0, 30, 900, 60), [])
+            base = Baseline(((0, 80), (900, 80)))
+            for i in range(8):
+                x = 60 + 100 * i + (7 * i + 3 * n) % 5
+                cv2.circle(image, (x, 60), 17, 20, 6)
+                wide = 40 if i == 3 else 0  # a cut that takes in the space beside its letter
+                prints.append(_Print(n, line, "o", x - 22, x + 22 + wide, 40.0, False, base))
+            cv2.imwrite(str(folder / f"{n}.png"), image)
+            book.pages.append(Page(n, 900, 120, 300.0, PageImages(f"{n}.png", gray=f"{n}.png")))
+        means = shapes._average(book, Workspace(folder), {"o": prints[::2]}, prints, workers)
+        return prints, means
+
+    def test_worker_processes_give_the_same_shapes_and_places(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(shapes, "POOL_PRINTS", 1):
+            alone, one = self._average(Path(d), 1)
+            shared, two = self._average(Path(d), 2)
+        self.assertEqual([(p.centre, p.shift) for p in alone], [(p.centre, p.shift) for p in shared])
+        np.testing.assert_array_equal(one["o"].mean, two["o"].mean)
+
+    def test_a_print_with_too_wide_a_cut_is_put_where_the_others_are(self):
+        with tempfile.TemporaryDirectory() as d:
+            prints, means = self._average(Path(d), 1)
+        ink = means["o"].canvas_u(0)  # the middle of the canvas, where the mean ring's centre is
+        rings = [p.page_x(ink) for p in prints[:8]]
+        for i, x in enumerate(rings):
+            self.assertAlmostEqual(x, 60.5 + 100 * i + (7 * i) % 5, delta=1.0)
 
 
 class SpacingTest(unittest.TestCase):

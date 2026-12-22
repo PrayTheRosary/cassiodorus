@@ -15,8 +15,9 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import Baseline, Book, Line, Page
+from cassiodorus.shared.model import Baseline, Book, Box, Line, Page
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ LEVELS = np.round(np.arange(0.2, 0.701, 0.02), 2)  # darkness a glyph's mean may
 LINE_MARGIN = 0.05  # x-heights beyond its line's box a print's ink is taken from
 SUPPORT_LEVEL = 0.1  # a letter's prints are compared with it where its first mean is at least this dark...
 SUPPORT_MARGIN = 0.05  # ...or this many x-heights from there
+POOL_PRINTS = 100_000  # prints from which worker processes, slow to start, beat threads
 THUMB = 4  # thumbnails for splitting clusters: canvas reduced this many times
 SPLIT_MIN = 3  # prints each shape needs before a cluster is split...
 SPLIT_SHARE = 0.1  # ...and this share of the cluster's prints...
@@ -133,9 +135,9 @@ def _line_xheights(book: Book) -> dict[int, float]:
     return out
 
 
-def _darkness(gray: np.ndarray, line: Line) -> tuple[float, float]:
-    """Paper and ink gray levels around a line."""
-    band = gray[max(line.box.y, 0):line.box.bottom, max(line.box.x, 0):line.box.right]
+def _darkness(gray: np.ndarray, box: Box) -> tuple[float, float]:
+    """Paper and ink gray levels in a line's box."""
+    band = gray[max(box.y, 0):box.bottom, max(box.x, 0):box.right]
     if band.size == 0:
         return 255.0, 0.0
     paper, ink = np.percentile(band, 90), np.percentile(band, 2)
@@ -149,11 +151,15 @@ def _darkness_table(levels: tuple[float, float]) -> np.ndarray:
     return np.clip((paper - np.arange(256, dtype=np.float32)) / (paper - ink), 0.0, 1.0).astype(np.float32)
 
 
-def _warp(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> np.ndarray:
+def _warp(gray: np.ndarray, p: _Print, levels: tuple[float, float], size: tuple[int, int] | None = None
+          ) -> np.ndarray:
     """The print resampled onto the canvas as darkness (0 paper .. 1 ink), its centre on the canvas's
-    middle column and its baseline on the baseline row, shifted by p.shift; paper beyond its line's box."""
+    middle column and its baseline on the baseline row, shifted by p.shift; paper beyond its line's box.
+    With a size, onto the canvas drawn at that many pixels."""
     centre = p.centre
     width, height = _canvas_size()
+    w, h = size or (width, height)
+    fx, fy = width / w, height / h  # canvas pixels per pixel drawn
     s = CANVAS_XH / p.xh  # canvas pixels per page pixel
     base = p.base
     y0 = base.y_at(centre) if base else float(p.line.box.bottom)
@@ -167,18 +173,18 @@ def _warp(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> np.ndarra
     # in pixel edges, canvas (U, V) -> page (X, Y): X = centre + (c*(U-u0) - sn*(V-v0)) / s,
     # Y = y0 + (sn*(U-u0) + c*(V-v0)) / s; OpenCV maps pixel centres: U = u + 0.5, x = X - 0.5
     a = np.array([[c / s, -sn / s], [sn / s, c / s]])
-    t = np.array([centre, y0]) - a @ np.array([u0, v0]) + a @ np.array([0.5, 0.5]) - 0.5
-    m = np.hstack([a, t[:, None]]).astype(np.float64)
-    warped = cv2.warpAffine(gray, m, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+    t = np.array([centre, y0]) - a @ np.array([u0, v0]) + a @ np.array([0.5 * fx, 0.5 * fy]) - 0.5
+    m = np.hstack([a * (fx, fy), t[:, None]]).astype(np.float64)
+    warped = cv2.warpAffine(gray, m, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                             borderMode=cv2.BORDER_CONSTANT, borderValue=255)
     # rows beyond the print's line box hold the lines above and below: paper (their ink, averaged over
     # many prints, makes a faint band that a low cut turns into a bar)
     margin = LINE_MARGIN * CANVAS_XH
-    top = int(np.floor(v0 + (p.line.box.y - y0) * s - margin))
-    bottom = int(np.ceil(v0 + (p.line.box.bottom - y0) * s + margin))
+    top = int(np.floor((v0 + (p.line.box.y - y0) * s - margin) / fy))
+    bottom = int(np.ceil((v0 + (p.line.box.bottom - y0) * s + margin) / fy))
     if top > 0:
         warped[:top] = 255
-    if bottom < height:
+    if bottom < h:
         warped[max(bottom, 0):] = 255
     return cv2.LUT(warped, _darkness_table(levels))  # in OpenCV, out of Python: pages are read in threads
 
@@ -212,10 +218,11 @@ def _half(img: np.ndarray) -> np.ndarray:
     return cv2.resize(img.astype(np.float32), _reduced_size(), interpolation=cv2.INTER_AREA)
 
 
-def _phase_shift(half_mean: np.ndarray, img: np.ndarray) -> tuple[float, float]:
-    """Canvas shift that moves img onto a mean, given at half resolution (_half). (OpenCV gives img's
-    offset from the mean: the opposite.)"""
-    (dx, dy), _ = cv2.phaseCorrelate(half_mean, _half(img), _window(half_mean.shape))
+def _phase_shift(half_mean: np.ndarray, half_img: np.ndarray) -> tuple[float, float]:
+    """Canvas shift that moves a print onto a mean, both reduced: the mean by _half, the print drawn at that
+    size (on its full canvas and then reduced, 95% of prints come out within 0.5% of an x-height of the same
+    place, in 2.5 times the time). (OpenCV gives the print's offset from the mean: the opposite.)"""
+    (dx, dy), _ = cv2.phaseCorrelate(half_mean, half_img, _window(half_mean.shape))
     (width, height), (w, h) = _canvas_size(), _reduced_size()
     limit = SHIFT_LIMIT * CANVAS_XH
     return float(np.clip(-dx * width / w, -limit, limit)), float(np.clip(-dy * height / h, -limit, limit))
@@ -322,14 +329,19 @@ def _canvas_span(ps: list[_Print]) -> tuple[int, int]:
     return int(lo), int(np.ceil(hi))
 
 
-def _coarse_shift(mean: np.ndarray, img: np.ndarray, span: tuple[int, int]) -> float:
-    """Horizontal canvas shift that puts the print's glyph where the mean has it: the mean's glyph
-    columns (with a margin) matched along the print within SEARCH x-heights."""
-    margin, reach = int(CUT_MARGIN * CANVAS_XH), int(SEARCH * CANVAS_XH)
+def _template(mean: np.ndarray, span: tuple[int, int]) -> tuple[np.ndarray, int]:
+    """The mean's glyph columns with a margin, and the first of them."""
+    margin = int(CUT_MARGIN * CANVAS_XH)
     lo, hi = max(span[0] - margin, 0), min(span[1] + margin, mean.shape[1])
+    return mean[:, lo:hi].astype(np.float32), lo
+
+
+def _coarse_shift(template: np.ndarray, lo: int, img: np.ndarray) -> float:
+    """Horizontal canvas shift that puts the print's glyph where the mean has it: the mean's glyph
+    columns (_template) matched along the print within SEARCH x-heights."""
+    reach, hi = int(SEARCH * CANVAS_XH), lo + template.shape[1]
     a, b = max(lo - reach, 0), min(hi + reach, img.shape[1])
-    template = mean[:, lo:hi].astype(np.float32)
-    if template.std() == 0 or hi - lo < 2:
+    if hi - lo < 2 or template.std() == 0:
         return 0.0
     scores = cv2.matchTemplate(img[:, a:b].astype(np.float32), template, cv2.TM_CCOEFF_NORMED).ravel()
     found = a + int(np.argmax(scores))
@@ -385,6 +397,98 @@ def _walk(todo: list[Page], workspace: Workspace, work, workers: int):
                     yield page, result
 
 
+@dataclass
+class _Sheet:
+    """A page's prints as a worker process gets them: without the words and glyphs that hang on their lines."""
+
+    image: str  # its gray image
+    lines: list[tuple[Box, Baseline | None, float]]  # each line's box, baseline and x-height
+    prints: list[tuple[int, str, int, int, float, bool]]  # line, label, cut, centre; is its cut of the usual width
+    levels: list[tuple[float, float]]  # each line's paper and ink, once measured
+
+    def unpack(self) -> list[_Print]:
+        lines = [Line("", box, []) for box, _, _ in self.lines]
+        return [_Print(0, lines[n], label, x0, x1, self.lines[n][2], False, self.lines[n][1], centre=centre)
+                for n, label, x0, x1, centre, _ in self.prints]
+
+
+@dataclass
+class _Targets:
+    """What prints are aligned to: each label's mean reduced (_half), and its glyph columns (_template)."""
+
+    halves: dict[str, np.ndarray]
+    templates: dict[str, tuple[np.ndarray, int]]
+
+
+def _sheet(image: str, prints: list[_Print], levels: dict[int, tuple[float, float]] | None = None,
+           typical: set[int] | None = None) -> _Sheet:
+    """The page's prints packed for a worker; `levels` by id() of the line, `typical` cuts by id() of the print."""
+    lines: dict[tuple, int] = {}
+    rows, packed = [], []
+    for p in prints:
+        key = (id(p.line), id(p.base), p.xh)
+        if key not in lines:
+            lines[key] = len(rows)
+            rows.append((p.line.box, p.base, p.xh))
+        packed.append((lines[key], p.label, p.x0, p.x1, p.centre, typical is None or id(p) in typical))
+    return _Sheet(image, rows, packed, [levels[line] for line, _, _ in lines] if levels is not None else [])
+
+
+def _centre_page(sheet: _Sheet) -> tuple[list[tuple[float, float]], list[float]] | None:
+    """The paper and ink of each of the page's lines, and each print's centre. None without the image."""
+    gray = cv2.imread(sheet.image, cv2.IMREAD_GRAYSCALE)
+    if gray is None:
+        return None
+    levels = [_darkness(gray, box) for box, _, _ in sheet.lines]
+    return levels, [_centroid(gray, p, levels[row[0]]) for row, p in zip(sheet.prints, sheet.unpack())]
+
+
+def _align_page(sheet: _Sheet, targets: _Targets) -> list[tuple[float, float]] | None:
+    """Each print's shift onto its label's mean. None without the image."""
+    gray = cv2.imread(sheet.image, cv2.IMREAD_GRAYSCALE)
+    if gray is None:
+        return None
+    prints = sheet.unpack()
+    for row, p in zip(sheet.prints, prints):
+        levels = sheet.levels[row[0]]
+        if not row[5]:  # centred on a cut that took in a neighbour, or missed part of it
+            p.shift = (_coarse_shift(*targets.templates[p.label], _warp(gray, p, levels)), 0.0)
+        dx, dy = _phase_shift(targets.halves[p.label], _warp(gray, p, levels, _reduced_size()))
+        p.shift = (p.shift[0] + dx, dy)
+    return [p.shift for p in prints]
+
+
+_targets: _Targets | None = None  # what an aligning process was started with
+
+
+def _share_targets(targets: _Targets) -> None:
+    global _targets
+    _targets = targets
+
+
+def _align_job(sheet: _Sheet) -> list[tuple[float, float]] | None:
+    return _align_page(sheet, _targets)
+
+
+def _share_nothing() -> None:
+    pass
+
+
+def _on_sheets(work, sheets, count: int, workers: int, *targets: _Targets):
+    """work(sheet, *targets) for each sheet, in order; `count`: how many prints they hold. Centring and aligning
+    take many small steps that hold Python's lock, so a large book's pages are shared among processes; for a
+    few prints, reading their pages is most of the work, and threads do that as well."""
+    if workers > 1 and count >= POOL_PRINTS:
+        job, share = (_align_job, _share_targets) if targets else (work, _share_nothing)
+        with process_pool(workers, share, *targets) as pool:
+            yield from in_order(pool, job, sheets, 2 * workers)
+    elif workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            yield from in_order(pool, lambda sheet: work(sheet, *targets), sheets, 2 * workers)
+    else:
+        yield from (work(sheet, *targets) for sheet in sheets)
+
+
 def _add(sums: dict[str, np.ndarray], counts: dict[str, int], part: tuple[dict, dict]) -> None:
     for label, image in part[0].items():
         sums[label] += image
@@ -401,6 +505,8 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
         for p in ps:
             sampled[p.page].append(p)
     everyone: dict[int, list[_Print]] = defaultdict(list)
+    images = {page.index: str(workspace.abs(rel)) for page in book.pages
+              if (rel := page.images.gray or page.images.master)}
     seen: set[int] = set()
     for p in [*every, *(p for ps in prints.values() for p in ps)]:  # letters cut from ligatures are in no word
         if id(p) not in seen:
@@ -411,51 +517,57 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
     counts = {label: 0 for label in prints}
     reliable = {id(p) for ps in prints.values() for p in _typical_cuts(ps)}
 
+    pages = [n for n in images if n in everyone]
+    count = sum(map(len, everyone.values()))
+
     # pass 1: every print's centre; the sampled ones whose cut is of the usual width averaged, centred
-    def centre(page: Page, gray: np.ndarray):
-        mine: dict[int, tuple[float, float]] = {}
-        for p in everyone[page.index]:
-            if id(p.line) not in mine:
-                mine[id(p.line)] = _darkness(gray, p.line)
-            p.centre = _centroid(gray, p, mine[id(p.line)])
+    results = _on_sheets(_centre_page, (_sheet(images[n], everyone[n]) for n in pages), count, workers)
+    for n, result in zip(pages, _progress(results, len(pages), "averaging: centring prints")):
+        if result is not None:
+            for p, at in zip(everyone[n], result[1]):
+                p.centre = at
+            order = dict.fromkeys((id(p.line), id(p.base), p.xh) for p in everyone[n])
+            levels.update(zip((line for line, _, _ in order), result[0]))
+
+    def seed(page: Page, gray: np.ndarray):
         part_sums: dict[str, np.ndarray] = {}
         part_counts: dict[str, int] = defaultdict(int)
         for p in sampled[page.index]:
             if id(p) in reliable:
-                img = _warp(gray, p, mine[id(p.line)])
+                img = _warp(gray, p, levels[id(p.line)])
                 part_sums[p.label] = part_sums[p.label] + img if p.label in part_sums else img.astype(np.float64)
                 part_counts[p.label] += 1
-        return mine, (part_sums, part_counts)
+        return part_sums, part_counts
 
-    for _, (mine, part) in _by_page(book, workspace, set(everyone), centre, workers, "averaging: centring prints"):
-        levels.update(mine)
+    for _, part in _by_page(book, workspace, set(sampled), seed, workers, "averaging: summing first means"):
         _add(sums, counts, part)
     means = {label: sums[label] / max(counts[label], 1) for label in prints}
     supports = {label: _support(mean) for label, mean in means.items()}
-    halves = {label: _half(mean) for label, mean in means.items()}
-    spans = {label: _canvas_span([p for p in ps if id(p) in reliable]) for label, ps in prints.items()}
-    # pass 2: find each sampled print with an unusual cut in its cluster's mean; align all finely
-    # (every print, sampled or not: the spacing measures every word from its letters' positions)
+    targets = _Targets({label: _half(mean) for label, mean in means.items()},
+                       {label: _template(means[label], _canvas_span([p for p in ps if id(p) in reliable]))
+                        for label, ps in prints.items()})
+    # pass 2: find each print with an unusual cut in its cluster's mean; align all finely (every print,
+    # sampled or not: the spacing measures every word from its letters' positions); score the sampled
     small = (width // THUMB, height // THUMB)
     is_sampled = {id(p) for ps in prints.values() for p in ps}
-    typical = {label: set(map(id, _typical_cuts(ps))) for label, ps in _by_label(everyone, prints).items()}
+    typical = {id(p) for ps in _by_label(everyone, prints).values() for p in _typical_cuts(ps)}
 
-    def align(page: Page, gray: np.ndarray):
-        for p in everyone[page.index]:
-            if p.label not in means:
-                continue
-            lv = levels[id(p.line)]
-            if id(p) not in typical[p.label]:  # centred on a cut that took in a neighbour, or missed part of it
-                p.shift = (_coarse_shift(means[p.label], _warp(gray, p, lv), spans[p.label]), 0.0)
-            dx, dy = _phase_shift(halves[p.label], _warp(gray, p, lv))
-            p.shift = (p.shift[0] + dx, dy)
-            if id(p) in is_sampled:
-                img = _warp(gray, p, lv)
-                p.score = _correlation(means[p.label], img)
-                p.thumb = cv2.resize(img, small, interpolation=cv2.INTER_AREA)
+    def aligned(n: int) -> list[_Print]:
+        return [p for p in everyone[n] if p.label in means and id(p.line) in levels]
+
+    def score(page: Page, gray: np.ndarray):
+        for p in sampled[page.index]:
+            img = _warp(gray, p, levels[id(p.line)])
+            p.score = _correlation(means[p.label], img)
+            p.thumb = cv2.resize(img, small, interpolation=cv2.INTER_AREA)
         return True
 
-    for _ in _by_page(book, workspace, set(everyone), align, workers, "averaging: aligning prints"):
+    sheets = (_sheet(images[n], aligned(n), levels, typical) for n in pages)
+    results = _on_sheets(_align_page, sheets, count, workers, targets)
+    for n, result in zip(pages, _progress(results, len(pages), "averaging: aligning prints")):
+        for p, shift in zip(aligned(n), result or ()):
+            p.shift = shift
+    for _ in _by_page(book, workspace, set(sampled), score, workers, "averaging: scoring prints"):
         pass
     split = {label: c for label, ps in prints.items() if (c := _split(ps)) is not None}
     unsampled: dict[int, list[_Print]] = defaultdict(list)  # prints of a split label not sampled: which shape?
@@ -495,8 +607,8 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
                 part_areas.append((p.key, int((img[:, lo:hi] >= 0.5).sum())))
         return (part_sums, part_counts), part_areas
 
-    pages = set(sampled) | {page for page, ps in unsampled.items() if ps}
-    for _, (part, part_areas) in _by_page(book, workspace, pages, average, workers, "averaging: summing prints"):
+    drawn = set(sampled) | {page for page, ps in unsampled.items() if ps}
+    for _, (part, part_areas) in _by_page(book, workspace, drawn, average, workers, "averaging: summing prints"):
         _add(sums, counts, part)
         for label, area in part_areas:
             areas[label].append(area)
