@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import random
 import unittest
+from dataclasses import replace
 
 from cassiodorus.offline.evaluation.bench import split_word_adjust
 from cassiodorus.offline.evaluation.scoring import adjust, levenshtein, score_page
 from cassiodorus.offline.evaluation.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
-from cassiodorus.shared.model import Box, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.shared.model import Box, Line, Page, PageImages, Region, RegionType, Word, enclosing
 from cassiodorus.stages.structure.furniture import mark_furniture
 from cassiodorus.stages.structure.sidenotes import place_side_notes
 from cassiodorus.offline.training.lines import align_lines
@@ -92,6 +93,19 @@ class GoldTest(unittest.TestCase):
                                + notes.format(""))
         self.assertEqual((gold.body, gold.furniture), ("Vierter Ventrikel\nSiehe S. 3.", ""))
 
+    def test_a_table_that_began_on_an_earlier_page_is_read_as_cells(self):
+        body = ('<p>|- |colspan=5 style="text-align:center;"|CHOIR ORGAN'.replace(" |c", "<br>|c") + '<br>|-<br>|14.||'
+                'Lieblich Gedeckt|||| 8ft.,||Wood<br>|-<br>|15.||Dolce|| || 8ft.,||Metal</p>')
+        full = ("<p>HANDBOOK</p><table><tr><td>CHOIR ORGAN</td></tr><tr><td>14.<br></td><td>Lieblich Gedeckt<br></td><td>"
+                "8ft.,<br></td><td>Wood</td></tr></table>")
+        gold = wikisource_gold(full, body)
+        self.assertEqual(gold.body, "CHOIR ORGAN\n14.\nLieblich Gedeckt\n8ft.,\nWood\n15.\nDolce\n8ft.,\nMetal")
+        self.assertEqual(gold.furniture, "HANDBOOK")
+
+    def test_printed_strokes_are_no_table(self):
+        text = "Rizo en forma de sortija. || Peinado de mujer | a = b |"
+        self.assertEqual(wikisource_gold(f"<p>{text}</p>", f"<p>{text}</p>").body, text)
+
     def test_a_passage_transcribed_on_another_wiki_is_left_out(self):
         gold = wikisource_gold('<p><span class="iwpage lang-es" lang="es"></span></p><p>Dilecte Fili</p>', None)
         self.assertEqual((gold.body, gold.left_out), ("Dilecte Fili", "a passage in another language"))
@@ -168,6 +182,51 @@ class FurnitureTest(unittest.TestCase):
         self.assertEqual(moved, 1)
         self.assertEqual([r.type for r in page.regions].count(RegionType.LINE_NUMBER), 1)
         self.assertNotIn("255", " ".join(ln.text for r in page.regions if r.type == RegionType.TEXT for ln in r.lines))
+
+    def _read(self, *regions: list[Line]) -> tuple[list[str], int]:
+        """The lines left in the text, and how many were set apart."""
+        page = Page(0, 2600, 3000, 300.0, PageImages("m.png"), regions=[
+            Region(f"r{n}", RegionType.TEXT, enclosing([ln.box for ln in lines]), lines, reading_order=n)
+            for n, lines in enumerate(regions)])
+        page, moved = mark_furniture(page)
+        return [ln.text for r in page.regions if r.type == RegionType.TEXT for ln in r.lines], moved
+
+    def test_the_page_numbers_of_a_table_of_contents_end_their_rows(self):
+        titles = ["Die Entwickelung", "Die Racen des Rindes", "Die Racen", "Grauvieh", "Vieh der Steppen", "Milch"]
+        pages = ["84", "88", "89", "90", "90", "121"]
+        rows = [_line(i, 500 + 70 * i, t) for i, t in enumerate(titles)]
+        numbers = [_line(20 + i, 504 + 70 * i, n, x=1400) for i, n in enumerate(pages)]
+        whole = [f"{t} {n}" for t, n in zip(titles, pages)]
+        self.assertEqual(self._read(rows, numbers), (whole, 0))
+        self.assertEqual(self._read(rows, *([n] for n in reversed(numbers))), (whole, 0))
+        one_line = [replace(t, words=t.words + n.words, box=t.box.union(n.box)) for t, n in zip(rows, numbers)]
+        self.assertEqual(self._read(one_line), (whole, 0))
+
+    def test_entries_of_several_lines_have_numbers_that_rise_faster_than_lines(self):
+        rows = [_line(i, 500 + 70 * i, "Eine Zeile der Uebersicht") for i in range(13)]
+        numbers = [_line(20 + i, 500 + 70 * 3 * i, n, x=1400) for i, n in enumerate(["21", "53", "74", "222"])]
+        lines, moved = self._read(rows, numbers)
+        self.assertEqual((moved, [ln.split()[-1] for ln in lines[::3]]), (0, ["21", "53", "74", "222", "Uebersicht"]))
+
+    def test_the_columns_of_a_table_stay_in_their_order(self):
+        names = ["Lemonade", "Ginger Ale", "Tonic", "Soda Water", "Cider"]
+        columns = [[_line(100 + 100 * c + i, 500 + 70 * i, str(n + i), x=x) for i in range(5)]
+                   for c, (x, n) in enumerate([(100, 11), (300, 21), (1000, 65), (1300, 45)])]
+        rows = [_line(i, 500 + 70 * i, t, x=500) for i, t in enumerate(names)]
+        self.assertEqual(self._read(rows, *columns), ([f"{11 + i} {21 + i} {t} {65 + i} {45 + i}"
+                                                      for i, t in enumerate(names)], 0))
+
+    def test_a_number_takes_no_row_of_the_table_beside_its_own(self):
+        days = [_line(100 + i, 500 + 70 * i, str(n), x=100) for i, n in enumerate([1, 2, 3, 4, 5])]
+        rain = [_line(i, 500 + 70 * i, "0.86 mm", x=300) for i in range(4)]  # the fifth was not read
+        other = [_line(20 + i, 500 + 70 * i, "Treasure", x=1200) for i in range(5)]
+        self.assertEqual(self._read(days, rain, other)[0], ["5", *(f"{d} 0.86 mm" for d in "1234"), *["Treasure"] * 5])
+
+    def test_verse_numbers_count_lines_and_stay_out(self):
+        verses = [_line(i, 500 + 70 * i, "Percé jusques au fond du coeur") for i in range(20)]
+        for numbers in (["405", "410", "415", "420"], ["540", "545", "55", "555"]):  # the second has a misread one
+            margin = [_line(30 + i, 500 + 70 * 5 * i, n, x=1500) for i, n in enumerate(numbers)]
+            self.assertEqual(self._read(verses, margin), ([v.text for v in verses], 4))
 
 
 class WikitextTest(unittest.TestCase):

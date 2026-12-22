@@ -4,6 +4,10 @@ Furniture is what a page prints for navigation or for the binder: running header
 catchwords, signature marks, and verse or line numbers in the margin. They sit above or below the text block, set off by extra space, and
 are short. A furniture line that layout put inside a larger region is split into a region of its own,
 so every output can keep it apart from the running text.
+
+A column of numbers can also be part of the text: the page numbers of a table of contents, the figures of a table.
+Verse and line numbers count lines, so they never stand on neighbouring rows, nor rise faster than the lines between
+them. Numbers that do are put into the row they are printed on, which layout often tears apart.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ from dataclasses import replace
 from statistics import median
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import FURNITURE, TEXT_REGIONS, Book, Box, Line, Page, Region, RegionType
+from cassiodorus.shared.model import FURNITURE, TEXT_REGIONS, Book, Box, Line, Page, Region, RegionType, enclosing
 from .sidenotes import place_side_notes
 
 NUMBER = re.compile(r"^[\[\(\-–—*.\s]*(\d{1,4}|[ivxlcdmIVXLCDM]{1,8})[\]\)\-–—*.\s]*$")
@@ -30,6 +34,9 @@ CAPITAL_PAGES = 0.3  # ...in a book where such lines head at least this share of
 MID_NUMBER = re.compile(r"\w[.,;:)]\s+\d{1,4}\s+\W*\w")  # a page number between two guide words
 LINE_NUMBER = re.compile(r"^\d{1,4}$")  # a verse or line count printed in the margin
 NUMBER_GAP = 2.5  # ...set off from its line's text by at least this many line heights
+COLUMN = 3  # numbers under each other that show whether they count lines...
+NEIGHBOURS = 1.5  # ...which they do not when they stand this few line pitches apart, on neighbouring rows
+EDGE = 2.0  # line heights by which the starts of the lines to the right of such a column differ
 
 
 def _capitals(text: str) -> bool:
@@ -156,6 +163,79 @@ def _margin_numbers(lines: list[Line]) -> list[str]:
             and (ln.box.x >= right - height or ln.box.right <= left + height)]
 
 
+def _pitch(lines: list[Line]) -> float:
+    """The usual distance from a row to the next."""
+    height = median(ln.box.h for ln in lines)
+    ys = [min(ln.box.y for ln in row) for row in _rows(lines)]
+    steps = [b - a for a, b in zip(ys, ys[1:]) if 0.5 * height < b - a < 2 * height]
+    return median(steps) if steps else 1.2 * height
+
+
+def _columns(numbers: list[Line]) -> list[list[Line]]:
+    """The numbers that stand under each other, top to bottom; the columns from left to right."""
+    columns: list[list[Line]] = []
+    for ln in sorted(numbers, key=lambda ln: ln.box.x):
+        if columns and ln.box.x < max(n.box.right for n in columns[-1]):
+            columns[-1].append(ln)
+        else:
+            columns.append([ln])
+    return [sorted(column, key=lambda ln: ln.box.y) for column in columns]
+
+
+def _counts_lines(column: list[Line], pitch: float) -> bool:
+    """Whether a column's numbers may count the lines beside them: most stand apart and rise no faster than lines."""
+    if len(column) < COLUMN:
+        return True
+    against = 0
+    for a, b in zip(column, column[1:]):
+        lines = (b.box.y - a.box.y) / pitch
+        against += lines < NEIGHBOURS or int(b.text) - int(a.text) > lines + 1
+    return 2 * against <= len(column) - 1
+
+
+def _in_row(number: Line, lines: list[Line]) -> tuple[Line | None, Line | None]:
+    """The lines next to a number on its row: to its left and to its right."""
+    middle = number.box.y + number.box.h / 2
+    row = [ln for ln in lines if ln.id != number.id and ln.box.y <= middle < ln.box.bottom]
+    left = [ln for ln in row if ln.box.right <= number.box.x + number.box.w / 2]
+    right = [ln for ln in row if ln.box.x >= number.box.x + number.box.w / 2]
+    return max(left, key=lambda ln: ln.box.right, default=None), min(right, key=lambda ln: ln.box.x, default=None)
+
+
+def _join_numbers(regions: list[Region], column: list[Line]) -> list[Region]:
+    """The regions with a column's numbers in the lines they are printed beside: all at the end of the lines on
+    their left, or all at the start of those on their right, whichever are nearer. A number alone on its row stays."""
+    lines = [ln for r in regions for ln in r.lines]
+    ids = {number.id for number in column}  # a number may have taken in one from the column to its left by now
+    beside = [(ln, *_in_row(ln, lines)) for ln in lines if ln.id in ids]
+    to_left = [number.box.x - left.box.right for number, left, _ in beside if left]
+    to_right = [right.box.x - number.box.right for number, _, right in beside if right]
+    if not to_left and not to_right:
+        return regions
+    at_end = bool(to_left) and (not to_right or median(to_left) <= median(to_right))
+    if not at_end:  # what follows a column starts at one edge; farther off stands another table or column of text
+        reach = median(to_right) + EDGE * median(number.box.h for number, _, _ in beside)
+        beside = [(n, left, right if right and right.box.x - n.box.right <= reach else None) for n, left, right in beside]
+    joins = {(left if at_end else right).id: number for number, left, right in beside if (left if at_end else right)}
+    gone = {number.id for number in joins.values()}
+    out = []
+    for region in regions:
+        kept = []
+        for ln in region.lines:
+            if ln.id in gone:
+                continue
+            number = joins.get(ln.id)
+            if number is not None:
+                words = [*ln.words, *number.words] if at_end else [*number.words, *ln.words]
+                ln = replace(ln, words=words, box=ln.box.union(number.box))
+            kept.append(ln)
+        if kept == region.lines:
+            out.append(region)
+        elif kept:
+            out.append(replace(region, lines=kept, box=enclosing([region.box, *(ln.box for ln in kept)])))
+    return out
+
+
 def _text_lines(page: Page) -> list[Line]:
     return [ln for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None for ln in r.lines]
 
@@ -189,9 +269,21 @@ def mark_furniture(page: Page, top: float | None = None, capitals: bool = False)
     if split:
         by_id = {r.id: r for r in text_regions}
         page = replace(page, regions=[by_id.get(r.id, r) for r in page.regions])
-    lines = [ln for r in text_regions for ln in r.lines]
-    numbers = split + _margin_numbers([ln for ln in lines if ln.id not in found and ln.id not in split])
-    found.update((i, RegionType.LINE_NUMBER) for i in numbers)
+    lines = [ln for r in text_regions for ln in r.lines if ln.id not in found]
+    numbers = [ln for ln in lines if ln.id in split or LINE_NUMBER.match(ln.text)]
+    pitch = _pitch(lines) if numbers else 0.0
+    in_text = [column for column in _columns(numbers) if not _counts_lines(column, pitch)]
+    joined = text_regions
+    for column in in_text:
+        joined = _join_numbers(joined, column)
+    if in_text:
+        by_id = {r.id: r for r in joined}
+        ids = {r.id for r in text_regions}
+        page = replace(page, regions=[by_id.get(r.id, r) for r in page.regions if r.id in by_id or r.id not in ids])
+    skip = {ln.id for column in in_text for ln in column}
+    alone = [ln for ln in lines if ln.id not in split and ln.id not in skip]
+    marked = [i for i in split if i not in skip] + _margin_numbers(alone)
+    found.update((i, RegionType.LINE_NUMBER) for i in marked)
     if not found:
         return page, 0
     new_regions: list[Region] = []

@@ -630,6 +630,15 @@ either:
 At most two rows at the top and two at the bottom are considered. Numbers standing alone in the margin
 beside the text are verse or line numbers.
 
+Numbers under each other can also belong to the text: the page numbers of a table of contents, the figures of a table.
+Line numbers count lines, so they never stand on neighbouring rows, nor rise faster than the lines between them. A
+column of three or more numbers that mostly does either is text, and each number goes into the row it is printed on
+(layout often reads such a column as blocks of its own). Before, a contents page of the Fraktur book Krafft lost all of
+its 82 page numbers this way. On dev four books got better and none worse (core 3.441% → 3.426%); verse numbers stay out.
+Of the new books only a page of trade tables changed. Its score got worse (the core 5.731% → 5.745%), since its
+transcription gives the tables in another order, but 27 of the 28 numbers moved are now on the row they are printed on. The
+other crossed a printed column rule, which this stage does not see yet.
+
 `stages/structure/sidenotes.py` finds **side notes**: narrow regions of letters that stand clear of the text column,
 level with it. They are typed as marginalia and read just before the paragraph they stand beside. Layout had put them
 after all of the page's text; on dev an Italian book of statutes went from 9.41% to 2.70% CER, and the core from

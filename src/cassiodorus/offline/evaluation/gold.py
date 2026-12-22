@@ -125,6 +125,24 @@ def _editors_notes(full_html: str) -> frozenset[str]:
     return frozenset({found[1], *(html.unescape(i) for i in re.findall(r'<li id="([^"]+)"', found[0]))})
 
 
+_ROW = re.compile(r"^\|-", re.M)  # wiki code for a table's next row; no page prints a line that starts so
+_CELL_STYLE = re.compile(r"^[^|\[]*=[^|]*\|")  # what a cell looks like, before its text: colspan=5 style="..."|
+
+
+def _table_cells(body: str) -> str:
+    """The text of a table that began on an earlier page, a line per cell. Its opening code stands in the page's
+    header section, so the body rendered alone shows the rows as code: "|14.||Lieblich Gedeckt||8ft."."""
+    if not _ROW.search(body):
+        return body
+    out = []
+    for line in body.split("\n"):
+        if line.startswith(("|-", "|}", "{|")):
+            continue
+        cells = line[1:].split("||") if line.startswith("|") else [line]
+        out += [text for cell in cells if (text := _CELL_STYLE.sub("", cell).strip())]
+    return "\n".join(out)
+
+
 def wikisource_gold(full_html: str, body_html: str | None) -> PageGold:
     """Gold from the whole rendered page and, when fetched, the body rendered alone.
 
@@ -136,6 +154,7 @@ def wikisource_gold(full_html: str, body_html: str | None) -> PageGold:
     if body_html is None:
         return PageGold(full, left_out=left_out)
     body, _ = _read_html(body_html, unprinted)
+    body = _table_cells(body)
     remaining = body.split("\n")
     furniture = []
     for line in full.split("\n"):

@@ -82,7 +82,8 @@ class InkTest(unittest.TestCase):
         lines = [[plain, [red] * 5, [pale] * 4], [plain, [dull] * 4, [pale] + [BLACK] * 3], [plain, plain]]
         book = self._find(lines * 4)
         self.assertEqual(len(book.inks), 2)
-        self.assertEqual(_inks(book)[:6], [["b"] * 8, ["r"] * 5, ["r"] * 4, ["b"] * 8, ["b"] * 4, ["r", "b", "b", "b"]])
+        self.assertEqual(_inks(book)[:3], [["b"] * 8, ["r"] * 5, ["r"] * 4])
+        self.assertEqual(_inks(book)[3:6], [["b"] * 8, ["b"] * 4, ["r", "b", "b", "b"]])
 
     def test_a_pale_color_alone_shows_no_ink(self):
         self.assertEqual(self._find([[[BLACK] * 5, [(62, 62, 122)] * 5]] * 8).inks, [])

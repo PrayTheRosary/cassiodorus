@@ -36,7 +36,7 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   - Fonts: the lab scripts in `runs/fontlab/` (git-ignored). `exp.sh NAME SED` runs the three dev
     books; `bookcheck.sh` and `full.sh` run other books and the Missale.
   - CER of later stages only: `cassiodorus bench --name NEW --same-as OLD --from 4` reruns stages 4 on, on
-    copies of OLD's work folders. The baseline is `runs/bench/db3-dev`.
+    copies of OLD's work folders. The baseline is `runs/bench/st2-dev`.
   - Fonts: the same with `--typeset --set typography.fonts=1` gives line ink IoU per book.
 
 ## Large books
@@ -118,8 +118,9 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    they are no longer scored (pipeline.md, "Measuring"). Core CER 4.405% on 850 pages is 3.894% on the 838 left.
    Since then the gold also leaves out editors' notes and repeated footnotes: the same output scores 3.651% → 3.534%.
    Columns and print passed over (step 2) took it from 3.538% on the same pages to 3.473%.
-   **The baselines are now `runs/bench/db3-dev` (836 pages, core 3.473%) and `runs/bench/db3-var` (the new books, 213
-   pages, 5.867%).** Compare only runs scored by the same rules, and look for "Left out" under the table: a book that
+   **The baselines are now `runs/bench/st2-dev` (836 pages, core 3.426%) and `runs/bench/st2-var` (the new books, 213
+   pages, 5.745%)**, both with fonts and the word check. Without fonts they are `db3-dev` (3.473%) and `db3-var`
+   (5.867%, scored while the gold of Auckland page 71 still held wiki code, 0.1 points of it). Compare only runs scored by the same rules, and look for "Left out" under the table: a book that
    failed in one run is not in its totals.
    - Headings, rubrics and paragraphs in speckled print that were read right but with little confidence were kept as
      pictures. They are text now when their words are known (pipeline.md, stage 3): 31 blocks on dev and the new books.
