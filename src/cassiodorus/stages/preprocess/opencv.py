@@ -78,6 +78,10 @@ PAPER_BARE = 0.88  # share of the paper's brightness from which a spot has no pr
 PAPER_HIDDEN = 0.6  # share of the page under pictures from which its paper is not known
 SHADOW_SPREAD = 40  # gray levels of background variation above which the page lies in shadow (dev:
 # one photographed Vietnamese book at 68; all other books 34 or less)
+GHOST_FAINT = 0.96  # share of the white paper's brightness under which something shows on it
+GHOST_INK = 0.68  # ...and under which it is ink of this side: print from the back of the leaf stays lighter
+GHOST_SHARE = 0.015  # share of a picture up to which one faint mark is print from the back (dev, 20 pictures: 0.009 at
+# most); a larger one is a cloud or a pale wash
 ROWS = 256  # rows of a page worked on at a time where a step needs several numbers per pixel: large pages have
 # 30 million pixels, and several are cleaned at once
 FLATTEN_SPREAD = -1  # the variation above which the paper is evened out; -1 = always
@@ -483,6 +487,18 @@ def flatten(image: np.ndarray) -> np.ndarray:
                          borderMode=cv2.BORDER_REPLICATE)
         out[top:top + ROWS] = np.clip(part / tone * 255, 0, 255)
     return out
+
+
+def show_through(tone: np.ndarray) -> np.ndarray:
+    """Where the back of the leaf shows through beside a picture (gray, its paper white): faint marks that are nowhere
+    joined to real ink. What touches ink is left as it is, since soft shading does too, and so is a large pale area."""
+    ink = tone < GHOST_INK * 255
+    marks = ink | (cv2.GaussianBlur(tone, (0, 0), 0.8) < GHOST_FAINT * 255)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(marks.astype(np.uint8), connectivity=8)
+    real = stats[:, cv2.CC_STAT_AREA] > GHOST_SHARE * tone.size
+    real[np.unique(labels[ink])] = True
+    real[0] = False  # the paper
+    return cv2.dilate(real[labels].astype(np.uint8), np.ones((3, 3), np.uint8)) == 0
 
 
 def sauvola(gray: np.ndarray, dpi: float, k: float = 0.2) -> np.ndarray:
