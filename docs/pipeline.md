@@ -651,6 +651,9 @@ edges). The decoration layer of stage 3 keeps its transparency and gets the page
   yellows, and compared by hue and strength (Lab a and b) with the ink most of the book is printed in.
 - Letters 30 or more away from it are gathered by hue into the book's few other inks; an ink needs 20 letters. All
   words in an ink get exactly the same color, and the usual ink is written as black.
+- The rest of an ink can be paler: a letter is in it from halfway between its own page's black and that ink. On a page
+  of thin red print on yellowed paper (a breviary of 1888) this marks 637 letters instead of 271; on 14 pages of
+  two missals with strong reds, no letter changed.
 - A word may change ink once, where a letter does ("Deus" with a red D). More changes than that are noise.
 - A gray scan, or a book in one ink, is written without colors.
 

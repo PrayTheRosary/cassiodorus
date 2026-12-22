@@ -76,6 +76,17 @@ class InkTest(unittest.TestCase):
                ["r", "b", "b", "b"]]
         self.assertEqual(_inks(book), one * 3)
 
+    def test_thin_red_letters_are_paler_than_the_ink_they_are_in(self):
+        red, pale, dull = (66, 62, 160), (62, 62, 122), (52, 52, 68)  # 42, 26 and 7 from BLACK as they are measured
+        plain = [BLACK] * 8
+        lines = [[plain, [red] * 5, [pale] * 4], [plain, [dull] * 4, [pale] + [BLACK] * 3], [plain, plain]]
+        book = self._find(lines * 4)
+        self.assertEqual(len(book.inks), 2)
+        self.assertEqual(_inks(book)[:6], [["b"] * 8, ["r"] * 5, ["r"] * 4, ["b"] * 8, ["b"] * 4, ["r", "b", "b", "b"]])
+
+    def test_a_pale_color_alone_shows_no_ink(self):
+        self.assertEqual(self._find([[[BLACK] * 5, [(62, 62, 122)] * 5]] * 8).inks, [])
+
     def test_a_stray_letter_of_color_changes_nothing(self):
         plain = [BLACK] * 6
         book = self._find([[plain, plain], [[BLACK, BLACK, RED, BLACK, BLACK, BLACK], plain]] * 4)
