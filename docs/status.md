@@ -1,6 +1,6 @@
 # Status and next steps
 
-Handover, 2026-12-19. Read this before picking up work; [pipeline.md](pipeline.md) has the details.
+Handover, 2026-12-21. Read this before picking up work; [pipeline.md](pipeline.md) has the details.
 
 ## Where things stand
 
@@ -22,64 +22,116 @@ Handover, 2026-12-19. Read this before picking up work; [pipeline.md](pipeline.m
   `FIRST_RECUTS`).
 - **Glyph corrector**: on by default since 2026-12-19 (`--set glyphs=0` turns it off). Dev core CER
   4.421% → 4.404%.
-- **Models release.** `dist/models-v1` is ready. Publish with `git push origin master`, then
-  `gh release create models-v1 dist/models-v1/* --title 'Fine-tuned models (models-v1)' --notes-file dist/models-v1/release-notes.md`.
-  A fresh clone sets up `models/` with `cassiodorus fetch-models`.
+- **Models release** `models-v1` is published on GitHub; a fresh clone sets up `models/` with
+  `cassiodorus fetch-models`.
+- **Architecture review (2026-12-21)**, commits 086a7a2908 and 729671fbf9: whole-book stage 4, exact cache
+  keys, `run.log`, `bench --from` and `--typeset`, GitHub unit tests, `tesseract.py` and `fonts.py` split
+  by job. The eight stages, the JSON document model (825 pages load in 25 s and 2.1 GB) and Python stay.
 - **Measuring:**
   - Fonts: the lab scripts in `runs/fontlab/` (git-ignored). `exp.sh NAME SED` runs the three dev
     books; `bookcheck.sh` and `full.sh` run other books and the Missale.
-  - CER: `runs/fontlab/rebench.py NAME [key=value]` reruns stages 4-7 on copies of dev-v13's work
-    folders, about 20 s plus the stage time. The baseline is `runs/bench/rb-base`.
+  - CER of later stages only: `cassiodorus bench --name NEW --same-as OLD --from 4` reruns stages 4 on, on
+    copies of OLD's work folders. The baseline is `runs/bench/arch-stop`.
+  - Fonts: the same with `--typeset --set typography.fonts=1` gives line ink IoU per book.
 
-## Memory on large books (2026-12-19)
+## Large books
 
-An 825-page book (the Missale, 1.95M glyphs) froze the desktop in stage 4: the glyph corrector held a
-9 KB shape per glyph and Linux swapped instead of stopping the run. Fixed in 9bb165485a: the corrector
-keeps only 64-number projections and its neighbour search works in bounded blocks; every command now
-stops itself (exit 75, finished stages kept) when available memory falls under max(10% of RAM, 2 GiB)
-(`shared/core/memguard.py`). Dev CER unchanged. On the Missale, stage 4 then peaked at 10.5 GB with
-no swap through pass 1 and the corrector's shape step; the test was stopped during the corrector's
-neighbour search, which had run 25 minutes without finishing or logging progress.
+An 825-page book (the Missale, 1.95M glyphs) froze the desktop in stage 4 on 2026-12-19: the glyph
+corrector held a 9 KB shape per glyph and Linux swapped instead of stopping the run. Since then every
+command stops itself (exit 75, finished stages kept) when available memory falls under max(10% of RAM,
+2 GiB) (`shared/core/memguard.py`), and stage 4 has been made to fit whole books (2026-12-21):
+
+- the corrector searches neighbours only for letters it may change (8% of the Missale's glyphs);
+- glyph images are bytes in one array, and searches run on all `--workers`;
+- the font loop stops when a pass no longer improves the match (most dev books: 2 passes, not 5).
+
+### Checks still open when this was written (2026-12-21, 23:00)
+
+Delete each once settled. Work folders and logs are git-ignored.
+
+1. **Stage 4 on the whole Missale** has never finished. It is running, or has ended, in
+   `runs/missale-check` (its `run.log` says which). At the first look it used 6 GB; re-cut round 1 of at
+   most 8 took 188 s on 5 workers and moved 763,300 boundaries. `_recut` is a one-core Python loop and
+   now looks like the slowest part of stage 4. Restart it with
+   `cassiodorus run runs/missale-check/source.pdf --work runs/missale-check --from 4 --to 4 --workers 5`.
+2. **Fonts under the new stopping rule**: compare mean line IoU of `runs/bench/arch-fonts-split` (new
+   rule: 0.819 over six books) with `runs/bench/arch-fonts-oldrule`. If the old rule is clearly better,
+   use the new one only when `typography.fonts` is off. The old rule is 78ee293827's `loop.py`.
+3. **Glyph images as bytes** (not bit-identical by design): `cassiodorus compare arch-stop arch-bytes`, on
+   every third dev book. If that run is missing:
+   `cassiodorus bench --name arch-bytes --same-as arch-third --from 4`.
+
+Already settled: corrector filter byte-identical on 26 books, arrays on 29; the stopping rule took dev core
+CER from 4.404% to 4.405%.
 
 ## Next steps, in order
 
-0. **Speed up the corrector's neighbour search on large books** (memory is already bounded). It has no
-   progress line, and on the Missale it ran for 25+ minutes. Log progress, measure it, then consider a
-   cheaper search (e.g. neighbours only among glyphs of the few labels a shape is closest to).
+The aim now is continuous improvement on dev, and new books so that we do not overfit to it.
 
-1. **Measure the decoration step on dev (task #22, mostly done).** Stage 3 now takes frames,
-   ornaments and drop caps out of the text into an image layer per page, puts each drop cap's letter
-   back (`Line.initial`), and stage 6 has a cropper (pipeline.md, "Printed decoration"). It is on by
-   default but **not yet measured on dev**: run `runs/ornaments/rebench3.py NAME` (stages 3-7 on
-   copies of dev-v13's work folders) with `decoration=0` and `decoration=1` and compare. Turn it off
-   by default if dev gets worse. Remaining Missale issues:
+1. **Skew detection in stage 1** (from a review of [papero-engine](https://github.com/joshpuckett/papero-engine),
+   MIT; nothing changed yet). `estimate_skew` in `stages/preprocess/opencv.py` scores the whole page,
+   scan borders included, and always answers. On 235 dev pages it differs from Papero's scoring by more
+   than 0.15° on 46 and more than 0.5° on 7. Krafft page 12, with a large engraving, gets 4.5° (Papero's:
+   0.7°), past our own 4° limit. CER has not been measured.
+   - First: leave the borders out of the estimate and clamp the angle.
+   - Then: score how well stroke tops and bottoms line up, and return 0 when no angle clearly wins. The
+     port without that rejection gave -1.73° on a Vietnamese page it had almost no confidence in.
+   - Then: resize and rotate in one resampling; record the angle and its confidence as a flag; find the
+     page edge (6 of 235 pages show a dark strip) and ignore what lies outside.
+   - Leave out its contrast, sharpening, show-through and centring steps: they can erase faint strokes or
+     move the print.
+   - Measure each on dev, watching Krafft, Civilprozessordnung, Kraszewski and the Vietnamese books, and
+     tune `MIN_ROTATION` again. Closely ported code needs its copyright notice and a line in
+     dependencies.md. Test scripts: `runs/experiments/papero/`.
+2. **New books against overfitting.** Pick US public-domain books (published 1930 or earlier) with
+   proofread text, from publishers, languages and layouts the corpus lacks. Keep a fixed part untouched
+   as a fresh check that nobody tunes on. The user has been told they will see the list before anything
+   is downloaded.
+3. **Error triage on dev.** Group errors by cause with a script, then work on the largest group. The
+   weakest milestone-1 strata: dictionaries 18.9%, Vietnamese 16.1%, Church Latin 11.4%, Italian 5.5%
+   (its tables), Fraktur 2.5%.
+4. **Measure the decoration step on dev (task #22).** Stage 3 takes frames, ornaments and drop caps out of
+   the text (pipeline.md, "Printed decoration"). It is on by default but **not yet measured on dev**: run
+   `cassiodorus bench --same-as RUN --from 3` with `--set decoration=0` and `decoration=1`, and compare.
+   Turn it off by default if dev gets worse. Remaining Missale issues:
    - a second capital touching the cap ("IN illo": the N goes into the cap's image);
    - misread first words ("Nelina") leave the cap unlettered;
-   - chant staves are kept as ornaments; the ornament crops are the gray image, not the colour scan.
+   - chant staves are kept as ornaments; the ornament crops are the gray image, not the colour scan;
+   - drop caps are read with Tesseract's stock models, not the ones the book probe chose.
 
-   The lab scripts are in `runs/ornaments/` (`probe.py` draws a page's decoration, `sheet.py` makes
-   contact sheets of caps and ornaments, `trial.py` runs the step on chosen pages).
-2. **Missale setting problems (task #23):**
+   The lab scripts are in `runs/ornaments/` (`probe.py`, `sheet.py`, `trial.py`).
+5. **Missale setting problems (task #23):**
    - single lines set at the wrong size ("Mundet et" huge, "populum" tiny);
    - letter-spaced headings;
    - the book is mostly bold but renders regular.
 
    Check with `typography.fonts=1`, and consider turning fonts on by default.
-3. **Fine-tune `lat` on Church Latin (task #21).** Needed: ǽ, ℣ and ℟, plus æ, œ and the acutes.
+6. **Fine-tune `lat` on Church Latin (task #21).** Needed: ǽ, ℣ and ℟, plus æ, œ and the acutes.
    - Orthography rules are in the memory note *church-latin-orthography*. Never normalize spelling.
    - Wikisource has few proofread Church Latin books; more sources are needed.
-4. **Container image** (Docker or Podman) and a devcontainer. Proposed to the user; not yet approved.
-5. **Font builder, remaining issues:**
+7. **Container image** (Docker or Podman) and a devcontainer. Proposed to the user; not yet approved.
+8. **Font builder, remaining issues:**
    - spurious alternates;
    - lines with no x-height letters;
    - display headings;
    - Vietnamese thin print.
 
+## Working economically
+
+Agent sessions pay for their whole context on every call, so:
+- one session per topic; read parts of files, not whole ones (pipeline.md is 43 KB);
+- let scripts summarize errors and logs into about 20 lines;
+- try an idea on the affected books with `bench --from`, then run all of dev once per batch of ideas;
+- start long jobs in the background and wait once, rather than checking on them;
+- edit code during a run only if the run uses a copy: `runs/experiments/arch/bench.sh` runs the
+  benchmark on a frozen copy of `src/`.
+
 ## External services
 
 Gemini (Google AI) may be used for bulk visual triage, comparing rendered pages with scans, and for
 draft transcriptions to cross-check against Tesseract and Kraken. The rules:
-- public-domain pages only, never `~/Documents/Library`;
+- the user's key bills their account: try about 20 pages first and report the cost before doing more;
+- public-domain pages only, never `~/Documents/Library` or the Missale;
 - the key is read from the environment variable `GEMINI_API_KEY`, never written to files or logs;
 - only from offline tools, never under the `local` profile;
 - plain HTTP from the standard library, with a generic User-Agent.
