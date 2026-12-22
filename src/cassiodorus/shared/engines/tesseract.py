@@ -34,7 +34,7 @@ from .footnotes import footnotes_last
 from .hocr import mean_confidence, parse_hocr, within
 from .models import LANGUAGE_MODELS, SCRIPT_MODELS, SYSTEM_TESSDATA, book_models, book_script
 from .probe import LATIN_LANGUAGE_PROBES, NON_LATIN_PROBES, probe_book
-from .unread import add_lines, confident, unread_areas
+from .unread import add_lines, confident, line_height, unread_areas
 
 
 log = logging.getLogger(__name__)
@@ -185,10 +185,12 @@ def _unread(bilevel: Path, source: Path, changed: int, reads: tuple[Read, ...]) 
     gray = None
     out = []
     parts = _parts(bilevel, source, changed)
-    for n, ((part, _), (hocr, area)) in enumerate(zip(parts, reads)):
+    read = [[ln for _, _, found in _parse((hocr, area and Box(0, 0, area.w, area.h)), "part") for ln in found]
+            for hocr, area in reads]
+    everything = [ln for lines in read for ln in lines]
+    for n, ((part, _), lines) in enumerate(zip(parts, read)):
         x, y = part.box.x, part.box.y
-        lines = [ln for _, _, found in _parse((hocr, area and Box(0, 0, area.w, area.h)), "part") for ln in found]
-        areas, other = unread_areas(part.cut(image, 0), lines)
+        areas, other = unread_areas(part.cut(image, 0), lines, line_height(lines, everything))
         if areas and gray is None:
             gray = cv2.imread(str(source), cv2.IMREAD_GRAYSCALE)
         for a in areas:

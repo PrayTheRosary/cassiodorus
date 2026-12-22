@@ -25,11 +25,13 @@ MARGIN = 3  # pixels above and below an area
 SIDES = 0.6  # line heights on both sides of an area, for a worn or broken letter at a line's end
 MIN_CONFIDENCE = 0.7  # under it an area holds no print, or little that can be read (dev: noise reads at 0.6 or less)...
 MIN_LINE, LINE_LETTERS = 0.6, 4  # ...only its lines read with this confidence, and with this many letters, are kept
-MIN_WORD = 0.5  # and no word of it is kept that was read with less confidence than this
+MIN_WORD = 0.5  # and no line without a word read with this confidence; the line's other words are kept with it...
+WORD_LETTERS = 3  # ...when they have this many letters (dev: one letter in six is wrong in those; shorter ones are noise)
 TALL = 1.6  # times the usual line's height from which print is no letter of the text but a drop cap, a rule...
 MISREAD = 0.35  # ...and a word read with less confidence than this is a drop cap run together with the words beside it
 JOINED = 0.8  # line heights within which a word belongs to the line beside it, whatever its block...
 JOINED_INSIDE = 3  # ...and within which it does in its own block, which may span columns
+FEW = 5  # lines under which a part of a page does not show its usual line height
 INSIDE = 0.7  # share of a line's width inside a block's sides at which it may belong to the block
 NEAR = 1.2  # line heights above or below a block within which a line still belongs to it
 
@@ -38,6 +40,13 @@ Block = tuple[Box, RegionType, list[Line]]
 
 def _usual_height(lines: list[Line]) -> float:
     return float(np.median([line.box.h for line in lines]))
+
+
+def line_height(part: list[Line], page: list[Line]) -> float | None:
+    """The usual height of the lines of a part of a page, or of the whole page when the part has few: in a strip with
+    no more than a running title Tesseract often reads nothing. None when the page has no lines either."""
+    lines = part if len(part) >= FEW else page
+    return _usual_height(lines) if lines else None
 
 
 def _misread(word: Word, size: float) -> bool:
@@ -71,13 +80,12 @@ def _marks(shape: tuple[int, int], boxes: np.ndarray, gap: float, line_gap: floa
     return cv2.connectedComponents(joined, connectivity=8)
 
 
-def unread_areas(ink: np.ndarray, lines: list[Line]) -> tuple[list[Box], np.ndarray]:
+def unread_areas(ink: np.ndarray, lines: list[Line], size: float | None) -> tuple[list[Box], np.ndarray]:
     """Areas of letters (ink: uint8, 1 for ink) in words of which nothing was read, and which ink is something else:
-    words that were read, drop caps, rules. An area's image is to be read without that."""
+    words that were read, drop caps, rules. An area's image is to be read without that. size: see line_height."""
     nothing = [], np.zeros(ink.shape, bool)
-    if not lines:
+    if size is None:
         return nothing
-    size = _usual_height(lines)
     lines = _without_misreads(lines, size)
     _, labels, stats, centres = cv2.connectedComponentsWithStats(ink, connectivity=8)
     low, high = LETTER_HEIGHT
@@ -116,10 +124,11 @@ def confident(lines: list[Line]) -> list[Line]:
     """What was read in an area as far as it can be trusted: only its clearest lines when it is likely no print."""
     clear, out = mean_confidence(lines) >= MIN_CONFIDENCE, []
     for line in lines:
-        words = [w for w in line.words if w.confidence >= MIN_WORD and any(c.isalnum() for c in w.text)]
-        letters = sum(c.isalnum() for w in words for c in w.text)
-        if words and (clear or mean_confidence([line]) >= MIN_LINE and letters >= LINE_LETTERS):
-            out.append(replace(line, words=words))
+        letters = [(w, sum(c.isalnum() for c in w.text)) for w in line.words]
+        sure = sum(n for w, n in letters if w.confidence >= MIN_WORD)
+        if sure and (clear or mean_confidence([line]) >= MIN_LINE and sure >= LINE_LETTERS):
+            out.append(replace(line, words=[w for w, n in letters
+                                            if n and (w.confidence >= MIN_WORD or n >= WORD_LETTERS)]))
     return out
 
 
@@ -171,6 +180,8 @@ def _placed(blocks: list[Block], found: Line) -> bool:
 
 def _replaced(blocks: list[Block], found: list[Line]) -> list[Block]:
     """The blocks without the misread words in whose place something was found."""
+    if not blocks:
+        return []
     size = _usual_height([line for _, _, lines in blocks for line in lines])
     places = [(w.box.x + w.box.w / 2, w.box.y + w.box.h / 2) for line in found for w in line.words]
     out = []

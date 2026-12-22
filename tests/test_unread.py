@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from cassiodorus.shared.engines.unread import add_lines, confident, unread_areas
+from cassiodorus.shared.engines.unread import add_lines, confident, line_height, unread_areas
 from cassiodorus.shared.model import Box, Line, RegionType, Word
 
 
@@ -26,22 +26,26 @@ def _texts(blocks) -> list[list[str]]:
     return [[line.text for line in lines] for _, _, lines in blocks]
 
 
+def _areas(ink: np.ndarray, lines: list[Line], page: list[Line] | None = None):
+    return unread_areas(ink, lines, line_height(lines, lines if page is None else page))
+
+
 class UnreadAreasTest(unittest.TestCase):
     def setUp(self):
         self.ink = np.zeros((900, 900), np.uint8)
         self.lines = [_print(self.ink, 100, 100 + 40 * i, 6) for i in range(10)]
 
     def test_a_page_read_whole_has_none(self):
-        self.assertEqual(unread_areas(self.ink, self.lines)[0], [])
+        self.assertEqual(_areas(self.ink, self.lines)[0], [])
 
     def test_lines_left_out_are_one_area(self):
-        areas, other = unread_areas(self.ink, self.lines[:4] + self.lines[6:])
+        areas, other = _areas(self.ink, self.lines[:4] + self.lines[6:])
         self.assertEqual(len(areas), 1)
         self.assertTrue(areas[0].y <= 260 and areas[0].bottom >= 320 and areas[0].h < 80, areas)
 
     def test_a_word_left_out_of_a_line_is_an_area(self):
         del self.lines[3].words[2]
-        areas, other = unread_areas(self.ink, self.lines)
+        areas, other = _areas(self.ink, self.lines)
         self.assertEqual(len(areas), 1)
         self.assertTrue(280 <= areas[0].x <= 300 and 384 <= areas[0].right <= 404, areas)
         self.assertTrue(other[230, 284 - 6 * 18] and not other[230, 305])  # its neighbours are something else, not itself
@@ -49,22 +53,39 @@ class UnreadAreasTest(unittest.TestCase):
     def test_a_word_read_in_part_is_no_area(self):
         word = self.lines[3].words[2]
         word.box = Box(word.box.x, word.box.y, 30, word.box.h)  # Tesseract's box ends inside the word
-        self.assertEqual(unread_areas(self.ink, self.lines)[0], [])
+        self.assertEqual(_areas(self.ink, self.lines)[0], [])
 
     def test_what_is_no_print_is_left_alone(self):
         self.ink[600:700, 100:500] = 1  # a picture
         self.ink[720:722, 100:700] = 1  # a rule
         self.ink[750:890:12, 100:700:12] = 1  # specks
-        self.assertEqual(unread_areas(self.ink, self.lines)[0], [])
+        self.assertEqual(_areas(self.ink, self.lines)[0], [])
 
-    def test_no_line_read_gives_no_size_to_go_by(self):
-        self.assertEqual(unread_areas(self.ink, [])[0], [])
+    def test_a_strip_in_which_nothing_was_read_goes_by_the_pages_lines(self):
+        strip = np.zeros((90, 900), np.uint8)
+        _print(strip, 300, 40, 3)  # a running title above the columns
+        areas, _ = _areas(strip, [], self.lines)
+        self.assertEqual(len(areas), 1)
+        self.assertTrue(areas[0].x <= 300 and areas[0].right >= 584 and areas[0].y <= 40 <= 60 <= areas[0].bottom, areas)
+
+    def test_a_page_in_which_nothing_was_read_gives_no_size_to_go_by(self):
+        self.assertEqual(_areas(self.ink, [])[0], [])
+
+    def test_a_part_with_few_lines_goes_by_the_page(self):
+        large = [Line("title", Box(0, 0, 300, 90), [])]
+        self.assertEqual(line_height(large, large + self.lines), 30)
+        self.assertEqual(line_height(5 * large, large + self.lines), 90)
 
 
 class ConfidentTest(unittest.TestCase):
     def test_doubtful_words_and_strokes_go(self):
         words = [Word(t, Box(0, 0, 10, 10), c) for t, c in (("|", 0.9), ("conferátur,", 0.92), ("q", 0.3))]
         self.assertEqual([ln.text for ln in confident([Line("l", Box(0, 0, 10, 10), words)])], ["conferátur,"])
+
+    def test_a_doubtful_word_stays_in_a_clear_line(self):
+        words = [Word(t, Box(0, 0, 10, 10), c) for t, c in (("Dominica", 0.32), ("ii.", 0.95), ("Adventus.", 0.94))]
+        self.assertEqual([ln.text for ln in confident([Line("l", Box(0, 0, 10, 10), words)])], ["Dominica ii. Adventus."])
+        self.assertEqual(confident([Line("l", Box(0, 0, 10, 10), words[:1])]), [])
 
     def test_noise_goes_whole(self):
         words = [Word(t, Box(0, 0, 10, 10), c) for t, c in (("Dg", 0.55), ("yii", 0.6), ("OSE", 0.4))]
