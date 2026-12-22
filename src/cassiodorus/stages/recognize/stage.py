@@ -4,8 +4,8 @@ Words labelled with a script their recognizer does not read are read again by on
 typography loop revisits every one of these decisions. Blocks read with little confidence stay text only when
 their words are known (doubtful.py). Then printed decoration (rules, frames,
 ornaments, drop caps) is taken out of the text into an image layer per page (decorate.py; off with
-`--set decoration=0`). Last, print that neither a word nor an image holds is read, or kept as an image (leftovers.py;
-off with `--set recognize.leftovers=0`).
+`--set decoration=0`). Then a second reader reads the lines again (second.py). Last, print that neither a word nor
+an image holds is read, or kept as an image (leftovers.py; off with `--set recognize.leftovers=0`).
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from .doubtful import LEAST, settle
 from .initials import Cap, letter_caps
 from .leftovers import claim_leftovers, leftover_flags
 from .router import Router
+from .second import read_again
 
 log = logging.getLogger(__name__)
 UNSURE = "no backend read it with enough confidence"
@@ -122,6 +123,15 @@ def _letter(book: Book, caps: list[Cap], dropped: int) -> tuple[Book, list[Flag]
     return book, decoration_flags(caps, lettered, dropped, found)
 
 
+def _second_reading(book: Book, env: RunEnv) -> tuple[Book, list[Flag]]:
+    reader = env.tools.second_reader
+    if reader is None or not reader.reads(book.languages):
+        return book, []
+    if not reader.available():
+        return book, [Flag(-1, f"no second reading: {reader.name} is not installed; the text is Tesseract's alone")]
+    return read_again(book, reader, env.workspace, env.workers)
+
+
 def _claim(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
     """Print that nothing holds into words or images."""
     height = book_line_height(book)
@@ -131,8 +141,8 @@ def _claim(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
     return replace(book, pages=pages), leftover_flags(pages, [d for _, d in done])
 
 
-@stage(3, "recognize", "5", slots=("recognizers", "script_tagger", "judge"),
-       reads=("tesseract", "recognize", "kraken"))
+@stage(3, "recognize", "6", slots=("recognizers", "second_reader", "script_tagger", "judge"),
+       reads=("tesseract", "recognize", "kraken", "fete"))
 def read_text(book: Book, env: RunEnv) -> Book:
     router = readers(book, env)
     tagger = env.tools.script_tagger
@@ -145,6 +155,8 @@ def read_text(book: Book, env: RunEnv) -> Book:
     decorated, caps, dropped = env.tools.settings.get("recognize.decoration", "1") == "1", [], 0
     if decorated:
         book, caps, dropped = _decorate(book, router, env)
+    book, more = _second_reading(book, env)
+    flags += more
     if env.tools.settings.get("recognize.leftovers", "1") == "1":
         book, more = _claim(book, router, env)
         flags += more

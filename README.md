@@ -30,7 +30,10 @@ recognition model for the whole book (e.g.
 `deu+Latin_ce`, `Fraktur_ce4+frk`, `Latin_vi`). Our fine-tuned models are used when present in
 `models/tessdata_mixed` (`tools.FINE_TUNED`).
 
-Optionally (`--set second_reader=kraken`) Kraken re-reads every Latin-script line Tesseract found,
+Then [fête](https://zenodo.org/records/24602222), a transformer that sees the whole page, reads every line again, and its
+text is taken where it reads the same line (`--set second_reader=none` turns it off; docs/pipeline.md, stage 3).
+
+Instead of it (`--set second_reader=kraken`) Kraken re-reads every Latin-script line Tesseract found,
 and where the two readings differ, the one with more dictionary words is kept (`shared/text/lexicon.py`: word
 lists extracted from Tesseract's language models). `--set kraken_latn=<file>` (or `kraken_latf`)
 picks another model under `models/kraken/`. It skips Polish and Romanian books, where it made
@@ -92,11 +95,14 @@ and rewrites the manifest.
 `models/` itself is git-ignored: `tessdata_best/` holds Tesseract's float models (needed for
 fine-tuning), `tessdata_mixed/` the system tessdata with those and our models on top, and `kraken/`
 Kraken recognition models from Zenodo (CATMuS-Print Large, CC-BY 4.0; Austrian Newspapers Fraktur,
-CC-BY-SA 4.0), needed only for the optional Kraken reader.
+CC-BY-SA 4.0), needed only for the optional Kraken reader, and fête (Apache-2.0), which `fetch-models` downloads.
 
 Kraken runs from its own environment, `.venv-kraken` (Python 3.12, PyTorch for ROCm 6.4, git-ignored):
 `uv venv --python 3.12 .venv-kraken`, then install `torch==2.9.1+rocm6.4 torchvision==0.24.1+rocm6.4`
-from `https://download.pytorch.org/whl/rocm6.4` and `kraken==7.3`.
+from `https://download.pytorch.org/whl/rocm6.4` (or `torch` and `torchvision` for your card, or for the processor
+alone) and `kraken==7.3`. For fête, the default second reader, also install `timm==1.0.32 python-bidi==0.6.12` and
+`git+https://github.com/mittagessen/party@968deb7c75dcc99576f106ef9f6e7e7f3b505a19`, all three with `--no-deps`. Without
+this environment the pipeline runs on Tesseract alone and says so in its report.
 
 ## License
 

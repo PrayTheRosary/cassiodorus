@@ -42,5 +42,12 @@
         "sha256": "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba"
       }
     ]
-  }
+  },
+  "kraken": [
+    {
+      "name": "fete.safetensors",
+      "url": "https://zenodo.org/api/records/24602222/files/fete.safetensors/content",
+      "sha256": "092ebf2984d0dd5b341955b04e126884a3d7790446b8e71d05246497264190ad"
+    }
+  ]
 }

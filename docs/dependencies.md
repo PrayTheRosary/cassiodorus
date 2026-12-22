@@ -47,7 +47,8 @@ the environments, is MIT OR Apache-2.0.
 
 Kraken runs only in its own environment and is reached through a worker process
 (`shared/engines/kraken_worker.py`), for the optional second reader, `engine=kraken`, and model
-fine-tuning (`ketos`).
+fine-tuning (`ketos`). Fête, the default second reader, runs there too (`shared/engines/fete_worker.py`); the maintainer
+approved it and what it needs on 2026-12-22.
 
 | Package | Version | License | Used for |
 | --- | --- | --- | --- |
@@ -59,6 +60,9 @@ fine-tuning (`ketos`).
 | torchmetrics | 1.9.0 | Apache-2.0 | training metrics |
 | coremltools | 9.0 | BSD-3-Clause | reading and writing `.mlmodel` files |
 | safetensors | 0.7.0 | Apache-2.0 | checkpoint weights |
+| party (`party-atr`) | commit 968deb7c75 of `mittagessen/party` | Apache-2.0 | runs fête |
+| timm | 1.0.32 | Apache-2.0 | fête's image encoder, used by party |
+| python-bidi | 0.6.12 | LGPL | used by party |
 | Shapely | 2.1.2 | BSD-3-Clause | line polygons |
 | scikit-learn | 1.7.2 | BSD-3-Clause | used by Kraken |
 | SciPy / scikit-image / NumPy / Pillow / lxml | 1.16.3 / 0.26.0 / 2.4.6 / 13.0.0 / 6.2.1 | as above | used by Kraken |
@@ -129,6 +133,7 @@ All models are git-ignored and live under `models/`.
 | Our fine-tuned Tesseract models: `Fraktur_ce4`, `Latin_ce`, `Latin_ml`, `Latin_vi` | trained here from tessdata_best on corpus lines | Apache-2.0, as their base (see the training-data note below) | default recognition models when present |
 | CATMuS-Print Large (`catmus-print-large.mlmodel`) | Zenodo | CC-BY-4.0 (attribution required) | Kraken second reader, Antiqua |
 | Austrian Newspapers Fraktur (`austriannewspapers.mlmodel`) | Zenodo | CC-BY-SA-4.0 (attribution, share-alike) | Kraken second reader, Fraktur |
+| Fête (`fete.safetensors`, 250 MB) | [Zenodo 24602222](https://zenodo.org/records/24602222), Benjamin Kiessling | Apache-2.0 | second reading of every line, by default |
 | Our fine-tuned Kraken models: `catmus-ce1.mlmodel`, `frk-ce1.mlmodel` | trained here from the two above | inherit CC-BY-4.0 and CC-BY-SA-4.0 respectively; see the training-data note below | experiments only; not used by default |
 
 ## Corpus and gold data

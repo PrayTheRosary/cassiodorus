@@ -29,6 +29,13 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   whether fonts rebuilt from the corrected text are worth another pass.
 - **Baseline** (2026-12-22, run `lo-dev`): dev core without Pataky, 796 pages, everything on: 0.941% (12,806 errors);
   the run before the fonts, the word check and the ink check, `cap2-dev`: 0.971%.
+- **Second reading** (2026-12-22, `recognize/second.py`; `--set second_reader=none` turns it off): fête reads every line
+  again. Dev core without Pataky 0.941% → 0.682% (12,806 → 9,275 errors, runs `lo-dev`, `fete-dev`; a fix since then
+  takes about 260 more away: page numbers beside a table of contents were read twice). The 18 books it was not tuned on:
+  5.478% → 4.842% (25,147 → 22,227, runs `one-var`, `fete-var`); two of them got worse, a Czech one by 7 errors and the
+  Sicilian dictionary (Traina) by 394: fête drops some of its accents and misreads the sign ‖ between its senses. On 40
+  pages of the Missale 999 of 3,825 lines changed, and ǽ is read for the first time. Open: ℣ and ℟ are read as V. and
+  W. by both readers; Vietnamese is left to Tesseract; Greek and Cyrillic have not been tried.
 - **Models release** `models-v1` is published on GitHub; a fresh clone sets up `models/` with
   `cassiodorus fetch-models`.
 - **Architecture review (2026-12-21)**, commits 086a7a2908 and 729671fbf9: whole-book stage 4, exact cache

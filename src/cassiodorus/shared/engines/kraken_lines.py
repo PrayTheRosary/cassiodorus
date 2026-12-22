@@ -7,10 +7,7 @@ kraken.py so that opening a run's resources does not import OpenCV.
 
 from __future__ import annotations
 
-import json
-import logging
 import os
-import subprocess
 import threading
 import unicodedata
 from pathlib import Path
@@ -18,8 +15,7 @@ from pathlib import Path
 from cassiodorus.shared.core.gpu import gpu_env
 from cassiodorus.shared.core.paths import MODELS as REPO_MODELS, ROOT
 from cassiodorus.shared.model import Box, Glyph, Line, Word
-
-log = logging.getLogger(__name__)
+from .worker import JsonWorker
 
 KRAKEN = ROOT / ".venv-kraken" / "bin" / "kraken"
 MODELS = REPO_MODELS / "kraken"
@@ -37,36 +33,15 @@ class KrakenLineReader:
 
     def __init__(self, model: str, device: str):
         self.model, self.device = model, device
-        self._proc: subprocess.Popen | None = None
-        self._lock = threading.Lock()  # one request at a time over the pipe, whichever page thread asks
-
-    def _start(self) -> subprocess.Popen:
-        device, env = gpu_env(self.device, {**os.environ, "OMP_NUM_THREADS": "2"})
-        proc = subprocess.Popen([str(KRAKEN.with_name("python")), "-I", str(WORKER), str(MODELS / self.model), device],
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                env=env)
-        if not json.loads(proc.stdout.readline() or "{}").get("ready"):
-            raise RuntimeError(f"kraken worker for {self.model} did not start")
-        return proc
+        device, env = gpu_env(device, {**os.environ, "OMP_NUM_THREADS": "2"})
+        self._worker = JsonWorker("kraken", [str(KRAKEN.with_name("python")), "-I", str(WORKER),
+                                             str(MODELS / model), device], env)
 
     def close(self) -> None:
-        with self._lock:
-            if self._proc is not None and self._proc.poll() is None:
-                self._proc.terminate()
-                self._proc.wait()
-            self._proc = None
+        self._worker.close()
 
     def read(self, image: Path, lines: list[Line]) -> dict[str, Line]:
-        job = {"image": str(image), "lines": [_kraken_line(ln) for ln in lines]}
-        with self._lock:
-            if self._proc is None or self._proc.poll() is not None:
-                log.info("kraken: starting a worker for %s on %s", self.model, self.device)
-                self._proc = self._start()
-            self._proc.stdin.write(json.dumps(job) + "\n")
-            self._proc.stdin.flush()
-            reply = json.loads(self._proc.stdout.readline() or '{"error": "worker ended"}')
-        if "error" in reply:
-            raise RuntimeError(f"kraken worker: {reply['error']}")
+        reply = self._worker.ask({"image": str(image), "lines": [_kraken_line(ln) for ln in lines]})
         by_id = {ln.id: ln for ln in lines}
         return {i: _from_kraken(by_id[i], r) for i, r in reply["lines"].items() if i in by_id}
 

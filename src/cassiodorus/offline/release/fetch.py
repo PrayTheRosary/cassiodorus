@@ -1,5 +1,5 @@
 """Set up models/ from the manifest (manifest.json): download our fine-tuned models from the GitHub
-release and the tessdata_best models beside them, check every checksum, and fill models/tessdata_mixed/
+release, the tessdata_best models beside them and fête from Zenodo, check every checksum, and fill models/tessdata_mixed/
 with links to the system's Tesseract models, so the pipeline finds everything where it looks.
 
 Files already present with the right checksum are not downloaded again; a file with another checksum
@@ -82,5 +82,7 @@ def fetch_models(models: Path = MODELS) -> list[str]:
         report.append(_download(manifest["tessdata_best"]["url"] + f["path"], best / f["name"], f["sha256"]))
     for f in manifest["files"]:
         report.append(_download(manifest["url"] + f["name"], mixed / f["name"], f["sha256"]))
+    for f in manifest.get("kraken", []):
+        report.append(_download(f["url"], models / "kraken" / f["name"], f["sha256"]))
     report += _links(mixed, best, [f["name"] for f in manifest["tessdata_best"]["files"]])
     return report

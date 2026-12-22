@@ -17,7 +17,7 @@ from cassiodorus.shared.core.identity import describe, model_hashes, tool_module
 from cassiodorus.shared.core.paths import MODELS as REPO_MODELS
 from cassiodorus.shared.core.settings import Settings, settings
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.engines.base import Judge, LayoutAnalyzer, Recognizer
+from cassiodorus.shared.engines.base import Judge, LayoutAnalyzer, PageReader, Recognizer
 from cassiodorus.stages.ingest.sources import ExtractedPage
 from cassiodorus.shared.model import Book, Box, Page, Region
 from cassiodorus.stages.typography.loop import TypographyParts
@@ -88,6 +88,7 @@ class Toolkit:
     layout: list[LayoutAnalyzer] = field(default_factory=list)
     script_tagger: ScriptTagger | None = None
     recognizers: list[Recognizer] = field(default_factory=list)
+    second_reader: PageReader | None = None
     judge: Judge | None = None
     typography: Callable[..., TypographyParts] | None = None  # fresh font-loop parts for each run (workers=)
     structure: StructureAnalyzer | None = None
@@ -107,21 +108,24 @@ class Toolkit:
 
 @dataclass(frozen=True)
 class Resources:
-    """Long-lived helpers a run's tools share and that must be closed: Kraken's worker processes."""
+    """Long-lived helpers a run's tools share and that must be closed: Kraken's and fête's worker processes."""
 
     kraken: object | None = None  # engines.kraken_lines.KrakenPool
+    fete: object | None = None  # engines.fete.FetePool
 
 
 @contextlib.contextmanager
 def open_resources() -> Iterator[Resources]:
     """A run's resources, closed when the run ends: `with open_resources() as r: default_toolkit(r, ...)`."""
+    from cassiodorus.shared.engines.fete import FetePool
     from cassiodorus.shared.engines.kraken_lines import KrakenPool
 
-    pool = KrakenPool()
+    kraken, fete = KrakenPool(), FetePool()
     try:
-        yield Resources(kraken=pool)
+        yield Resources(kraken, fete)
     finally:
-        pool.close()
+        kraken.close()
+        fete.close()
 
 
 MODELS = REPO_MODELS / "tessdata_mixed"
@@ -169,6 +173,9 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       brightness spread (gray levels) above which the paper is evened out (default: always);
     tessdata = folder of Tesseract models to use instead of the system ones;
     engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface);
+    second_reader = fete | kraken | none (default fete, when it is installed): fête reads every line again, and its
+      text is taken where it reads the same line (engines/fete.py, recognize/second.py); fete.device = auto | cpu |
+      cuda:0 (auto: a discrete graphics card, else the processor);
     second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading
       (dictionary words, text/lexicon.py) is kept; kraken_device = cuda:0 | cpu; kraken_latn, kraken_latf =
       model files under models/kraken/ in place of the defaults (engines/kraken.py KRAKEN_MODELS);
@@ -183,7 +190,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       into an image layer per page, and puts each drop cap's letter back (recognize/decorate.py);
     recognize.leftovers = 1|0 (default 1): stage 3 looks for print that neither a word nor an image holds and reads
       it, or keeps it as an image (recognize/leftovers.py);
-    resources: from open_resources(); needed for second_reader = kraken.
+    resources: from open_resources(); without them there is no second reader.
     """
     from cassiodorus.stages.preprocess.opencv import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
     from cassiodorus.stages.ingest.sources import SourceExtractor
@@ -212,6 +219,11 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
             pool = resources.kraken if resources else None
             recognizers = [SecondReader(r, device, models, pool=pool) if r.script in ("Latn", "Latf") else r
                            for r in recognizers]
+    second = None
+    if get("recognize.second_reader", "fete") == "fete" and resources is not None:
+        from cassiodorus.shared.engines.fete import FeteReader
+
+        second = FeteReader(get("fete.device", "auto"), resources.fete)
     typography = None
     correct, fonts = get("typography.glyphs", "1") == "1", get("typography.fonts", "1") == "1"
     check = get("typography.check", "1") == "1"  # the word check reads the fonts: without them it does nothing
@@ -227,6 +239,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
                                         float(get("preprocess.flatten_spread", FLATTEN_SPREAD))),
         layout=layout,
         recognizers=recognizers,
+        second_reader=second,
         structure=FurnitureRules(),
         typography=typography,
         cropper=OpenCvCropper(),

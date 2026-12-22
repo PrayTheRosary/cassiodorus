@@ -13,6 +13,7 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     "tesseract": ("image", "models", "fraktur", "latin", "frk", "tessdata"),
     "recognize": ("engine", "second_reader", "decoration", "leftovers"),
     "kraken": ("device", "latn", "latf"),
+    "fete": ("device",),
     "typography": ("glyphs", "fonts", "check", "initials"),
 }
 FLAT = {

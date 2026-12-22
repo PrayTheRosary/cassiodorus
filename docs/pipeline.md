@@ -330,7 +330,30 @@ Without a script tagger (the slot is empty), a Cyrillic word that a Latin-only m
 letters is not caught here; the typography loop is meant to catch it, since it will match no Latin
 font well.
 
-**Second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
+**Second reading** (`recognize/second.py`, on by default when fête is installed; `--set second_reader=none` turns it
+off). [Fête](https://zenodo.org/records/24602222) is a transformer that sees the whole page and is asked for the lines
+Tesseract found, one after another, by their boxes. It makes 28% fewer errors than Tesseract on the dev books, but knows no letter's place,
+sometimes reads another line than it was asked for or goes on into the next one, and stops short of print far off in
+the line. So, after the decoration is out of the text:
+
+- its text is taken when it has 0.7 of its letters in common with Tesseract's; else the line stays as it was;
+- words it adds at a line's end that are the words of the line beside it go: in a table of contents the page numbers
+  are often lines of their own, and would stand there twice;
+- its letters are fitted to Tesseract's: the same letter keeps its box, letters read for others share theirs, and a
+  letter Tesseract lost gets the free space beside its neighbours, or a share of theirs. Stage 4 cuts letters anew from
+  the ink, so these places need only be near;
+- a word that fête left out stays when it stands two line heights from the rest of its line (the page's number beside a
+  running title) and was read with 0.5 confidence. Other words it left out go, and the check for print that nothing
+  holds, which runs next, reads their ink again or keeps it.
+
+Books in Vietnamese are left to Tesseract: fête makes four times its errors there (3.9% → 17.1%). It runs in Kraken's
+environment as one worker process (`shared/engines/fete.py`, `fete_worker.py`), on a discrete graphics card when there
+is one (3.4 s a page on a Radeon RX 6900 XT), else on the processor (8 to 9 s a page with 8 threads). Runs that need
+the card at the same time wait for each other. A page's read is kept in `pages/NNNN/fete.json`, by the image, the lines
+and the model, so a run that was stopped goes on where it was. Not installed, it is skipped with a flag in the report; a page it fails on keeps
+Tesseract's text, with a flag too.
+
+**Kraken as second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
 Tesseract found, using CATMuS-Print Large for Antiqua and Austrian Newspapers for Fraktur. Where the
 two readings differ, the one with more dictionary words wins. The dictionaries (`shared/text/lexicon.py`) are word
 lists extracted from Tesseract's own language models. Kraken runs in its own Python environment, one

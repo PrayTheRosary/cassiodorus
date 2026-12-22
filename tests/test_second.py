@@ -1,0 +1,235 @@
+"""The second reading: another reader's text in the places of the first one's letters, and fête's kept reads."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import cv2
+import numpy as np
+
+from cassiodorus.shared.core.config import BackendKind
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.engines import fete
+from cassiodorus.shared.engines.worker import JsonWorker
+from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.stages.recognize.second import read_again, second_reading, without_neighbours
+
+ECHO = """import json, sys
+print(json.dumps({"ready": True}), flush=True)
+for raw in sys.stdin:
+    job = json.loads(raw)
+    print(json.dumps({"error": "bad page"} if job.get("bad") else {"said": job["say"]}), flush=True)
+"""
+
+
+def _word(text: str, x: int, confidence: float = 0.8) -> Word:
+    """A word of letters 10 pixels wide."""
+    glyphs = [Glyph(c, Box(x + 10 * i, 100, 10, 30), confidence) for i, c in enumerate(text)]
+    return Word(text, Box(x, 100, 10 * len(text), 30), confidence, glyphs=glyphs, script="Latn")
+
+
+def _line(*words: tuple[str, int]) -> Line:
+    placed = [_word(t, x) for t, x in words]
+    return Line("l0", Box(placed[0].box.x, 100, placed[-1].box.right - placed[0].box.x, 30), placed)
+
+
+def _read(line: Line, text: str, confidence: float = 0.99) -> Line | None:
+    return second_reading(line, text, [confidence] * len(text))
+
+
+class SecondReadingTest(unittest.TestCase):
+    def test_a_letter_read_for_another_takes_its_place(self):
+        got = _read(_line(("avail", 0), ("pris", 70)), "avait pris")
+        self.assertEqual(got.text, "avait pris")
+        self.assertEqual([g.box for g in got.words[0].glyphs], [Box(10 * i, 100, 10, 30) for i in range(5)])
+        self.assertEqual(got.words[0].box, Box(0, 100, 50, 30))
+        self.assertAlmostEqual(got.words[0].confidence, 0.99)
+        self.assertEqual(got.words[1].script, "Latn")
+
+    def test_letters_read_for_fewer_share_their_place(self):
+        got = _read(_line(("Bedingmg", 0), ("ist", 100)), "Bedingung ist")
+        boxes = [g.box for g in got.words[0].glyphs]
+        self.assertEqual(boxes[5:8], [Box(50, 100, 10, 30), Box(60, 100, 5, 30), Box(65, 100, 5, 30)])
+        self.assertEqual(boxes[8].right, 80)
+
+    def test_a_lost_first_letter_stands_before_the_word(self):
+        line = _line(("die", 0), ("entralprovinzen", 60))
+        got = _read(line, "die Centralprovinzen")
+        first = got.words[1].glyphs[0]
+        self.assertEqual((first.text, first.box.right <= 60, first.box.x >= 30), ("C", True, True))
+        self.assertEqual(got.words[1].box.right, line.words[1].box.right)
+
+    def test_a_lost_letter_without_room_shares_its_neighbours(self):
+        got = _read(_line(("gedrckt", 0), ("wird", 90)), "gedruckt wird")
+        glyphs = got.words[0].glyphs
+        self.assertEqual("".join(g.text for g in glyphs), "gedruckt")
+        self.assertEqual([g.box.x for g in glyphs], sorted(g.box.x for g in glyphs))
+        self.assertTrue(all(g.box.w >= 5 for g in glyphs))
+        self.assertEqual(got.words[0].box, Box(0, 100, 70, 30))
+
+    def test_words_are_parted_and_joined(self):
+        got = _read(_line(("DieDiener", 0), ("wa", 100), ("ren", 121)), "Die Diener waren")
+        self.assertEqual([w.text for w in got.words], ["Die", "Diener", "waren"])
+        self.assertEqual([w.box for w in got.words], [Box(0, 100, 30, 30), Box(30, 100, 60, 30), Box(100, 100, 51, 30)])
+
+    def test_another_line_is_not_taken(self):
+        self.assertIsNone(_read(_line(("Erstes", 0), ("Kapitel", 80)), "und so weiter bis zum Ende"))
+        self.assertIsNone(_read(_line(("Erstes", 0)), ""))
+
+    def test_marks_stay_with_their_letters_and_hyphens_are_ours(self):
+        sure = [0.9, 0.9, 0.5, 0.9, 1, 1, 1, 1, 1]
+        got = second_reading(_line(("Mu\u0308h", 0), ("cou-", 60)), "Mu\u0308h cou\u00ac", sure)
+        self.assertEqual(got.text, "M\u00fch cou-")
+        self.assertEqual([g.confidence for g in got.words[0].glyphs], [0.9, 0.5, 0.9])
+
+    def test_a_page_number_far_from_its_title_stays(self):
+        got = _read(_line(("DE", 0), ("LA", 30), ("KASBAH", 60), ("5", 400)), "DE LA KASBAH")
+        self.assertEqual(got.text, "DE LA KASBAH 5")
+        got = _read(_line(("DE", 0), ("LA", 30), ("KASBAH", 60), ("5", 125)), "DE LA KASBAH")
+        self.assertEqual(got.text, "DE LA KASBAH")
+
+
+    def test_a_word_takes_no_letters_from_the_next_column(self):
+        got = _read(_line(("Ottawa.", 0), ("Brome.", 300), ("Wolfe", 600)), "Ottawa. Wolfe")
+        self.assertEqual(got.text, "Ottawa. Brome. Wolfe")
+        self.assertLessEqual(got.words[0].box.right, 90)
+
+
+class NeighbourTest(unittest.TestCase):
+    def _kept(self, text: str, own: str, left: str = "", right: str = "") -> str:
+        got, sure = without_neighbours(text, [n / 100 for n in range(len(text))], own.split(),
+                                       [left.split()] if left else [], [right.split()] if right else [])
+        self.assertEqual(sure, [n / 100 for n in range(text.index(got), text.index(got) + len(got))])
+        return got
+
+    def test_a_page_number_that_is_a_line_of_its_own_goes(self):
+        self.assertEqual(self._kept("Die Racen . . 88", "Die Racen", right="88."), "Die Racen . .")
+        self.assertEqual(self._kept("Die Racen . . 88", "Die Racen", right="89"), "Die Racen . . 88")
+
+    def test_the_beginning_of_the_next_column_goes(self):
+        self.assertEqual(self._kept("ends here and then", "ends here", right="and then it goes on"), "ends here")
+        self.assertEqual(self._kept("12 ends here", "ends here", left="line 12"), "ends here")
+
+    def test_what_the_line_itself_has_stays(self):
+        self.assertEqual(self._kept("from 88 to 88", "from 88 to 88", right="88"), "from 88 to 88")
+        self.assertEqual(self._kept("88", "8", right="88"), "88")
+
+
+class Reader:
+    name, kind = "reader", BackendKind.LOCAL
+
+    def __init__(self, said: dict[str, str]):
+        self.said, self.asked, self.closed = said, [], 0
+
+    def read_lines(self, page, lines, languages, workspace, threads=1):
+        self.asked += [ln.id for ln in lines]
+        return {i: (t, [0.99] * len(t)) for i, t in self.said.items()}
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+class ReadAgainTest(unittest.TestCase):
+    def test_only_text_in_scripts_it_reads(self):
+        def region(n: int, script: str | None, image: str | None = None) -> Region:
+            line = Line(f"l{n}", Box(0, 100, 50, 30), [_word("avail", 0)])
+            return Region(f"r{n}", RegionType.TEXT, line.box, [line], n, script=script, fallback_image=image)
+
+        page = Page(0, 500, 500, 300.0, PageImages("m.png"),
+                    regions=[region(0, "Latn"), region(1, "Grek"), region(2, None, "x.png"), region(3, "Latf")])
+        reader = Reader({"l0": "avait", "l3": "quite another"})
+        book, flags = read_again(Book("b", "", "", pages=[page]), reader, Workspace(Path("/nowhere")), 1)
+        self.assertEqual((reader.asked, reader.closed), (["l0", "l3"], 1))
+        self.assertEqual([r.lines[0].text for r in book.pages[0].regions], ["avait", "avail", "avail", "avail"])
+        self.assertIn("1 of 2 lines read otherwise and taken, 1 read as something else", flags[0].reason)
+        self.assertEqual(page.regions[0].lines[0].text, "avail")
+
+
+    def test_words_of_the_line_beside_are_not_read_twice(self):
+        entry = Line("l0", Box(0, 100, 100, 30), [_word("Racen", 0)])
+        number = Line("l1", Box(400, 104, 20, 26), [_word("88", 400)])
+        page = Page(0, 500, 500, 300.0, PageImages("m.png"),
+                    regions=[Region(f"r{n}", RegionType.TEXT, ln.box, [ln], n, script="Latn")
+                             for n, ln in enumerate((entry, number))])
+        reader = Reader({"l0": "Racen . 88", "l1": "88"})
+        book, _ = read_again(Book("b", "", "", pages=[page]), reader, Workspace(Path("/nowhere")), 1)
+        self.assertEqual([r.lines[0].text for r in book.pages[0].regions], ["Racen .", "88"])
+
+
+    def test_a_book_goes_on_when_the_reader_fails(self):
+        pages = [Page(n, 500, 500, 300.0, PageImages("m.png"), regions=[
+            Region("r0", RegionType.TEXT, Box(0, 100, 50, 30), [Line("l0", Box(0, 100, 50, 30), [_word("avail", 0)])],
+                   0, script="Latn")]) for n in range(6)]
+        reader = Reader({"l0": "avait"})
+        good, calls = reader.read_lines, []
+
+        def read_lines(page, *rest):
+            calls.append(page.index)
+            if page.index != 1:
+                raise RuntimeError("out of memory")
+            return good(page, *rest)
+
+        reader.read_lines = read_lines
+        with self.assertLogs("cassiodorus", "WARNING"):
+            book, flags = read_again(Book("b", "", "", pages=pages), reader, Workspace(Path("/nowhere")), 1)
+        self.assertEqual([p.regions[0].lines[0].text for p in book.pages], ["avail", "avait", *["avail"] * 4])
+        self.assertEqual(calls, [0, 1, 2, 3, 4])
+        self.assertEqual([f.page for f in flags], [-1, 0, 2, 3, 4, 5])
+
+
+class FeteReaderTest(unittest.TestCase):
+    def test_a_page_is_read_once(self):
+        asked = []
+
+        class Worker:
+            def ask(self, job: dict) -> dict:
+                asked.append(job)
+                return {"lines": {ln["id"]: {"text": "avait", "confidences": [0.9] * 5} for ln in job["lines"]}}
+
+        with tempfile.TemporaryDirectory() as folder:
+            ws, models = Workspace(Path(folder)), Path(folder) / "models"
+            models.mkdir()
+            (models / fete.MODEL).write_bytes(b"weights")
+            cv2.imwrite(str(ws.page_dir(0) / "gray.png"), np.full((50, 50), 255, np.uint8))
+            page = Page(0, 50, 50, 300.0, PageImages("m.png", "pages/0000/gray.png"))
+            pool = fete.FetePool()
+            pool.worker = lambda device, threads: Worker()
+            with mock.patch.object(fete, "MODELS", models):
+                reader = fete.FeteReader(pool=pool)
+                for languages in (["de", "la"], ["de"], ["xx"]):
+                    got = reader.read_lines(page, [_line(("avail", 0))], languages, ws)
+                    self.assertEqual(got, {"l0": ("avait", [0.9] * 5)})
+        self.assertEqual([job["language"] for job in asked], ["deu", "und"])
+        self.assertEqual(asked[0]["lines"], [{"id": "l0", "box": [0, 100, 50, 130]}])
+
+    def test_languages_it_reads_badly_are_left_to_the_first_reader(self):
+        reader = fete.FeteReader()
+        self.assertTrue(reader.reads(["de", "la"]))
+        self.assertFalse(reader.reads(["vi"]))
+        self.assertFalse(reader.available())
+
+
+class JsonWorkerTest(unittest.TestCase):
+    def test_it_answers_and_starts_again_after_it_was_closed(self):
+        import sys
+        worker = JsonWorker("echo", [sys.executable, "-I", "-c", ECHO], {})
+        self.assertEqual(worker.ask({"say": "ja"}), {"said": "ja"})
+        with self.assertRaisesRegex(RuntimeError, "bad page"):
+            worker.ask({"bad": True})
+        worker.close()
+        self.assertEqual(worker.ask({"say": "nein"}), {"said": "nein"})
+        worker.close()
+
+    def test_a_worker_that_does_not_start_says_why(self):
+        import sys
+        worker = JsonWorker("broken", [sys.executable, "-I", "-c", "print('{\"error\": \"no model\"}')"], {})
+        with self.assertRaisesRegex(RuntimeError, "broken worker did not start: no model"):
+            worker.ask({})
+
+
+if __name__ == "__main__":
+    unittest.main()

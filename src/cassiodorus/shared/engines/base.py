@@ -64,6 +64,25 @@ class Recognizer(Protocol):
     #   line of print that stands in an area of the page, for print that was left out (recognize/leftovers.py).
 
 
+@runtime_checkable
+class PageReader(Protocol):
+    """A second reader of lines that are already found and read: it sees the page and returns text only, no places."""
+
+    name: str
+    kind: BackendKind
+
+    def available(self) -> bool: ...
+
+    def reads(self, languages: list[str]) -> bool: ...
+
+    def read_lines(self, page: Page, lines: list[Line], languages: list[str], workspace: Workspace,
+                   threads: int = 1) -> dict[str, tuple[str, list[float]]]:
+        """Line id -> its text and a confidence for each character of it."""
+
+    def close(self) -> None:
+        """Lets go of what it holds, such as a graphics card; the next read_lines takes it again."""
+
+
 def for_book(tool: T, decisions: Decisions | None) -> T:
     """The tool bound to the book probe's decisions (script, languages, models); tools that do not read
     with them are returned as they are."""

@@ -8,8 +8,14 @@ gigabytes, so a GPU counts as discrete when it has at least MIN_VRAM of its own.
 
 from __future__ import annotations
 
+import fcntl
+import logging
 import os
+import tempfile
 from pathlib import Path
+from typing import IO
+
+log = logging.getLogger(__name__)
 
 TOPOLOGY = Path("/sys/class/kfd/kfd/topology/nodes")
 PCI = Path("/sys/bus/pci/devices")
@@ -42,6 +48,18 @@ def discrete_gpus() -> list[int]:
     nodes = sorted((p for p in TOPOLOGY.iterdir() if p.name.isdigit()), key=lambda p: int(p.name))
     gpus = [props for props in map(_properties, nodes) if props.get("simd_count", 0) > 0]
     return [i for i, props in enumerate(gpus) if _vram(props) >= MIN_VRAM]
+
+
+def take_turn() -> IO[str]:
+    """Waits until no other run of Cassiodorus reads on the graphics card: two at once run out of its memory. The turn
+    ends when the file this returns is closed."""
+    lock = open(Path(tempfile.gettempdir()) / f"cassiodorus-gpu-{os.getuid()}.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log.info("waiting for another run to finish with the graphics card")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
 
 
 def gpu_env(device: str, base: dict[str, str] | None = None) -> tuple[str, dict[str, str]]:
