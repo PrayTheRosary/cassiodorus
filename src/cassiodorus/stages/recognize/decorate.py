@@ -5,7 +5,8 @@ drop caps. Then, per page:
 
 - words that are misreads of the decoration are dropped: those inside a drop cap, and those whose ink
   is mostly decoration (a frame's edge read as "|", "I" or "`"); lines and regions left empty go too;
-- regions that fell back to an image but hold mostly decoration are dropped: the layer replaces them;
+- regions that fell back to an image but hold mostly decoration are dropped: the layer replaces them. Letters in
+  them beside the decoration (a running title under a head band) are read alone, or stay an image of their own;
 - the line beside a drop cap is read again from the cap's edge when Tesseract swallowed its first
   word into the cap (the "F" of "Fratres" read as "P" over "Ratres:");
 - all the decoration becomes one figure region, a transparent image of its ink.
@@ -28,8 +29,10 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.engines.unread import confident, unread_areas
 from cassiodorus.shared.model import (TEXT_REGIONS, Book, Box, Flag, Line, Page, Provenance, Region, RegionType,
                                       enclosing, with_initial)
+from .boundaries import label_from_text
 from .ornaments import Decoration, find_decoration
 
 MIN_LINES = 5  # pages with fewer lines read (plates, handwriting, blanks) are left alone
@@ -156,6 +159,26 @@ def _reread(router, page: Page, region: Region, line: Line, cap: Box, workspace:
     return replace(line, words=words, box=enclosing([w.box for w in words]))
 
 
+def _beside(router, page: Page, region: Region, free_ink: np.ndarray, line_height: float,
+            workspace: Workspace) -> list[Region]:
+    """What an image region holds besides decoration, when the layer takes its place: its areas of letters, each as
+    text when read alone with confidence, and as an image otherwise. Without this they would be lost."""
+    b = region.box
+    areas, _ = unread_areas(free_ink[b.y:b.bottom, b.x:b.right].astype(np.uint8), [], line_height)
+    out = []
+    for n, a in enumerate(areas):
+        part = replace(region, id=f"{region.id}-beside{n}", box=Box(a.x + b.x, a.y + b.y, a.w, a.h))
+        routed = router.read(page, replace(part, fallback_image=None, fallback_reason=""), workspace, 0)
+        lines = confident(routed.read.lines) if routed else []
+        if lines:
+            read = routed.read
+            part = replace(part, box=enclosing([ln.box for ln in lines]), lines=lines, confidence=read.confidence,
+                           fallback_image=None, fallback_reason="", provenance=[*region.provenance, read.provenance])
+            part, _ = label_from_text(part)
+        out.append(part)
+    return out
+
+
 def _filled(mask: np.ndarray, gray: np.ndarray, words: list[Box], line_height: float) -> np.ndarray:
     """The decoration's ink with the inside of its broad strokes, which the black-and-white image leaves white: its
     threshold follows the brightness around each pixel. Added are pixels between two strokes of the mask, about as
@@ -229,6 +252,7 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
     for c in deco.caps:
         other[c.y:c.bottom, c.x:c.right] = 0
     hints: dict[Box, tuple[int, str]] = {}
+    free_ink = ink & (deco.mask == 0)
     regions, dropped = [], 0
     for region in page.regions:
         if region.type in TEXT_REGIONS and region.lines:
@@ -240,9 +264,9 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
             region = replace(region, lines=cleaned)
         elif region.fallback_image == "" and not region.lines:
             if _share(deco.mask, ink, region.box) >= 0.5:
-                continue  # the layer shows it
+                regions += _beside(router, page, region, free_ink, line_height, workspace)
+                continue  # the layer shows the rest
         regions.append(region)
-    free_ink = ink & (deco.mask == 0)
     caps = []
     for cap in deco.caps:
         found = _first_row(regions, cap, line_height)

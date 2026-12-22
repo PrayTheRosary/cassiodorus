@@ -312,8 +312,10 @@ than 10 lines; pages with fewer than 5 are skipped):
 
 Then each page's words that are misreads of the decoration are dropped (those inside a cap, or
 starting at its left edge with low confidence; those with 60% of their ink in rules or ornaments), with the
-lines and regions left empty, and regions that fell back to an image but hold mostly decoration. When
-unread ink lies between a cap and the first word beside it, that stretch is read again and the words
+lines and regions left empty, and regions that fell back to an image but hold mostly decoration. Letters in
+such a region that are no part of the decoration, such as a running title under a head band, are read alone and
+become text, or stay an image of their own when they cannot be read. (Until 2026-12-22 they were lost without a
+flag: about 20 running titles in the Missale.) When unread ink lies between a cap and the first word beside it, that stretch is read again and the words
 found there are put back. All the decoration becomes one figure region per page, a transparent image
 of its ink (`pages/NNNN/decoration.png`). The black-and-white image leaves the inside of broad strokes white (its
 threshold follows the brightness around each pixel), so pixels between two strokes that are about as dark as they are

@@ -6,14 +6,15 @@ import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import Box, Line, Page, PageImages, Word, with_initial
+from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, with_initial
 from cassiodorus.stages.assets.opencv import OpenCvCropper
-from cassiodorus.stages.recognize.decorate import _filled, _misread_cap, cap_letter, fold
+from cassiodorus.stages.recognize.decorate import _beside, _filled, _misread_cap, cap_letter, fold
 from cassiodorus.stages.recognize.ornaments import find_decoration
 
 LH = 40  # line height of the synthetic page
@@ -96,6 +97,41 @@ class DecorationTest(unittest.TestCase):
         self.assertTrue((filled[100:200, 100:140] > 0).all())
         self.assertEqual(int(filled[140:160, 210:230].max()), 0)
         self.assertEqual(int(filled[150:170, 146:156].max()), 0)
+
+
+class BesideTest(unittest.TestCase):
+    """A running title in one region with a head band, which the layer shows without the title."""
+
+    def setUp(self):
+        self.free = np.zeros((400, 900), bool)
+        for c in range(11):
+            self.free[104:130, 300 + 22 * c:314 + 22 * c] = True
+        self.region = Region("r1", RegionType.TEXT, Box(40, 20, 820, 160), fallback_image="", fallback_reason="unsure")
+        self.page = Page(0, 900, 400, 300.0, PageImages("x"))
+
+    def _regions(self, confidence: float) -> list[Region]:
+        def read(page, region, workspace, at_least):
+            line = Line("l", region.box, [Word("Dominica", region.box, confidence)])
+            return SimpleNamespace(read=SimpleNamespace(lines=[line], confidence=confidence,
+                                                        provenance=Provenance("recognize", "fake")))
+
+        return _beside(SimpleNamespace(read=read), self.page, self.region, self.free, LH, None)
+
+    def test_a_title_beside_a_head_band_is_text(self):
+        (title,) = self._regions(0.9)
+        self.assertEqual([ln.text for ln in title.lines], ["Dominica"])
+        self.assertIsNone(title.fallback_image)
+        self.assertTrue(title.box.x <= 300 and title.box.right >= 534 and title.box.h < 60, title.box)
+
+    def test_one_that_cannot_be_read_stays_an_image(self):
+        (title,) = self._regions(0.2)
+        self.assertEqual((title.lines, title.fallback_image), ([], ""))
+        self.assertTrue(title.box.h < 60)
+
+    def test_specks_are_nothing(self):
+        self.free[:] = False
+        self.free[100:104, 300:304] = True
+        self.assertEqual(self._regions(0.9), [])
 
 
 class MisreadCapTest(unittest.TestCase):
