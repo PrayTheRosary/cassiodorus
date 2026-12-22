@@ -1,14 +1,14 @@
 from .document import (
-    ALT_BASE, FURNITURE, MODEL_VERSION, TEXT_REGIONS, Book, Decisions, Direction, Flag, Font, Glyph, Ink, Line, LineEnd, Notation, Page, PageImages,
-    Provenance, Region, RegionType, StructureKind, StructureNode, TextStyle, Word, WordRef, alternate, with_initial,
+    ALT_BASE, FURNITURE, MODEL_VERSION, TEXT_REGIONS, Book, Decisions, Direction, Flag, Font, Glyph, Initial, Ink, Line, LineEnd, Notation, Page,
+    PageImages, Provenance, Region, RegionType, StructureKind, StructureNode, TextStyle, Word, WordRef, alternate, with_initial,
 )
 from .geometry import Baseline, Box, enclosing
 from .measure import ink_baseline
 from .serialize import book_from_dict, book_to_dict, dump_book, load_book
 
 __all__ = [
-    "ALT_BASE", "FURNITURE", "MODEL_VERSION", "TEXT_REGIONS", "Baseline", "Book", "Box", "Decisions", "Direction", "Flag", "Font", "Glyph", "Ink", "Line", "LineEnd",
-    "Notation", "Page", "PageImages", "Provenance", "Region", "RegionType", "StructureKind", "StructureNode",
+    "ALT_BASE", "FURNITURE", "MODEL_VERSION", "TEXT_REGIONS", "Baseline", "Book", "Box", "Decisions", "Direction", "Flag", "Font", "Glyph",
+    "Initial", "Ink", "Line", "LineEnd", "Notation", "Page", "PageImages", "Provenance", "Region", "RegionType", "StructureKind", "StructureNode",
     "TextStyle", "Word", "WordRef", "alternate", "book_from_dict", "book_to_dict", "dump_book", "enclosing", "ink_baseline", "load_book",
     "with_initial",
 ]

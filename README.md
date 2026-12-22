@@ -9,7 +9,8 @@ Tesseract; Kraken as an option), scored against gold transcriptions with
 it off) and rebuilds the book's typefaces with `--set typography.fonts=1`, then holds doubtful words, set in
 those fonts, against the scan. Stage 3 takes printed
 decoration (frames, ornaments, drop caps) out of the text into an image layer and puts each drop cap's
-letter back into its word (`--set decoration=0` turns it off). The judge is still an empty slot (see
+letter back into its word (`--set decoration=0` turns it off); drop caps that a book uses again and again
+become text in fonts of their own (`--set typography.initials=0` leaves them as images). The judge is still an empty slot (see
 "Open items").
 
 Documentation: [docs/pipeline.md](docs/pipeline.md) walks through the eight stages, the tools at

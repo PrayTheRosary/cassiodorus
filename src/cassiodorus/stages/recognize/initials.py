@@ -8,6 +8,7 @@ letter that, put before the first words of the lines beside them, makes words th
 initial does has whole words beside it.
 
 The letter is kept as the line's initial (Line.initial), so the line's text reads whole while its words stay as printed.
+The page keeps the prints of each design of known letter (Page.initials), for stage 4 to build a font from.
 Kept per initial is a small picture (HEIGHT x WIDTH bytes), so a missal's thousands of them stay small.
 """
 
@@ -23,7 +24,7 @@ from dataclasses import dataclass, replace
 import cv2
 import numpy as np
 
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, with_initial
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Glyph, Initial, with_initial
 
 HEIGHT, WIDTH = 32, 64  # of an initial's picture, its height scaled to HEIGHT
 SOFT = 0.4  # pixels its edges are blurred by, so that a ragged edge is a small difference
@@ -41,6 +42,7 @@ WORD_TRUST = 0.9  # chance that the word beside a design's print is its word, we
 WHOLE_WORD = 0.3  # a word beside a cap is this much less likely to be whole without its letter
 READ_TRUST = 0.3  # chance that a design read as some letter is read as its own
 SURE = 2.5  # a design's letter is this much more likely than the next (natural logarithm: 12 times)
+PRINTS = 3  # a design has at least this many prints for a font: a single initial stays a picture
 LEAD = 2.0  # a single cap's letter has this many times the next letter's score
 HINT_WEIGHT = 2  # each read of a cap that names a letter adds this many times its book count
 
@@ -249,26 +251,31 @@ def design_letter(words: list[str], hints: Counter, prints: int, counts: Counter
     return answers[best]
 
 
-def _letters(caps: list[Cap], beside: list[str], counts: Counter, lexicons: list[frozenset[str]]) -> list[str]:
-    """Each cap's letter: its design's, or where that is not clear, the one its own word and reads give."""
+def _letters(caps: list[Cap], beside: list[str], counts: Counter,
+             lexicons: list[frozenset[str]]) -> tuple[list[str], dict[int, str]]:
+    """Each cap's letter: its design's, or where that is not clear, the one its own word and reads give. Also the names
+    of the designs of known letter, by cap."""
     first = [m.group() if (m := LEADING_LETTERS.search(word)) else "" for word in beside]
     # most printers set the letter after an initial as a capital: a small one there is of another line, or misread
     capital = 2 * sum(w[0].isupper() for w in first if w) > sum(bool(w) for w in first)
-    letters = [""] * len(caps)
-    for design in designs([c.picture for c in caps], [c.height for c in caps]):
+    letters, named = [""] * len(caps), {}
+    for n, design in enumerate(designs([c.picture for c in caps], [c.height for c in caps])):
         words = [first[i] for i in design.members if first[i] and (first[i][0].isupper() or not capital)]
         hints = Counter(h for i in design.members for h in caps[i].hints if h in LETTERS)
         letter = design_letter(words, hints, len(design.members), counts, lexicons)
         for i in design.members:
             letters[i] = cap_letter(beside[i], caps[i].hints, counts, lexicons) if letter is None else letter
-    return letters
+            if letter and len(design.members) >= PRINTS:
+                named[i] = f"initial{n}"
+    return letters, named
 
 
 def letter_caps(book: Book, caps: list[Cap], lexicons: list[frozenset[str]]) -> tuple[Book, int]:
-    """The book with each drop cap's letter set on the line beside it; how many were set."""
-    wanted = {(c.page, c.line_id): i for i, c in enumerate(caps) if c.line_id}
-    if not wanted:
+    """The book with each drop cap's letter set on the line beside it, and the designs' prints on their pages; how many
+    letters were set."""
+    if not caps:
         return book, 0
+    wanted = {(c.page, c.line_id): i for i, c in enumerate(caps) if c.line_id}
     beside = [""] * len(caps)
     for page in book.pages:
         for region in page.regions:
@@ -276,8 +283,12 @@ def letter_caps(book: Book, caps: list[Cap], lexicons: list[frozenset[str]]) -> 
                 i = wanted.get((page.index, line.id))
                 if i is not None and line.words:
                     beside[i] = line.words[0].text
-    letters = _letters(caps, beside, _counts(book, set(wanted)), lexicons)
-    touched = {page for page, _ in wanted}
+    letters, named = _letters(caps, beside, _counts(book, set(wanted)), lexicons)
+    touched = {c.page for c in caps}
+    prints: dict[int, list[Initial]] = {}
+    for i, design in sorted(named.items()):
+        prints.setdefault(caps[i].page, []).append(
+            Initial(Glyph(letters[i], caps[i].box, cluster_id=design), caps[i].line_id))
     pages, done = [], 0
     for page in book.pages:
         if page.index in touched:
@@ -290,6 +301,6 @@ def letter_caps(book: Book, caps: list[Cap], lexicons: list[frozenset[str]]) -> 
                         line, done = replace(line, initial=letters[i]), done + 1
                     lines.append(line)
                 regions.append(replace(region, lines=lines))
-            page = replace(page, regions=regions)
+            page = replace(page, regions=regions, initials=prints.get(page.index, []))
         pages.append(page)
     return replace(book, pages=pages), done

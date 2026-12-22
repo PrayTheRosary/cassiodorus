@@ -26,7 +26,8 @@ from pathlib import Path
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Direction, Line, Page, Region, TextStyle, Word, alternate, ink_baseline
+from cassiodorus.shared.model import (TEXT_REGIONS, Book, Direction, Glyph, Line, Page, Region, TextStyle, Word, alternate,
+                                      ink_baseline)
 from cassiodorus.shared.text.scripts import POLYGLOSSIA, script_info
 from .runs import style_runs
 
@@ -386,6 +387,15 @@ def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles
             f"{''.join(parts)}}}")
 
 
+def _initial(page: Page, letter: Glyph, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
+    """One \\put for a drop cap, in its font, where its print stands."""
+    size, cmd = styles[letter.style_id].size_pt, font_cmds[letter.style_id]
+    text = _inked(letter.ink, alternate(letter.text) if letter.variant else tex_escape(letter.text))
+    x, y = _bp(letter.origin, page.dpi), _bp(page.height - letter.baseline, page.dpi)
+    return (f"\\put({x:.2f},{y:.2f}){{{cmd}\\fontsize{{{size:.2f}bp}}{{{size:.2f}bp}}\\selectfont "
+            f"\\cetext{{{_actual_text(letter.text)}}}{{{text}}}}}")
+
+
 def _image(page: Page, region: Region, path: str | None, root: Path) -> str:
     dpi = page.dpi
     x, y = _bp(region.box.x, dpi), _bp(page.height - region.box.bottom, dpi)
@@ -402,12 +412,20 @@ def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], r
            # a box of no height holds the page's picture: TeX's page builder never sees it overflow, so
            # one scanned page is exactly one output page
            f"\\vbox to 0pt{{\\hbox{{\\begin{{picture}}({w:.2f},{h:.2f})(0,0)"]
+    initials: dict[str | None, list[str]] = {}
+    for i in page.initials:
+        if i.letter.style_id in font_cmds and i.letter.origin is not None and i.letter.baseline is not None:
+            initials.setdefault(i.line_id, []).append(_initial(page, i.letter, font_cmds, styles))
     for region in sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0)):
         if region.fallback_image is not None or region.type not in TEXT_REGIONS:
             out.append(_image(page, region, region.fallback_image, root))
         else:
             sizes = _line_sizes(region, page.dpi, font_cmds)
-            out.extend(s for s in (_line(page, line, sizes[line.id], font_cmds, styles) for line in region.lines) if s)
+            for line in region.lines:
+                out += initials.pop(line.id, [])  # before the word it begins, as it is read
+                if tex := _line(page, line, sizes[line.id], font_cmds, styles):
+                    out.append(tex)
+    out += [tex for rest in initials.values() for tex in rest]
     out += ["\\end{picture}}\\vss}", "\\newpage"]
     return out
 

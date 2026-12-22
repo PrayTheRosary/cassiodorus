@@ -12,13 +12,21 @@ from .inks import find_inks
 
 
 def _crop_region(cropper, page: Page, region: Region, dest_dir: Path,
-                 workspace: Workspace) -> tuple[Region, list[Flag]]:
+                 workspace: Workspace) -> tuple[Region | None, list[Flag]]:
+    """The region with its image, and what went wrong; no region when all of its image is set as text."""
     wants_image = region.type == RegionType.FIGURE or region.fallback_image is not None
     if not wants_image:
         return region, []
     b = region.box
     if region.fallback_image:  # an image made before: the page's decoration, in gray
         layer = workspace.abs(region.fallback_image)
+        typeset = [replace(i.letter.box, x=i.letter.box.x - b.x, y=i.letter.box.y - b.y) for i in page.initials
+                   if i.letter.style_id is not None]
+        if cropper and typeset:
+            layer = cropper.clear(layer, typeset, dest_dir / f"{region.id}.png")
+            if layer is None:
+                return None, []
+            region = replace(region, fallback_image=workspace.rel(layer))
         colored = cropper and cropper.color_layer(page, layer, (b.x, b.y, b.w, b.h), dest_dir / f"{region.id}.png",
                                                   workspace)
         return (replace(region, fallback_image=workspace.rel(colored)) if colored else region), []
@@ -37,6 +45,6 @@ def crop_images(book: Book, env: RunEnv) -> Book:
     pages, flags = [], []
     for page in book.pages:
         cropped = [_crop_region(cropper, page, region, dest_dir, env.workspace) for region in page.regions]
-        pages.append(replace(page, regions=[region for region, _ in cropped]))
+        pages.append(replace(page, regions=[region for region, _ in cropped if region is not None]))
         flags += [f for _, region_flags in cropped for f in region_flags]
     return with_flags(find_inks(replace(book, pages=pages), env.workspace, env.workers), *flags)

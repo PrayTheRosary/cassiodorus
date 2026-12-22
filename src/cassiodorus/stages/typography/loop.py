@@ -124,6 +124,7 @@ class TypographyParts:
     fonts_each_pass: bool = True  # whether a part reads the fonts of the pass before; if none does, they are
     # built once, after the last pass: a book's fonts take minutes
     words: WordChecker | None = None  # run once, on the last fonts
+    initials: Callable[[Book, Workspace], int] | None = None  # sets the book's drop caps in fonts of their own
 
 
 @dataclass

@@ -58,6 +58,10 @@ def rebuild_fonts(book: Book, env: RunEnv) -> Book:
     profile = env.profile
     report = run_font_loop(work, env.workspace, parts, profile.max_font_iterations, profile.font_loop_min_gain,
                            LabelPolicy(profile.relabel_margin, profile.min_style_support), reread)
+    if parts.initials is not None and work.styles and any(page.initials for page in work.pages):
+        placed = parts.initials(work, env.workspace)
+        known = sum(len(page.initials) for page in work.pages)
+        loop_flags.append(Flag(-1, f"initials: {placed} of {known} drop caps of known letter set in fonts of their own"))
     out = env.workspace.stage_dir(4, "typography") / "loop.json"
     out.write_text(json.dumps({"stopped_because": report.stopped_because,
                                "passes": [asdict(p) for p in report.passes],

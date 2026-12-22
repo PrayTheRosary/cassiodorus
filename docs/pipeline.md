@@ -411,7 +411,8 @@ model), count as well; alone they decide only when they name the same letter for
 answer too: an ornament that stands where an initial does has whole words beside it. Where a design's letter is not
 clear, each of its caps gets the letter that its own word and reads give, if that scores at least 3 and twice the next.
 The letter is stored as the line's `initial`: the line's text, ALTO and the benchmark read the whole word, while the
-LaTeX sets the words as printed beside the cap's image.
+LaTeX sets the words as printed beside the cap. The prints of a design with a letter and at least three of them are
+kept with the page (`Page.initials`), for stage 4 to make a font of.
 
 On 150 pages of the Missale, 350 initials of known letter, 313 of them with a line of text beside them: 277 right, 6 wrong,
 30 left open. With every cap judged by itself, 194 were right and 11 wrong. On 60 other pages 285 of 393 caps, ornaments
@@ -658,6 +659,23 @@ It was first off by default because of false changes, with two causes:
 The good changes are the ones the scan supports: "Bölkern" to "Völkern", "Nichtung" to "Richtung",
 "gefommen" to "gekommen", "f" to "ſ" in Fraktur, "protundo" to "profundo", "yous" to "vous".
 
+### The initials' fonts (`stages/typography/initials.py`, on by default)
+
+Drop caps are type too: a missal has a few sets of them, used on every page. The prints of each design that stage 3
+found are averaged, traced and written to a font exactly as the text's letters are. Designs of one height (to within 6%)
+make a face, `initials0`, `initials1`, ...; a letter with a second design of that height goes into the next face, and the tail
+of a Q or J does not count as height. Every print gets its face, origin and baseline, stage 6 finds the ink it is printed in and takes it out
+of the page's decoration image, and stage 7 sets it as text just before the word it begins. These stay in the
+decoration image, as printed:
+
+- prints that a word reaches into ("IN" set so close that the N is in the I's box), or unlike their design's average;
+- designs with fewer than three prints, or drawn in more than 60 pieces, which are pictures.
+
+On 40 pages of the Missale of 1852, 281 drop caps and ornaments in their place were found, 197 of them prints of 20 designs with
+a letter; 182 are set as text in three faces, red and black as printed, and the fonts take 3 seconds to build. One design of three
+prints has the wrong letter (an I run together with the N beside it, taken for T), but those prints stay images.
+`--set typography.initials=0` leaves all drop caps in the image.
+
 ### The word check (`stages/typography/wordcheck.py`, on when fonts are built)
 
 The glyph corrector votes on one letter at a time, and cannot turn "rn" into "m" or decide between two real words.
@@ -779,6 +797,7 @@ keeps its transparency and gets the page's colors.
   two missals with strong reds, no letter changed.
 - A word may change ink once, where a letter does ("Deus" with a red D). More changes than that are noise.
 - A gray scan, or a book in one ink, is written without colors.
+- Drop caps count as words of one letter, so a red initial is set in the same red as the rubrics.
 
 On 9 pages of an 825-page missal, 23,097 letters fall into two groups: nearly all within 10 of the usual ink or
 beyond 55, with 61 in between. In 21 dev books in one ink that were scanned in color (about 150,000 letters), none

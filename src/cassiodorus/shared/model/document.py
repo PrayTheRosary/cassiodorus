@@ -121,7 +121,7 @@ class Line:
     script: str | None = None  # ISO 15924; the majority of its words' scripts, None until detected
     line_end: LineEnd = LineEnd.UNKNOWN
     # a drop cap printed beside the line: the first letter of its first word, which the line's words
-    # leave out (the cap is part of the page's decoration, set as an image)
+    # leave out (the cap is in the page's decoration, and in Page.initials once its letter is known)
     initial: str = ""
 
     @property
@@ -187,6 +187,14 @@ class PageImages:
 
 
 @dataclass
+class Initial:
+    """A drop cap: a print of one of the designs of initials the book uses."""
+
+    letter: Glyph  # its cluster is its design; it has a style and an origin once a font of its own sets it
+    line_id: str | None = None  # the line whose first word it begins; None when none was read beside it
+
+
+@dataclass
 class Page:
     index: int  # 0-based position in the PDF
     width: int
@@ -200,6 +208,7 @@ class Page:
     # the page to the bottom, before the cleaned images were straightened; () = they did not
     curl: tuple[float, ...] = ()  # pixels by which the print then stood too low at even distances across the page, before
     # its curled line ends were straightened; () = they were straight
+    initials: list[Initial] = field(default_factory=list)  # its drop caps of known letter
 
     def lines(self) -> list[Line]:
         ordered = sorted(self.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))

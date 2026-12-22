@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import Page
+from cassiodorus.shared.model import Box, Page
 from cassiodorus.stages.preprocess.opencv import flatten
 from .color import color_page
 
@@ -60,6 +60,24 @@ class OpenCvCropper:
             part = _whitened(part)  # its own corner of the page may be darker than the page's paper
         dest.parent.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(dest), part)
+        return dest
+
+    def clear(self, layer: Path, boxes: list[Box], dest: Path) -> Path | None:
+        """The layer without its pieces of ink that lie in one of the boxes (in its own pixels): the drop caps that are
+        set as text. None when nothing is left of it."""
+        image = cv2.imread(str(layer), cv2.IMREAD_UNCHANGED)
+        alpha = (image[..., 3] > 0).astype(np.uint8)
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(alpha, connectivity=8)
+        x, y, w, h = stats[:, 0], stats[:, 1], stats[:, 2], stats[:, 3]
+        gone = np.zeros(len(stats), bool)
+        for b in boxes:  # the layer's ink is a pixel wider than the print's
+            gone |= (x >= b.x - 2) & (y >= b.y - 2) & (x + w <= b.right + 2) & (y + h <= b.bottom + 2)
+        gone[0] = False  # not ink
+        if not (alpha[~gone[labels]]).any():
+            return None
+        image[gone[labels]] = (255, 255, 255, 0)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(dest), image)
         return dest
 
     def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], dest: Path,

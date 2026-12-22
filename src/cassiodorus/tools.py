@@ -19,7 +19,7 @@ from cassiodorus.shared.core.settings import Settings, settings
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.base import Judge, LayoutAnalyzer, Recognizer
 from cassiodorus.stages.ingest.sources import ExtractedPage
-from cassiodorus.shared.model import Book, Page, Region
+from cassiodorus.shared.model import Book, Box, Page, Region
 from cassiodorus.stages.typography.loop import TypographyParts
 
 
@@ -72,6 +72,9 @@ class Cropper(Protocol):
 
     def crop(self, page: Page, box_xywh: tuple[int, int, int, int], dest: Path, workspace: Workspace,
              print_only: bool = False) -> Path: ...
+
+    def clear(self, layer: Path, boxes: list[Box], dest: Path) -> Path | None:
+        """The transparent layer without its ink in the boxes (its own pixels); None when nothing is left."""
 
     def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], dest: Path,
                     workspace: Workspace) -> Path | None:
@@ -173,6 +176,8 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       neighbours by shape agree are another letter, where that makes a dictionary word (typography/glyphs.py);
     fonts = 1: stage 4 rebuilds the book's font from its glyphs (typography/fonts.py), and stage 7 sets
       the text in it.
+    typography.initials = 1|0 (default 1): stage 4 builds fonts from the book's drop caps and stage 7 sets them as text
+      (typography/initials.py); 0: they stay in the page's decoration, as an image;
     decoration = 1|0 (default 1): stage 3 takes rules, frames, ornaments and drop caps out of the text
       into an image layer per page, and puts each drop cap's letter back (recognize/decorate.py);
     resources: from open_resources(); needed for second_reader = kraken.
@@ -210,7 +215,8 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
     if correct or fonts:
         from cassiodorus.stages.typography.glyphs import glyph_parts
 
-        typography = functools.partial(glyph_parts, correct=correct, fonts=fonts, check=check)
+        typography = functools.partial(glyph_parts, correct=correct, fonts=fonts, check=check,
+                                       initials=get("typography.initials", "1") == "1")
     return Toolkit(
         page_extractor=SourceExtractor(),
         preprocessor=OpenCvPreprocessor(float(get("preprocess.target_letter", 0)),

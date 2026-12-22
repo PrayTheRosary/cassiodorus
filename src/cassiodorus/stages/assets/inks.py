@@ -55,6 +55,7 @@ class _Letters:
     weight: np.ndarray  # how much ink it shows
     ab: np.ndarray  # Lab a and b of its ink on white paper
     rgb: np.ndarray
+    initials: int  # words from this one on are the page's drop caps, a word each
 
 
 def _line_letters(line: Line, image: np.ndarray, ink: np.ndarray) -> list[tuple[int, int, float, np.ndarray]]:
@@ -95,9 +96,15 @@ def _page_letters(page: Page, workspace: Workspace) -> _Letters | None:
         for line in region.lines:
             rows += [(len(words) + w, k, weight, *values) for w, k, weight, values in _line_letters(line, image, ink)]
             words += line.words
+    text = len(words)
+    for initial in page.initials:
+        g = initial.letter
+        line = Line("", g.box, [Word(g.text, g.box, glyphs=[g])])
+        rows += [(len(words), k, weight, *values) for _, k, weight, values in _line_letters(line, image, ink)]
+        words += line.words
     table = np.array(rows, np.float32).reshape(-1, 8)
     return _Letters(words, table[:, 0].astype(np.int64), table[:, 1].astype(np.int64), table[:, 2], table[:, 3:5],
-                    table[:, 5:8])
+                    table[:, 5:8], text)
 
 
 def _hue(ab: np.ndarray) -> np.ndarray:
@@ -198,6 +205,9 @@ def find_inks(book: Book, workspace: Workspace, workers: int = 1) -> Book:
         return book
     ids = [f"ink{n}" for n in range(len(inks) + 1)]
     colored = sum(_color_words(p, usual, inks, ids) for p in pages)
+    for page in pages:
+        for word in page.words[page.initials:]:
+            word.glyphs[0].ink = word.ink
     book.inks = [Ink(ids[0], (0, 0, 0)), *(Ink(i, ink.rgb) for i, ink in zip(ids[1:], inks))]
     log.info("inks: %s; %d words not in the usual ink", ", ".join(f"{i.id} #%02x%02x%02x" % i.rgb for i in book.inks),
              colored)

@@ -90,6 +90,9 @@ class BookTest(unittest.TestCase):
         got, done = letter_caps(book, [*caps, Cap(7, Box(0, 0, 9, 9), None, (), 2.0, cap_picture(_print("O", rng)))], LEXICONS)
         self.assertEqual([ln.initial for ln in got.pages[0].regions[0].lines], ["D", "D", "D", "D", ""])
         self.assertEqual(done, 4)
+        self.assertEqual([(i.letter.text, i.line_id) for i in got.pages[0].initials],
+                         [("D", f"l{i}") for i in range(4)])  # the single O stays a picture
+        self.assertEqual(len({i.letter.cluster_id for i in got.pages[0].initials}), 1)
 
 
 if __name__ == "__main__":

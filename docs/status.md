@@ -297,10 +297,8 @@ draft transcriptions to cross-check against Tesseract and Kraken. The rules:
 - **Rebuilt letters, what is left:** sharpened letters are in (docs/pipeline.md, "The font builder"). They come out 1 to 9%
   lighter than the scan's ink; `typeset.py` compares with the scan's ink cut at half darkness, which is unfair on soft
   scans, so it should blur our page as the scan is before it compares.
-- **Initials as a typeface of their own** (asked for by the maintainer on 2026-12-22). Drop caps are set as images today.
-  They are to be set as text, in a font of their own and in red or black as printed; only pictorial or single ones stay
-  images. Done: stage 3 groups a book's initials into designs by shape and settles each design's letter
-  (`stages/recognize/initials.py`, docs/pipeline.md; test data and pictures in `runs/experiments/initials/`). Next:
-  (1) the document keeps each initial's design, place, baseline and ink; (2) stage 4 builds a font from the averaged
-  prints of each design; (3) stage 7 sets the initial in it, and the decoration image leaves it out. Open: text caught
-  with a letter ("I" with "N"), initials without a line beside them (one in ten), and large woodcut initials.
+- **Initials as a typeface of their own** (asked for by the maintainer on 2026-12-22): done. Drop caps are set as text in
+  fonts built from their own prints, in red or black as printed (docs/pipeline.md, "The initials' fonts"; test data and
+  pictures in `runs/experiments/initials/`, the 40-page sample in `work40/`). Open: text caught with a letter ("I" with
+  "N") keeps 15 of 197 prints on the sample as images; initials without a line beside them (one in ten) are lettered by
+  their design only; large woodcut initials whose designs fall together.

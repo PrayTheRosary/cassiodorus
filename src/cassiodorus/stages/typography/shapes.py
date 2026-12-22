@@ -100,6 +100,7 @@ class _Shape:
     x_max: float = 0.0
     groups: tuple[int, int] = (0, 0)  # prints in the font's shape and in another shape under this label
     clip: bool = False  # averaged from letters cut out of ligatures: its ink ends at its cut
+    margin: float = CUT_MARGIN  # x-heights beyond the cut that its pieces may stand in
     level: float = 0.5  # darkness the mean is cut at: half, once its blur is taken out
 
     def canvas_u(self, units: float) -> float:

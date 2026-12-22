@@ -20,10 +20,10 @@ POTRACE = ("potrace", "--svg", "--turdsize", str(4 * ENLARGED ** 2), "--alphamax
 
 def _glyph_bitmap(shape: _Shape) -> np.ndarray:
     """The mean cut at its level. The glyph is the ink component that covers most of the mean cut, weighted
-    by the share of its ink inside the cut, whatever its width (an "F" whose arm reaches past the cut), with every piece whose centre lies over
-    it or inside the cut (accents, dots, the halves of ";" or "%"). Ink beside it is a neighbour that
-    often stands there ("u" after "q"); a piece cut by the canvas's top or bottom edge is from the line
-    above or below."""
+    by the share of its ink inside the cut, whatever its width (an "F" whose arm reaches past the cut), with every
+    piece whose centre lies over it or inside the cut (accents, dots, the halves of ";" or "%"). Ink beside it is a
+    neighbour that often stands there ("u" after "q"); a piece cut by the canvas's top or bottom edge is from the
+    line above or below."""
     ink = (shape.mean >= shape.level).astype(np.uint8)
     n, labels, stats, centroids = cv2.connectedComponentsWithStats(ink, connectivity=8)
     if n <= 1:
@@ -35,7 +35,7 @@ def _glyph_bitmap(shape: _Shape) -> np.ndarray:
     main = 1 + int(np.argmax([inside[i] * inside[i] / max(stats[i, cv2.CC_STAT_AREA], 1) for i in range(1, n)]))
     if inside[main] == 0:
         return np.zeros_like(ink)
-    margin = CUT_MARGIN * CANVAS_XH
+    margin = shape.margin * CANVAS_XH
     left = min(stats[main, cv2.CC_STAT_LEFT], shape.cut[0]) - margin
     right = max(stats[main, cv2.CC_STAT_LEFT] + stats[main, cv2.CC_STAT_WIDTH], shape.cut[1]) + margin
     keep = np.zeros(n, bool)
