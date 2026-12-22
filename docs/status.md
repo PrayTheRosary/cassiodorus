@@ -177,6 +177,10 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    - photographed pages under uneven light, where shadowed paper is as dark as the bed (the Vietnamese dev book);
    - pages whose lines curve or lean differently across the page: no single angle fits them (Civilprozessordnung);
    - a strip of the facing page at the edge, read as text.
+   Pictures are shown whole since 2026-12-22 (pipeline.md, "Printed decoration"). Still open there: a label at the very
+   edge of a picture can be cut by its box (Versluys, the A and C beside two drawings); a newspaper's title in large type
+   counts as pictures, one a word or letter (Marburger Zeitung); print showing through from the back of the leaf is
+   visible behind Krafft's pictures.
 9. **Container image** (Docker or Podman) and a devcontainer. Proposed to the user; not yet approved.
 10. **Font builder, remaining issues:**
    - spurious alternates;
@@ -200,7 +204,10 @@ picture, and a block that nothing could read is another. Measured on 70 books (1
 In this order, each step of use without the next:
 
 1. **What is not print is no picture**: scan borders, blocks without ink. Blocks of letters that three readings agree on
-   become text.
+   become text. A rule for the borders was measured on the layers of `wc4-dev` and `wc4-var`: drop a piece at least 5% of
+   the page's height long, within 2% of its width of an edge, and wholly to one side of all lines of text. That is 320 of
+   1,128 long pieces, and none of the one printed frame near an edge (Eesti); 24 pieces looked at, one a book, were all
+   the scan's. At 3% it takes a piece of that frame. The new books were looked at for this, so they do not confirm it.
 2. **Rules as lines**: a page lists its rules (place, length, thickness, ink, single or double). LaTeX draws them
    with `\rule`, ALTO names them `GraphicalElement`. What does not fit a straight stroke stays in the picture.
    Checked by drawing them over the scan. It also takes the grain of the scan in the rules out of the PDF (rules and
