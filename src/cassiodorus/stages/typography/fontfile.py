@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,59 +47,63 @@ def _edges(p: _Print, shapes: dict[str, _Shape]) -> tuple[float, float] | None:
     return p.page_x(s.canvas_u(s.x_min)), p.page_x(s.canvas_u(s.x_max))
 
 
+def _bearings(first: np.ndarray, second: np.ndarray, gaps: np.ndarray, labels: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """Left and right side bearings by label: least squares over the gaps, each the right bearing of `first`
+    plus the left bearing of `second`. Summed into a table of labels by labels: a book has millions of gaps."""
+    n = len(labels)
+    table, sums = np.zeros((2 * n, 2 * n)), np.zeros(2 * n)
+    together = np.bincount(first * n + second, minlength=n * n).reshape(n, n)
+    table[n:, :n], table[:n, n:] = together, together.T
+    table[np.diag_indices(2 * n)] = np.concatenate((together.sum(0), together.sum(1)))
+    sums[:n] = np.bincount(second, weights=gaps, minlength=n)
+    sums[n:] = np.bincount(first, weights=gaps, minlength=n)
+    # weak priors: symmetric letters have equal bearings; every bearing stays near a tenth of the x-height
+    for i, label in enumerate(labels):
+        if label[0] in SYMMETRIC and len(label) in (1, 1 + len(ALT)):
+            table[np.ix_((i, n + i), (i, n + i))] += 9.0 * np.array([[1.0, -1.0], [-1.0, 1.0]])
+    table[np.diag_indices(2 * n)] += 0.05 ** 2
+    sums += 0.05 ** 2 * 0.1 * XHEIGHT_EM * UPM
+    solution = np.linalg.solve(table, sums)
+    return solution[:n], solution[n:]
+
+
+def _pair_kerning(first: np.ndarray, second: np.ndarray, off: np.ndarray, labels: list[str]
+                  ) -> dict[tuple[str, str], float]:
+    """The median of what the bearings leave of each letter pair's gap, where it is large and seen often enough."""
+    codes = first * len(labels) + second
+    order = np.argsort(codes, kind="stable")
+    pairs, starts = np.unique(codes[order], return_index=True)
+    kerning = {}
+    for code, group in zip(pairs, np.split(off[order], starts[1:])):
+        middle = float(np.median(group))
+        if len(group) >= KERN_PAIRS and abs(middle) >= KERN_MIN:
+            kerning[labels[code // len(labels)], labels[code % len(labels)]] = round(middle)
+    return kerning
+
+
 def _spacing(words: list[list[_Print]], shapes: dict[str, _Shape]) -> _Spacing:
     """Side bearings, space and kerning from the gaps between neighbouring prints, in font units."""
     labels = sorted(label for label, s in shapes.items() if s.contours)
     index = {label: i for i, label in enumerate(labels)}
-    n = len(index)
-
-    def units(p: _Print, px: float) -> float:
-        return px * XHEIGHT_EM * UPM / p.xh
-
-    edges = {id(p): _edges(p, shapes) for w in words for p in w}
-    rows, rhs, pairs = [], [], []
+    inside, between = [(array("q"), array("q"), array("d")) for _ in range(2)]  # gaps in words, and from word to word
+    before: tuple[_Print, tuple[float, float] | None] | None = None
     for word in words:
-        for a, b in zip(word, word[1:]):
-            ea, eb = edges[id(a)], edges[id(b)]
-            if ea is None or eb is None:
-                continue
-            gap = units(a, eb[0] - ea[1])
-            row = np.zeros(2 * n)
-            row[n + index[a.key]] = 1.0  # rsb of a
-            row[index[b.key]] = 1.0  # lsb of b
-            rows.append(row)
-            rhs.append(gap)
-            pairs.append((a.key, b.key, gap))
-    # weak priors: symmetric letters have equal bearings; every bearing stays near a tenth of the x-height
-    for label, i in index.items():
-        if label[0] in SYMMETRIC and len(label) in (1, 1 + len(ALT)):
-            row = np.zeros(2 * n)
-            row[i], row[n + i] = 3.0, -3.0
-            rows.append(row)
-            rhs.append(0.0)
-        for j in (i, n + i):
-            row = np.zeros(2 * n)
-            row[j] = 0.05
-            rows.append(row)
-            rhs.append(0.05 * 0.1 * XHEIGHT_EM * UPM)
-    if not rows:
+        for i, p in enumerate(word):
+            edges = _edges(p, shapes)
+            if before is not None and edges and before[1] and (i or before[0].line is p.line):
+                last = before[0]
+                for column, value in zip(inside if i else between, (
+                        index[last.key], index[p.key], (edges[0] - before[1][1]) * XHEIGHT_EM * UPM / last.xh)):
+                    column.append(value)
+            before = p, edges
+    if not labels:
         return _Spacing({}, {}, 0.25 * UPM, {})
-    solution = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)[0]
-    lsb = {label: float(solution[i]) for label, i in index.items()}
-    rsb = {label: float(solution[n + i]) for label, i in index.items()}
-    residuals: dict[tuple[str, str], list[float]] = defaultdict(list)
-    for a, b, gap in pairs:
-        residuals[(a, b)].append(gap - rsb[a] - lsb[b])
-    kerning = {pair: round(float(np.median(r))) for pair, r in residuals.items()
-               if len(r) >= KERN_PAIRS and abs(np.median(r)) >= KERN_MIN}
-    spaces = []
-    for left, right in zip(words, words[1:]):
-        a, b = left[-1], right[0]
-        ea, eb = edges[id(a)], edges[id(b)]
-        if a.line is b.line and ea and eb:
-            spaces.append(units(a, eb[0] - ea[1]) - rsb[a.key] - lsb[b.key])
-    space = float(np.median(spaces)) if spaces else 0.25 * UPM
-    return _Spacing(lsb, rsb, space, kerning)
+    first, second, gaps = (np.array(column) for column in inside)
+    lsb, rsb = _bearings(first, second, gaps, labels)
+    kerning = _pair_kerning(first, second, gaps - rsb[first] - lsb[second], labels)
+    left, right, spaces = (np.array(column) for column in between)
+    space = float(np.median(spaces - rsb[left] - lsb[right])) if len(spaces) else 0.25 * UPM
+    return _Spacing(dict(zip(labels, lsb.tolist())), dict(zip(labels, rsb.tolist())), space, kerning)
 
 
 def _add_features(fb: FontBuilder, kerning: dict[tuple[str, str], float],

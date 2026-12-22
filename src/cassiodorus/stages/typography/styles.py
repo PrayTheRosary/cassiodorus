@@ -58,8 +58,8 @@ def word_slant(ink: np.ndarray) -> float:
 
 def word_stroke(ink: np.ndarray) -> float:
     """Stroke width in pixels of a binary image of a word (1 for ink): twice the median distance to the
-    paper along the ink's ridges."""
-    if ink.size == 0 or not ink.any():
+    paper along the ink's ridges. 0 for a box without ink, or solid with it (a smudge): it has no strokes."""
+    if ink.size == 0 or not ink.any() or ink.all():
         return 0.0
     dist = cv2.distanceTransform(ink.astype(np.uint8), cv2.DIST_L2, 3)
     ridge = (dist >= cv2.dilate(dist, np.ones((3, 3), np.uint8))) & (ink > 0)

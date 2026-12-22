@@ -11,7 +11,7 @@ from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
 from cassiodorus.shared.model import Baseline, Box, Glyph, Line, Word, ink_baseline
-from cassiodorus.stages.typography import fonts
+from cassiodorus.stages.typography import fontfile, fonts
 from cassiodorus.stages.emit.latex_page import _placed_units, _placed_word_tex
 from cassiodorus.stages.typography.fontfile import _Spacing, _write_font
 from cassiodorus.stages.typography.fonts import _advance, _set_origins
@@ -186,6 +186,44 @@ class OriginTest(unittest.TestCase):
     def test_emit_sets_unmeasured_words_whole(self):
         word = Word("che", Box(0, 0, 100, 30), glyphs=[Glyph(c, Box(0, 0, 1, 1)) for c in "che"], style_id="s0")
         self.assertIsNone(_placed_units(word, {"s0": "\\cefontA", "@\\cefontA": "/fonts/s0.otf"}))
+
+
+class SpacingTest(unittest.TestCase):
+    """Side bearings and kerning measured from the gaps between letters."""
+
+    labels = ["a", "b", "o", "v"]
+
+    def _gaps(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        rng = np.random.default_rng(3)
+        first, second = rng.integers(0, 4, 500), rng.integers(0, 4, 500)
+        left, right = np.array([40.0, 60.0, 30.0, 10.0]), np.array([50.0, 35.0, 30.0, 10.0])
+        gaps = right[first] + left[second] + rng.normal(0, 3, 500)
+        gaps[(first == 3) & (second == 2)] -= 40.0  # "vo" is kerned
+        return first, second, gaps
+
+    def test_bearings_equal_plain_least_squares(self):
+        first, second, gaps = self._gaps()
+        rows, rhs = np.zeros((500, 8)), list(gaps)
+        rows[np.arange(500), 4 + first] = 1.0
+        rows[np.arange(500), second] = 1.0
+        prior = 0.05 * 0.1 * fontfile.XHEIGHT_EM * fontfile.UPM
+        for i, label in enumerate(self.labels):
+            if label in fontfile.SYMMETRIC:
+                rows = np.vstack((rows, 3.0 * (np.eye(8)[i] - np.eye(8)[4 + i])))
+                rhs.append(0.0)
+        rows, rhs = np.vstack((rows, 0.05 * np.eye(8))), [*rhs, *[prior] * 8]
+        plain = np.linalg.lstsq(rows, np.array(rhs), rcond=None)[0]
+        np.testing.assert_allclose(np.concatenate(fontfile._bearings(first, second, gaps, self.labels)), plain, atol=1e-6)
+
+    def test_a_pair_set_closer_is_kerned(self):
+        first, second, gaps = self._gaps()
+        left, right = fontfile._bearings(first, second, gaps, self.labels)
+        kerning = fontfile._pair_kerning(first, second, gaps - right[first] - left[second], self.labels)
+        self.assertLess(kerning["v", "o"], -15)
+        self.assertNotIn(("a", "b"), kerning)
+
+    def test_no_letters_and_no_gaps(self):
+        self.assertEqual(fontfile._spacing([], {}).lsb, {})
 
 
 class InkBaselineTest(unittest.TestCase):

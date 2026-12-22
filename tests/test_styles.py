@@ -44,6 +44,9 @@ class WordStroke(unittest.TestCase):
     def test_no_ink(self):
         self.assertEqual(word_stroke(np.zeros((10, 10), np.uint8)), 0.0)
 
+    def test_a_smudge_is_not_bold(self):
+        self.assertEqual(word_stroke(np.ones((4, 30), np.uint8)), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
