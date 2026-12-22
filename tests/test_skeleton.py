@@ -262,6 +262,12 @@ class WriterTest(unittest.TestCase):
     def test_tex_escape(self):
         self.assertEqual(tex_escape("50% of $5 & #1"), r"50\% of \$5 \& \#1")
 
+    def test_alto_names_the_image_its_positions_refer_to(self):
+        page = replace(sample_book().pages[0], images=PageImages(master="pages/0000/master.jpg"))
+        cleaned = replace(page, images=replace(page.images, gray="pages/0000/gray.png"))
+        names = [page_to_alto(sample_book(), p).getroot().findtext(f".//{ALTO}fileName") for p in (page, cleaned)]
+        self.assertEqual(names, ["pages/0000/master.jpg", "pages/0000/gray.png"])
+
     def test_alto_splits_a_word_at_a_style_change(self):
         book = sample_book()
         word = book.pages[0].regions[0].lines[1].words[0]  # "ld"

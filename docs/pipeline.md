@@ -675,6 +675,8 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
 
 - **ALTO 4** (`stages/emit/alto.py`): one XML file per page with regions, lines, words, glyphs, confidences
   and the processing record. ALTO keeps color with the font (`FONTCOLOR`), so a style has one entry per ink.
+  The image it names is the cleaned page (`pages/NNNN/gray.png`), which its positions refer to. Until 2026-12-22 it
+  named the scan, which stage 1 turns on about 30% of pages: words then lay up to 4.7 mm beside the print.
 - **LuaLaTeX** (`stages/emit/latex_page.py`): one PDF page per scanned page at the same size. Each line is
   placed at its measured baseline and each word at its measured left edge, scaled horizontally to its
   measured width, so words stand where the scan has them and the text stays selectable. The baseline

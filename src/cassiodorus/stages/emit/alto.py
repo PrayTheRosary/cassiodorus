@@ -36,7 +36,8 @@ def _description(root: ET.Element, book: Book, page: Page) -> None:
     desc = _sub(root, "Description")
     _sub(desc, "MeasurementUnit").text = "pixel"
     src = _sub(desc, "sourceImageInformation")
-    _sub(src, "fileName").text = page.images.master
+    # the cleaned page, which all positions refer to: stage 1 may have turned or enlarged the scan
+    _sub(src, "fileName").text = page.images.gray or page.images.master
     proc = _sub(desc, "Processing", ID="proc-cassiodorus")
     _sub(proc, "processingDateTime").text = datetime.now(timezone.utc).isoformat(timespec="seconds")
     sw = _sub(proc, "processingSoftware")
