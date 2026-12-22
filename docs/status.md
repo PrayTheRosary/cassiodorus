@@ -1,6 +1,6 @@
 # Status and next steps
 
-Handover, 2026-12-21. Read this before picking up work; [pipeline.md](pipeline.md) has the details.
+Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.md) has the details.
 
 ## Where things stand
 
@@ -31,7 +31,7 @@ Handover, 2026-12-21. Read this before picking up work; [pipeline.md](pipeline.m
   - Fonts: the lab scripts in `runs/fontlab/` (git-ignored). `exp.sh NAME SED` runs the three dev
     books; `bookcheck.sh` and `full.sh` run other books and the Missale.
   - CER of later stages only: `cassiodorus bench --name NEW --same-as OLD --from 4` reruns stages 4 on, on
-    copies of OLD's work folders. The baseline is `runs/bench/base-1222b`.
+    copies of OLD's work folders. The baseline is `runs/bench/db3-dev`.
   - Fonts: the same with `--typeset --set typography.fonts=1` gives line ink IoU per book.
 
 ## Large books
@@ -64,13 +64,24 @@ Both runs shared the machine with benchmarks, so the times are rough.
   than 0.001.
 - Don't run a full recognition benchmark beside a whole-book run: the memory guard stopped the Missale that way.
 
-With rebuilt fonts (`typography.fonts=1`), the whole Missale runs through all stages (2026-12-22). Stage 4 took 1,923 s,
-1,617 s once prints were aligned in worker processes, and 1,285 s once they were aligned on the reduced canvas (peak
-memory 9.6 GB; each time a benchmark ran beside it). Not yet in that figure: fonts are now built once, after the last
-pass, not in each (about 300 s less), and italic and bold words are told apart in worker processes (it took 93 s
-on one core). The finished LaTeX compiles in 1.5 GB (pipeline.md,
-stage 7). Pages look close to the scans; what shows most is lines left as pictures, first words missing
-beside drop caps, and ǽ set as æ or left out (step 6).
+With rebuilt fonts (`typography.fonts=1`) the whole Missale takes 31 minutes from PDF to LaTeX (2026-12-22, 8 workers,
+nothing beside it; `runs/missale-final`):
+
+| Stage | Time | Peak memory |
+|---|---|---|
+| 0 and 1, ingest and preprocess | 58 s | 1.1 GB |
+| 2, layout | 589 s | 2.5 GB |
+| 3, recognize | 222 s | 3.0 GB |
+| 4, typography (1,923 s the night before, 1,285 s beside a benchmark) | 733 s | 9.6 GB |
+| 5 to 7, structure, assets, emit | 239 s | 7.1 GB |
+| `lualatex book.tex` | 339 s | 1.0 GB |
+
+Against the run of the night before: pages of 5.2 x 8.6 inches instead of 25 x 42, 497 pictures wider than 100 px
+instead of 763 (the difference is text now), and a running title on 667 pages instead of 564 (12 lost theirs, 115
+gained one).
+What shows most now is first words missing beside drop caps, and ǽ set as æ or left out (step 6). The PDF
+has 1 GB, nearly all of it the grain of the scan in rules and drop caps, kept without loss: about 1.3 MB per page.
+Coarser colors or JPEG would shrink it; how much grain to give up is a question for the maintainer.
 
 ## Next steps, in order
 
@@ -87,12 +98,29 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    printing places, layouts and languages the corpus lacked (README, "Corpus"). Download them with
    `python3 -I corpus/download.py --list variety.csv` (resumable; Wikisource answers HTTP 429 often, so it takes hours).
    18 are `dev`; the other 12 are `test`, a fresh check that nobody scores or looks at before a checkpoint.
-   Next: a first score of the 18 (`bench --split dev --list variety.csv`), then their errors by cause (step 3's script).
+   All 30 are downloaded. First score of the 18 (`bench --split dev --list variety.csv`, `runs/bench/variety1`, 213
+   pages): core 10.31%. Now 5.87% (`runs/bench/db3-var`), from three changes in pipeline.md, stages 1 and 2: a white
+   scanner bed becomes paper (a Vietnamese schoolbook: nothing read → 7.5%), columns with a printed rule between them
+   are read one by one, and print that Tesseract passed over is read again. What remains there:
+   - four pages of printed tables hold a fifth of the errors (Sarawak Gazette pages 16, 18 and 20, Auckland page 71).
+     Reading tables is a decision about scope for the maintainer;
+   - phonetic text (*Glossaire des patois*, pages 70 and 83) that no model we have can read;
+   - footnotes that go on from the page before have no mark, and stay in their column (Dalgado, pages 140 and 221);
+   - the Estonian index (pages 95 and 104), a blurred scan with narrow columns, loses more than with simpler rules;
+   - columns with only white space between them, when Tesseract mixes them (*Diccionario Isleño*, page 74).
 3. **Errors on dev by cause** (2026-12-22, `runs/bench/arch-stop`; script: `runs/experiments/triage/triage.py RUN OUT`).
    12 of the 850 core pages held 13% of the errors only because their transcription leaves out a table or a passage;
    they are no longer scored (pipeline.md, "Measuring"). Core CER 4.405% on 850 pages is 3.894% on the 838 left.
    Since then the gold also leaves out editors' notes and repeated footnotes: the same output scores 3.651% → 3.534%.
-   **The baseline is now `runs/bench/base-1222b` (836 pages, core 3.534%).** Compare only runs scored by the same rules.
+   Columns and print passed over (step 2) took it from 3.538% on the same pages to 3.473%.
+   **The baselines are now `runs/bench/db3-dev` (836 pages, core 3.473%) and `runs/bench/db3-var` (the new books, 213
+   pages, 5.867%).** Compare only runs scored by the same rules, and look for "Left out" under the table: a book that
+   failed in one run is not in its totals.
+   - Headings, rubrics and paragraphs in speckled print that were read right but with little confidence were kept as
+     pictures. They are text now when their words are known (pipeline.md, stage 3): 31 blocks on dev and the new books.
+     Now and then a staff of music with a line of text still becomes text that way (Missale, page index 232).
+   - Dev did not show that running titles got lost (running titles are scored apart, and few dev books have rules
+     between columns). After a change to the layout, also count them on a whole book.
    - *Pataky* has 57% of what remains, at 27% CER. Its scan is damaged: lossy compression swapped letters for
      look-alikes ("6ia Jugend"), and 72 regions were left as images because nothing read them with confidence. Look at
      the other books by themselves (24,652 errors) or its noise hides every change. A better scan would be a
@@ -100,25 +128,30 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    - Of the other books' errors, 22% are misread letters, 22% lost text, 15% extra text, 14% text in the wrong place,
      10% garbled stretches; punctuation, digits, accents, spaces and case make up the rest.
    - Lost text: the Vietnamese book.
-   - Wrong place: captions beside text (Krafft), columns (the Marburg newspaper). Side notes (*Documenti principali*)
-     were the largest part and are now read beside their paragraphs: core 3.886% → 3.798%.
-4. **Decoration step (task #22)**: measured on dev (2026-12-22), and it stays on. Off, 18 pages get slightly worse; on, it
-   cost about 230 errors, nearly all on three photographed Vietnamese pages, where the dark table around the book was
+   - Wrong place: captions beside text (Krafft). Columns (the Marburg newspaper) are solved: 1.41% → 0.87%. Side notes
+     (*Documenti principali*) were the largest part and are now read beside their paragraphs: core 3.886% → 3.798%.
+4. **Decoration step (task #22)**: measured on dev (2026-12-22), and it stays on. Off, 18 pages get slightly worse; on,
+   it cost about 230 errors, nearly all on three photographed Vietnamese pages, where the dark table around the book was
    taken for one ornament as large as the page. A dark mass that runs off the scan no longer counts, and that book reads
-   the same with the step on or off (13.5%): dev core CER is 3.664% with the step, 3.667% without it. Fixed at the same time, on the Missale: words deleted anywhere above or
-   below a drop cap, ornaments hidden by a misreading of themselves, hollow drop caps (pipeline.md, "Printed
-   decoration"). Remaining Missale issues:
+   the same with the step on or off (13.5%): dev core CER is 3.664% with the step, 3.667% without it. Fixed at the
+   same time, on the Missale: words deleted anywhere above or below a drop cap, ornaments hidden by a misreading of
+   themselves, hollow drop caps (pipeline.md, "Printed decoration"). Remaining Missale issues:
    - a second capital touching the cap ("IN illo": the N goes into the cap's image);
    - misread first words ("Nelina") leave the cap unlettered;
    - chant staves are kept as ornaments;
    - drop caps are read with Tesseract's stock models, not the ones the book probe chose;
-   - about two stretches of ink per page still have no word (`runs/experiments/triage/lostink.py WORK` lists them).
+   - about two stretches of ink per page still have no word (`runs/experiments/triage/lostink.py WORK` lists them). Print
+     that was passed over and reads badly the second time too is left out without a flag, such as two running titles of the
+     Missale (page indexes 487 and 549). It should stay a picture when it looks like letters, but dev has to show first
+     how to tell it from dirt.
 
    The lab scripts are in `runs/ornaments/` (`probe.py`, `sheet.py`, `trial.py`).
 5. **Missale setting problems (task #23):** with `typography.fonts=1` the book is set in its own bold type. Left to
    check: single lines at the wrong size and letter-spaced headings. Consider turning fonts on by default.
-   The page size is wrong in many books, because their scans claim an impossible resolution (72, 400 or 600 dpi: the
-   Missale's PDF pages are 25 x 42 inches). Estimate the resolution when the claimed one is implausible.
+   The page size was wrong in many books, because their scans claim an impossible resolution (72, 400 or 600 dpi: the
+   Missale's PDF pages were 25 x 42 inches). Stage 1 now estimates the resolution of such books (27 of the 70 dev books).
+   An estimate cannot tell a folio from an octavo: state the Missale's own with `--set preprocess.dpi=N`, where N is
+   the page image's height in pixels divided by the printed page's height in inches.
 6. **Fine-tune `lat` on Church Latin (task #21).** Needed: ǽ, ℣ and ℟, plus æ, œ and the acutes.
    - Orthography rules are in the memory note *church-latin-orthography*. Never normalize spelling.
    - Wikisource has few proofread Church Latin books; more sources are needed.
