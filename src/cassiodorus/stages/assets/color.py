@@ -11,6 +11,7 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Page
+from cassiodorus.stages.preprocess.opencv import straighten
 
 GRAY_SPREAD = 16  # color channels never further apart than this: a gray scan
 
@@ -25,11 +26,7 @@ def color_page(page: Page, workspace: Workspace) -> np.ndarray | None:
         return None
     if image.shape[:2] != (page.height, page.width):
         image = cv2.resize(image, (page.width, page.height), interpolation=cv2.INTER_CUBIC)  # as stage 1 enlarges it
-    if page.rotation:
-        turn = cv2.getRotationMatrix2D((page.width / 2, page.height / 2), page.rotation, 1.0)
-        image = cv2.warpAffine(image, turn, (page.width, page.height), flags=cv2.INTER_CUBIC,
-                               borderMode=cv2.BORDER_REPLICATE)
-    return image
+    return straighten(image, page.rotation, page.lean)
 
 
 def on_white(image: np.ndarray, paper: np.ndarray) -> np.ndarray:

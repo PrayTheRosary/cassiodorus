@@ -31,11 +31,21 @@ SKEW_MIN_EDGES = 500  # with fewer there is too little print to tell
 SKEW_APART = 0.6  # degrees from the best angle at which another counts as a different answer
 SKEW_LEAD = 1.06  # the best angle must score this many times any different one (dev, 444 pages of the 16 books
 # whose rotation changed: about 1,200 errors fewer than with 1.02, most on photographed, curved pages; 1.05 to 1.065 alike)
+LEAN_BANDS, LEAN_SHARE = 7, 0.26  # overlapping parts of the page whose angles are taken, and the height of each
+LEAN_HEIGHTS = 11  # heights from the top of the page to the bottom at which its lean is given
+LEAN_MAX = 2.0  # degrees a part may differ from the page
+LEAN_MIN_EDGES = 1500  # stroke edges a part needs
+LEAN_LEAD = 1.05  # a part's best angle must score this many times any different one
+MIN_LEAN = 0.3  # degrees by which the parts must lean apart for the page to be straightened...
+LEAN_GAIN = 1.05  # ...and how many times better its strokes must then line up than after any one turn (dev, 57 pages
+# leaning apart: the 3 made worse gain 1.04 at most; from 1.05 on, every page whose lines were read got better)
 TARGET_LETTER = 0  # median letter height to scale up to, in pixels; 0 = never scale (see OpenCvPreprocessor)
 MAX_SCALE = 3.0
 MIN_ROTATION = 0.15  # degrees of skew below which the page is not rotated: smaller skew drifts a few pixels
 # across a column, which Tesseract absorbs, while rotating resamples every pixel (Missale sample: 0.05° rotations
 # cost 1 to 4 points of CER; dev, 850 pages: 0.15 a little better than 0.2, 4.421% -> 4.419%)
+ROWS = 256  # rows of a page worked on at a time where a step needs several numbers per pixel: large pages have
+# 30 million pixels, and several are cleaned at once
 FLATTEN_SPREAD = 40  # gray levels of background variation above which the lighting is evened out (dev:
 # one photographed Vietnamese book at 68; all other books 34 or less)
 
@@ -104,6 +114,29 @@ def _stroke_edges(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]
     return y + (a - level) / (a - b), x - small.shape[1] / 2, b < a
 
 
+def _lined_up(rows: np.ndarray, cols: np.ndarray, tops: np.ndarray, angle: float | np.ndarray, most: float) -> float:
+    """How well the stroke edges line up in rows once turned by `angle`, or each by its own (none over `most` degrees):
+    see measure_skew."""
+    pad = int(np.abs(cols).max() * np.tan(np.radians(most + 0.2))) + 3
+    n = int(rows.max()) + 2 * pad + 2
+    at = rows + (pad + tops * n) - cols * np.tan(np.radians(angle))  # tops are counted in rows of their own
+    row = at.astype(np.int64)
+    part = at - row
+    count = np.bincount(row, 1 - part, 2 * n + 1) + np.bincount(row + 1, part, 2 * n + 1)
+    return float(count @ count + 2 * (count[1:] @ count[:-1]))
+
+
+def _best_angle(rows: np.ndarray, cols: np.ndarray, tops: np.ndarray, most: float) -> tuple[float, float, float]:
+    """The angle, up to `most` degrees either way, that lines the stroke edges up best, its lead over any different
+    one, and its score."""
+    coarse = np.linspace(-most, most, round(20 * most) + 1)
+    scores = np.array([_lined_up(rows, cols, tops, a, most) for a in coarse])
+    fine = np.clip(coarse[scores.argmax()] + np.arange(-10, 11) / 100, -most, most)
+    found = [_lined_up(rows, cols, tops, a, most) for a in fine]
+    best = float(fine[int(np.argmax(found))])
+    return best, max(found) / float(scores[np.abs(coarse - best) > SKEW_APART].max()), max(found)
+
+
 def measure_skew(gray: np.ndarray) -> tuple[float, float]:
     """Angle in degrees that makes text lines horizontal, and how clearly it wins: its score over the best
     score of any angle more than SKEW_APART away (1 = no better; 0 = too little print to tell).
@@ -115,23 +148,7 @@ def measure_skew(gray: np.ndarray) -> tuple[float, float]:
     rows, cols, tops = _stroke_edges(gray)
     if len(rows) < SKEW_MIN_EDGES:
         return 0.0, 0.0
-    pad = int(np.abs(cols).max() * np.tan(np.radians(MAX_SKEW_DEG + 0.2))) + 3
-    n = int(rows.max()) + 2 * pad + 2
-    offset = pad + tops * n  # tops are counted in rows of their own
-
-    def score(angle: float) -> float:
-        at = rows + offset - cols * np.tan(np.radians(angle))
-        row = at.astype(np.int64)
-        part = at - row
-        count = np.bincount(row, 1 - part, 2 * n + 1) + np.bincount(row + 1, part, 2 * n + 1)
-        return float(count @ count + 2 * (count[1:] @ count[:-1]))
-
-    coarse = np.linspace(-MAX_SKEW_DEG, MAX_SKEW_DEG, round(20 * MAX_SKEW_DEG) + 1)
-    scores = np.array([score(a) for a in coarse])
-    fine = np.clip(coarse[scores.argmax()] + np.arange(-10, 11) / 100, -MAX_SKEW_DEG, MAX_SKEW_DEG)
-    found = [score(a) for a in fine]
-    best = float(fine[int(np.argmax(found))])
-    return best, max(found) / float(scores[np.abs(coarse - best) > SKEW_APART].max())
+    return _best_angle(rows, cols, tops, MAX_SKEW_DEG)[:2]
 
 
 def estimate_skew(gray: np.ndarray) -> float:
@@ -142,9 +159,58 @@ def estimate_skew(gray: np.ndarray) -> float:
 
 
 def rotate(gray: np.ndarray, angle: float) -> np.ndarray:
-    h, w = gray.shape
+    h, w = gray.shape[:2]
     m = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
     return cv2.warpAffine(gray, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def estimate_lean(gray: np.ndarray) -> tuple[float, ...]:
+    """The angles that make the page's lines horizontal, at LEAN_HEIGHTS heights from its top to its bottom, when they
+    lean apart: the page curled into the gutter, had a crease or lay at a slant to the camera, and no single turn
+    makes it straight. () when they do not, or when the strokes would not line up clearly better."""
+    rows, cols, tops = _stroke_edges(gray)
+    if len(rows) < SKEW_MIN_EDGES:
+        return ()
+    height, found = float(rows.max()), []
+    for centre in np.linspace(LEAN_SHARE / 2, 1 - LEAN_SHARE / 2, LEAN_BANDS):
+        part = np.abs(rows / height - centre) <= LEAN_SHARE / 2
+        if part.sum() < LEAN_MIN_EDGES:
+            continue
+        angle, lead, _ = _best_angle(rows[part] - rows[part].min(), cols[part], tops[part], LEAN_MAX)
+        if lead > LEAN_LEAD:
+            found.append((SKEW_BORDER[0] + centre * (1 - 2 * SKEW_BORDER[0]), angle))
+    if len(found) < LEAN_BANDS - 2:
+        return ()
+    at, angles = np.array(found).T
+    if np.ptp(angles) < MIN_LEAN:
+        return ()
+    ends = (angles[0] - at[0] * (angles[1] - angles[0]) / (at[1] - at[0]),  # beyond the outer parts it goes on changing
+            angles[-1] + (1 - at[-1]) * (angles[-1] - angles[-2]) / (at[-1] - at[-2]))
+    heights = np.linspace(0, 1, LEAN_HEIGHTS)
+    lean = np.clip(np.interp(heights, [0, *at, 1], [ends[0], *angles, ends[1]]), -LEAN_MAX, LEAN_MAX)
+    own = np.interp(SKEW_BORDER[0] + rows / height * (1 - 2 * SKEW_BORDER[0]), heights, lean)
+    if _lined_up(rows, cols, tops, own, LEAN_MAX) < LEAN_GAIN * _best_angle(rows, cols, tops, LEAN_MAX)[2]:
+        return ()
+    return tuple(round(float(a), 3) for a in lean)
+
+
+def straighten(image: np.ndarray, angle: float, lean: tuple[float, ...] = ()) -> np.ndarray:
+    """The image turned by `angle`, and its lines then made horizontal by the angles `lean`, which are given at even
+    distances from the top of the page to the bottom; resampled once, since each time softens the print."""
+    if not any(lean):
+        return rotate(image, angle) if angle else image
+    h, w = image.shape[:2]
+    slopes = np.tan(np.radians(np.interp(np.linspace(0, 1, h), np.linspace(0, 1, len(lean)), lean))).astype(np.float32)
+    back = cv2.invertAffineTransform(cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)).astype(np.float32)
+    x = np.arange(w, dtype=np.float32)[None, :]
+    out = np.empty_like(image)
+    for top in range(0, h, ROWS):
+        rows = np.arange(top, min(top + ROWS, h), dtype=np.float32)[:, None]
+        y = rows + (x - w / 2) * slopes[top:top + ROWS, None]
+        out[top:top + ROWS] = cv2.remap(image, back[0, 0] * x + back[0, 1] * y + back[0, 2],
+                                        back[1, 0] * x + back[1, 1] * y + back[1, 2],
+                                        cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return out
 
 
 def _background(gray: np.ndarray) -> np.ndarray:
@@ -228,8 +294,9 @@ class OpenCvPreprocessor:
         angle = estimate_skew(gray)
         if abs(angle) < self.min_rotation:
             angle = 0.0
-        else:
-            gray = rotate(gray, angle)
+        level = straighten(gray, angle)
+        lean = estimate_lean(level)
+        gray = straighten(gray, angle, lean) if lean else level
         if uneven(gray, self.flatten_spread):  # Tesseract's own global threshold loses text at the dark side of such pages
             gray = flatten(gray)
         out = master.parent
@@ -237,4 +304,4 @@ class OpenCvPreprocessor:
         _write_if_changed(out / "bilevel.png", sauvola(gray, dpi))
         images = replace(page.images, gray=workspace.rel(out / "gray.png"), bilevel=workspace.rel(out / "bilevel.png"))
         height, width = gray.shape
-        return [replace(page, images=images, width=width, height=height, dpi=dpi, rotation=angle)]
+        return [replace(page, images=images, width=width, height=height, dpi=dpi, rotation=angle, lean=lean)]

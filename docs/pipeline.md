@@ -176,6 +176,16 @@ estimate is 11% off at the median. A large folio cannot be told from its pixels:
    across a column, which Tesseract absorbs, while rotating resamples every pixel. On the Missale
    sample (pages skewed 0.05-0.1 degrees) rotating cost 1 to 4 points of CER. On dev, 0.15 did a
    little better than 0.2 (36 errors fewer, 6 more, in 850 pages).
+   **Lean.** On a page that curls into the gutter, has a crease or lay at a slant to the camera, the lines at the top
+   and at the bottom lean differently, and no single turn makes them level; the finished page would copy their slant.
+   On 853 dev pages they lean apart by more than 0.5 degrees on 89 and by more than 1 on 29. `estimate_lean` takes the
+   angle in seven overlapping parts of the page's height. Where they differ by 0.3 degrees or more, every row is
+   straightened by the angle found at its height, in the same resampling as the turn (`straighten`), but only if the
+   strokes of the whole page then line up at least 1.05 times better than after any one turn: pages where hatching or
+   a table misled a part gain less. Checked against the slopes of the lines read on 140 dev pages, 80 of them picked
+   because they lean: 64 straightened, 63 better, the usual slope of a line 0.28 → 0.06 degrees.
+   Not handled yet: lines whose ends curl into the gutter. On 99 of 830 dev pages the first or last letters stand off
+   the line through its middle by more than 0.15 of the x-height.
 4. **Even out lighting.** When the paper's brightness varies by more than 40 gray levels across the
    central 80% of the page (a photographed page under uneven light), the page is divided by its
    background, estimated with a morphological closing at quarter size.

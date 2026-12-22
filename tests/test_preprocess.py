@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 import cv2
 import numpy as np
 
-from cassiodorus.stages.preprocess.opencv import MAX_SKEW_DEG, clear_bed, estimate_skew, measure_skew, rotate
+from cassiodorus.stages.preprocess import opencv
+from cassiodorus.stages.preprocess.opencv import (MAX_SKEW_DEG, clear_bed, estimate_lean, estimate_skew, measure_skew,
+                                                    rotate, straighten)
 
 
 def _page(seed: int = 0) -> np.ndarray:
@@ -78,6 +81,62 @@ class BedTest(unittest.TestCase):
     def test_print_cut_off_by_the_scans_edge_stays(self):
         page = _page()[:, 185:]  # the lines' first letters touch the edge
         np.testing.assert_array_equal(clear_bed(page), page)
+
+
+class LeanTest(unittest.TestCase):
+    """Lines that lean apart down the page, which no single turn makes straight."""
+
+    def _leaning(self, top: float, bottom: float) -> np.ndarray:
+        return straighten(_page(), 0.0, (-top, -bottom))
+
+    def test_lines_that_lean_apart_are_made_level(self):
+        for top, bottom in ((0.8, -0.8), (0, 1.2), (-1, 0.4)):
+            page = self._leaning(top, bottom)
+            angle = estimate_skew(page)
+            lean = estimate_lean(rotate(page, angle))
+            self.assertAlmostEqual(lean[0] - lean[-1], top - bottom, delta=0.15)
+            self.assertEqual(estimate_lean(straighten(page, angle, lean)), ())
+
+    def test_a_page_with_a_crease_is_made_level(self):
+        """Level lines above, leaning ones below, as in the Civilprozessordnung: no even change fits them."""
+        page = straighten(_page(), 0.0, (0, 0, 0, 0, 0, 0, -1.2, -1.2, -1.2, -1.2, -1.2))
+        lean = estimate_lean(page)
+        self.assertAlmostEqual(lean[2], 0, delta=0.1)
+        self.assertAlmostEqual(lean[8], 1.2, delta=0.1)
+        self.assertEqual(estimate_lean(straighten(page, 0.0, lean)), ())
+
+    def test_strokes_that_are_no_lines_do_not_bend_the_page(self):
+        """The hatching of an engraving slants its own way; the text around it is level."""
+        page = _page()
+        page[700:1300, 200:1200] = 235
+        for x in range(-500, 1200, 14):
+            cv2.line(page, (200 + max(x, 0), 700 + max(-x, 0)), (min(200 + x + 600, 1199), 1299), 40, 2)
+        self.assertEqual(estimate_lean(page), ())
+
+    def test_a_straight_or_blank_page_is_left_alone(self):
+        self.assertEqual(estimate_lean(_page()), ())
+        self.assertEqual(estimate_lean(np.full((2000, 1400), 235, np.uint8)), ())
+        page = _page()
+        self.assertIs(straighten(page, 0.0), page)
+
+    def test_a_color_page_moves_with_the_gray_one(self):
+        page = self._leaning(0.7, -0.5)
+        color = straighten(cv2.cvtColor(page, cv2.COLOR_GRAY2BGR), 1.2, (0.7, -0.5))[..., 1].astype(int)
+        self.assertLess(int(np.abs(color - straighten(page, 1.2, (0.7, -0.5))).max()), 2)
+
+
+class StripsTest(unittest.TestCase):
+    """Large pages are worked on a strip of rows at a time, which must not show."""
+
+    def test_strips_give_the_page_that_one_piece_gives(self):
+        page = cv2.resize(_page(), (1237, 1811))  # no multiple of a strip, nor of the quarter-size copies
+        page = (page * np.linspace(1, 0.75, 1811)[:, None]).astype(np.uint8)
+        for image in (page, cv2.cvtColor(page, cv2.COLOR_GRAY2BGR)):
+            for step in (lambda im: straighten(im, 0.7, (0.6, -0.8)),):
+                strips = step(image).astype(int)
+                with mock.patch.object(opencv, "ROWS", 10_000):
+                    whole = step(image)
+                self.assertLessEqual(int(np.abs(strips - whole).max()), 1)
 
 
 if __name__ == "__main__":

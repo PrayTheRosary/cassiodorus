@@ -196,6 +196,8 @@ class Page:
     label: str = ""  # printed page number, once known
     rotation: float = 0.0  # degrees the (scaled) master was turned by, about its centre, to make the cleaned images
     regions: list[Region] = field(default_factory=list)
+    lean: tuple[float, ...] = ()  # degrees its lines still leaned by after that, at even distances from the top of
+    # the page to the bottom, before the cleaned images were straightened; () = they did not
 
     def lines(self) -> list[Line]:
         ordered = sorted(self.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
