@@ -12,7 +12,7 @@ from .latex_page import book_to_latex
 from .report import build_report
 
 
-@stage(7, "emit", "1")
+@stage(7, "emit", "2")
 def write_outputs(book: Book, env: RunEnv) -> Book:
     ws = env.workspace
     alto_dir = ws.out_dir("alto")

@@ -27,6 +27,8 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   5.838%, 2,381 words changed on the Missale. It runs whenever fonts are built. Next for it:
   a second round over the changed words ("hoec" → "hoe" → "hoc"), readings with two errors, more lost apostrophes, and
   whether fonts rebuilt from the corrected text are worth another pass.
+- **Baseline** (2026-12-22, run `lo-dev`): dev core without Pataky, 796 pages, everything on: 0.941% (12,806 errors);
+  the run before the fonts, the word check and the ink check, `cap2-dev`: 0.971%.
 - **Models release** `models-v1` is published on GitHub; a fresh clone sets up `models/` with
   `cassiodorus fetch-models`.
 - **Architecture review (2026-12-21)**, commits 086a7a2908 and 729671fbf9: whole-book stage 4, exact cache
@@ -196,7 +198,11 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    - display headings;
    - Vietnamese thin print.
 
-## Plan: rules, dividers and tables (proposed 2026-12-22, not yet approved)
+## Plan: rules, dividers and tables (2026-12-22)
+
+Decided by the maintainer on 2026-12-22: tables are real LaTeX tables, sized to match the original book (measured column
+widths, row heights and rules). Proposed with it: rules as clean straight lines of their measured thickness, and
+the tables' contents as data (CSV, ALTO) last.
 
 Printed lines and tables should not end up as pictures. Today all rules, ornaments and drop caps of a page are one
 picture, and a block that nothing could read is another. Measured on 70 books (1,150 pages, runs `wc4-dev`, `wc4-var`):
@@ -216,14 +222,16 @@ In this order, each step of use without the next:
    the page's height long, within 2% of its width of an edge, and wholly to one side of all lines of text. That is 320 of
    1,128 long pieces, and none of the one printed frame near an edge (Eesti); 24 pieces looked at, one a book, were all
    the scan's. At 3% it takes a piece of that frame. The new books were looked at for this, so they do not confirm it.
-2. **Rules as lines**: a page lists its rules (place, length, thickness, ink, single or double). LaTeX draws them
-   with `\rule`, ALTO names them `GraphicalElement`. What does not fit a straight stroke stays in the picture.
-   Checked by drawing them over the scan. It also takes the grain of the scan in the rules out of the PDF (rules and
-   drop caps together are nearly all of the Missale's 1 GB).
+2. **Rules as lines**: done on 2026-12-22 (`recognize/rules.py`): a page lists its rules (ends, thickness, ink). LaTeX
+   draws them (`\Line` of pict2e, which takes any slope), ALTO names them `GraphicalElement`. The text of six books rich
+   in rules did not change (138 pages, 3,440 errors before and after). Rules shorter than 12% of the page, such as the
+   pieces of a table's upright rules between two rows, are still images: the tables' grid needs them.
 3. **Dividers guide the reading**: nothing is joined across a vertical rule (stage 5 did once in 28 joins).
-4. **Tables as rows**: rows and columns from the rules and from aligned words, each cell read by itself, the text in row
-   order. The words keep their printed places, so LaTeX needs no table commands.
-5. **Cells in ALTO**, for readers who want the data. Only if the maintainer wants tables as data.
+4. **Tables**: rows and columns from the rules and from aligned words, each cell read by itself, the text in row
+   order, written as a LaTeX table of the measured sizes. Seen on finished pages: figures of several columns are read as
+   one word ("444"), one figure's height sets a whole row too large, and sideways headings (Drude, page 167) are read
+   but set level at the foot of the page.
+5. **Cells as data**, CSV and ALTO.
 
 ## Findings on the open issues (2026-12-22)
 

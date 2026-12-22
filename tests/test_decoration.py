@@ -203,7 +203,7 @@ class PictureTest(unittest.TestCase):
             self.assertEqual((int(image[5, 5, 0]), int(image[5, 5, 3])), (255, 255))  # white paper
             self.assertTrue(100 < image[200, 200, 0] < 130)  # the dark inside, though it is no ink
             self.assertEqual(int(image[365:395, 45:95, 3].max()), 0)  # the word stays text
-            layer, shown = _layer(page, deco, ws, LH)
+            layer, shown = _layer(page, deco.mask, deco, ws, LH)
             self.assertTrue(layer.box.bottom < 60 and not shown[280:720].any())  # and nothing is shown twice
 
 

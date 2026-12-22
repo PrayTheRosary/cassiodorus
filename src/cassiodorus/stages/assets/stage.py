@@ -39,7 +39,7 @@ def _crop_region(cropper, page: Page, region: Region, dest_dir: Path,
                    provenance=[*region.provenance, Provenance("assets", cropper.name)]), []
 
 
-@stage(6, "assets", "1", slots=("cropper",))
+@stage(6, "assets", "2", slots=("cropper",))
 def crop_images(book: Book, env: RunEnv) -> Book:
     cropper, dest_dir = env.tools.cropper, env.workspace.out_dir("images")
     pages, flags = [], []

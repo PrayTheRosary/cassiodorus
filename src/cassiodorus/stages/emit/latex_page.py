@@ -3,7 +3,8 @@
 Each text line is placed at its measured baseline, and each word at its measured left edge, scaled
 horizontally to its measured width, so words stand where they stand in the scan and the text stays
 selectable. The font size comes from the x-height of the letters, one size per block (see _line_sizes).
-Figures and fallback regions are placed as images at their measured boxes.
+Figures and fallback regions are placed as images at their measured boxes, and printed rules are drawn as lines
+of their measured length and thickness.
 
 Inside a line, the font, size, language and direction switch wherever a word (or part of a word)
 changes style, language or script. Directions use LuaTeX's own \\textdir, so no bidi package is
@@ -26,8 +27,8 @@ from pathlib import Path
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
-from cassiodorus.shared.model import (TEXT_REGIONS, Book, Direction, Glyph, Line, Page, Region, TextStyle, Word, alternate,
-                                      ink_baseline)
+from cassiodorus.shared.model import (TEXT_REGIONS, Book, Direction, Glyph, Line, Page, Region, Rule, TextStyle, Word,
+                                      alternate, ink_baseline)
 from cassiodorus.shared.text.scripts import POLYGLOSSIA, script_info
 from .runs import style_runs
 
@@ -405,6 +406,12 @@ def _image(page: Page, region: Region, path: str | None, root: Path) -> str:
     return f"\\put({x:.2f},{y:.2f}){{\\framebox({w:.2f},{h:.2f}){{}}}}"  # crop not produced yet
 
 
+def _rule(page: Page, rule: Rule) -> str:
+    x0, y0, x1, y1 = (_bp(v, page.dpi) for v in (rule.x0, page.height - rule.y0, rule.x1, page.height - rule.y1))
+    line = f"\\linethickness{{{_bp(rule.thickness, page.dpi):.2f}bp}}\\Line({x0:.2f},{y0:.2f})({x1:.2f},{y1:.2f})"
+    return f"\\put(0,0){{{_inked(rule.ink, line)}}}"
+
+
 def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], root: Path) -> list[str]:
     w, h = _bp(page.width, page.dpi), _bp(page.height, page.dpi)
     out = [f"% page {page.index + 1}" + (f" (printed {page.label})" if page.label else ""),
@@ -412,6 +419,7 @@ def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], r
            # a box of no height holds the page's picture: TeX's page builder never sees it overflow, so
            # one scanned page is exactly one output page
            f"\\vbox to 0pt{{\\hbox{{\\begin{{picture}}({w:.2f},{h:.2f})(0,0)"]
+    out += [_rule(page, rule) for rule in page.rules]
     initials: dict[str | None, list[str]] = {}
     for i in page.initials:
         if i.letter.style_id in font_cmds and i.letter.origin is not None and i.letter.baseline is not None:
@@ -441,6 +449,7 @@ def book_to_latex(book: Book, workspace_root: Path) -> str:
         "\\documentclass{article}",
         "\\usepackage{fontspec}",
         "\\usepackage{graphicx}",
+        *(["\\usepackage{pict2e}"] if any(page.rules for page in book.pages) else []),  # lines of any slope
         "\\usepackage{polyglossia}",
         *(["\\usepackage{color}"] if book.inks else []),
         *(f"\\definecolor{{{ink.id}}}{{RGB}}{{{','.join(map(str, ink.rgb))}}}" for ink in book.inks),

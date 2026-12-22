@@ -97,32 +97,32 @@ class PiecesTest(unittest.TestCase):
         layer[:, 20:] = 255
         cv2.imwrite(str(drawn.ws.root / "layer.png"), layer)
         page.regions.append(Region("d", RegionType.FIGURE, Box(490, 895, 40, 40), fallback_image="layer.png"))
-        pieces = page_pieces(page, drawn.ws.root)
+        pieces = page_pieces(page, drawn.ws.root, 40)
         self.assertEqual([tuple(map(int, pieces.stats[i, :4])) for i in np.flatnonzero(pieces.free(40))],
                          [(100, 900, 200, 5), (500, 900, 14, 30)])  # the layer shows a third of the letter
         self.assertEqual((pieces.image[1:].sum(), pieces.specks(40)[1:].sum()), (0, 1))
         layer[:, 5:] = 255
         cv2.imwrite(str(drawn.ws.root / "layer.png"), layer)
-        self.assertEqual(page_pieces(page, drawn.ws.root).image[1:].sum(), 1)
+        self.assertEqual(page_pieces(page, drawn.ws.root, 40).image[1:].sum(), 1)
 
     def test_an_image_still_to_be_cut_counts_until_the_book_is_finished(self):
         drawn = _Page(self, ROWS)
         page = drawn.page()
         page.regions[0].fallback_image = ""
-        self.assertFalse(page_pieces(page, drawn.ws.root).free(40).any())
-        self.assertTrue(page_pieces(page, drawn.ws.root, finished=True).free(40).any())
+        self.assertFalse(page_pieces(page, drawn.ws.root, 40).free(40).any())
+        self.assertTrue(page_pieces(page, drawn.ws.root, 40, finished=True).free(40).any())
 
     def test_a_word_over_others_is_crowded(self):
         drawn = _Page(self, ROWS)
         page = drawn.page()
         line = page.regions[0].lines[3]
         line.words = [Word("lorem", line.words[0].box.union(line.words[2].box))]
-        self.assertEqual([w.text for w in crowded(page_pieces(page, drawn.ws.root), text_words(page), 40)], ["lorem"])
+        self.assertEqual([w.text for w in crowded(page_pieces(page, drawn.ws.root, 40), text_words(page), 40)], ["lorem"])
 
 
 class LeftoversTest(unittest.TestCase):
     def _all_held(self, drawn: _Page, page: Page) -> None:
-        self.assertFalse(page_pieces(page, drawn.ws.root).free(40).any())
+        self.assertFalse(page_pieces(page, drawn.ws.root, 40).free(40).any())
 
     def test_a_page_with_nothing_left_is_unchanged(self):
         drawn, reader = _Page(self, ROWS), Reader()

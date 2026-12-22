@@ -80,7 +80,7 @@ faster, it is listed under "Python bindings considered" below.
 | Poppler (`pdfimages`, `pdftoppm`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction and rendering (stage 0); `pdfinfo` and `pdftotext` in tests |
 | DjVuLibre (`ddjvu`, `djvused`) | `djvulibre-bin` 3.5.28 | GPL-2.0-or-later | DjVu page extraction and page resolution (stage 0) |
 | LuaLaTeX (LuaHBTeX 1.17.0, TeX Live 2023) | `texlive-luatex` 2023.20240207 | GPL-2.0-or-later (LuaTeX); TeX Live packages under free licenses, mostly LPPL-1.3c | typesetting the emitted `.tex` (stage 7 output; not run by the pipeline) |
-| polyglossia, fontspec | in TeX Live 2023 | LPPL-1.3c | languages and fonts in the emitted LaTeX |
+| polyglossia, fontspec, pict2e | in TeX Live 2023 | LPPL-1.3c | languages, fonts and drawn rules in the emitted LaTeX |
 | potrace | `potrace` 1.16 | GPL-3.0-or-later | tracing the outlines of rebuilt letters and initials (stage 4) |
 | FontForge | `fontforge` 20230101 | GPL-3.0-or-later (some parts BSD) | planned: font clean-up and checks in the font loop; not used yet |
 

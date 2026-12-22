@@ -1,0 +1,189 @@
+"""Printed rules: measured as lines, told from shadows and drawings, held by the ink check, drawn in LaTeX and ALTO."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Rule, Word
+from cassiodorus.shared.model.claims import page_pieces
+from cassiodorus.stages.assets.inks import find_inks
+from cassiodorus.stages.emit.alto import NS, page_to_alto
+from cassiodorus.stages.emit.inkcheck import check_ink
+from cassiodorus.stages.emit.latex_page import book_to_latex
+from cassiodorus.stages.recognize.decorate import _without
+from cassiodorus.stages.recognize.ornaments import find_strokes
+from cassiodorus.stages.recognize.rules import printed_rules
+
+LH = 40
+TEXT = [Box(150, 200 + 50 * n, 600, 40) for n in range(12)]
+
+
+def _found(image: np.ndarray, ornaments: list[Box] = (), lines: list[Box] = TEXT) -> list[Rule]:
+    ink = image < 128
+    _, boxes, own = find_strokes(np.where(ink, 255, 0).astype(np.uint8), LH)
+    return printed_rules(ink, boxes, own, list(ornaments), lines, LH)[0]
+
+
+def _blank() -> np.ndarray:
+    return np.full((1200, 900), 255, np.uint8)
+
+
+class MeasureTest(unittest.TestCase):
+    def test_a_level_rule(self):
+        image = _blank()
+        image[300:304, 200:700] = 0
+        rule, = _found(image)
+        self.assertEqual((rule.x0, rule.y0, rule.x1, rule.y1, rule.thickness), (200, 302, 700, 302, 4))
+        self.assertEqual((rule.upright, rule.box), (False, Box(200, 300, 500, 4)))
+
+    def test_a_worn_leaning_one_is_drawn_whole(self):
+        image = _blank()
+        cv2.line(image, (100, 300), (800, 312), 0, 4)
+        image[:, 340:352] = 255
+        image[:, 700:720] = 255
+        rule, = _found(image)
+        self.assertTrue(abs(rule.x0 - 100) <= 3 and abs(rule.x1 - 801) <= 3, rule)
+        self.assertTrue(abs(rule.y0 - 300.5) <= 1 and abs(rule.y1 - 312.5) <= 1, rule)
+
+    def test_a_double_rule_whose_strokes_touch_is_two(self):
+        image = _blank()
+        image[300:303, 200:700] = image[308:314, 200:700] = 0
+        image[300:314, 400:440] = 0  # ink between them
+        rules = sorted(_found(image), key=lambda r: r.y0)
+        self.assertEqual([(r.y0, r.thickness) for r in rules], [(301.5, 3), (311, 6)])
+
+    def test_rules_that_cross_are_each_whole(self):
+        image = _blank()
+        for y in (100, 300, 500):
+            image[y:y + 4, 100:801] = 0
+        for x in (100, 400, 798):
+            image[100:504, x:x + 3] = 0
+        rules = _found(image)
+        self.assertEqual(sorted((r.upright, round(r.length)) for r in rules), [(False, 701)] * 3 + [(True, 404)] * 3)
+
+    def test_a_swelled_or_wavy_rule_is_none(self):
+        image = _blank()
+        x = np.arange(200, 700)
+        for i, half in zip(x, 2 + 8 * np.sin((x - 200) / 500 * np.pi)):
+            image[300 - int(half):301 + int(half), i] = 0
+        for i, y in zip(x, 500 + 9 * np.sin(x / 25)):
+            image[int(y):int(y) + 4, i] = 0
+        self.assertEqual(_found(image), [])
+
+
+class KindTest(unittest.TestCase):
+    def test_the_gutters_shadow_is_none_but_a_frame_is(self):
+        image = _blank()
+        image[100:1000, 60:64] = 0
+        self.assertEqual(_found(image), [])
+        image[100:1000, 840:844] = 0  # it has a counterpart
+        self.assertEqual(len(_found(image)), 2)
+        image[:, 840:844] = 255
+        image[100:104, 60:700] = 0  # or a level rule meets it
+        self.assertEqual(len(_found(image)), 2)
+
+    def test_a_leaning_edge_beside_the_text_is_none(self):
+        image = _blank()
+        cv2.line(image, (50, 100), (70, 1000), 0, 4)
+        image[100:1000, 840:844] = 0
+        self.assertEqual(_found(image), [])
+
+    def test_strokes_of_a_drawing_are_none(self):
+        image = _blank()
+        image[300:304, 200:700] = 0
+        self.assertEqual(_found(image, [Box(150, 250, 600, 300)]), [])
+
+
+class _Drawn:
+    """A page with a frame of rules, a word, and an ornament in the middle of one rule."""
+
+    def __init__(self, test: unittest.TestCase):
+        tmp = tempfile.TemporaryDirectory()
+        test.addCleanup(tmp.cleanup)
+        self.ws = Workspace(Path(tmp.name))
+        self.image = _blank()
+        self.image[100:104, 100:800] = self.image[900:904, 100:800] = 0
+        self.image[300:330, 200:300] = 0
+        self.rules = [Rule(100, 102, 800, 102, 4), Rule(100, 902, 800, 902, 4)]
+
+    def page(self) -> Page:
+        folder = self.ws.page_dir(0)
+        cv2.imwrite(str(folder / "bilevel.png"), self.image)
+        cv2.imwrite(str(folder / "gray.png"), self.image)
+        word = Word("verba", Box(195, 295, 110, 40))
+        lines = [Line("l0", word.box, [word])]
+        return Page(0, 900, 1200, 300.0, PageImages("m.png", "pages/0000/gray.png", "pages/0000/bilevel.png"),
+                    regions=[Region("r0", RegionType.TEXT, word.box, lines, 0)], rules=self.rules)
+
+
+class OutputTest(unittest.TestCase):
+    def test_the_ink_check_counts_drawn_rules(self):
+        drawn = _Drawn(self)
+        page = drawn.page()
+        self.assertEqual(np.count_nonzero(page_pieces(page, drawn.ws.root, LH, finished=True).rule), 2)
+        ink = check_ink(Book("b", "", "", pages=[page]), drawn.ws)
+        self.assertTrue(ink["complete"])
+        self.assertAlmostEqual(ink["shares"]["rules"], 5600 / 8600, 4)
+        page.rules = page.rules[:1]
+        missing = check_ink(Book("b", "", "", pages=[page]), drawn.ws)["missing"]
+        self.assertEqual(missing[0]["largest"], [[100, 900, 700, 4]])
+
+    def test_what_stands_out_from_a_rule_stays_whole(self):
+        mask = np.zeros((200, 900), np.uint8)
+        mask[100:104, 100:800] = 255
+        cv2.circle(mask, (450, 102), 20, 255, -1)
+        rest, shown = _without(mask, [Rule(100, 102, 800, 102, 4)], LH)
+        self.assertTrue(shown[102, 110:790].all())
+        self.assertFalse(rest[:, 100:420].any())
+        rest[100:104, 100:800] = 255  # the rule as it is drawn
+        self.assertTrue((rest[84:120, 445:455] == mask[84:120, 445:455]).all())
+
+    def test_latex_draws_them_and_alto_names_them(self):
+        drawn = _Drawn(self)
+        drawn.rules = [Rule(100, 102, 800, 102, 4), Rule(100, 102, 104, 902, 3, ink="ink1")]
+        book = Book("b", "", "", pages=[drawn.page()])
+        tex = book_to_latex(book, drawn.ws.root)
+        self.assertIn("\\usepackage{pict2e}", tex)
+        self.assertIn("\\put(0,0){\\linethickness{0.96bp}\\Line(24.00,263.52)(192.00,263.52)}", tex)
+        self.assertIn("\\textcolor{ink1}{\\linethickness{0.72bp}\\Line(24.00,263.52)(24.96,71.52)}", tex)
+        elements = list(page_to_alto(book, book.pages[0]).getroot().iter(f"{{{NS}}}GraphicalElement"))
+        self.assertEqual([(e.get("HPOS"), e.get("WIDTH"), e.get("HEIGHT")) for e in elements][0], ("100", "700", "4"))
+        plain = Book("b", "", "", pages=[Page(0, 9, 9, 300.0, PageImages("m.png"))])
+        self.assertNotIn("pict2e", book_to_latex(plain, drawn.ws.root))
+
+    def test_a_red_rule_is_red(self):
+        drawn = _Drawn(self)
+        page = drawn.page()
+        folder = drawn.ws.page_dir(0)
+        # enough red letters for the book to have a red ink
+        color = np.full((1200, 900, 3), 255, np.uint8)
+        color[drawn.image < 128] = 30
+        color[895:910] = np.where(drawn.image[895:910, :, None] < 128, (40, 30, 200), 255)
+        words = []
+        for n in range(30):
+            box = Box(150 + 20 * n, 500, 12, 30)
+            color[500:530, box.x:box.right] = (40, 30, 200)
+            drawn.image[500:530, box.x:box.right] = 0
+            words.append(Word("i", box, glyphs=[Glyph("i", box)]))
+        for n in range(60):
+            box = Box(120 + 11 * n, 600, 6, 30)
+            color[600:630, box.x:box.right] = 30
+            drawn.image[600:630, box.x:box.right] = 0
+            words.append(Word("i", box, glyphs=[Glyph("i", box)]))
+        for name in ("bilevel", "gray"):
+            cv2.imwrite(str(folder / f"{name}.png"), drawn.image)
+        cv2.imwrite(str(drawn.ws.root / "m.png"), color)
+        lines = [Line("a", Box(100, 495, 700, 40), words[:30]), Line("b", Box(100, 595, 700, 40), words[30:])]
+        page.regions.append(Region("r1", RegionType.TEXT, Box(100, 495, 700, 140), lines, 1))
+        book = find_inks(Book("b", "", "", pages=[page]), drawn.ws)
+        self.assertEqual([r.ink for r in book.pages[0].rules], [None, book.inks[1].id])
+
+
+if __name__ == "__main__":
+    unittest.main()

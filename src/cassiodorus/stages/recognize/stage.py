@@ -131,7 +131,7 @@ def _claim(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
     return replace(book, pages=pages), leftover_flags(pages, [d for _, d in done])
 
 
-@stage(3, "recognize", "3", slots=("recognizers", "script_tagger", "judge"),
+@stage(3, "recognize", "5", slots=("recognizers", "script_tagger", "judge"),
        reads=("tesseract", "recognize", "kraken"))
 def read_text(book: Book, env: RunEnv) -> Book:
     router = readers(book, env)

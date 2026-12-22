@@ -23,7 +23,7 @@ import numpy as np
 
 from cassiodorus.shared.core.pages import map_pages
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Ink, Line, Page, Word
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Glyph, Ink, Line, Page, Rule, Word
 from .color import color_page, on_white
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ SAME_HUE = 30.0  # degrees of hue within which letters are in the same ink
 HALFWAY = 0.5  # share of the way to an ink from which a letter is in it, if that is less than APART
 MIN_LETTERS = 20  # letters an ink needs in the whole book, and a page to have a black of its own
 MIN_PAPER = 50  # pixels of paper a line needs to measure its paper by
+RULE_PAPER = 4  # pixels of paper around a rule to measure it by
 CHANGE_COST = 0.05  # share of a word's ink that a change of ink within it must explain
 
 
@@ -55,7 +56,8 @@ class _Letters:
     weight: np.ndarray  # how much ink it shows
     ab: np.ndarray  # Lab a and b of its ink on white paper
     rgb: np.ndarray
-    initials: int  # words from this one on are the page's drop caps, a word each
+    initials: int  # words from this one on are the page's drop caps, a word each...
+    rules: list[Rule]  # ...and the last ones its rules
 
 
 def _line_letters(line: Line, image: np.ndarray, ink: np.ndarray) -> list[tuple[int, int, float, np.ndarray]]:
@@ -102,9 +104,16 @@ def _page_letters(page: Page, workspace: Workspace) -> _Letters | None:
         line = Line("", g.box, [Word(g.text, g.box, glyphs=[g])])
         rows += [(len(words), k, weight, *values) for _, k, weight, values in _line_letters(line, image, ink)]
         words += line.words
+    for rule in page.rules:
+        b = rule.box
+        x, y = max(b.x - RULE_PAPER, 0), max(b.y - RULE_PAPER, 0)
+        box = Box(x, y, b.right + RULE_PAPER - x, b.bottom + RULE_PAPER - y)
+        line = Line("", box, [Word("", box, glyphs=[Glyph("", box)])])
+        rows += [(len(words), k, weight, *values) for _, k, weight, values in _line_letters(line, image, ink)]
+        words += line.words
     table = np.array(rows, np.float32).reshape(-1, 8)
     return _Letters(words, table[:, 0].astype(np.int64), table[:, 1].astype(np.int64), table[:, 2], table[:, 3:5],
-                    table[:, 5:8], text)
+                    table[:, 5:8], text, page.rules)
 
 
 def _hue(ab: np.ndarray) -> np.ndarray:
@@ -208,6 +217,8 @@ def find_inks(book: Book, workspace: Workspace, workers: int = 1) -> Book:
     for page in pages:
         for word in page.words[page.initials:]:
             word.glyphs[0].ink = word.ink
+        for rule, word in zip(page.rules, page.words[len(page.words) - len(page.rules):]):
+            rule.ink = word.ink
     book.inks = [Ink(ids[0], (0, 0, 0)), *(Ink(i, ink.rgb) for i, ink in zip(ids[1:], inks))]
     log.info("inks: %s; %d words not in the usual ink", ", ".join(f"{i.id} #%02x%02x%02x" % i.rgb for i in book.inks),
              colored)

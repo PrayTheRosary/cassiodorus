@@ -46,6 +46,7 @@ class Decoration:
     """The decoration found on one page. Boxes are in page pixels."""
 
     rules: list[Box] = field(default_factory=list)
+    strokes: list[np.ndarray] = field(default_factory=list)  # each rule's own pixels in its box, breaks bridged
     ornaments: list[Box] = field(default_factory=list)
     caps: list[Box] = field(default_factory=list)
     pictures: list[Box] = field(default_factory=list)  # ornaments to be shown whole, with what belongs to them
@@ -60,20 +61,21 @@ def _box(x, y, w, h) -> Box:
     return Box(int(x), int(y), int(w), int(h))
 
 
-def _rules(ink: np.ndarray, line_height: float) -> tuple[np.ndarray, list[Box]]:
-    """Long straight horizontal and vertical strokes: the mask of their ink and one box per rule."""
+def find_strokes(ink: np.ndarray, line_height: float) -> tuple[np.ndarray, list[Box], list[np.ndarray]]:
+    """Long straight horizontal and vertical strokes: the mask of their ink, and each one's box and
+    own pixels in it."""
     height, width = ink.shape
     mask = np.zeros_like(ink)
-    boxes = []
+    boxes, own = [], []
     for horizontal in (True, False):
         span = width if horizontal else height
         length = max(int(span * RULE_LENGTH), int(line_height * RULE_MIN_LINES), 20)
         # a short kernel finds strokes even where the scan bends them; length is checked on the pieces
-        k = max(length // 4, 10)
+        k = max(length // 4, 10) | 1  # odd: an even kernel moves what it finds
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, 1) if horizontal else (1, k))
         opened = cv2.morphologyEx(ink, cv2.MORPH_OPEN, kernel)
         # bridge small breaks along the rule, never across to the next line of text
-        bridge = cv2.getStructuringElement(cv2.MORPH_RECT, (k // 2, 1) if horizontal else (1, k // 2))
+        bridge = cv2.getStructuringElement(cv2.MORPH_RECT, (k // 2 | 1, 1) if horizontal else (1, k // 2 | 1))
         joined = cv2.morphologyEx(opened, cv2.MORPH_CLOSE, bridge)
         n, labels, stats, _ = cv2.connectedComponentsWithStats(joined, connectivity=8)
         for i in range(1, n):
@@ -81,11 +83,12 @@ def _rules(ink: np.ndarray, line_height: float) -> tuple[np.ndarray, list[Box]]:
             long_side, thickness = (w, h) if horizontal else (h, w)
             if long_side >= length and thickness <= max(line_height * RULE_THICKNESS, 4):
                 boxes.append(_box(x, y, w, h))
-                mask[labels == i] = 255
+                own.append(labels[y:y + h, x:x + w] == i)
+                mask[y:y + h, x:x + w][own[-1]] = 255
     # the rule's full stroke: the opened mask loses its rounded ends and ragged edges
     r = max(2, round(0.12 * line_height))
     grown = cv2.dilate(mask, np.ones((2 * r + 1, 2 * r + 1), np.uint8))
-    return cv2.bitwise_and(grown, ink), boxes
+    return cv2.bitwise_and(grown, ink), boxes, own
 
 
 def _overlap(a: Box, b: Box) -> int:
@@ -242,7 +245,7 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
     words): a blob inside a line of three or more words is a large letter of that line (handwriting).
     """
     ink = np.where(bilevel < 128, 255, 0).astype(np.uint8)
-    rule_mask, rules = _rules(ink, line_height)
+    rule_mask, rules, strokes = find_strokes(ink, line_height)
     rest = cv2.bitwise_and(ink, cv2.bitwise_not(rule_mask))
     text = _text_mask(ink.shape, words, line_height)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(rest, connectivity=8)
@@ -296,7 +299,7 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
     for b in pictures:
         area = slice(b.y, b.bottom), slice(b.x, b.right)
         mask[area] |= cv2.bitwise_and(ink[area], cv2.bitwise_not(printed[area]))
-    return Decoration(rules=rules, ornaments=ornaments, caps=caps, pictures=pictures, mask=mask)
+    return Decoration(rules=rules, strokes=strokes, ornaments=ornaments, caps=caps, pictures=pictures, mask=mask)
 
 
 def _rows_beside(blob: Box, line_height: float, ink: np.ndarray) -> list[tuple[int, int]]:

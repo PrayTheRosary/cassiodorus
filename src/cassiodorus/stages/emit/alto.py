@@ -118,6 +118,8 @@ def page_to_alto(book: Book, page: Page) -> ET.ElementTree:
     ordered = sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
     for region in ordered:
         _region(space, region)
+    for n, rule in enumerate(page.rules):
+        _sub(space, "GraphicalElement", rule.box, ID=f"p{page.index:04d}-rule{n}")
     tree = ET.ElementTree(root)
     ET.indent(tree)
     return tree

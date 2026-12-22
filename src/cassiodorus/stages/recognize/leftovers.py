@@ -430,7 +430,7 @@ def _reader(page: Page, router: Router, workspace: Workspace) -> ReadAlone | Non
 def claim_leftovers(page: Page, book_height: float, router: Router, workspace: Workspace) -> tuple[Page, Leftovers]:
     """The page with all of its print in words or images, and what was done for that."""
     size = page_line_height(page, book_height)
-    pieces = page_pieces(page, workspace.root) if size > 0 else None
+    pieces = page_pieces(page, workspace.root, size) if size > 0 else None
     if pieces is None or not page.images.gray:
         return page, Leftovers()
     free = pieces.free(size)

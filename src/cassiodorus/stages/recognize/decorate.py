@@ -1,4 +1,4 @@
-"""Stage 3's last step: printed decoration out of the text and into one image layer per page.
+"""Stage 3's last step: printed decoration out of the text and into lines and one image layer per page.
 
 After the pages are read, find_decoration (ornaments.py) finds each page's rules, frames, ornaments and
 drop caps. Then, per page:
@@ -10,6 +10,7 @@ drop caps. Then, per page:
 - the line beside a drop cap is read again from the cap's edge when Tesseract swallowed its first
   word into the cap (the "F" of "Fratres" read as "P" over "Ratres:");
 - pictures become figure regions of their own, shown whole but for the words printed in them, which stay text;
+- straight rules are measured (rules.py), to be drawn as lines;
 - all the other decoration becomes one figure region, a transparent image of its ink.
 
 Then, over the book, the drop caps' letters are found (initials.py).
@@ -24,12 +25,14 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.unread import confident, unread_areas
-from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType,
+from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType, Rule,
                                       enclosing)
+from cassiodorus.shared.model.claims import SPECK_INK, draw_rules, rule_edge
 from cassiodorus.shared.model.measure import page_line_height
 from .boundaries import label_from_text
 from .initials import Cap, cap_picture
 from .ornaments import Decoration, find_decoration
+from .rules import printed_rules
 
 MIN_LINES = 5  # pages with fewer lines read (plates, handwriting, blanks) are left alone
 DECORATION_INK = 0.6  # a word with this share of its ink in rules or ornaments is a misread of them
@@ -243,13 +246,30 @@ def ink_region(page: Page, mask: np.ndarray, workspace: Workspace, name: str, re
                   fallback_reason=reason, provenance=[Provenance("recognize", f"opencv-{name}")]), shown
 
 
-def _layer(page: Page, deco: Decoration, workspace: Workspace,
+def _without(mask: np.ndarray, rules: list[Rule], line_height: float) -> tuple[np.ndarray, np.ndarray]:
+    """The decoration's ink without that of the rules that are drawn, and where those are. What stands out from a rule,
+    such as an ornament in its middle, stays whole."""
+    edge = rule_edge(line_height)
+    drawn = np.zeros(mask.shape, np.uint8)
+    draw_rules(drawn, rules, edge)
+    rest = cv2.bitwise_and(mask, cv2.bitwise_not(drawn))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(rest, connectivity=8)
+    large = stats[:, 4] >= SPECK_INK * line_height ** 2
+    large[0] = False
+    k = 2 * round(edge + 1) + 1
+    beside = cv2.dilate(large[labels].astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+    return np.where(beside, mask, np.where(large[labels], rest, 0)).astype(np.uint8), drawn > 0
+
+
+def _layer(page: Page, mask: np.ndarray, deco: Decoration, workspace: Workspace,
            line_height: float) -> tuple[Region, np.ndarray] | None:
-    """The page's decoration but its pictures as one figure region, and what of the page it shows."""
-    own = deco.mask.copy()
+    """The page's decoration (its ink in `mask`) but its pictures as one figure region, and what of the page it
+    shows."""
+    own = mask.copy()
     for b in deco.pictures:
         own[b.y:b.bottom, b.x:b.right] = 0
-    return ink_region(page, own, workspace, "decoration", "printed decoration: rules, ornaments, drop caps", line_height)
+    return ink_region(page, own, workspace, "decoration", "printed decoration: ornaments, drop caps, uneven rules",
+                      line_height)
 
 
 def _read_cap(bilevel: np.ndarray, cap: Box, models: list[str]) -> list[str]:
@@ -329,15 +349,19 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
     pictures = _picture_regions(replace(page, regions=regions), deco, workspace)
     if len(pictures) < len(deco.pictures):
         deco.pictures.clear()  # no image to cut them from: their ink stays in the layer
-    layer = _layer(replace(page, regions=regions), deco, workspace, line_height)
-    if layer is not None or pictures:
+    rules, _ = printed_rules(ink, deco.rules, deco.strokes, deco.ornaments + deco.pictures,
+                             [b for b, n in printed if n > 1], line_height)
+    rest, drawn = _without(deco.mask, rules, line_height)
+    layer = _layer(replace(page, regions=regions), rest, deco, workspace, line_height)
+    if layer is not None or pictures or rules:
         shown = layer[1] if layer is not None else np.zeros(ink.shape, bool)
         for picture in deco.pictures:
             shown[picture.y:picture.bottom, picture.x:picture.right] = True
+        shown = shown | drawn
         # the layer may hold more than the decoration found, such as words between staves: no image twice
         regions = [r for r in regions if BESIDE not in r.id or r.lines or _letters(ink & ~shown, r.box, line_height)]
         regions += [*pictures, *([layer[0]] if layer is not None else [])]
-    return replace(page, regions=regions), caps, dropped
+    return replace(page, regions=regions, rules=rules), caps, dropped
 
 
 def decoration_flags(caps: list[Cap], lettered: int, dropped: int, pages: int) -> list[Flag]:

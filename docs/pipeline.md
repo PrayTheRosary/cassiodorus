@@ -343,7 +343,7 @@ it can see, including an integrated one the desktop needs. Each GPU process is s
 `ROCR_VISIBLE_DEVICES` naming only GPUs with at least 2 GB of their own video memory. Without one, Kraken
 runs on the CPU. Run training commands (`ketos train`) the same way, with `ROCR_VISIBLE_DEVICES` set.
 
-### Printed decoration (`recognize/ornaments.py`, `recognize/decorate.py`)
+### Printed decoration (`recognize/ornaments.py`, `recognize/rules.py`, `recognize/decorate.py`)
 
 Tesseract's layout sees only text. On a decorated page (a missal's frames, a chapter's initial) it
 reads a frame's edges as "|", "I" or "`", an ornament as a block it cannot read, and a drop cap as a
@@ -353,7 +353,13 @@ decoration in each page's ink, in units of the page's line height (the book's, o
 than 10 lines; pages with fewer than 5 are skipped):
 
 - **Rules**: long straight strokes, found by morphological opening with long thin kernels (at least
-  12% of the page and 6 line heights long, at most 0.6 line heights thick).
+  12% of the page and 6 line heights long, at most 0.6 line heights thick). Each is then measured
+  (`rules.py`): its ends, slope and thickness, step by step along its length. A plain straight one becomes a `Rule` of
+  the page, which is drawn as a line; breaks are mended, a worn end is followed as far as it goes, and a double rule makes
+  two. One that swells, waves or has ornaments strung on it is no plain line and stays in the image, and so do the
+  strokes of a drawing and shadows: an upright stroke to one side of all text that leans by more than 1.2%, or meets no
+  other rule and has no counterpart on the other side. Of 1,581 strokes inside the pages of 40 dev books and 40 pages of
+  the Missale, 1,455 are drawn; the rest looked at are drawings, dark bars and shadows, and a few rules.
 - **Blobs**: what remains, in connected pieces at least 1.7 line heights tall (or 4 wide), leaving
   out thin slivers along the rules and pieces mostly inside words read with confidence 0.6 or more.
 - **Drop caps**: blobs of a letter's proportions, 1.7 to 9 line heights tall, with two or more rows
@@ -386,7 +392,7 @@ transparent only where a word that stays text stands. Until 2026-12-22 pictures 
 and the black-and-white image has none in broad dark areas: an engraved cow lost its body, stippled drawings were cut down
 to their densest part, and a head-piece lost its frame. The benchmark cannot see this, since it compares text only.
 
-All the other decoration becomes one figure region per page, a transparent image
+All the other decoration but the drawn rules becomes one figure region per page, a transparent image
 of its ink (`pages/NNNN/decoration.png`). The black-and-white image leaves the inside of broad strokes white (its
 threshold follows the brightness around each pixel), so pixels between two strokes that are about as dark as they are
 belong to the layer too: otherwise solid drop caps came out hollow.
@@ -880,13 +886,13 @@ placed so that their ink, not their first glyph's origin, starts at the measured
 font's side bearings, and scaled to their measured width. Otherwise text is set in
 FreeSerif, which stays the main font either way, since polyglossia checks that it covers every
 script the book's languages use. Figures and image fallbacks are
-  placed at their boxes. Each page's picture sits in a box of no height, so TeX never breaks a page
+  placed at their boxes, and rules are drawn as lines under them, in their ink. Each page's picture sits in a box of no height, so TeX never breaks a page
   itself and the PDF has exactly one page per scan. The `.tex` file is written but not compiled by
   the pipeline: compile it with `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX).
 - **Quality report** (`stages/emit/report.py`): every flag raised along the way, per page and region.
 - **Ink check** (`stages/emit/inkcheck.py`): the last step. It gives every piece of the ink of the black-and-white page
   images to the finished book's words, to its image files (which it opens: an image that was never cut holds nothing),
-  to the drop caps that have a font, to the dirt stage 3 set aside, or to the specks. What is left is missing from the
+  to the drop caps that have a font, to the drawn rules, to the dirt stage 3 set aside, or to the specks. What is left is missing from the
   book. The report's `ink` section says whether the book is `complete`, the shares of the ink, and per page how many
   pieces are missing and where the largest stand; `crowded_words` lists words over far more print than they say, whose
   text is doubtful though their ink is held. When ink is missing, `cassiodorus run` says on which pages and ends with

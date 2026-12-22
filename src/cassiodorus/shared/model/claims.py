@@ -1,8 +1,9 @@
-"""Who holds the ink of a page: its words, its images, or nobody.
+"""Who holds the ink of a page: its words, its images, the lines drawn for its rules, or nobody.
 
-A finished page shows what its words say and what its images show. Print that is in neither is lost without a trace, so
-stage 3 looks for ink that nothing holds (recognize/leftovers.py) and stage 7 counts it once more on the finished book
-(emit/inkcheck.py). Both ask here. Ink is taken in connected pieces: a letter, a rule, an ornament's part.
+A finished page shows what its words say, what its images show and its drawn rules. Print that is in none of them is
+lost without a trace, so stage 3 looks for ink that nothing holds (recognize/leftovers.py) and stage 7 counts it once
+more on the finished book (emit/inkcheck.py). Both ask here. Ink is taken in connected pieces: a letter, a rule, an
+ornament's part.
 """
 
 from __future__ import annotations
@@ -13,9 +14,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .document import TEXT_REGIONS, Page, RegionType, Word
+from .document import TEXT_REGIONS, Page, RegionType, Rule, Word
 
 HELD = 0.5  # a word or an image holds a piece of ink when it covers this share of it...
+RULE_EDGE = 0.08, 2.0  # a drawn rule holds the ink this many line heights, or pixels, around it: its ragged edges
 JOINED = 0.15  # ...and words this share of one too tall for a letter: letters of two rows that touch
 SPECK_INK, SPECK_SIZE = 0.03, 1.0  # a speck has less ink than this, in square line heights, and is shorter than this
 LETTER_HEIGHT = 0.25, 1.3  # a piece of these heights, in line heights...
@@ -31,7 +33,8 @@ class Pieces:
     stats: np.ndarray  # x, y, width, height and ink of each
     centres: np.ndarray
     text: np.ndarray  # which ones a word holds...
-    image: np.ndarray  # ...or an image shows...
+    image: np.ndarray  # ...or an image or a drawn rule shows...
+    rule: np.ndarray  # ...(those of the rules)...
     dirt: np.ndarray  # ...or stage 3 found to be no print
     partly: np.ndarray  # those of which words cover a share
 
@@ -55,6 +58,23 @@ class Pieces:
         out = ~(self.text | self.image | self.dirt | joined | self.specks(line_height))
         out[0] = False
         return out
+
+
+def draw_rules(mask: np.ndarray, rules: list[Rule], margin: float = 0.0) -> None:
+    """Paint rules into a page-sized mask (uint8, 255), each wider and longer by a margin on every side."""
+    for r in rules:
+        ux, uy = ((r.x1 - r.x0) / max(r.length, 1e-6), (r.y1 - r.y0) / max(r.length, 1e-6))
+        half = r.thickness / 2 + margin
+        a = np.array([r.x0 - ux * margin, r.y0 - uy * margin])
+        b = np.array([r.x1 + ux * margin, r.y1 + uy * margin])
+        side = np.array([-uy, ux]) * half
+        corners = np.rint((np.stack([a + side, b + side, b - side, a - side]) - 0.5) * 16).astype(np.int32)
+        cv2.fillConvexPoly(mask, corners, 255, cv2.LINE_8, 4)
+
+
+def rule_edge(line_height: float) -> float:
+    """How far around a drawn rule its own ragged edges reach, in pixels."""
+    return max(RULE_EDGE[0] * line_height, RULE_EDGE[1])
 
 
 def text_words(page: Page) -> list[Word]:
@@ -84,7 +104,7 @@ def _shown(page: Page, root: Path, shape: tuple[int, int], finished: bool) -> np
     return out
 
 
-def page_pieces(page: Page, root: Path, finished: bool = False) -> Pieces | None:
+def page_pieces(page: Page, root: Path, line_height: float, finished: bool = False) -> Pieces | None:
     """The page's ink and who holds it; None when it has no black-and-white image. finished: after the last stage, when
     only images that exist count, and only the drop caps that have a font are text."""
     bilevel = cv2.imread(str(root / page.images.bilevel), cv2.IMREAD_GRAYSCALE) if page.images.bilevel else None
@@ -96,7 +116,9 @@ def page_pieces(page: Page, root: Path, finished: bool = False) -> Pieces | None
     boxes = [w.box for w in text_words(page)] + [i.letter.box for i in page.initials if i.letter.style_id is not None]
     for b in boxes:
         said[max(b.y, 0):b.bottom, max(b.x, 0):b.right] = True
-    shown = _shown(page, root, ink.shape, finished)
+    drawn = np.zeros(ink.shape, np.uint8)
+    draw_rules(drawn, page.rules, rule_edge(line_height))
+    shown = _shown(page, root, ink.shape, finished) | (drawn > 0)
 
     def held(mask: np.ndarray, share: float = HELD) -> np.ndarray:
         return np.bincount(labels[mask], minlength=count) >= share * stats[:, 4]
@@ -104,7 +126,7 @@ def page_pieces(page: Page, root: Path, finished: bool = False) -> Pieces | None
     dirt = cv2.imread(str(root / page.images.dirt), cv2.IMREAD_GRAYSCALE) if page.images.dirt else None
     text, image = held(said), held(shown)
     both = held(said | shown) & ~text & ~image  # a piece half in a word and half in an image
-    return Pieces(labels, stats, centres, text | both, image,
+    return Pieces(labels, stats, centres, text | both, image, held(drawn > 0) if page.rules else np.zeros(count, bool),
                   held(dirt > 0) if dirt is not None and dirt.shape == ink.shape else np.zeros(count, bool),
                   held(said, JOINED))
 

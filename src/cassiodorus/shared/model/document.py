@@ -10,6 +10,7 @@ Page-for-page output reads the geometry; the later reflowed output reads the str
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -196,6 +197,34 @@ class Initial:
 
 
 @dataclass
+class Rule:
+    """A printed straight line: a table's, a frame's, one between columns or above footnotes. A double one is two."""
+
+    x0: float  # its middle at one end, in page pixels: the left end of a level rule, the upper end of an upright one...
+    y0: float
+    x1: float  # ...and at the other
+    y1: float
+    thickness: float
+    ink: str | None = None  # None = the book's usual ink
+
+    @property
+    def upright(self) -> bool:
+        return abs(self.y1 - self.y0) > abs(self.x1 - self.x0)
+
+    @property
+    def length(self) -> float:
+        return math.hypot(self.x1 - self.x0, self.y1 - self.y0)
+
+    @property
+    def box(self) -> Box:
+        """The print it covers."""
+        half = self.thickness / 2
+        dx, dy = (half, 0.0) if self.upright else (0.0, half)
+        x, y = math.floor(min(self.x0, self.x1) - dx), math.floor(min(self.y0, self.y1) - dy)
+        return Box(x, y, math.ceil(max(self.x0, self.x1) + dx) - x, math.ceil(max(self.y0, self.y1) + dy) - y)
+
+
+@dataclass
 class Page:
     index: int  # 0-based position in the PDF
     width: int
@@ -210,6 +239,7 @@ class Page:
     curl: tuple[float, ...] = ()  # pixels by which the print then stood too low at even distances across the page, before
     # its curled line ends were straightened; () = they were straight
     initials: list[Initial] = field(default_factory=list)  # its drop caps of known letter
+    rules: list[Rule] = field(default_factory=list)  # its straight printed lines, drawn as such
 
     def lines(self) -> list[Line]:
         ordered = sorted(self.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))

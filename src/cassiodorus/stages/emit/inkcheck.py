@@ -1,8 +1,8 @@
 """The last check of a run: is all of the scan's ink in the finished book?
 
-Every piece of ink on the cleaned pages must be held by a word that is set as text or shown by an image that exists.
-Stage 3 arranges that (recognize/leftovers.py); here it is counted again on the book as it is written, so that nothing a
-later stage drops, no image that was never made and no region that is only an empty frame goes unnoticed. What stage 3
+Every piece of ink on the cleaned pages must be held by a word that is set as text, shown by an image that exists or
+drawn as a rule. Stage 3 arranges that (recognize/leftovers.py); here it is counted again on the book as it is written,
+so that nothing a later stage drops, no image that was never made and no region that is only an empty frame goes unnoticed. What stage 3
 took for a shadow or a stain, and specks too small to tell from dust, are counted apart. The report (report.json, "ink")
 lists each piece that is missing, and the run ends with an error when there are any.
 """
@@ -32,6 +32,7 @@ class PageInk:
     ink: int = 0
     text: int = 0
     images: int = 0
+    rules: int = 0  # drawn as lines
     dirt: int = 0  # shadows and stains
     specks: int = 0
     missing: int = 0
@@ -42,18 +43,20 @@ class PageInk:
 
 def _check_page(page: Page, book_height: float, workspace: Workspace) -> PageInk | None:
     """None when the page has no black-and-white image to go by."""
-    pieces = page_pieces(page, workspace.root, finished=True)
+    size = page_line_height(page, book_height)
+    pieces = page_pieces(page, workspace.root, size, finished=True)
     if pieces is None:
         return None
-    size = page_line_height(page, book_height)
     ink = pieces.stats[:, 4].astype(np.int64)
     ink[0] = 0
     free = pieces.free(size)
-    images, dirt = pieces.image & ~pieces.text, pieces.dirt & ~pieces.text & ~pieces.image
+    rules = pieces.rule & ~pieces.text
+    images, dirt = pieces.image & ~pieces.text & ~rules, pieces.dirt & ~pieces.text & ~pieces.image
     lost = sorted(np.flatnonzero(free), key=lambda i: -ink[i])
     specks = ~(pieces.text | pieces.image | pieces.dirt | free)
-    text, images, dirt, specks, missing = (int(ink[k].sum()) for k in (pieces.text, images, dirt, specks, free))
-    return PageInk(page.index, int(ink.sum()), text, images, dirt, specks, missing, len(lost),
+    text, images, rules, dirt, specks, missing = (int(ink[k].sum()) for k in (pieces.text, images, rules, dirt, specks,
+                                                                              free))
+    return PageInk(page.index, int(ink.sum()), text, images, rules, dirt, specks, missing, len(lost),
                    [[int(v) for v in pieces.stats[i, :4]] for i in lost[:LISTED]],
                    [w.text for w in crowded(pieces, text_words(page), size)] if size > 0 else [])
 
@@ -65,7 +68,7 @@ def ink_summary(pages: list[PageInk]) -> dict:
         "complete": not any(p.pieces for p in pages),
         "pages": len(pages),
         "shares": {name: round(sum(getattr(p, name) for p in pages) / total, 5)
-                   for name in ("text", "images", "dirt", "specks", "missing")},
+                   for name in ("text", "images", "rules", "dirt", "specks", "missing")},
         "missing": [{"page": p.page, "pieces": p.pieces, "share": round(p.missing / max(p.ink, 1), 5),
                      "largest": p.boxes} for p in pages if p.pieces],
         "crowded_words": [{"page": p.page, "words": p.crowded} for p in pages if p.crowded],
