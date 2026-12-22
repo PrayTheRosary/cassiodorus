@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import time
+import zipfile
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
@@ -46,6 +47,36 @@ MISMATCH_CER = 0.25  # pages scoring worse than this are checked against the oth
 PARTIAL = 2.0  # OCR text this many times the gold's length, holding nearly all gold words: partial gold
 MISMATCH_FIT = 0.5  # share of the OCR words (4+ letters) another gold page must contain to count as the match
 LAST_STAGE = 5  # structure: furniture is marked there
+ARCHIVE = "https://archive.org/details/"
+
+
+@dataclass(frozen=True)
+class ArchiveScan:
+    """A scan from the Internet Archive that takes the place of a book's own page images (corpus/scans.csv)."""
+
+    directory: Path  # corpus/data/ia/<item>, which holds <item>_jp2.zip
+    leaves: str  # "1:0 576:577": page 1 is leaf 0 and so on, from page 576 on it is leaf 577 and so on
+
+    def leaf(self, page: int) -> int:
+        starts = [tuple(int(v) for v in part.split(":")) for part in self.leaves.split()]
+        first, leaf = max(s for s in starts if s[0] <= page)
+        return leaf + page - first
+
+    def image(self, page: int) -> Path:
+        """The page's image, taken out of the archive once and kept beside it."""
+        item, leaf = self.directory.name, self.leaf(page)
+        dest = self.directory / "leaves" / f"{leaf:04d}.jp2"
+        if not dest.exists():
+            packed = self.directory / f"{item}_jp2.zip"
+            if not packed.exists():
+                raise RuntimeError("scan not downloaded yet")
+            with zipfile.ZipFile(packed) as z:
+                data = z.read(f"{item}_jp2/{item}_{leaf:04d}.jp2")
+            dest.parent.mkdir(exist_ok=True)
+            tmp = dest.with_suffix(f".{os.getpid()}")
+            tmp.write_bytes(data)
+            tmp.replace(dest)
+        return dest
 
 
 @dataclass
@@ -56,6 +87,7 @@ class BenchBook:
     row: dict
     gold: dict[int, PageGold] = field(default_factory=dict)  # scan page number (1-based) -> gold
     neighbours: dict[int, PageGold] = field(default_factory=dict)  # gold of pages next to sampled ones
+    scan: ArchiveScan | None = None  # where the page images come from, if not from the source itself
 
 
 def _even_sample(items: list[int], k: int) -> list[int]:
@@ -99,6 +131,18 @@ def _load_dta(directory: Path, k: int, downloaded_only: bool = False) -> tuple[d
     return {n: pages[n] for n in chosen}, neighbours
 
 
+def _archive_scan(corpus: Path, row: dict) -> ArchiveScan | None:
+    """The archive.org scan that a DTA book's row names in scan_url."""
+    if not row["scan_url"].startswith(ARCHIVE):
+        return None
+    with (corpus / "scans.csv").open() as f:
+        leaves = next((r["leaves"] for r in csv.DictReader(f)
+                       if (r["url"], r["scan_url"]) == (row["url"], row["scan_url"])), None)
+    if leaves is None:
+        raise ValueError(f"{row['scan_url']}: scans.csv does not say which leaf each page is")
+    return ArchiveScan(corpus / "data" / "ia" / row["scan_url"].removeprefix(ARCHIVE).strip("/"), leaves)
+
+
 def find_books(corpus: Path, split: str, strata: set[str] | None = None, k: int = GOLD_SAMPLE,
                downloaded_only: bool = False, listing: str = "milestone1.csv") -> list[BenchBook]:
     """Downloaded books of `split` that have gold pages, in list order, leaving out corpus/excluded.csv
@@ -116,8 +160,11 @@ def find_books(corpus: Path, split: str, strata: set[str] | None = None, k: int 
             directory = corpus / "data" / "dta" / book_id
             if not (directory / "tei.xml").exists():  # images may still be arriving: sample what is there
                 continue
-            gold, neighbours = _load_dta(directory, k, downloaded_only)
-            books.append(BenchBook(f"dta-{book_id}", "dta", directory, row, gold, neighbours))
+            scan = _archive_scan(corpus, row)
+            gold, neighbours = _load_dta(directory, k, downloaded_only and scan is None)
+            # a name of its own, so that runs on different scans are never compared
+            key = f"dta-{book_id}" + (f"-{scan.directory.name}" if scan else "")
+            books.append(BenchBook(key, "dta", directory, row, gold, neighbours, scan))
         elif row["source"] == "wikisource":
             meta = next((m for m in (corpus / "data" / "wikisource").glob("*/*/meta.json")
                          if json.loads(m.read_text())["url"] == row["url"]), None)
@@ -132,6 +179,8 @@ def find_books(corpus: Path, split: str, strata: set[str] | None = None, k: int 
 
 def _page_image(book: BenchBook, n: int) -> Path:
     """The scan of page n (1-based) as an image file, extracted once and kept with the book."""
+    if book.scan is not None:
+        return book.scan.image(n)
     if book.source == "dta":
         found = sorted((book.directory / "images").glob(f"*_{n:04d}_1600px.jpg"))
         if not found:

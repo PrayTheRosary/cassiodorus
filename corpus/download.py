@@ -5,6 +5,8 @@ Layout under corpus/data/ (git-ignored):
   wikisource/<lang>/<slug>/pages.jsonl    one line per transcribed page: number, label, quality, raw wikitext
   dta/<id>/tei.xml                        DTA TEI transcription (from the public bulk download)
   dta/<id>/images/<id>_NNNN_1600px.jpg    DTA page facsimiles (1600 px is the largest DTA serves)
+  ia/<item>/<item>_jp2.zip                Internet Archive scan that takes the place of a DTA book's images, where the
+                                          list names one in scan_url (scans.csv says why, and which leaf is which page)
   heocr/<id>/scan.pdf                     Internet Archive scan (aligned gold lines come from the HeOCR dataset)
   <book dir>/meta.json                    the milestone1.csv row, written last: a book with meta.json is complete
   wikisource/.../gold/NNNN.html           dev and test books only: a sample of proofread pages as the wiki
@@ -38,6 +40,7 @@ LIST = HERE / "milestone1.csv"
 USER_AGENT = "cassiodorus-corpus/0.1 (OCR research corpus of public-domain books; python-urllib)"
 DTA_BULK = "https://www.deutschestextarchiv.de/media/download/dta_komplett_2026-02-10.zip"
 DTA_ZIP = HERE / "sources" / "dta" / "dta_komplett_2026-02-10.zip"
+ARCHIVE = "https://archive.org/details/"
 DTA_IMAGE = "https://www.deutschestextarchiv.de/media/images/{id}/{id}_{n:04d}_1600px.jpg"
 MIN_INTERVAL = {"api": 2.0, "file": 0.5, "image": 3.0}  # seconds between requests of each kind
 # ("image": Wikisource page images, many small files from Wikimedia's upload server)
@@ -266,11 +269,27 @@ def even_sample(items: list[int], k: int) -> list[int]:
     return [items[int(step * i + step / 2)] for i in range(k)]
 
 
+def get_archive_scan(item: str) -> Path:
+    """The page images of an Internet Archive item, in one file, and its record (which states the rights)."""
+    scan = DATA / "ia" / item
+    if not (scan / "metadata.json").exists():
+        save(scan / "metadata.json", fetch(f"https://archive.org/metadata/{item}"))
+    packed = scan / f"{item}_jp2.zip"
+    if not packed.exists():
+        log(f"  downloading {packed.name} from the Internet Archive")
+        stream_to(packed, f"https://archive.org/download/{item}/{packed.name}")
+    return scan
+
+
 def get_dta(row: dict, sample: int = 0) -> Path:
     """The TEI and page images; with sample, only that many evenly spread pages and no meta.json, so a
     later full run completes the book."""
     book_id = row["url"].rstrip("/").rsplit("/", 1)[1]
     book = DATA / "dta" / book_id
+    if row["scan_url"].startswith(ARCHIVE):  # the transcription only; the images come from another scan
+        if not (book / "tei.xml").exists():
+            save(book / "tei.xml", dta_tei(book_id))
+        return get_archive_scan(row["scan_url"].removeprefix(ARCHIVE).strip("/"))
     if (book / "meta.json").exists():
         return book
     tei = book / "tei.xml"

@@ -113,6 +113,12 @@ and languages the corpus lacked (Norwegian, Finnish, Estonian, Czech, Croatian, 
 18 are `dev`. The other 12 are `test`, a fresh check: score them only at checkpoints, and never look at their errors to
 decide a change. Pass `--list variety.csv` to `corpus/download.py` and `cassiodorus bench`.
 
+`corpus/scans.csv` names a better scan for a book whose own page images are damaged: where it is (the Internet Archive),
+which leaf each page is, and why. The transcription stays the same. So far it holds one book, Pataky's lexicon, whose
+images at the DTA have letters swapped by compression. The book then has a name of its own in the benchmark, so runs on
+different scans are never compared. `corpus/stress.csv` keeps the damaged scan as a test of bad material, outside dev:
+`cassiodorus bench --split dev --list stress.csv --pages 40`.
+
 `corpus/excluded.csv` lists books whose gold cannot measure the pipeline (scan and transcription
 numbered differently; newspapers transcribed only in part), with the reason; the benchmark skips them.
 It also reports, instead of scoring, any page that matches another gold page better than its own or
@@ -187,7 +193,7 @@ the dev split and score the test split only at checkpoints.
   [docs/latin-samples.md](docs/latin-samples.md) for the ranked issue list from `corpus/samples-latin.csv`.
 - Typeface is chosen once per book by the probe; books that mix Antiqua and Fraktur need a per-region
   script tagger.
-- Badly degraded scans (Pataky's lexicon: bloated print where e, a, u, n merge) need context: choosing
+- Badly degraded scans (the DTA's of Pataky's lexicon, now `corpus/stress.csv`) need context: choosing
   among Tesseract's alternative letters to make dictionary words.
 - Layout sometimes merges two lines on low-resolution scans and keeps only one.
 - Fraktur quotation marks (» «) are often read as a space or as ".

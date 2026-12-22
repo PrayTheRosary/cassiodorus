@@ -86,6 +86,7 @@ def pages_ok(n: str, max_pages: int = MAX_PAGES) -> bool:
 
 def candidates() -> dict[str, list[dict]]:
     pools: dict[str, list[dict]] = defaultdict(list)
+    better_scan = {r["url"]: r["scan_url"] for r in csv.DictReader((HERE / "scans.csv").open())}
 
     for path in sorted(CAT.glob("wikisource-*.csv")):
         for r in csv.DictReader(path.open()):
@@ -123,7 +124,8 @@ def candidates() -> dict[str, list[dict]]:
         pools[stratum].append({"source": "dta", "tier": "gold", "year": r["year"], "language": "de", "script": "Latn",
                                "typeface": r["typeface"], "title": r["title"], "author": r["author"],
                                "pages": r["images"], "bytes": "", "format": "page images", "url": r["url"],
-                               "scan_url": "", "notes": f"{r['transcription']}; {r['genre'] or 'genre n/a'}"})
+                               "scan_url": better_scan.get(r["url"], ""),
+                               "notes": f"{r['transcription']}; {r['genre'] or 'genre n/a'}"})
 
     for r in read("heocr.csv"):
         stratum = "he-talmud" if r["id"] == "vilna-romm-talmud" else "he-pointed" if r["pointed"] else "he"

@@ -130,6 +130,7 @@ it is redistributed.
 | Wikisource (several languages) | page scans | public domain in the US: the corpus only takes books published in 1930 or earlier |
 | Wikisource | proofread transcriptions (wikitext and rendered pages) | CC-BY-SA-4.0 (Wikimedia text license) |
 | Deutsches Textarchiv (DTA) | page images | public domain scans of pre-1930 books |
+| Internet Archive, item `bub_gb_4ikPAAAAYAAJ` (`corpus/scans.csv`) | page images of Pataky's lexicon, vol. 2 (1898), Harvard's copy scanned by Google | Public Domain Mark 1.0, by the item's own record |
 | Deutsches Textarchiv (DTA) | TEI transcriptions | set per book in each file's `<licence>`. Of 92 downloaded books: 55 CC-BY-SA-4.0, 17 CC0-1.0, 13 CC-BY-4.0, 6 CC-BY-NC-3.0-DE, 1 CC-BY-SA-2.0-DE |
 | `~/Documents/Library` | modern books, in copyright | local testing only: never committed, never sent to a service, never used in anything shared |
 

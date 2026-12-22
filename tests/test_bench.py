@@ -3,11 +3,13 @@
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 import numpy as np
 
-from cassiodorus.offline.evaluation.bench import _copy_base, compare_runs, run_bench
+from cassiodorus.offline.evaluation.bench import (ArchiveScan, _copy_base, _page_image, compare_runs, find_books,
+                                                  run_bench)
 from cassiodorus.offline.evaluation.typeset import line_overlap
 
 
@@ -29,6 +31,39 @@ class RerunTest(unittest.TestCase):
     def test_a_later_start_needs_a_base_run(self):
         with self.assertRaises(ValueError):
             run_bench(Path("corpus"), Path("unused"), "dev", None, 0, 12, 1, {}, first=4)
+
+
+class ArchiveScanTest(unittest.TestCase):
+    """A DTA book whose page images come from an Internet Archive scan."""
+
+    def test_pages_are_found_on_their_leaves(self):
+        scan = ArchiveScan(Path("item"), "1:0 576:577")
+        self.assertEqual([scan.leaf(n) for n in (1, 12, 575, 576, 613)], [0, 11, 574, 577, 614])
+
+    def test_the_book_is_read_from_the_other_scan_under_a_name_of_its_own(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp)
+            book, item = corpus / "data/dta/buch_1898", corpus / "data/ia/item"
+            book.mkdir(parents=True)
+            item.mkdir(parents=True)
+            line = "Eine Zeile mit genug Text, damit die Seite zählt. " * 10
+            pages = "".join(f'<pb facs="#f{n:04d}"/><p>{line}{n}</p>' for n in (1, 2))
+            (book / "tei.xml").write_text('<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><body>'
+                                          f"{pages}</body></text></TEI>")
+            with zipfile.ZipFile(item / "item_jp2.zip", "w") as z:
+                for leaf in (0, 5):
+                    z.writestr(f"item_jp2/item_{leaf:04d}.jp2", f"leaf {leaf}")
+            url, scan_url = "https://www.deutschestextarchiv.de/buch_1898", "https://archive.org/details/item"
+            head = "role,stratum,split,source,url,scan_url\n"
+            (corpus / "new.csv").write_text(f"{head}core,x,dev,dta,{url},{scan_url}\n")
+            (corpus / "old.csv").write_text(f"{head}core,x,dev,dta,{url},\n")
+            (corpus / "scans.csv").write_text(f"url,scan_url,leaves,reason\n{url},{scan_url},1:0 2:5,test\n")
+            (new,), (old,) = (find_books(corpus, "dev", listing=name) for name in ("new.csv", "old.csv"))
+            self.assertEqual((new.key, old.key), ("dta-buch_1898-item", "dta-buch_1898"))
+            self.assertEqual([_page_image(new, n).read_text() for n in (1, 2)], ["leaf 0", "leaf 5"])
+            (corpus / "scans.csv").write_text("url,scan_url,leaves,reason\n")
+            with self.assertRaises(ValueError):  # which leaf is which page is never guessed
+                find_books(corpus, "dev", listing="new.csv")
 
 
 class CompareTest(unittest.TestCase):
