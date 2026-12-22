@@ -11,6 +11,7 @@ from cassiodorus.offline.evaluation.scoring import adjust, levenshtein, score_pa
 from cassiodorus.offline.evaluation.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
 from cassiodorus.shared.model import Box, Line, Page, PageImages, Region, RegionType, Word, enclosing
 from cassiodorus.stages.structure.furniture import mark_furniture
+from cassiodorus.stages.structure.order import order_columns
 from cassiodorus.stages.structure.sidenotes import place_side_notes
 from cassiodorus.offline.training.lines import align_lines
 
@@ -147,6 +148,22 @@ class FurnitureTest(unittest.TestCase):
         region = Region("r0", RegionType.TEXT, Box(100, 160, 1500, 1500), [title] + body, reading_order=0)
         page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
         self.assertEqual(mark_furniture(page)[1], 0)
+
+    def test_blocks_of_a_column_are_read_from_the_top(self):
+        def page(*boxes: Box) -> Page:
+            regions = [Region(f"r{i}", RegionType.TEXT, b, [_line(i, b.y, "Zeile", b.x)], reading_order=i)
+                       for i, b in enumerate(boxes)]
+            return Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=regions)
+
+        def read(*boxes: Box) -> list[Box]:
+            return [r.box for r in sorted(order_columns(page(*boxes))[0].regions, key=lambda r: r.reading_order)]
+        top, middle, foot = (Box(300, y, 1300, 400) for y in (300, 800, 1300))
+        self.assertEqual(read(foot, middle, top), [top, middle, foot])
+        self.assertEqual(order_columns(page(top, middle, foot))[1], 0)
+        # two columns, with an advertisement under both that layout reads after the first one
+        left, right, across = Box(100, 300, 800, 900), Box(1000, 300, 800, 900), Box(100, 1300, 1700, 400)
+        self.assertEqual(read(left, across, right), [left, across, right])
+        self.assertEqual(read(right, left), [right, left])
 
     def test_a_speck_under_a_header_does_not_hide_it(self):
         body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]

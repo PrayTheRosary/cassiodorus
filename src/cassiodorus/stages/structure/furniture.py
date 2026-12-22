@@ -18,6 +18,7 @@ from statistics import median
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import FURNITURE, TEXT_REGIONS, Book, Box, Line, Page, Region, RegionType, enclosing
+from .order import order_columns
 from .sidenotes import place_side_notes
 
 NUMBER = re.compile(r"^[\[\(\-–—*.\s]*(\d{1,4}|[ivxlcdmIVXLCDM]{1,8})[\]\)\-–—*.\s]*$")
@@ -327,4 +328,5 @@ class FurnitureRules:
 
     def analyze(self, book: Book, workspace: Workspace) -> Book:
         top, capitals = book_top(book), _capital_headers(book)
-        return replace(book, pages=[place_side_notes(mark_furniture(page, top, capitals)[0])[0] for page in book.pages])
+        return replace(book, pages=[place_side_notes(order_columns(mark_furniture(page, top, capitals)[0])[0])[0]
+                                    for page in book.pages])

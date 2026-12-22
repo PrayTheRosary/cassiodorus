@@ -647,6 +647,11 @@ beside the text are verse or line numbers. A mark on the paper read as a line (s
 with less than 0.6) counts for nothing at the top: between a header and the text it filled the gap that sets the header
 off, and three dev pages had theirs in the text.
 
+**Order.** Layout sometimes reads a block before one that stands above it in the same column. `stages/structure/order.py`
+puts such blocks right: of two blocks about equally wide and over each other, the upper one comes first. Blocks side by
+side keep layout's order, and so does a block across two columns: moving those spoiled a newspaper (0.87% → 4.49%). Two
+dev pages and four of the new books' changed, no book got worse (dev 3.453% → 3.447%, Marinetti 1.38% → 0.61%).
+
 Numbers under each other can also belong to the text: the page numbers of a table of contents, the figures of a table.
 Line numbers count lines, so they never stand on neighbouring rows, nor rise faster than the lines between them. A
 column of three or more numbers that mostly does either is text, and each number goes into the row it is printed on
