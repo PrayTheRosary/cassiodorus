@@ -23,6 +23,8 @@ from cassiodorus.shared.model import Page
 MAX_SKEW_DEG = 4.0
 BED_LEVEL = 0.55  # share of the paper's gray level under which an area is scanner bed, not paper
 BED_BAND = 0.15  # share of the scan's height and width, at each side, that bed may cover
+BED_INSIDE = 0.01  # share of a dark area that may lie further in than that: a corner of the bed, not a picture (dev,
+                   # 476 pages: 0.0002 on the two pages whose bed does, no other page has such an area)
 GLARE_LEVEL = 1.25  # share of the paper's gray level over which an area is a white background, not paper
 EDGE_BAND = 0.08  # share of the scan's height and width, at each side, that the edges of the leaves below may cover
 EDGE_SIZE = 620  # pixels of the page's longer side at which these edges are looked for, at least a quarter of the scan
@@ -35,6 +37,17 @@ EDGE_INK = 0.75  # share of the paper's brightness under which a short stroke is
 EDGE_PRINT = 0.006  # share of a row with such strokes from which print begins
 EDGE_PRINTED = 0.4  # share of a row's dark that they make up in a line of print outside the shadow (0.6 to 0.8), not in
                     # the grain of a table (dev: up to 0.26)
+GUTTER_BAND = 0.2  # share of the width, at each side, in which the gutter of a photographed book may lie
+GUTTER_DARK = 0.93  # share of the paper's brightness under which it is dark
+GUTTER_WHOLE = 0.9  # share of the page's height over which it is dark: lines of print leave gaps
+GUTTER_SIDE = 0.8  # ...and that share of it over which the columns beside its darkest one still belong to it
+GUTTER_WIDE = 0.012, 0.1  # shares of the width: a printed rule is thinner, a picture wider
+GUTTER_TURN = 5.0  # degrees it may lean
+GUTTER_STEP = 0.22  # shares of the paper's brightness by which two neighbours, 4 pixels apart, differ in it: a shadow
+                    # fades (dev, 11 pages: at most 0.20), a printed rule has paper beside it (drawn: 0.25 to 0.72)
+FACING_CUT = 0.1, 0.01  # share of the rows that are dark in this outermost share of the width: the scan cuts the
+                         # facing page off, while side notes and frames have a clean margin (dev: 0.21 and more)
+FOLD_WIDE = 0.005  # share of the width cleared on the page's side of the fold; lines may begin 0.016 from it (dev)
 LABEL_EVEN = 3  # gray levels a strip added to the scan (a library's label) varies by at most, its text aside
 LABEL_STEP = 0.04  # share of the paper's brightness by which its tone is another
 SKEW_SIZE = 1500  # longer side, in pixels, of the page skew is measured on
@@ -99,9 +112,10 @@ def letter_height(gray: np.ndarray) -> float:
 
 def scanner_bed(gray: np.ndarray) -> tuple[np.ndarray, float]:
     """Where the scan shows the bed around the page, and the paper's gray level. A dark bed: dark areas, wider
-    than print, that touch the scan's edge and lie wholly in its outer BED_BAND. One that reaches further in may
-    be a picture printed to the edge: it is left alone. A white bed: areas much lighter than the paper, which
-    nothing printed is (but in a sharpened scan the paper beside each letter is: narrow areas are left alone)."""
+    than print, that touch the scan's edge and lie in its outer BED_BAND, but for BED_INSIDE. One that reaches
+    further in may be a picture printed to the edge: it is left alone. A white bed: areas much lighter than the
+    paper, which nothing printed is (but in a sharpened scan the paper beside each letter is: narrow areas are left
+    alone)."""
     small = cv2.resize(gray, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
     h, w = small.shape
     paper = float(np.percentile(small[h // 5: h * 4 // 5, w // 5: w * 4 // 5], 85))
@@ -112,7 +126,8 @@ def scanner_bed(gray: np.ndarray) -> tuple[np.ndarray, float]:
     edge = np.unique(np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1])))
     bed = np.zeros(n, bool)
     bed[edge] = True
-    bed[np.unique(labels[dy:h - dy, dx:w - dx])] = False
+    inside = np.bincount(labels[dy:h - dy, dx:w - dx].ravel(), minlength=n)
+    bed &= inside <= BED_INSIDE * np.bincount(labels.ravel(), minlength=n)
     bed[0] = False  # the background: what is not dark
     light = cv2.morphologyEx((small > GLARE_LEVEL * paper).astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
     grown = cv2.dilate(bed[labels].astype(np.uint8) | light, np.ones((k, k), np.uint8))  # with the page edge's shadow
@@ -186,6 +201,65 @@ def clear_edges(gray: np.ndarray) -> np.ndarray:
         if out is gray:
             out = gray.copy()
         np.rot90(out, side)[:rows] = round(paper)
+    return out
+
+
+def _gutter(dark: np.ndarray, places: np.ndarray) -> tuple[float, int, int, float]:
+    """The most unbroken upright or leaning band of the dark parts of a small page that crosses its middle row in one
+    of the given columns: the share of the height over which it is dark, its first and last column, and its slope."""
+    h, w = dark.shape
+    best, found = (0.0, 0), (0.0, 0, 0, 0.0)
+    for turn in np.arange(-GUTTER_TURN, GUTTER_TURN + 0.1, 0.25):
+        slope = float(np.tan(np.radians(turn)))
+        upright = np.float32([[1, -slope, slope * h / 2], [0, 1, 0]])
+        whole = cv2.warpAffine(dark, upright, (w, h), flags=cv2.INTER_NEAREST, borderValue=1).mean(0)
+        at = int(np.where(places, whole, 0).argmax())
+        lighter = np.flatnonzero(whole < GUTTER_SIDE * whole[at])
+        first, end = int(lighter[lighter < at].max(initial=-1)) + 1, int(lighter[lighter > at].min(initial=w))
+        score = round(float(whole[at]), 2), int((whole[first:end] > whole[at] - 0.02).sum())  # upright, it is widest
+        if score > best:
+            best, found = score, (float(whole[at]), first, end - 1, slope)
+    return found
+
+
+def clear_facing_page(gray: np.ndarray) -> np.ndarray:
+    """An evenly white photographed page with what shows of the facing page painted as paper: all that lies beyond
+    the fold in the gutter, a dark band that runs unbroken from the top of the page to the bottom. The band's own
+    shadow stays on the page's side: lines may begin in it. Side notes behind a rule, the outer column of a table
+    and a printed frame are no facing page: a rule does not fade like a shadow, and the scan does not cut them off."""
+    small = cv2.resize(gray, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    h, w = small.shape
+    paper = float(np.percentile(small, 60))
+    dark = (small < GUTTER_DARK * paper).astype(np.float32)
+    border = int(0.06 * h)
+    dark = dark[border:h - border]
+    bent = cv2.dilate(dark, np.ones((1, round(0.008 * w) | 1), np.uint8))  # the gutter is not quite straight
+    across = np.arange(w) / w
+    out = gray
+    for left in (True, False):
+        out_from = across if left else 1 - across
+        share, first, last, slope = _gutter(bent, (out_from > 0.02) & (out_from < GUTTER_BAND))
+        if share < GUTTER_WHOLE or not GUTTER_WIDE[0] <= (last - first + 1) / w <= GUTTER_WIDE[1]:
+            continue
+        if first == 0 or last == w - 1:  # nothing lighter beyond it: the table the book lies on
+            continue
+        if out is gray:
+            out = gray.copy()
+        outermost = max(round(FACING_CUT[1] * w), 2)
+        if float((dark[:, :outermost] if left else dark[:, w - outermost:]).max(axis=1).mean()) < FACING_CUT[0]:
+            continue
+        upright = np.float32([[1, -slope, slope * h / 2], [0, 1, 0]])
+        band = cv2.warpAffine(small, upright, (w, h), borderValue=255)[border:h - border].astype(np.float32)
+        steps = np.abs(np.diff(cv2.blur(band, (1, 9))[:, max(first - 3, 0):last + 4], axis=1)).max(axis=1)
+        if float(np.median(steps)) > GUTTER_STEP * paper:
+            continue
+        fold = first + int(band[:, first:last + 1].mean(0).argmin())
+        fold += FOLD_WIDE * w * (1 if left else -1)
+        edge = 4 * (fold + slope * (np.arange(len(gray)) / 4 - h / 2))
+        cols = np.arange(gray.shape[1])
+        for top in range(0, len(gray), ROWS):
+            to = edge[top:top + ROWS, None]
+            out[top:top + ROWS][cols < to if left else cols > to] = 255
     return out
 
 
@@ -560,7 +634,7 @@ class OpenCvPreprocessor:
         if uneven(gray, self.flatten_spread):  # Tesseract's own threshold loses text at the dark side of such pages
             gray = flatten(gray)
             if shadowed:
-                gray = clear_bed(gray)
+                gray = clear_bed(clear_facing_page(gray))  # the table may join the gutter's shadow
             gray = clear_edges(gray)
         angle = estimate_skew(gray)
         if abs(angle) < self.min_rotation:

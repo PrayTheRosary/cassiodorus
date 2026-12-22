@@ -214,7 +214,14 @@ estimate is 11% off at the median. A large folio cannot be told from its pixels:
    long dark line with print on its outer side is no such edge but a staff or a rule, and stays: without this check the
    words under the last staff of a missal's page went with it. Known limit: on a small scan, letters that stand in the
    gutter's shadow can lose about 3 pixels (Missale 1962, p. 342). Dirt that does not reach the scan's edge, or runs
-   along less than half of it, also stays. This
+   along less than half of it, also stays. In a
+   photographed book the facing page shows beside the page, and its line ends were read as text: what lies beyond the
+   fold is cleared (`clear_facing_page`: the gutter is a band in the outer fifth of the width, dark from top to
+   bottom, with something lighter beyond it; only on pages in shadow, 11 of the 12 dev pages that show one). It must
+   fade like a shadow and the scan must cut off what lies beyond, so that side notes behind a rule, the outer column
+   of a table or a printed frame stay. Tried on all 937 dev pages, in shadow or not, it covers no word of a page that
+   has no facing page. Its settings come from one book, Nam Kỳ, and are unproven on others. The shadow on the page's
+   side of the fold stays, since lines may begin in it. This
    step comes first, so that the turn, the lean and the curl are measured on the clean page.
    `--set preprocess.flatten_spread=40` evens only pages whose brightness varies by more than 40 gray levels, as before.
 5. **Binarize.** Sauvola thresholding makes the black-and-white copy, in the gray copy's frame. The

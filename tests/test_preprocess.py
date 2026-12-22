@@ -14,8 +14,8 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Page, PageImages
 from cassiodorus.stages.preprocess import opencv
 from cassiodorus.stages.preprocess.opencv import (MAX_SKEW_DEG, OpenCvPreprocessor, clear_bed, clear_edges,
-                                                    clear_label, estimate_curl, estimate_lean, estimate_skew,
-                                                    flatten, measure_skew, paper_light, rotate,
+                                                    clear_facing_page, clear_label, estimate_curl, estimate_lean,
+                                                    estimate_skew, flatten, measure_skew, paper_light, rotate,
                                                     show_through, straighten)
 
 
@@ -243,6 +243,69 @@ class SurroundingsTest(unittest.TestCase):
         self.assertGreater(int(np.percentile(gray[:, 1320:], 2)), 230)
         self.assertGreater(int(np.percentile(gray[1910:], 2)), 230)
         self.assertLess(int(gray[200:1800, 180:1200].min()), 90)
+
+    def test_the_facing_page_beyond_the_gutter_is_cleared(self):
+        page = _page()
+        page[page > 200] = 254
+        spread = np.hstack([page[:, 1000:1200], page])  # the ends of the facing page's lines
+        for x in range(165, 226):  # the shadow of the gutter, which leans by one degree and is darkest in its fold
+            cv2.line(spread, (x + 17, 0), (x - 17, 1999), 90 + 5 * abs(x - 195), 2)
+        for facing, side in ((spread, "left"), (spread[:, ::-1], "right")):
+            with self.subTest(side):
+                done = clear_facing_page(facing)
+                done = done if side == "left" else done[:, ::-1]
+                self.assertEqual(int(done[:, :170].min()), 255)
+                self.assertGreater(int(done.min(axis=0)[200]), 90)  # the fold is gone
+                self.assertTrue(np.array_equal(done[:, 230:], spread[:, 230:]))
+                self.assertLess(int(done[:, 200:230].min()), 210)  # its shadow stays: print may begin there
+
+    def test_a_page_without_a_gutter_keeps_its_margins(self):
+        """A printed rule is no gutter, nor are lines of print, nor a table that reaches the scan's edge."""
+        page = _page()
+        page[page > 200] = 254
+        ruled = page.copy()
+        ruled[60:1940, 150:153] = 30
+        table = page.copy()
+        table[:, 1330:] = 20
+        for name, drawn in (("print", page), ("print at the edge", page[:, 150:]), ("rule", ruled), ("table", table)):
+            with self.subTest(name):
+                self.assertTrue(np.array_equal(clear_facing_page(drawn), drawn))
+
+    def test_what_stands_behind_a_printed_rule_is_no_facing_page(self):
+        """Side notes, the outer column of a table and a frame: a rule does not fade, and the scan cuts nothing off."""
+        page = _page()
+        page[page > 200] = 254
+        notes = np.full_like(page, 254)
+        notes[:, 240:] = page[:, 100:1260]
+        notes[200:1800:2, 40:180] = cv2.resize(page[200:1800:2, 180:460], (140, 800))
+        double = notes.copy()
+        double[60:1940, 205:208] = double[60:1940, 215:218] = 30
+        thick = notes.copy()
+        thick[60:1940, 200:214] = 30
+        table = page.copy()
+        table[100:1900:50] = 30
+        table[100:1900, 1225:1228] = table[100:1900, 1234:1237] = 30
+        frame = page.copy()
+        cv2.rectangle(frame, (60, 60), (1340, 1940), 30, 3)
+        cv2.rectangle(frame, (72, 72), (1328, 1928), 30, 8)
+        columns = page.copy()
+        columns[:, 670:730] = 254
+        columns[180:1830, 698:702] = 30
+        for name, drawn in (("notes", notes), ("double rule", double), ("thick rule", thick), ("table", table),
+                            ("frame", frame), ("two columns", columns)):
+            with self.subTest(name):
+                self.assertTrue(np.array_equal(clear_facing_page(drawn), drawn))
+                turned = rotate(drawn, 1.0)
+                self.assertTrue(np.array_equal(clear_facing_page(turned), turned))
+
+    def test_a_corner_of_the_table_may_reach_inside(self):
+        page = _page()
+        page[:, :100] = 12
+        page[1880:] = 12
+        page[295:310, 100:215] = 12  # past the outer 15% of the width
+        self.assertGreater(int(np.percentile(clear_bed(page)[:, :100], 2)), 200)
+        page[400:1500, 100:700] = 12  # a picture printed to the edge
+        self.assertTrue(np.array_equal(clear_bed(page), page))
 
     def test_print_cut_off_at_the_scans_edge_is_kept(self):
         page = _page()
