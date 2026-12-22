@@ -285,3 +285,16 @@ draft transcriptions to cross-check against Tesseract and Kraken. The rules:
 - the key is read from the environment variable `GEMINI_API_KEY`, never written to files or logs;
 - only from offline tools, never under the `local` profile;
 - plain HTTP from the standard library, with a generic User-Agent.
+
+## Unfinished work (2026-12-22, evening)
+
+- **White paper (stage 1), branch `preprocess-fidelity`: do not land a3b998304c.** Its `clear_edges` takes a staff line
+  near the foot of a page for the edge of a leaf and clears the print below it (Missale 1962 p. 318 lost a line; 8 of 46
+  sampled pages of that book, 2 of 68 of the 1852 Missale). The dev books do not show it. A fix with a test is written in
+  the branch's worktree, not committed yet. The run `wp-dev` still uses the faulty rule: compare the old and new rule on
+  the dev pages, then reread the books that change. Every clearing step is to be checked on the missal samples too.
+- **Captions beside text:** `shared/engines/captions.py` and `tests/test_captions.py` are in the working tree, not
+  committed. The rule passes on drawn pages; it is not connected to `tesseract.py` and has not been tried on scans. Next:
+  look for such places on the dev pages (CPUs 0-9 only), then read each side alone. Cases: Krafft 162, Versluys 18 and 20.
+  CER shows little of it, because a caption counts as wrong wherever the gold puts it elsewhere: compare its text as well.
+- **Margins of finished pages:** measured, not built, waits for the maintainer (`runs/experiments/margins/notes.md`).
