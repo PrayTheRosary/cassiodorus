@@ -660,11 +660,14 @@ errors and one by 1.
 puts such blocks right: of two blocks about equally wide and over each other, the upper one comes first. Blocks side by
 side keep layout's order, and so does a block across two columns: moving those spoiled a newspaper (0.87% → 4.49%). Two
 dev pages and four of the new books' changed, no book got worse (dev 3.453% → 3.447%, Marinetti 1.38% → 0.61%).
+A block that another one of its column stands between is cut apart first: layout made one block of the first lines of a
+page of Krafft and a speck at its foot, and read it last.
 
 Numbers under each other can also belong to the text: the page numbers of a table of contents, the figures of a table.
 Line numbers count lines, so they never stand on neighbouring rows, nor rise faster than the lines between them. A
 column of three or more numbers that mostly does either is text, and each number goes into the row it is printed on
-(layout often reads such a column as blocks of its own). Before, a contents page of the Fraktur book Krafft lost all of
+(layout often reads such a column as blocks of its own). The distance between rows is taken inside each block, since the
+rows of two columns may lie between each other. Before, a contents page of the Fraktur book Krafft lost all of
 its 82 page numbers this way. On dev four books got better and none worse (core 3.441% → 3.426%); verse numbers stay out.
 Of the new books only a page of trade tables changed. Its score got worse (the core 5.731% → 5.745%), since its
 transcription gives the tables in another order, but 27 of the 28 numbers moved are now on the row they are printed on. The

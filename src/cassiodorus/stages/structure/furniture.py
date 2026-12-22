@@ -18,7 +18,7 @@ from statistics import median
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import FURNITURE, TEXT_REGIONS, Book, Box, Line, Page, Region, RegionType, enclosing
-from .order import order_columns
+from .order import cut_apart, order_columns
 from .sidenotes import place_side_notes
 
 NUMBER = re.compile(r"^[\[\(\-–—*.\s]*(\d{1,4}|[ivxlcdmIVXLCDM]{1,8})[\]\)\-–—*.\s]*$")
@@ -189,11 +189,13 @@ def _margin_numbers(lines: list[Line]) -> list[str]:
             and (ln.box.x >= right - height or ln.box.right <= left + height)]
 
 
-def _pitch(lines: list[Line]) -> float:
-    """The usual distance from a row to the next."""
-    height = median(ln.box.h for ln in lines)
-    ys = [min(ln.box.y for ln in row) for row in _rows(lines)]
-    steps = [b - a for a, b in zip(ys, ys[1:]) if 0.5 * height < b - a < 2 * height]
+def _pitch(regions: list[Region]) -> float:
+    """The usual distance from a row to the next, inside a block: the rows of two columns may lie between each other."""
+    height = median(ln.box.h for r in regions for ln in r.lines)
+    steps = []
+    for region in regions:
+        ys = [min(ln.box.y for ln in row) for row in _rows(region.lines)]
+        steps += [b - a for a, b in zip(ys, ys[1:]) if 0.5 * height < b - a < 2 * height]
     return median(steps) if steps else 1.2 * height
 
 
@@ -297,7 +299,7 @@ def mark_furniture(page: Page, top: float | None = None, capitals: bool = False)
         page = replace(page, regions=[by_id.get(r.id, r) for r in page.regions])
     lines = [ln for r in text_regions for ln in r.lines if ln.id not in found]
     numbers = [ln for ln in lines if ln.id in split or LINE_NUMBER.match(ln.text)]
-    pitch = _pitch(lines) if numbers else 0.0
+    pitch = _pitch(text_regions) if numbers else 0.0
     in_text = [column for column in _columns(numbers) if not _counts_lines(column, pitch)]
     joined = text_regions
     for column in in_text:
@@ -323,7 +325,7 @@ def mark_furniture(page: Page, top: float | None = None, capitals: bool = False)
                                     confidence=region.confidence, provenance=list(region.provenance)))
                   for j, ln in enumerate(moved)]
         if kept:
-            pieces.append((kept[0].box.y, replace(region, lines=kept)))
+            pieces.append((kept[0].box.y, replace(region, lines=kept, box=enclosing([ln.box for ln in kept]))))
         new_regions.extend(r for _, r in sorted(pieces, key=lambda p: p[0]))
     middle = median(ln.box.y for ln in lines)  # furniture above the text block's middle opens the page
     ordered = sorted(new_regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
@@ -341,5 +343,5 @@ class FurnitureRules:
 
     def analyze(self, book: Book, workspace: Workspace) -> Book:
         top, capitals = book_top(book), _capital_headers(book)
-        return replace(book, pages=[place_side_notes(order_columns(mark_furniture(page, top, capitals)[0])[0])[0]
-                                    for page in book.pages])
+        marked = (mark_furniture(page, top, capitals)[0] for page in book.pages)
+        return replace(book, pages=[place_side_notes(order_columns(cut_apart(page))[0])[0] for page in marked])

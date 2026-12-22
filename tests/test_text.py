@@ -11,7 +11,7 @@ from cassiodorus.offline.evaluation.scoring import adjust, levenshtein, score_pa
 from cassiodorus.offline.evaluation.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
 from cassiodorus.shared.model import Box, Line, Page, PageImages, Region, RegionType, Word, enclosing
 from cassiodorus.stages.structure.furniture import mark_furniture
-from cassiodorus.stages.structure.order import order_columns
+from cassiodorus.stages.structure.order import cut_apart, order_columns
 from cassiodorus.stages.structure.sidenotes import place_side_notes
 from cassiodorus.offline.training.lines import align_lines
 
@@ -165,6 +165,24 @@ class FurnitureTest(unittest.TestCase):
         self.assertEqual(read(left, across, right), [left, across, right])
         self.assertEqual(read(right, left), [right, left])
 
+    def test_a_block_that_others_stand_between_is_cut_apart(self):
+        """The top of a page and a mark at its foot, made one block by layout and read last."""
+        def block(i: int, *ys: int) -> Region:
+            lines = [_line(10 * i + k, y, f"Zeile {y}") for k, y in enumerate(ys)]
+            return Region(f"r{i}", RegionType.TEXT, enclosing([ln.box for ln in lines]), lines, reading_order=i)
+
+        page = Page(0, 2000, 3000, 300.0, PageImages("m.png"),
+                    regions=[block(0, 500, 570, 640), block(1, 900, 970), block(2, 200, 270, 2400)])
+        after = order_columns(cut_apart(page))[0]
+        self.assertEqual([ln.text for r in sorted(after.regions, key=lambda r: r.reading_order) for ln in r.lines],
+                         [f"Zeile {y}" for y in (200, 270, 500, 570, 640, 900, 970, 2400)])
+        self.assertEqual(len({r.id for r in after.regions}), 4)
+        self.assertIs(cut_apart(after), after)
+        # a side note stands level with the lines, not between them
+        beside = replace(block(1, 545), box=Box(1500, 545, 200, 50))
+        page = replace(page, regions=[block(0, 500, 570, 640), beside])
+        self.assertIs(cut_apart(page), page)
+
     def test_a_speck_under_a_header_does_not_hide_it(self):
         body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
 
@@ -246,6 +264,15 @@ class FurnitureTest(unittest.TestCase):
         self.assertEqual(self._read(rows, *([n] for n in reversed(numbers))), (whole, 0))
         one_line = [replace(t, words=t.words + n.words, box=t.box.union(n.box)) for t, n in zip(rows, numbers)]
         self.assertEqual(self._read(one_line), (whole, 0))
+
+    def test_two_columns_of_contents_whose_rows_lie_between_each_other(self):
+        columns = []
+        for c, (x, y) in enumerate([(100, 500), (1500, 535)]):
+            columns.append([_line(100 * c + i, y + 70 * i, f"Titel {c}{i} des Buches", x=x) for i in range(6)])
+            columns.append([_line(100 * c + 50 + i, y + 70 * i, str(84 + i // 2), x=x + 1000) for i in range(6)])
+        lines, moved = self._read(*columns)
+        self.assertEqual(moved, 0)
+        self.assertEqual(lines, [f"Titel {c}{i} des Buches {84 + i // 2}" for c in (0, 1) for i in range(6)])
 
     def test_entries_of_several_lines_have_numbers_that_rise_faster_than_lines(self):
         rows = [_line(i, 500 + 70 * i, "Eine Zeile der Uebersicht") for i in range(13)]
