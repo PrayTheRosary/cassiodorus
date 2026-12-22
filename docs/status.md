@@ -31,7 +31,7 @@ Handover, 2026-12-21. Read this before picking up work; [pipeline.md](pipeline.m
   - Fonts: the lab scripts in `runs/fontlab/` (git-ignored). `exp.sh NAME SED` runs the three dev
     books; `bookcheck.sh` and `full.sh` run other books and the Missale.
   - CER of later stages only: `cassiodorus bench --name NEW --same-as OLD --from 4` reruns stages 4 on, on
-    copies of OLD's work folders. The baseline is `runs/bench/arch-stop`.
+    copies of OLD's work folders. The baseline is `runs/bench/base-1222b`.
   - Fonts: the same with `--typeset --set typography.fonts=1` gives line ink IoU per book.
 
 ## Large books
@@ -83,13 +83,15 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
 3. **Errors on dev by cause** (2026-12-22, `runs/bench/arch-stop`; script: `runs/experiments/triage/triage.py RUN OUT`).
    12 of the 850 core pages held 13% of the errors only because their transcription leaves out a table or a passage;
    they are no longer scored (pipeline.md, "Measuring"). Core CER 4.405% on 850 pages is 3.894% on the 838 left.
+   Since then the gold also leaves out editors' notes and repeated footnotes: the same output scores 3.651% → 3.534%.
+   **The baseline is now `runs/bench/base-1222b` (836 pages, core 3.534%).** Compare only runs scored by the same rules.
    - *Pataky* has 57% of what remains, at 27% CER. Its scan is damaged: lossy compression swapped letters for
      look-alikes ("6ia Jugend"), and 72 regions were left as images because nothing read them with confidence. Look at
      the other books by themselves (24,652 errors) or its noise hides every change. A better scan would be a
      decision for the maintainer.
    - Of the other books' errors, 22% are misread letters, 22% lost text, 15% extra text, 14% text in the wrong place,
      10% garbled stretches; punctuation, digits, accents, spaces and case make up the rest.
-   - Lost text: the Vietnamese book, and notes by Wikisource's editors that were never printed (*Prosector*).
+   - Lost text: the Vietnamese book.
    - Wrong place: captions beside text (Krafft), columns (the Marburg newspaper). Side notes (*Documenti principali*)
      were the largest part and are now read beside their paragraphs: core 3.886% → 3.798%.
 4. **Decoration step (task #22)**: measured on dev (2026-12-22), and it stays on. Off, 18 pages get slightly worse; on, it

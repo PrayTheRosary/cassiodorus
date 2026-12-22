@@ -77,6 +77,33 @@ class GoldTest(unittest.TestCase):
         gold = wikisource_gold(full, body)
         self.assertEqual((gold.body, gold.furniture), ("Erste\nZweite Zeile", "116\nHamilton."))
 
+    def test_a_note_ends_where_the_page_turns(self):
+        html = ('<p>In Petrarca</p><ol><li><span class="reference-text">erat mihi exiguum <span class="PageNumber">'
+                '[<b>422</b>]</span> atque <i>ambiguum</i></span></li><li><span class="reference-text">Ebenda.</span>'
+                '</li></ol><p><span class="PageNumber">[423]</span> Text</p>')
+        self.assertEqual(html_to_text(html), "In Petrarca\nerat mihi exiguum\nEbenda.\n[423] Text")
+
+    def test_notes_by_the_wiki_s_editors_are_not_print(self):
+        notes = ('<ol class="references"><li id="cite&#95;note-1"><span class="reference-text">Siehe S. 3.</span></li>'
+                 '</ol>{}<ol class="references"><li id="cite&#95;note-2"><span class="reference-text">Ein Teil des '
+                 'Mittelhirns</span></li></ol>')
+        heading = '<h2 id="Anmerkungen_(Wikisource)">Anmerkungen (Wikisource)</h2>'
+        gold = wikisource_gold("<p>Vierter Ventrikel</p>" + notes.format(heading), "<p>Vierter Ventrikel</p>"
+                               + notes.format(""))
+        self.assertEqual((gold.body, gold.furniture), ("Vierter Ventrikel\nSiehe S. 3.", ""))
+
+    def test_a_passage_transcribed_on_another_wiki_is_left_out(self):
+        gold = wikisource_gold('<p><span class="iwpage lang-es" lang="es"></span></p><p>Dilecte Fili</p>', None)
+        self.assertEqual((gold.body, gold.left_out), ("Dilecte Fili", "a passage in another language"))
+
+    def test_a_footnote_given_at_each_of_its_marks_is_printed_once(self):
+        note = '<note place="foot" n="1)">C. F. Mueller, Die Pferdezucht.</note>'
+        pages = tei_pages(f"""<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><body>
+            <pb facs="#f0001"/><p>Die Racen{note}. Das Pferd{note}.</p>
+            <pb facs="#f0002"/><p>Der Kopf{note}.</p></body></text></TEI>""".encode())
+        self.assertEqual(pages[1].body, "Die Racen. Das Pferd.\nC. F. Mueller, Die Pferdezucht.")
+        self.assertEqual(pages[2].body, "Der Kopf.\nC. F. Mueller, Die Pferdezucht.")
+
     def test_word_split_across_pages_counts_where_printed(self):
         self.assertEqual(split_word_adjust("ging zum Fenster. Unwillkürlich", "ging zum Fenster. Unwill-",
                                            None, "drehte er sich um"), "ging zum Fenster. Unwill-")

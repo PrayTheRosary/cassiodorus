@@ -24,6 +24,10 @@ _BLOCK = {"p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "tab
 _SKIP_CLASSES = ("prp-page-qualityheader", "mw-editsection", "reference-text-hidden", "noprint", "ws-noexport",
                  "mw-empty-elt", "mw-cite-backlink", "mw-ext-cite-error",
                  "Annotation")  # the last: notes by Wikisource's editors, not print
+_ELSEWHERE = "iwpage"  # an empty element: this passage is transcribed on another language's Wikisource
+_REFERENCE, _PAGE_TURN = "reference-text", "PageNumber"  # a note's text; the mark where a note goes on to the next page
+# German Wikisource's heading over its editors' own notes, and what follows it up to the next heading
+_EDITORS_NOTES = re.compile(r'<h\d id="(Anmerkungen_\(Wikisource\))".*?(?=<h\d |\Z)', re.S)
 _VOID = {"br", "hr", "img", "meta", "link", "input", "wbr", "col", "area", "base", "source"}
 
 
@@ -36,24 +40,34 @@ def _caps(text: str) -> str:
 
 
 class _HtmlText(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, unprinted: frozenset[str]) -> None:
         super().__init__(convert_charrefs=True)
+        self.unprinted = unprinted  # ids of elements that are not on the printed page
         self.out: list[str] = []
         self.skip_depth = 0
         self.caps_depth = 0
         self.stack: list[tuple[bool, bool]] = []  # per open element: (starts a skipped subtree, sets small caps)
+        self.reference = 0  # how many elements were open around the note being read; 0 outside notes
+        self.elsewhere = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         cls = a.get("class") or ""
+        self.elsewhere = self.elsewhere or _ELSEWHERE in cls.split()
         style = (a.get("style") or "").replace(" ", "").lower()
         skip = (any(c in cls.split() for c in _SKIP_CLASSES) or "display:none" in style
-                or tag in ("style", "script"))
+                or tag in ("style", "script") or a.get("id") in self.unprinted)
         caps = "font-variant:small-caps" in style or bool(_SMALL_CAPS_CLASSES & set(cls.split()))
         if tag in _BLOCK:
             self.out.append("\n")
         if tag in _VOID:
             return
+        if _REFERENCE in cls.split():
+            self.reference = len(self.stack) + 1
+        elif _PAGE_TURN in cls.split() and 0 < self.reference <= len(self.stack):
+            _, outer = self.stack[self.reference - 1]  # the rest of the note is printed on the next page
+            self.skip_depth += not self.stack[self.reference - 1][0]
+            self.stack[self.reference - 1] = (True, outer)
         self.stack.append((skip, caps))
         self.skip_depth += skip
         self.caps_depth += caps
@@ -67,10 +81,22 @@ class _HtmlText(HTMLParser):
             skip, caps = self.stack.pop()
             self.skip_depth -= skip
             self.caps_depth -= caps
+            if len(self.stack) < self.reference:
+                self.reference = 0
 
     def handle_data(self, data):
         if not self.skip_depth:
             self.out.append(_caps(data) if self.caps_depth else data)
+
+
+def _read_html(html: str, unprinted: frozenset[str] = frozenset()) -> tuple[str, bool]:
+    """Visible text of rendered wiki HTML, and whether part of the page is transcribed elsewhere."""
+    parser = _HtmlText(unprinted)
+    parser.feed(html)
+    parser.close()
+    text = "".join(parser.out).replace("\xa0", " ")
+    lines = [" ".join(line.split()) for line in text.split("\n")]
+    return "\n".join(line for line in lines if line), parser.elsewhere
 
 
 def html_to_text(html: str) -> str:
@@ -79,12 +105,7 @@ def html_to_text(html: str) -> str:
     Small capitals come out as capitals: the transcription stores them as lower case with a style,
     but the page prints capitals, and that is what a reader (and OCR) sees.
     """
-    parser = _HtmlText()
-    parser.feed(html)
-    parser.close()
-    text = "".join(parser.out).replace("\xa0", " ")
-    lines = [" ".join(line.split()) for line in text.split("\n")]
-    return "\n".join(line for line in lines if line)
+    return _read_html(html)[0]
 
 
 @dataclass
@@ -96,15 +117,25 @@ class PageGold:
     left_out: str = ""  # what the transcription itself says it does not hold ("a table"); "" when complete
 
 
+def _editors_notes(full_html: str) -> frozenset[str]:
+    """Ids of the heading over the notes that Wikisource's editors wrote, and of those notes."""
+    found = _EDITORS_NOTES.search(full_html)
+    if found is None:
+        return frozenset()
+    return frozenset({found[1], *(html.unescape(i) for i in re.findall(r'<li id="([^"]+)"', found[0]))})
+
+
 def wikisource_gold(full_html: str, body_html: str | None) -> PageGold:
     """Gold from the whole rendered page and, when fetched, the body rendered alone.
 
     Furniture is what the header and footer sections add: the lines of the whole page not in the body.
     """
-    full = html_to_text(full_html)
+    unprinted = _editors_notes(full_html)
+    full, elsewhere = _read_html(full_html, unprinted)
+    left_out = "a passage in another language" if elsewhere else ""
     if body_html is None:
-        return PageGold(full)
-    body = html_to_text(body_html)
+        return PageGold(full, left_out=left_out)
+    body, _ = _read_html(body_html, unprinted)
     remaining = body.split("\n")
     furniture = []
     for line in full.split("\n"):
@@ -112,7 +143,7 @@ def wikisource_gold(full_html: str, body_html: str | None) -> PageGold:
             remaining.remove(line)
         else:
             furniture.append(line)
-    return PageGold(body, "\n".join(furniture))
+    return PageGold(body, "\n".join(furniture), left_out)
 
 
 TEI = "{http://www.tei-c.org/ns/1.0}"
@@ -129,11 +160,21 @@ class _TeiPages:
     def __init__(self) -> None:
         self.parts: dict[tuple[int, str], list[str]] = {}
         self.left_out: dict[int, str] = {}
+        self.notes: set[tuple[int, str]] = set()  # footnotes written, by page
         self.page: int | None = None
 
     def write(self, text: str, stream: str) -> None:
         if self.page is not None and text:
             self.parts.setdefault((self.page, stream), []).append(text)
+
+    def _is_repeat(self, note: ET.Element) -> bool:
+        """Whether the page already has this footnote: the DTA gives it at each of its marks, print gives it once."""
+        text = " ".join("".join(note.itertext()).split())
+        if self.page is None or not text or note.get("place") not in ("foot", "end"):
+            return False
+        seen = (self.page, text) in self.notes
+        self.notes.add((self.page, text))
+        return seen
 
     def walk(self, el: ET.Element, stream: str) -> None:
         tag = el.tag.removeprefix(TEI)
@@ -152,7 +193,7 @@ class _TeiPages:
             kept = next((c for c in el if c.tag.removeprefix(TEI) in ("sic", "abbr", "orig")), None)
             if kept is not None:
                 self.walk_children(kept, stream)
-        elif tag == "note" and el.get("type") == "editorial":
+        elif tag == "note" and (el.get("type") == "editorial" or self._is_repeat(el)):
             pass
         elif tag in ("teiHeader", "figDesc", "gap", "milestone", "anchor"):
             pass

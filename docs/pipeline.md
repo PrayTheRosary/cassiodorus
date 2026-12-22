@@ -618,7 +618,10 @@ folders, and `--typeset` also compiles the pages and scores each text line's ink
 
 `cassiodorus bench` runs stages 0-5 on gold pages of corpus books and scores body text and page
 furniture separately with strict and adjusted character error rates; "perfect" means zero adjusted
-errors. Pages whose transcription says it leaves something out (an empty TEI table, a `gap`) are not scored: what
-we read there would count as errors. Until 2026-12-22 they were, 12 of the 850 core dev pages with 13% of the errors:
+errors. Gold is the text printed on the page, so `offline/evaluation/gold.py` drops what a transcription adds: notes
+by Wikisource's editors (under the heading "Anmerkungen (Wikisource)"), the part of a footnote printed on the next page
+(German Wikisource marks where it turns), and the DTA's repeats of a footnote at each of its marks. Pages whose
+transcription says it leaves something out (an empty TEI table, a `gap`, a passage kept on another language's
+Wikisource) are not scored: what we read there would count as errors. Until 2026-12-22 they were, 12 of the 850 core dev pages with 13% of the errors:
 a core CER of 4.405% then is 3.894% now. Work happens on the dev split; the test split is scored only at checkpoints. See the README's
 Corpus, Training and Scoring sections.
