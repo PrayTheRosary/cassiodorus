@@ -12,7 +12,7 @@ from cassiodorus.offline.evaluation.gold import html_to_text, tei_pages, wikisou
 from cassiodorus.shared.model import (FURNITURE, Book, Box, Line, Page, PageImages, Region, RegionType, Word,
                                        enclosing)
 from cassiodorus.stages.structure.furniture import FurnitureRules, mark_furniture
-from cassiodorus.stages.structure.order import cut_apart, order_columns
+from cassiodorus.stages.structure.order import cut_apart, join_split_lines, order_columns
 from cassiodorus.stages.structure.sidenotes import place_side_notes
 from cassiodorus.offline.training.lines import align_lines
 
@@ -189,6 +189,25 @@ class FurnitureTest(unittest.TestCase):
         beside = replace(block(1, 545), box=Box(1500, 545, 200, 50))
         page = replace(page, regions=[block(0, 500, 570, 640), beside])
         self.assertIs(cut_apart(page), page)
+
+    def test_a_line_torn_in_two_is_made_whole(self):
+        def join(*pieces: Line, first: str = "Un cri se fit") -> list[list[str]]:
+            """A column of five lines, whose third was torn, and the pieces, each a block of its own."""
+            texts = ["une ligne entiere de la colonne", "encore une ligne de la colonne", first, "ligne quatre", "fin"]
+            column = [_line(i, 500 + 60 * i, t) for i, t in enumerate(texts)]
+            blocks = [column, *([piece] for piece in pieces)]
+            page = Page(0, 3000, 3000, 300.0, PageImages("m.png"), regions=[
+                Region(f"r{n}", RegionType.TEXT, enclosing([ln.box for ln in lines]), lines, reading_order=n)
+                for n, lines in enumerate(blocks)])
+            return [[ln.text for ln in r.lines] for r in join_split_lines(page)[0].regions]
+
+        after = 100 + 40 * len("Un cri se fit") + 40
+        self.assertEqual(join(_line(9, 625, "Sans doute, l'un", after))[0][2], "Un cri se fit Sans doute, l'un")
+        self.assertEqual(join(_line(9, 625, "Un", 100), first="cri se fit")[1:], [["Un"]])  # over it, not beside it
+        self.assertEqual(len(join(_line(9, 625, "102", after + 300))), 2)  # a table's figure stands farther off
+        self.assertEqual(len(join(_line(9, 620, "Note", 1500))), 2)  # outside the column: a side note
+        tall = replace(_line(9, 500, "M", after), box=Box(after, 500, 40, 240))  # a smear beside several lines
+        self.assertEqual(len(join(tall)), 2)
 
     def test_a_speck_under_a_header_does_not_hide_it(self):
         body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
