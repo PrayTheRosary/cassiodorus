@@ -9,7 +9,8 @@ drop caps. Then, per page:
   them beside the decoration (a running title under a head band) are read alone, or stay an image of their own;
 - the line beside a drop cap is read again from the cap's edge when Tesseract swallowed its first
   word into the cap (the "F" of "Fratres" read as "P" over "Ratres:");
-- all the decoration becomes one figure region, a transparent image of its ink.
+- pictures become figure regions of their own, shown whole but for the words printed in them, which stay text;
+- all the other decoration becomes one figure region, a transparent image of its ink.
 
 Then, over the book, each drop cap's letter is chosen: the letter that, put before the first word of
 the line beside it, makes a word the book prints elsewhere, weighted by how often it does and by
@@ -48,6 +49,10 @@ HINT_WEIGHT = 2  # each read of the cap that names a letter adds this many times
 CAP_HEIGHT = 64  # a cap is read alone at this height in pixels, which Tesseract reads best
 LEADING_LETTERS = re.compile(r"[^\W\d_]+")
 BESIDE = "-beside"  # in the id of a region made of the letters beside decoration
+PAPER = 90  # percentile of a page's brightness that is its paper
+LIGHT = 0.7  # share of the paper's brightness that what is around a printed word has at least...
+NEARBY = 6  # ...the paper being the brightest spot within this many line heights...
+CERTAIN = 0.9  # ...unless it was read with this confidence: white letters on black
 
 
 @dataclass(frozen=True)
@@ -199,19 +204,64 @@ def _filled(mask: np.ndarray, gray: np.ndarray, words: list[Box], line_height: f
     return np.where(inside & (amount > 1e-6) & (gray < (tone + paper) / 2), 255, mask).astype(np.uint8)
 
 
+def _shading(words: list[tuple[Box, str, float]], gray: np.ndarray, line_height: float) -> list[bool]:
+    """Which words are shading in a picture, read as letters: a printed word has paper around it, these have not. The
+    paper is the brightest there is near the word, so that a page under a shadow keeps its text."""
+    step = max(1, round(line_height / 8))
+    small = cv2.resize(gray, None, fx=1 / step, fy=1 / step, interpolation=cv2.INTER_AREA)
+    k = round(2 * NEARBY * line_height / step) | 1
+    paper = cv2.dilate(cv2.blur(small, (3, 3)), np.ones((k, k), np.uint8))
+    m = max(1, round(0.25 * line_height / step))
+    out = []
+    for box, _, confidence in words:
+        x0, y0, x1, y1 = (round(v / step) for v in (box.x, box.y, box.right, box.bottom))
+        y, x = max(y0 - m, 0), max(x0 - m, 0)
+        around = small[y:y1 + m, x:x1 + m]
+        ring = np.ones(around.shape, bool)
+        ring[y0 - y:y1 - y, x0 - x:x1 - x] = False
+        level = paper[min(max((y0 + y1) // 2, 0), small.shape[0] - 1), min(max((x0 + x1) // 2, 0), small.shape[1] - 1)]
+        out.append(confidence < CERTAIN and bool(ring.any()) and float(np.median(around[ring])) < LIGHT * float(level))
+    return out
+
+
+def _picture_regions(page: Page, deco: Decoration, workspace: Workspace) -> list[Region]:
+    """A figure region for each picture: its box of the cleaned grayscale image on white paper, transparent where a
+    word of the text stands."""
+    gray = cv2.imread(str(workspace.abs(page.images.gray)), cv2.IMREAD_GRAYSCALE) if deco.pictures else None
+    if gray is None or gray.shape != deco.mask.shape:
+        return []
+    words = [w.box for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines for w in ln.words]
+    paper = max(float(np.percentile(gray[::4, ::4], PAPER)), 1.0)
+    regions = []
+    for n, b in enumerate(deco.pictures):
+        tone = np.rint(np.minimum(gray[b.y:b.bottom, b.x:b.right] * (255.0 / paper), 255.0)).astype(np.uint8)
+        alpha = np.full(tone.shape, 255, np.uint8)
+        for w in words:
+            alpha[max(w.y - b.y, 0):max(w.bottom - b.y, 0), max(w.x - b.x, 0):max(w.right - b.x, 0)] = 0
+        path = workspace.page_dir(page.index) / f"picture{n}.png"
+        cv2.imwrite(str(path), cv2.merge([tone, tone, tone, alpha]))
+        regions.append(Region(f"p{page.index:04d}-picture{n}", RegionType.FIGURE, b, fallback_image=workspace.rel(path),
+                              fallback_reason="picture", provenance=[Provenance("recognize", "opencv-decoration")]))
+    return regions
+
+
 def _layer(page: Page, deco: Decoration, workspace: Workspace,
            line_height: float) -> tuple[Region, np.ndarray] | None:
-    """The page's decoration as one figure region: its ink from the cleaned grayscale image, transparent
-    elsewhere, so that it can lie over or under the text without hiding any. Also what of the page it shows."""
-    ys, xs = np.nonzero(deco.mask)
+    """The page's decoration but its pictures as one figure region: its ink from the cleaned grayscale image,
+    transparent elsewhere, so that it can lie over or under the text without hiding any. Also what of the page it
+    shows."""
+    own = deco.mask.copy()
+    for b in deco.pictures:
+        own[b.y:b.bottom, b.x:b.right] = 0
+    ys, xs = np.nonzero(own)
     if not len(xs):
         return None
     box = Box(int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1))
     gray = cv2.imread(str(workspace.abs(page.images.gray)), cv2.IMREAD_GRAYSCALE)
-    if gray is None or gray.shape != deco.mask.shape:
+    if gray is None or gray.shape != own.shape:
         return None
     words = [w.box for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines for w in ln.words]
-    mask = _filled(deco.mask, gray, words, line_height)
+    mask = _filled(own, gray, words, line_height)
     alpha = cv2.dilate(mask, np.ones((3, 3), np.uint8))[box.y:box.bottom, box.x:box.right]
     tone = np.where(alpha > 0, gray[box.y:box.bottom, box.x:box.right], 255).astype(np.uint8)  # an even ground is small
     path = workspace.page_dir(page.index) / "decoration.png"
@@ -252,7 +302,11 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
     if bilevel is None or line_height <= 0:
         return page, [], 0
     words = [(w.box, w.text, w.confidence) for ln in lines for w in ln.words]
-    deco = find_decoration(bilevel, line_height, words, [(ln.box, len(ln.words)) for ln in lines])
+    gray = cv2.imread(str(workspace.abs(page.images.gray)), cv2.IMREAD_GRAYSCALE) if page.images.gray else None
+    shading = _shading(words, gray, line_height) if gray is not None else [False] * len(words)
+    of_line = iter(shading)
+    printed = [(ln.box, sum(not next(of_line) for _ in ln.words)) for ln in lines]
+    deco = find_decoration(bilevel, line_height, [w for w, no in zip(words, shading) if not no], printed)
     if not np.any(deco.mask):
         return page, [], 0
     ink = bilevel < 128
@@ -291,12 +345,17 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
             line_id = line.id
         page_read = hints.get(cap, (0, ""))[1]
         caps.append(Cap(page.index, cap, line_id, tuple(r for r in [page_read, *_read_cap(bilevel, cap, list(models))] if r)))
+    pictures = _picture_regions(replace(page, regions=regions), deco, workspace)
+    if len(pictures) < len(deco.pictures):
+        deco.pictures.clear()  # no image to cut them from: their ink stays in the layer
     layer = _layer(replace(page, regions=regions), deco, workspace, line_height)
-    if layer is not None:
-        region, shown = layer
+    if layer is not None or pictures:
+        shown = layer[1] if layer is not None else np.zeros(ink.shape, bool)
+        for picture in deco.pictures:
+            shown[picture.y:picture.bottom, picture.x:picture.right] = True
         # the layer may hold more than the decoration found, such as words between staves: no image twice
         regions = [r for r in regions if BESIDE not in r.id or r.lines or _letters(ink & ~shown, r.box, line_height)]
-        regions.append(region)
+        regions += [*pictures, *([layer[0]] if layer is not None else [])]
     return replace(page, regions=regions), caps, dropped
 
 

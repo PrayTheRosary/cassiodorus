@@ -14,9 +14,9 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, with_initial
 from cassiodorus.stages.assets.opencv import OpenCvCropper
-from cassiodorus.stages.recognize.decorate import (_beside, _filled, _letters, _misread_cap, cap_letter,
-                                                   decorate_page, fold)
-from cassiodorus.stages.recognize.ornaments import find_decoration
+from cassiodorus.stages.recognize.decorate import (_beside, _filled, _layer, _letters, _misread_cap, _picture_regions,
+                                                   _shading, cap_letter, decorate_page, fold)
+from cassiodorus.stages.recognize.ornaments import Decoration, find_decoration
 
 LH = 40  # line height of the synthetic page
 
@@ -87,6 +87,91 @@ class DecorationTest(unittest.TestCase):
         b = words[5][0]
         self.assertEqual(int(deco.mask[b.y:b.bottom, b.x:b.right].max()), 0)
 
+    def test_a_picture_is_shown_whole(self):
+        img, words = _page()
+        cv2.ellipse(img, (500, 700), (200, 160), 0, 0, 360, 0, 5)  # a dark body: only its outline is ink
+        rng = np.random.default_rng(1)
+        for x, y in rng.integers((285, 525), (330, 875), (400, 2)):
+            img[y:y + 2, x:x + 2] = 0  # dots beside it, too small to count
+        shading = (Box(420, 650, 90, 32), "wii", 0.4)
+        img[655:675, 425:500] = 0
+        deco = find_decoration(img, LH, [*words, shading], [])
+        (picture,) = deco.pictures
+        self.assertTrue(picture.x <= 290 and picture.right >= 700, picture)
+        self.assertTrue(picture.y <= 540 and picture.bottom >= 860, picture)
+        self.assertTrue((deco.mask[655:675, 425:500] > 0).all())  # so the misread word goes
+        self.assertTrue(all(not deco.mask[b.y:b.bottom, b.x:b.right].any() for b, _, _ in words))
+
+    def test_a_picture_ends_where_the_text_around_it_begins(self):
+        img, words = _page()
+        img[200:291, 100:176] = 255
+        cv2.ellipse(img, (500, 600), (200, 160), 0, 0, 360, 0, 5)
+        for x in range(120, 860, 12):  # dots up to the caption and between its words
+            img[765:830, x:x + 2] = 0
+        caption = [(Box(280 + 140 * k, 800, 110, 32), "verba", 0.9) for k in range(4)]
+        deco = find_decoration(img, LH, [*words, *caption], [(Box(280, 800, 530, 32), 4)])
+        (picture,) = deco.pictures
+        self.assertTrue(765 < picture.bottom <= 800 and picture.x < 200, picture)
+        caption = [(Box(280, 800, 110, 32), "Fig.", 0.9), (Box(420, 800, 390, 32), "1A.", 0.2)]  # one word is enough
+        (picture,) = find_decoration(img, LH, [*words, *caption], [(Box(280, 800, 530, 32), 2)]).pictures
+        self.assertTrue(765 < picture.bottom <= 800, picture)
+
+    def test_shading_is_no_word_but_a_label_is(self):
+        gray = np.full((400, 400), 220, np.uint8)
+        gray[50:200, 50:350] = 80
+        gray[305:325, 155:205] = 40
+        shading, label = Box(150, 100, 60, 30), Box(150, 300, 60, 30)
+        words = [(shading, "wii", 0.7), (label, "Fig.", 0.7), (shading, "WEIN", 0.95)]
+        self.assertEqual(_shading(words, gray, LH), [True, False, False])
+        shadowed = np.rint(gray * np.linspace(1, 0.6, 400)).astype(np.uint8)
+        self.assertEqual(_shading([(Box(330, 300, 60, 30), "Ende", 0.7)], shadowed, LH), [False])
+
+    def test_dark_parts_of_a_picture_beside_text_are_no_caps(self):
+        img, words = _page()
+        img[200:291, 100:176] = 255
+        cv2.ellipse(img, (240, 520), (120, 90), 0, 0, 360, 0, 5)  # a picture, its lower part like a cap...
+        cv2.rectangle(img, (100, 612), (330, 780), 0, 5)
+        cv2.line(img, (240, 605), (240, 615), 0, 5)
+        for n in range(4):  # ...with the caption's lines beside it, and text of its column under it
+            words += [(Box(400 + 140 * k, 615 + 45 * n, 110, 32), "verba", 0.95) for k in range(3)]
+            words.append((Box(100, 820 + 45 * n, 110, 32), "verba", 0.95))
+        for b, _, _ in words[12:]:
+            for c in range(5):
+                cv2.rectangle(img, (b.x + c * 22, b.y + 4), (b.x + c * 22 + 14, b.y + 30), 0, -1)
+        deco = find_decoration(img, LH, words, [])
+        self.assertEqual((deco.caps, len(deco.pictures)), ([], 1))
+        self.assertTrue(deco.pictures[0].y <= 432 and deco.pictures[0].bottom >= 778, deco.pictures)
+
+    def test_a_corner_of_the_page_frame_is_no_picture_but_one_beside_a_column_rule_is(self):
+        img, words = _page()
+        img[200:291, 100:176] = 255
+        h, w = img.shape
+        cv2.line(img, (60, 240), (60, h - 60), 0, 5)  # the frame's lines, up to its corner
+        cv2.line(img, (255, 60), (w - 60, 60), 0, 5)
+        cv2.ellipse(img, (150, 140), (100, 90), 0, 0, 360, 0, 5)
+        cv2.line(img, (w // 2, 100), (w // 2, h - 60), 0, 5)  # the rule between the columns
+        cv2.ellipse(img, (w // 2 + 160, 600), (120, 100), 0, 0, 360, 0, 5)
+        deco = find_decoration(img, LH, [], [])
+        self.assertEqual(len(deco.pictures), 1, deco.pictures)
+        self.assertGreater(deco.pictures[0].x, w // 2)
+        # without level lines (this one and the page's own) the upright one is the edge of the scan, beside a picture
+        img[55:66, 255:] = 255
+        img[30:46] = 255
+        self.assertEqual(len(find_decoration(img, LH, [], []).pictures), 2)
+
+    def test_a_framed_notice_and_a_shadow_at_the_edge_are_no_pictures(self):
+        img, words = _page()
+        cv2.ellipse(img, (450, 700), (300, 200), 0, 0, 360, 0, 6)
+        notice = [(Box(300 + 130 * k, 640 + 50 * n, 110, 32), "verba", 0.9) for k in range(3) for n in range(3)]
+        for b, _, _ in notice:
+            for c in range(5):
+                cv2.rectangle(img, (b.x + c * 22, b.y + 4), (b.x + c * 22 + 14, b.y + 30), 0, -1)
+        self.assertEqual(find_decoration(img, LH, [*words, *notice], []).pictures, [])
+        img, words = _page()
+        img[:, :60] = 255
+        cv2.ellipse(img, (105, 700), (100, 150), 0, 0, 360, 0, 6)  # 5 pixels from the edge of the scan
+        self.assertEqual(find_decoration(img, LH, words, []).pictures, [])
+
     def test_broad_strokes_are_filled_but_not_counters_or_words(self):
         gray = np.full((400, 400), 235, np.uint8)
         gray[100:200, 100:140] = 110  # a broad stem, its inside white in the black-and-white image
@@ -98,6 +183,29 @@ class DecorationTest(unittest.TestCase):
         self.assertTrue((filled[100:200, 100:140] > 0).all())
         self.assertEqual(int(filled[140:160, 210:230].max()), 0)
         self.assertEqual(int(filled[150:170, 146:156].max()), 0)
+
+
+class PictureTest(unittest.TestCase):
+    def test_a_picture_is_a_region_of_its_own_without_the_words_in_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ws = Workspace(Path(folder))
+            gray = np.full((1200, 900), 200, np.uint8)
+            gray[300:700, 200:700] = 90
+            cv2.imwrite(str(ws.page_dir(0) / "gray.png"), gray)
+            word = Word("Fig.", Box(220, 640, 60, 40), 0.9)
+            page = Page(0, 900, 1200, 300.0, PageImages("m", gray=ws.rel(ws.page_dir(0) / "gray.png")),
+                        regions=[Region("r", RegionType.TEXT, word.box, [Line("l", word.box, [word])])])
+            mask = np.zeros((1200, 900), np.uint8)
+            mask[300:304, 200:700] = mask[40:44, 100:800] = 255  # the picture's outline, and a rule
+            deco = Decoration(rules=[Box(100, 40, 700, 4)], pictures=[Box(180, 280, 540, 440)], mask=mask)
+            (region,) = _picture_regions(page, deco, ws)
+            self.assertEqual((region.type, region.box), (RegionType.FIGURE, deco.pictures[0]))
+            image = cv2.imread(str(ws.abs(region.fallback_image)), cv2.IMREAD_UNCHANGED)
+            self.assertEqual((int(image[5, 5, 0]), int(image[5, 5, 3])), (255, 255))  # white paper
+            self.assertTrue(100 < image[200, 200, 0] < 130)  # the dark inside, though it is no ink
+            self.assertEqual(int(image[365:395, 45:95, 3].max()), 0)  # the word stays text
+            layer, shown = _layer(page, deco, ws, LH)
+            self.assertTrue(layer.box.bottom < 60 and not shown[280:720].any())  # and nothing is shown twice
 
 
 class BesideTest(unittest.TestCase):

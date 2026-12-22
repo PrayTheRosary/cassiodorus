@@ -5,6 +5,9 @@ it reads a frame's edges as "|" or "I", an ornament as a low-confidence block, a
 letter, often the wrong one, sometimes swallowing the word beside it. This module finds the decoration
 in the page's ink so that stage 3 can make figure regions of it and leave it out of the text.
 
+A large ornament with no text in it is a picture. Its ink does not show it: the black-and-white image leaves broad dark
+areas white, and the dots of a stippled drawing are too small to count. So a picture is a box, shown whole.
+
 All sizes are in units of the page's text line height, so the rules hold at any resolution.
 """
 
@@ -33,6 +36,9 @@ MISREAD = 0.6  # a word with this share of its ink in decoration was read out of
 WHOLE = 0.5  # what lies inside an ornament larger than this share of the page's width and height is the page
 END_WIDTH, END_HEIGHT = 1.2, 0.5  # a broken-off end of an ornament is this many line heights wide (no letter is)...
 END_GAP = 0.3  # ...tall, and this near
+PICTURE = 4.0  # an ornament at least this many line heights both ways is a picture...
+PICTURE_WORDS = 1  # ...with at most this many well-read words in it (dev: pictures 0 or 1, framed notices 16 to 90)
+PICTURE_EDGE = 0.02  # ...and this share of the page away from its edges, where shadows of the scan are
 
 
 @dataclass
@@ -42,6 +48,7 @@ class Decoration:
     rules: list[Box] = field(default_factory=list)
     ornaments: list[Box] = field(default_factory=list)
     caps: list[Box] = field(default_factory=list)
+    pictures: list[Box] = field(default_factory=list)  # ornaments to be shown whole, with what belongs to them
     mask: np.ndarray | None = None  # ink of all of it, page-sized, uint8 0/255
 
     def boxes(self) -> list[tuple[str, Box]]:
@@ -147,6 +154,84 @@ def _with_ends(ornament: Box, stats: np.ndarray, text: np.ndarray, line_height: 
     return ornament
 
 
+def _well_read(words: list[tuple[Box, str, float]], box: Box) -> int:
+    """How many words read well stand in the box, for the most part."""
+    return sum(1 for b, t, c in words if c >= 0.6 and sum(ch.isalpha() for ch in t) >= 2
+               and _overlap(b, box) >= 0.5 * b.w * b.h)
+
+
+def _is_picture(ornament: Box, shape: tuple[int, int], words: list[tuple[Box, str, float]], line_height: float) -> bool:
+    height, width = shape
+    if min(ornament.w, ornament.h) < PICTURE * line_height:
+        return False
+    if (ornament.x < PICTURE_EDGE * width or ornament.right > (1 - PICTURE_EDGE) * width
+            or ornament.y < PICTURE_EDGE * height or ornament.bottom > (1 - PICTURE_EDGE) * height):
+        return False
+    return _well_read(words, ornament) <= PICTURE_WORDS
+
+
+def _in_frame(ornament: Box, rules: list[Box], shape: tuple[int, int], line_height: float) -> bool:
+    """The ornament is a corner of the frame around the page: an upright and a level line of the frame end in it. (A
+    line between two columns runs past the pictures in them; the edge of the scan beside a picture is one line.)"""
+    m, (height, width) = line_height, shape
+    left, top, right, bottom = ornament.x - m, ornament.y - m, ornament.right + m, ornament.bottom + m
+    upright = any(r.h > WHOLE * height and left <= r.x and r.right <= right
+                  and (top <= r.y <= bottom or top <= r.bottom <= bottom) for r in rules)
+    level = any(r.w > WHOLE * width and top <= r.y and r.bottom <= bottom
+                and (left <= r.x <= right or left <= r.right <= right) for r in rules)
+    return upright and level
+
+
+def _beside_text(box: Box, core: Box, lines: list[Box]) -> Box:
+    """The box, which grew from the picture in it (core), cut back to where the lines of text around the core begin."""
+    left, top, right, bottom = box.x, box.y, box.right, box.bottom
+    for ln in lines:
+        if not _overlap(ln, Box(left, top, right - left, bottom - top)) or _overlap(ln, core):
+            continue
+        # of the cuts that leave the line out, the one that takes least of the box
+        cuts = []
+        if ln.bottom <= core.y:
+            cuts.append(((ln.bottom - top) * (right - left), (left, ln.bottom, right, bottom)))
+        if ln.y >= core.bottom:
+            cuts.append(((bottom - ln.y) * (right - left), (left, top, right, ln.y)))
+        if ln.right <= core.x:
+            cuts.append(((ln.right - left) * (bottom - top), (ln.right, top, right, bottom)))
+        if ln.x >= core.right:
+            cuts.append(((right - ln.x) * (bottom - top), (left, top, ln.x, bottom)))
+        if cuts:
+            left, top, right, bottom = min(cuts)[1]
+    return Box(left, top, right - left, bottom - top)
+
+
+def _pictures(ornaments: list[Box], ink: np.ndarray, text: np.ndarray, words: list[tuple[Box, str, float]],
+              lines: list[Box], rules: list[Box], line_height: float) -> list[Box]:
+    """The pictures among the ornaments, each with the dots, lines and frame around it: ink that is no text and
+    lies within a line height of the rest, up to the next line of text (`lines`)."""
+    found = [b for b in ornaments if _is_picture(b, ink.shape, words, line_height)
+             and not _in_frame(b, rules, ink.shape, line_height)]
+    if not found:
+        return []
+    k = max(3, round(line_height)) | 1
+    free = cv2.bitwise_and(ink, cv2.bitwise_not(text))
+    for ln in lines:
+        if not any(_overlap(ln, b) for b in found):
+            free[ln.y:ln.bottom, ln.x:ln.right] = 0
+    for r in rules:  # the frame around the page is no part of a picture in it
+        if r.h > WHOLE * ink.shape[0]:
+            free[r.y:r.bottom, r.x:r.right] = 0
+    near = cv2.dilate(free, np.ones((k, k), np.uint8))  # pieces a line height apart touch
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(near, connectivity=8)
+    grown = []
+    for b in found:
+        own = np.bincount(labels[b.y:b.bottom, b.x:b.right].ravel())
+        own[0] = 0
+        x, y, w, h, _ = stats[int(own.argmax())]
+        whole = b.union(_box(x + k // 2, y + k // 2, w - 2 * (k // 2), h - 2 * (k // 2)))
+        whole = _beside_text(whole, b, lines)
+        grown.append(whole if _is_picture(whole, ink.shape, words, line_height) else b)
+    return _merge(grown, 0)
+
+
 def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[Box, str, float]],
                     lines: list[tuple[Box, int]] = ()) -> Decoration:
     """Rules, ornaments and drop caps on a page.
@@ -204,7 +289,14 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
             if i and _inside(stats[i], b) and not _in_text(stats[i], text):
                 shown[i] = True
     mask = np.where(shown[labels], 255, rule_mask).astype(np.uint8)
-    return Decoration(rules=rules, ornaments=ornaments, caps=caps, mask=mask)
+    read = [b for b, n in lines if n >= 2 and (text[b.y:b.bottom, b.x:b.right].mean() > 127 or _well_read(real, b))]
+    pictures = _pictures(ornaments, ink, text, real, read, rules, line_height)
+    caps = [c for c in caps if not any(_overlap(c, b) >= 0.5 * c.w * c.h for b in pictures)]
+    printed = _text_mask(ink.shape, words, line_height) if pictures else text  # shading is read as words too, but badly
+    for b in pictures:
+        area = slice(b.y, b.bottom), slice(b.x, b.right)
+        mask[area] |= cv2.bitwise_and(ink[area], cv2.bitwise_not(printed[area]))
+    return Decoration(rules=rules, ornaments=ornaments, caps=caps, pictures=pictures, mask=mask)
 
 
 def _rows_beside(blob: Box, line_height: float, ink: np.ndarray) -> list[tuple[int, int]]:
@@ -248,7 +340,8 @@ def _split_cap(blob: Box, line_height: float, words, ink: np.ndarray,
     """(ornament above, drop cap) in a blob: a fleuron printed on the line above an initial often
     touches it. The blob is cut at a narrow waist when the part below is a drop cap by itself."""
     rows = np.count_nonzero(ink[blob.y:blob.bottom, blob.x:blob.right], axis=1)
-    for y in range(round(0.8 * line_height), blob.h - round(BIG * line_height) + 1):
+    highest = min(blob.h - round(BIG * line_height), round(PICTURE * line_height))  # no fleuron is as tall as a picture
+    for y in range(round(0.8 * line_height), highest + 1):
         if rows[y] > 0.08 * blob.w:
             continue
         lower = Box(blob.x, blob.y + y, blob.w, blob.h - y)

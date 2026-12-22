@@ -309,6 +309,14 @@ than 10 lines; pages with fewer than 5 are skipped):
 - **Ornaments**: the other blobs, except those inside a line of three or more words (large
   handwritten letters) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
   and wider than a letter.
+- **Pictures**: ornaments at least 4 line heights both ways with at most one well-read word in them, 2% of the page or
+  more from its edges (on dev, pictures hold 0 or 1 such words, framed newspaper notices 16 to 90). A picture takes in the
+  dots, lines and frame within a line height of it, up to the next line of text. A drop cap inside one is part of it.
+  A corner of the frame around the page is none: an upright and a level line longer than half the page end in it. (On 59
+  pages of the Missale of 1852, 49 corners became pictures without this, and one took a line of text with it.)
+
+Words read out of a picture's shading are known by what surrounds them: a printed word has paper around it. One read with
+less than 0.9 whose surroundings are darker than 70% of the brightest spot near it does not count as text here.
 
 Then each page's words that are misreads of the decoration are dropped (those inside a cap, or
 starting at its left edge with low confidence; those with 60% of their ink in rules or ornaments), with the
@@ -316,7 +324,14 @@ lines and regions left empty, and regions that fell back to an image but hold mo
 such a region that are no part of the decoration, such as a running title under a head band, are read alone and
 become text, or stay an image of their own when they cannot be read. (Until 2026-12-22 they were lost without a
 flag: about 20 running titles in the Missale.) When unread ink lies between a cap and the first word beside it, that stretch is read again and the words
-found there are put back. All the decoration becomes one figure region per page, a transparent image
+found there are put back.
+
+Each picture becomes a figure region of its own, cut whole from the cleaned grayscale image (`pages/NNNN/pictureN.png`),
+transparent only where a word that stays text stands. Until 2026-12-22 pictures were shown by their ink like the rest,
+and the black-and-white image has none in broad dark areas: an engraved cow lost its body, stippled drawings were cut down
+to their densest part, and a head-piece lost its frame. The benchmark cannot see this, since it compares text only.
+
+All the other decoration becomes one figure region per page, a transparent image
 of its ink (`pages/NNNN/decoration.png`). The black-and-white image leaves the inside of broad strokes white (its
 threshold follows the brightness around each pixel), so pixels between two strokes that are about as dark as they are
 belong to the layer too: otherwise solid drop caps came out hollow.
