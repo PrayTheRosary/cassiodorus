@@ -19,6 +19,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+import numpy as np
+
 from cassiodorus.shared.core.config import BackendKind
 from cassiodorus.shared.core.gpu import gpu_env
 from cassiodorus.shared.core.workspace import Workspace, is_current
@@ -237,6 +239,9 @@ class SecondReader:
 
     def model_files(self) -> list[Path]:
         return [MODELS / m for m in {**KRAKEN_MODELS, **self.models}.values()]
+
+    def read_alone(self, page: Page, image: np.ndarray, area: Box, name: str, workspace: Workspace) -> list[Line]:
+        return self.primary.read_alone(page, image, area, name, workspace)
 
     def _model(self, script: str) -> str:
         return {**KRAKEN_MODELS, **self.models}.get(script, self.models.get("Latn", KRAKEN_MODELS["Latn"]))

@@ -10,7 +10,9 @@ it off), rebuilds the book's typefaces and holds doubtful words, set in those fo
 (`--set typography.fonts=0` turns both off, for quicker runs with the text in FreeSerif). Stage 3 takes printed
 decoration (frames, ornaments, drop caps) out of the text into an image layer and puts each drop cap's
 letter back into its word (`--set decoration=0` turns it off); drop caps that a book uses again and again
-become text in fonts of their own (`--set typography.initials=0` leaves them as images). The judge is still an empty slot (see
+become text in fonts of their own (`--set typography.initials=0` leaves them as images). Print that no word and no
+image holds is read again or kept as an image (`--set recognize.leftovers=0` turns it off), and the last stage checks
+that all of the scan's ink is in the finished book. The judge is still an empty slot (see
 "Open items").
 
 Documentation: [docs/pipeline.md](docs/pipeline.md) walks through the eight stages, the tools at
@@ -41,6 +43,8 @@ uv run cassiodorus run SOURCE --work WORKDIR [--profile local] [--from N] [--to 
     # SOURCE: a PDF, a DjVu file, or a folder of page images
     # --workers: pages read at once (default: usable CPUs less two); -v: progress; -vv: every tool call
     # then: cd WORKDIR/out/latex && lualatex book.tex   (lualatex, not luatex)
+    # exit code 1: a stage could not run; 3: the book is made, but ink of the scan is missing from it (see
+    #   "ink" in out/report/report.json)
 uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--books N] [--pages 12] [--set KEY=VALUE]
     # scores the pipeline on gold pages of downloaded corpus books; results in runs/bench/RUN/
     # --same-as RUN: exactly RUN's books, to compare variants while downloads continue
@@ -183,11 +187,11 @@ the dev split and score the test split only at checkpoints.
 | `src/cassiodorus/stages/ingest/` | Stage 0: page images from a PDF (Poppler), DjVu (DjVuLibre) or image folder |
 | `src/cassiodorus/stages/preprocess/` | Stage 1: scaling, deskewing, evening out the lighting, black-and-white copy (OpenCV) |
 | `src/cassiodorus/stages/layout/` | Stage 2: the book probe's decisions, then regions and reading order |
-| `src/cassiodorus/stages/recognize/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script) |
+| `src/cassiodorus/stages/recognize/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script), printed decoration, print that nothing holds |
 | `src/cassiodorus/stages/typography/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts), the glyph clusterer and corrector (`glyphs.py`), and the font builder (`fonts.py` over `shapes.py`, `outlines.py`, `fontfile.py`) |
 | `src/cassiodorus/stages/structure/` | Stage 5 rules: page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
 | `src/cassiodorus/stages/assets/` | Stage 6: crops of figures and of regions kept as images |
-| `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX, quality report |
+| `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX, the check that no ink is missing, quality report |
 | `src/cassiodorus/tools.py` | Tool slots (`Toolkit`), their interfaces, `default_toolkit` (the approved tools) and `open_resources` |
 | `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the typeset pages' ink against the scan, rebuilt fonts against reference fonts, the benchmark runner |
 | `src/cassiodorus/offline/training/` | Training lines from gold pages; Tesseract fine-tuning |

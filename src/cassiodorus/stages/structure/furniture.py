@@ -149,16 +149,27 @@ def _furniture_lines(lines: list[Line], page_height: int, book_top: float | None
             if all(kinds.values()):
                 found.update(kinds)
             break
+    above_label = False
     for k in range(min(MAX_BOTTOM, len(rows) - 1)):
         run = [ln for row in rows[len(rows) - 1 - k:] for ln in row]
-        if any(ln.id in found for ln in run) or not all(len(ln.text) <= SHORT * chars for ln in run):
+        apart = ys[len(rows) - 1 - k] - ys[len(rows) - 2 - k] >= PITCH * pitch
+        if any(ln.id in found for ln in run):
             break
-        if ys[len(rows) - 1 - k] - ys[len(rows) - 2 - k] >= PITCH * pitch:
+        if not all(len(ln.text) <= SHORT * chars for ln in (rows[-2] if above_label and k == 1 else run)):
+            if k == 0 and apart:  # it may be a library's label, with the page's number above it
+                above_label = True
+                continue
+            break
+        if apart:
             for row in rows[len(rows) - 1 - k:]:
                 label = max(ln.box.bottom for ln in row) >= LABEL * page_height
                 whole = _kind_at_bottom(_row_text(row), label)
                 kinds = {ln.id: _kind_at_bottom(ln.text, label) or whole for ln in row}  # a mark may be read in pieces
-                found.update((i, kind) for i, kind in kinds.items() if kind)
+                found.update((i, kind) for i, kind in kinds.items() if kind in (
+                    {RegionType.PAGE_NUMBER} if above_label else FURNITURE))
+            if k == 0 and not any(ln.id in found for ln in run):
+                above_label = True
+                continue
             break
     return found
 

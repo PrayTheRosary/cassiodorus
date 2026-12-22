@@ -6,6 +6,7 @@ SOURCE is a PDF, a DjVu file, or a folder of page images.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -57,6 +58,17 @@ def _log_to(work: Path) -> None:
     ours.setLevel(min(ours.level, logging.INFO))
 
 
+def _missing_ink(work: Path) -> str:
+    """What the last check found missing, by the run's report; "" when nothing is."""
+    path = work / "out" / "report" / "report.json"
+    ink = json.loads(path.read_text()).get("ink") if path.exists() else None
+    if not ink or ink["complete"]:
+        return ""
+    pages = [m["page"] for m in ink["missing"]]
+    return (f"ink of the scan is missing from the finished book on {len(pages)} of {ink['pages']} pages "
+            f"({', '.join(map(str, pages[:10]))}{', ...' if len(pages) > 10 else ''}); see {path}")
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     if not Path(args.source).exists():
         print(f"cassiodorus: no such source: {args.source}", file=sys.stderr)
@@ -80,7 +92,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
     log.info("run finished: %s", ", ".join(f"{o.name} {o.status}" for o in outcomes))
     for o in outcomes:
         print(f"{o.number} {o.name:11} {o.status}{': ' + o.detail if o.detail else ''}")
-    return 1 if any(o.status == "blocked" for o in outcomes) else 0
+    if any(o.status == "blocked" for o in outcomes):
+        return 1
+    if outcomes and outcomes[-1].name == "emit" and (missing := _missing_ink(Path(args.work))):
+        print(f"cassiodorus: {missing}", file=sys.stderr)
+        return 3
+    return 0
 
 
 def _cmd_bench(args: argparse.Namespace) -> int:

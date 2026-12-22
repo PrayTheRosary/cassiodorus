@@ -1,0 +1,257 @@
+"""All of a page's ink is in its text or its images: who holds it, what stage 3 does with the rest, the last check."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from cassiodorus.shared.core.config import BackendKind, get_profile
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import (Book, Box, Glyph, Initial, Line, Page, PageImages, Region, RegionType, Word,
+                                      book_from_dict, book_to_dict)
+from cassiodorus.shared.model.claims import crowded, page_pieces, text_words
+from cassiodorus.stages.emit.inkcheck import check_ink
+from cassiodorus.stages.recognize.leftovers import claim_leftovers
+from cassiodorus.stages.recognize.router import Router
+
+W, H, ROW = 1000, 1000, 60  # the page, and the distance between its lines, in pixels
+
+
+class Reader:
+    """Reads a stretch alone as what the test says is printed at its height (or nothing), and never a whole region."""
+
+    name, kind = "reader", BackendKind.LOCAL
+    region_types, scripts = frozenset({RegionType.TEXT}), frozenset({"Latn"})
+
+    def __init__(self, said: dict[int, list[Word]] | None = None):
+        self.said, self.asked = said or {}, []
+
+    def available(self) -> bool:
+        return True
+
+    def read_alone(self, page, image, area, name, workspace) -> list[Line]:
+        self.asked.append(area)
+        row = (area.y + area.h // 2 - 50) // ROW
+        words = [w for w in self.said.get(row, []) if w.box.x < area.right and w.box.right > area.x]
+        return [Line(name, area, words)] if words else []
+
+
+def _word(text: str, x: int, row: int, confidence: float = 0.95) -> Word:
+    """A word of letters 20 pixels apart."""
+    y = 50 + ROW * row
+    glyphs = [Glyph(c, Box(x + 20 * i, y, 16, 30)) for i, c in enumerate(text)]
+    return Word(text, Box(x, y, 20 * len(text) - 4, 30), confidence, glyphs=glyphs)
+
+
+class _Page:
+    """A page of block letters: rows of words, and what else is drawn on it."""
+
+    def __init__(self, test: unittest.TestCase, rows: list[list[tuple[str, int]]]):
+        folder = tempfile.TemporaryDirectory()
+        test.addCleanup(folder.cleanup)
+        self.ws = Workspace(Path(folder.name))
+        self.image = np.full((H, W), 250, np.uint8)
+        for n, row in enumerate(rows):
+            for text, x in row:
+                self.letters(text, x, n)
+        lines = [Line(f"l{n}", Box(100, 45 + ROW * n, 800, 40), [_word(t, x, n) for t, x in row])
+                 for n, row in enumerate(rows)]
+        self.lines = lines
+
+    def letters(self, text: str, x: int, row: int) -> None:
+        for i in range(len(text)):
+            self.image[50 + ROW * row:80 + ROW * row, x + 20 * i:x + 20 * i + 14] = 30
+
+    def page(self) -> Page:
+        folder = self.ws.page_dir(0)
+        cv2.imwrite(str(folder / "gray.png"), self.image)
+        cv2.imwrite(str(folder / "bilevel.png"), np.where(self.image < 170, 0, 255).astype(np.uint8))
+        images = PageImages("pages/0000/gray.png", "pages/0000/gray.png", "pages/0000/bilevel.png")
+        region = Region("r0", RegionType.TEXT, Box(100, 40, 800, H - 80), self.lines, 0, script="Latn")
+        return Page(0, W, H, 300.0, images, regions=[region])
+
+    def claim(self, reader: Reader, page: Page | None = None):
+        router = Router([reader], get_profile("local"))
+        return claim_leftovers(page or self.page(), 40.0, router, self.ws)
+
+
+ROWS = [[("lorem", 100), ("ipsum", 300), ("dolor", 500), ("amet", 700)] for _ in range(12)]
+
+
+def _texts(page: Page) -> list[str]:
+    return [line.text for r in page.regions if r.type == RegionType.TEXT for line in r.lines]
+
+
+class PiecesTest(unittest.TestCase):
+    def test_who_holds_the_ink(self):
+        drawn = _Page(self, ROWS)
+        drawn.image[900:905, 100:300] = 30  # a rule, a letter the layer shows, a speck
+        drawn.image[900:930, 500:514] = 30
+        drawn.image[950:953, 600:603] = 30
+        page = drawn.page()
+        layer = np.zeros((40, 40, 4), np.uint8)
+        layer[:, 20:] = 255
+        cv2.imwrite(str(drawn.ws.root / "layer.png"), layer)
+        page.regions.append(Region("d", RegionType.FIGURE, Box(490, 895, 40, 40), fallback_image="layer.png"))
+        pieces = page_pieces(page, drawn.ws.root)
+        self.assertEqual([tuple(map(int, pieces.stats[i, :4])) for i in np.flatnonzero(pieces.free(40))],
+                         [(100, 900, 200, 5), (500, 900, 14, 30)])  # the layer shows a third of the letter
+        self.assertEqual((pieces.image[1:].sum(), pieces.specks(40)[1:].sum()), (0, 1))
+        layer[:, 5:] = 255
+        cv2.imwrite(str(drawn.ws.root / "layer.png"), layer)
+        self.assertEqual(page_pieces(page, drawn.ws.root).image[1:].sum(), 1)
+
+    def test_an_image_still_to_be_cut_counts_until_the_book_is_finished(self):
+        drawn = _Page(self, ROWS)
+        page = drawn.page()
+        page.regions[0].fallback_image = ""
+        self.assertFalse(page_pieces(page, drawn.ws.root).free(40).any())
+        self.assertTrue(page_pieces(page, drawn.ws.root, finished=True).free(40).any())
+
+    def test_a_word_over_others_is_crowded(self):
+        drawn = _Page(self, ROWS)
+        page = drawn.page()
+        line = page.regions[0].lines[3]
+        line.words = [Word("lorem", line.words[0].box.union(line.words[2].box))]
+        self.assertEqual([w.text for w in crowded(page_pieces(page, drawn.ws.root), text_words(page), 40)], ["lorem"])
+
+
+class LeftoversTest(unittest.TestCase):
+    def _all_held(self, drawn: _Page, page: Page) -> None:
+        self.assertFalse(page_pieces(page, drawn.ws.root).free(40).any())
+
+    def test_a_page_with_nothing_left_is_unchanged(self):
+        drawn, reader = _Page(self, ROWS), Reader()
+        page = drawn.page()
+        got, done = drawn.claim(reader, page)
+        self.assertIs(got, page)
+        self.assertEqual((reader.asked, done.words), ([], 0))
+
+    def test_a_word_that_lost_its_first_letter_is_read_again(self):
+        drawn = _Page(self, ROWS)
+        drawn.lines[4].words[1] = _word("psum", 320, 4)
+        got, done = drawn.claim(Reader({4: [_word("ipsum", 300, 4, 0.9)]}))
+        self.assertEqual(_texts(got)[4], "lorem ipsum dolor amet")
+        self.assertEqual((done.words, done.images), (1, 0))
+        self._all_held(drawn, got)
+
+    def test_a_word_whose_box_was_short_keeps_its_text(self):
+        drawn = _Page(self, ROWS)
+        drawn.lines[4].words[1] = Word("ipsum", _word("psum", 320, 4).box, 0.95)
+        got, done = drawn.claim(Reader({4: [_word("ipfum", 300, 4, 0.9)]}))
+        self.assertEqual(_texts(got)[4], "lorem ipsum dolor amet")
+        self.assertEqual((done.words, done.boxes, got.regions[0].lines[4].words[1].box.x), (0, 1, 300))
+        self._all_held(drawn, got)
+
+    def test_a_word_stretched_over_others_is_read_again(self):
+        drawn = _Page(self, ROWS)
+        words = drawn.lines[4].words
+        drawn.lines[4].words = [replace_box(words[0], words[0].box.union(words[2].box)), words[3]]
+        got, done = drawn.claim(Reader({4: words[:3]}))
+        self.assertEqual(_texts(got)[4], "lorem ipsum dolor amet")
+        got, done = drawn.claim(Reader())
+        self.assertEqual(done.crowded, ["lorem"])
+        drawn.lines[4].words = [replace_box(words[0], words[0].box.union(words[2].box)), *words[1:]]
+        got, done = drawn.claim(Reader())  # the others were read: nothing is missing
+        self.assertEqual((_texts(got)[4], done.crowded), ("lorem ipsum dolor amet", []))
+
+    def test_words_nobody_read_join_their_line_or_make_one(self):
+        drawn = _Page(self, ROWS)
+        drawn.lines[4].words.pop()  # the end of a line
+        drawn.lines[7].words.clear()  # a line between two others
+        drawn.lines = [ln for ln in drawn.lines if ln.words]
+        said = {4: [_word("amet", 700, 4)], 7: [_word(t, x, 7) for t, x in ROWS[7]]}
+        got, done = drawn.claim(Reader(said))
+        self.assertEqual(_texts(got), ["lorem ipsum dolor amet"] * 12)
+        self.assertEqual(done.words, 5)
+        self._all_held(drawn, got)
+
+    def test_a_loop_that_broke_off_its_letter_belongs_to_the_word(self):
+        drawn = _Page(self, ROWS)
+        y = 50 + 4 * ROW
+        drawn.image[y + 24:y + 26, 300:314] = 250  # the first letter's lower part stands apart, and out of the box
+        drawn.image[y + 26:y + 42, 300:314] = 30
+        got, done = drawn.claim(Reader())
+        self.assertEqual((_texts(got)[4], done.images, done.boxes), ("lorem ipsum dolor amet", 0, 1))
+        self.assertEqual(got.regions[0].lines[4].words[1].box, Box(300, y, 96, 42))
+        self._all_held(drawn, got)
+
+    def test_touching_letters_of_two_rows_belong_to_both_words(self):
+        drawn = _Page(self, ROWS)
+        y = 50 + 4 * ROW
+        drawn.image[y:y + ROW + 30, 300:314] = 30
+        for n in (4, 5):
+            drawn.lines[n].words[1] = Word("ipsum", _word("psum", 320, n).box, 0.95)
+        got, done = drawn.claim(Reader())
+        for n in (4, 5):
+            self.assertEqual(got.regions[0].lines[n].words[1].box, _word("ipsum", 300, n).box)
+        self.assertEqual((done.images, done.words), (0, 0))
+        self._all_held(drawn, got)
+
+    def test_what_cannot_be_read_is_kept_as_an_image_with_rules_between_the_texts_sides(self):
+        drawn = _Page(self, ROWS)
+        drawn.lines[4].words.pop()
+        drawn.image[850:854, 300:500] = 30  # a short rule
+        got, done = drawn.claim(Reader({4: [_word("omet", 700, 4, 0.4)]}))
+        layer = got.regions[-1]
+        self.assertEqual((layer.id, layer.type, done.images), ("p0000-leftover", RegionType.FIGURE, 5))
+        shown = cv2.imread(str(drawn.ws.root / layer.fallback_image), cv2.IMREAD_UNCHANGED)[..., 3] > 0
+        self.assertTrue(shown[850 - layer.box.y:854 - layer.box.y, 300 - layer.box.x:500 - layer.box.x].all())
+        self.assertFalse(shown[60 + 5 * ROW - layer.box.y].any())  # a line of text is not in it
+        self._all_held(drawn, got)
+        self.assertEqual(book_from_dict(book_to_dict(Book("b", "", "", pages=[got]))).pages[0], got)
+
+    def test_shadows_are_dirt(self):
+        drawn = _Page(self, ROWS)
+        drawn.image[200:240, 960:970] = 30  # beside the text, as the gutter's shadow is
+        drawn.image[850:890, 300:320] = 160  # paler than print, as a stain is
+        got, done = drawn.claim(Reader({2: [_word("|", 960, 2)]}))
+        self.assertEqual((done.dirt, done.images, len(got.regions)), (2, 0, 1))
+        self.assertEqual(np.count_nonzero(cv2.imread(str(drawn.ws.root / got.images.dirt), 0)), 40 * 10 + 40 * 20)
+        self._all_held(drawn, got)
+
+    def test_a_script_we_do_not_read_stays_a_picture(self):
+        drawn, reader = _Page(self, ROWS), Reader()
+        drawn.image[850:880, 300:314] = 30
+        page = drawn.page()
+        page.regions[0].script, page.regions[0].fallback_image, page.regions[0].lines = "Grek", "", []
+        page.regions[0].box = Box(100, 40, 800, 760)
+        got, done = drawn.claim(reader, page)
+        self.assertEqual((reader.asked, done.images, len(got.regions)), ([], 1, 2))
+
+
+class InkCheckTest(unittest.TestCase):
+    def test_a_whole_book_and_one_with_ink_missing(self):
+        drawn = _Page(self, ROWS)
+        drawn.image[850:940, 100:160] = 30  # a drop cap
+        page = drawn.page()
+        page.initials = [Initial(Glyph("I", Box(98, 848, 64, 94), style_id="initials0"))]
+        whole = check_ink(Book("b", "", "", pages=[page]), drawn.ws)
+        self.assertTrue(whole["complete"])
+        self.assertEqual((whole["shares"]["text"], whole["missing"]), (1.0, []))
+        page.initials[0].letter.style_id = None  # it has no font, and no image shows it
+        page.regions[0].lines[4].words.pop()
+        bad = check_ink(Book("b", "", "", pages=[page]), drawn.ws)
+        self.assertFalse(bad["complete"])
+        self.assertEqual([(m["page"], m["pieces"], m["largest"][0]) for m in bad["missing"]],
+                         [(0, 5, [100, 850, 60, 90])])
+
+    def test_what_stage_3_took_for_dirt_is_not_missing(self):
+        drawn = _Page(self, ROWS)
+        drawn.image[200:240, 960:970] = 30
+        got, _ = drawn.claim(Reader())
+        ink = check_ink(Book("b", "", "", pages=[got]), drawn.ws)
+        self.assertTrue(ink["complete"])
+        self.assertGreater(ink["shares"]["dirt"], 0)
+
+
+def replace_box(word: Word, box: Box) -> Word:
+    return Word(word.text, box, word.confidence, glyphs=word.glyphs)
+
+
+if __name__ == "__main__":
+    unittest.main()

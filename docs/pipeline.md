@@ -423,6 +423,38 @@ among them, got a letter (227 before). Still missing:
 - a misread first word ("Nclina" for "Inclina", read as "Nelina");
 - chant staves, which are kept as ornaments.
 
+### Print that nothing holds (`recognize/leftovers.py`, on by default)
+
+Recognition drops print without saying so. On 937 dev pages 0.65% of the ink was in no word and no image: 2,552 pieces
+of a letter's size on 423 pages. Nearly all of it stood inside a block of text whose lines lacked the words: the first
+letter of a word whose box was cut short ("entralprovinzen"), figures in a table's column, page numbers, a line between
+two others, a paragraph of a newspaper's advertisements. On 40 pages of the Missale of 1852 it was also the large
+ornamented initials, corner flowers and tailpieces that decoration had missed.
+
+After the pages are read and their decoration is known, `shared/model/claims.py` therefore gives every connected piece
+of ink to a word whose box covers half of it, to an image, or to the specks (under 0.03 square line heights and shorter
+than a line). `claim_leftovers` deals with what is left, and with words that are stretched over far more letters than
+they say:
+
+1. Pieces of a letter's size are gathered into stretches of a row. Each is cut out, cleared of other rows' ink and read
+   again together with the words beside it (`TesseractRecognizer.read_alone`, one line).
+2. Only words read over the unheld letters count. In place of a word that stood there they must say more, keep most of
+   its letters and be read with 0.75 confidence; where no word was, 0.75 again (0.9 for a single letter, and 0.5 when
+   four letters or more are as many as the pieces printed). They join the line on whose baseline they stand, or make a
+   line of their own. The other words of the line stay as they were.
+3. A word that says as much as is printed under it and beside it was read right: only its box grows. So does the box of
+   a word whose letter broke in two, and the boxes of two words whose letters touch across the rows.
+4. Other ink between the text's sides, or beside decoration, is kept as an image of itself, `pNNNN-leftover`, laid over
+   the page like the decoration: rules, marks, letters that cannot be read.
+5. The rest is no print: shadows of the gutter, the scan's edge, stains paler than half of the text's darkness, a
+   scanner's watermark. `PageImages.dirt` names a mask of it, so that nothing is dropped without a trace.
+
+On dev: 148 words read, 517 boxes widened, 1,623 pieces kept as images, 1,227 pieces of dirt; 13,360 → 13,237 errors on
+the core pages (0.982% → 0.973%), 38 pages better, 9 worse by 1 to 4 errors. On the 18 new books, which it was not tuned
+on, 25,505 → 25,441 (5.556% → 5.542%), 22 pages better and 18 worse, most of these because the gold leaves out print
+that is now read: page numbers, guide words, line numbers. It takes 0.15 s a page. `--set recognize.leftovers=0` turns
+it off. Still open: line numbers that stand close to the text join its lines (Dante's Latin works).
+
 ## Stage 4: Typography (the font loop)
 
 Status: `stages/typography/loop.py` holds the loop's control flow. Two settings choose its parts:
@@ -745,7 +777,8 @@ At the bottom, a short row set off below the text is a page number, a catchword 
 the last only when it is written like one: it ends in a sheet number of at most three digits ("Krafft, Lehrb. d. Landw.
 III. 11") and does not begin like a note, or it is at most four characters long ("B 2"). What ends in the lowest 3% of
 the scan is a label of the library or of who made the scan, and stays out of the text too (of these rows on dev, the
-printed ones end above 96% of the height and the labels below 97%). Anything else is text: the last words of a paragraph,
+printed ones end above 96% of the height and the labels below 97%). Above such a label, or a longer one, only a page
+number is looked for. Anything else is text: the last words of a paragraph,
 a note, the date under a foreword. Before, every such row became a signature mark: of 156 on dev nearly all were labels
 and 11 were text. Dev without Pataky 1.343% → 1.329%, no page worse; the new books 5.743% → 5.732%, one page worse by 7
 errors and one by 1.
@@ -851,6 +884,14 @@ script the book's languages use. Figures and image fallbacks are
   itself and the PDF has exactly one page per scan. The `.tex` file is written but not compiled by
   the pipeline: compile it with `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX).
 - **Quality report** (`stages/emit/report.py`): every flag raised along the way, per page and region.
+- **Ink check** (`stages/emit/inkcheck.py`): the last step. It gives every piece of the ink of the black-and-white page
+  images to the finished book's words, to its image files (which it opens: an image that was never cut holds nothing),
+  to the drop caps that have a font, to the dirt stage 3 set aside, or to the specks. What is left is missing from the
+  book. The report's `ink` section says whether the book is `complete`, the shares of the ink, and per page how many
+  pieces are missing and where the largest stand; `crowded_words` lists words over far more print than they say, whose
+  text is doubtful though their ink is held. When ink is missing, `cassiodorus run` says on which pages and ends with
+  exit code 3. The check sees the page as stage 1 left it, so it cannot tell when the clean-up there took print away,
+  and it does not judge whether words were read right.
 
 ## Measuring
 

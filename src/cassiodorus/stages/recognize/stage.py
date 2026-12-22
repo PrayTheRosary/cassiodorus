@@ -2,9 +2,10 @@
 
 Words labelled with a script their recognizer does not read are read again by one that does. The
 typography loop revisits every one of these decisions. Blocks read with little confidence stay text only when
-their words are known (doubtful.py). Last, printed decoration (rules, frames,
+their words are known (doubtful.py). Then printed decoration (rules, frames,
 ornaments, drop caps) is taken out of the text into an image layer per page (decorate.py; off with
-`--set decoration=0`).
+`--set decoration=0`). Last, print that neither a word nor an image holds is read, or kept as an image (leftovers.py;
+off with `--set recognize.leftovers=0`).
 """
 
 from __future__ import annotations
@@ -17,11 +18,13 @@ from cassiodorus.shared.core.run import RunEnv, stage, with_flags
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.base import for_book
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Flag, Page, Region, RegionType
+from cassiodorus.shared.model.measure import book_line_height
 from cassiodorus.shared.text.scripts import Support, script_info
 from .boundaries import label_from_text, misread_scripts, reread_words, with_words
-from .decorate import book_line_height, decorate_page, decoration_flags
+from .decorate import decorate_page, decoration_flags
 from .doubtful import LEAST, settle
-from .initials import letter_caps
+from .initials import Cap, letter_caps
+from .leftovers import claim_leftovers, leftover_flags
 from .router import Router
 
 log = logging.getLogger(__name__)
@@ -93,10 +96,10 @@ def _settle(book: Book, doubtful: dict[str, Region], flags: list[Flag]) -> tuple
                                     "are known: kept as text") if f.region_id in kept else f for f in flags]
 
 
-def _decorate(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
-    """Rules, ornaments and drop caps out of the text, into a layer per page; drop caps lettered."""
+def _decorate(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Cap], int]:
+    """Rules, ornaments and drop caps out of the text, into a layer per page; the drop caps, and how many misread words
+    went."""
     from cassiodorus.shared.engines.models import LANGUAGE_MODELS, SCRIPT_MODELS, book_script
-    from cassiodorus.shared.text.lexicon import lexicon
 
     height = book_line_height(book)
     # drop caps are read alone by the script model and the language models
@@ -104,12 +107,28 @@ def _decorate(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]
                                   *(LANGUAGE_MODELS[lang] for lang in book.languages if lang in LANGUAGE_MODELS)]))
     done = map_pages(env.workers, "decoration", book.pages,
                      lambda page: decorate_page(page, height, router, env.workspace, models))
-    caps = [c for _, page_caps, _ in done for c in page_caps]
-    book = replace(book, pages=[page for page, _, _ in done])
+    return (replace(book, pages=[page for page, _, _ in done]), [c for _, page_caps, _ in done for c in page_caps],
+            sum(n for _, _, n in done))
+
+
+def _letter(book: Book, caps: list[Cap], dropped: int) -> tuple[Book, list[Flag]]:
+    """The drop caps lettered."""
+    from cassiodorus.shared.engines.models import LANGUAGE_MODELS
+    from cassiodorus.shared.text.lexicon import lexicon
+
     lexicons = [lexicon(LANGUAGE_MODELS[lang]) for lang in book.languages if lang in LANGUAGE_MODELS]
     book, lettered = letter_caps(book, caps, lexicons)
     found = sum(1 for page in book.pages for r in page.regions if r.id.endswith("-decoration"))
-    return book, decoration_flags(caps, lettered, sum(n for _, _, n in done), found)
+    return book, decoration_flags(caps, lettered, dropped, found)
+
+
+def _claim(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
+    """Print that nothing holds into words or images."""
+    height = book_line_height(book)
+    done = map_pages(env.workers, "leftovers", book.pages,
+                     lambda page: claim_leftovers(page, height, router, env.workspace))
+    pages = [page for page, _ in done]
+    return replace(book, pages=pages), leftover_flags(pages, [d for _, d in done])
 
 
 @stage(3, "recognize", "3", slots=("recognizers", "script_tagger", "judge"),
@@ -123,7 +142,13 @@ def read_text(book: Book, env: RunEnv) -> Book:
         flags.append(Flag(-1, "no script tagger chosen: first script estimate from recognized text only"))
     book = replace(book, pages=[page for page, _, _ in read])
     book, flags = _settle(book, {i: region for _, _, doubtful in read for i, region in doubtful.items()}, flags)
-    if env.tools.settings.get("recognize.decoration", "1") == "1":
-        book, more = _decorate(book, router, env)
+    decorated, caps, dropped = env.tools.settings.get("recognize.decoration", "1") == "1", [], 0
+    if decorated:
+        book, caps, dropped = _decorate(book, router, env)
+    if env.tools.settings.get("recognize.leftovers", "1") == "1":
+        book, more = _claim(book, router, env)
+        flags += more
+    if decorated:  # once every word beside a drop cap is read
+        book, more = _letter(book, caps, dropped)
         flags += more
     return with_flags(book, *flags)

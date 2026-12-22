@@ -17,7 +17,6 @@ Then, over the book, the drop caps' letters are found (initials.py).
 
 from __future__ import annotations
 
-import statistics
 from dataclasses import replace
 
 import cv2
@@ -25,14 +24,14 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.unread import confident, unread_areas
-from cassiodorus.shared.model import (TEXT_REGIONS, Book, Box, Flag, Line, Page, Provenance, Region, RegionType,
+from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType,
                                       enclosing)
+from cassiodorus.shared.model.measure import page_line_height
 from .boundaries import label_from_text
 from .initials import Cap, cap_picture
 from .ornaments import Decoration, find_decoration
 
 MIN_LINES = 5  # pages with fewer lines read (plates, handwriting, blanks) are left alone
-OWN_HEIGHT = 10  # with fewer lines than this, a page's line height is the book's
 DECORATION_INK = 0.6  # a word with this share of its ink in rules or ornaments is a misread of them
 IN_CAP = 0.5  # a word with this share of its box inside a drop cap is a misread of the cap...
 STARTS_IN_CAP = 0.2  # ...and so is one that starts inside it with this share (the cap and the word beside it)
@@ -42,11 +41,6 @@ PAPER = 90  # percentile of a page's brightness that is its paper
 LIGHT = 0.7  # share of the paper's brightness that what is around a printed word has at least...
 NEARBY = 6  # ...the paper being the brightest spot within this many line heights...
 CERTAIN = 0.9  # ...unless it was read with this confidence: white letters on black
-
-
-def book_line_height(book: Book) -> float:
-    heights = [ln.box.h for p in book.pages for r in p.regions if r.type in TEXT_REGIONS for ln in r.lines]
-    return float(statistics.median(heights)) if heights else 0.0
 
 
 def _overlap(a: Box, b: Box) -> int:
@@ -224,32 +218,38 @@ def _picture_regions(page: Page, deco: Decoration, workspace: Workspace) -> list
     return regions
 
 
-def _layer(page: Page, deco: Decoration, workspace: Workspace,
-           line_height: float) -> tuple[Region, np.ndarray] | None:
-    """The page's decoration but its pictures as one figure region: its ink from the cleaned grayscale image,
-    transparent elsewhere, so that it can lie over or under the text without hiding any. Also what of the page it
-    shows."""
-    own = deco.mask.copy()
-    for b in deco.pictures:
-        own[b.y:b.bottom, b.x:b.right] = 0
-    ys, xs = np.nonzero(own)
+def ink_region(page: Page, mask: np.ndarray, workspace: Workspace, name: str, reason: str,
+               line_height: float = 0) -> tuple[Region, np.ndarray] | None:
+    """The ink in the mask (page-sized, uint8 0/255) as one figure region: from the cleaned grayscale image, transparent
+    elsewhere, so that it can lie over or under the text without hiding any. Also what of the page it shows. With a line
+    height, solid ink whose middle the black-and-white image left white is filled."""
+    ys, xs = np.nonzero(mask)
     if not len(xs):
         return None
     box = Box(int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1))
     gray = cv2.imread(str(workspace.abs(page.images.gray)), cv2.IMREAD_GRAYSCALE)
-    if gray is None or gray.shape != own.shape:
+    if gray is None or gray.shape != mask.shape:
         return None
-    words = [w.box for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines for w in ln.words]
-    mask = _filled(own, gray, words, line_height)
+    if line_height:
+        words = [w.box for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines for w in ln.words]
+        mask = _filled(mask, gray, words, line_height)
     alpha = cv2.dilate(mask, np.ones((3, 3), np.uint8))[box.y:box.bottom, box.x:box.right]
     tone = np.where(alpha > 0, gray[box.y:box.bottom, box.x:box.right], 255).astype(np.uint8)  # an even ground is small
-    path = workspace.page_dir(page.index) / "decoration.png"
+    path = workspace.page_dir(page.index) / f"{name}.png"
     cv2.imwrite(str(path), cv2.merge([tone, tone, tone, alpha]))
     shown = np.zeros(mask.shape, bool)
     shown[box.y:box.bottom, box.x:box.right] = alpha > 0
-    return Region(f"p{page.index:04d}-decoration", RegionType.FIGURE, box, fallback_image=workspace.rel(path),
-                  fallback_reason="printed decoration: rules, ornaments, drop caps",
-                  provenance=[Provenance("recognize", "opencv-decoration")]), shown
+    return Region(f"p{page.index:04d}-{name}", RegionType.FIGURE, box, fallback_image=workspace.rel(path),
+                  fallback_reason=reason, provenance=[Provenance("recognize", f"opencv-{name}")]), shown
+
+
+def _layer(page: Page, deco: Decoration, workspace: Workspace,
+           line_height: float) -> tuple[Region, np.ndarray] | None:
+    """The page's decoration but its pictures as one figure region, and what of the page it shows."""
+    own = deco.mask.copy()
+    for b in deco.pictures:
+        own[b.y:b.bottom, b.x:b.right] = 0
+    return ink_region(page, own, workspace, "decoration", "printed decoration: rules, ornaments, drop caps", line_height)
 
 
 def _read_cap(bilevel: np.ndarray, cap: Box, models: list[str]) -> list[str]:
@@ -276,7 +276,7 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
     lines = [ln for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines]
     if len(lines) < MIN_LINES or not page.images.bilevel:
         return page, [], 0
-    line_height = float(statistics.median(ln.box.h for ln in lines)) if len(lines) >= OWN_HEIGHT else book_height
+    line_height = page_line_height(page, book_height)
     bilevel = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
     if bilevel is None or line_height <= 0:
         return page, [], 0

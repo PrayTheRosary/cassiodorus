@@ -1,0 +1,138 @@
+"""Who holds the ink of a page: its words, its images, or nobody.
+
+A finished page shows what its words say and what its images show. Print that is in neither is lost without a trace, so
+stage 3 looks for ink that nothing holds (recognize/leftovers.py) and stage 7 counts it once more on the finished book
+(emit/inkcheck.py). Both ask here. Ink is taken in connected pieces: a letter, a rule, an ornament's part.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .document import TEXT_REGIONS, Page, RegionType, Word
+
+HELD = 0.5  # a word or an image holds a piece of ink when it covers this share of it...
+JOINED = 0.15  # ...and words this share of one too tall for a letter: letters of two rows that touch
+SPECK_INK, SPECK_SIZE = 0.03, 1.0  # a speck has less ink than this, in square line heights, and is shorter than this
+LETTER_HEIGHT = 0.25, 1.3  # a piece of these heights, in line heights...
+LETTER_WIDTH = 3.0  # ...and at most this wide may be a letter
+CROWDED = 2, 3  # a word has swallowed others when its box holds this many times its letters and this many pieces more
+
+
+@dataclass
+class Pieces:
+    """The pieces of a page's ink, by number (0 is the paper)."""
+
+    labels: np.ndarray  # the piece each pixel belongs to
+    stats: np.ndarray  # x, y, width, height and ink of each
+    centres: np.ndarray
+    text: np.ndarray  # which ones a word holds...
+    image: np.ndarray  # ...or an image shows...
+    dirt: np.ndarray  # ...or stage 3 found to be no print
+    partly: np.ndarray  # those of which words cover a share
+
+    def specks(self, line_height: float) -> np.ndarray:
+        """Pieces too small to say what they are: dust, and also a full stop."""
+        return ((self.stats[:, 4] < SPECK_INK * line_height ** 2)
+                & (self.stats[:, 2:4].max(axis=1) < SPECK_SIZE * line_height))
+
+    def letters(self, line_height: float) -> np.ndarray:
+        """Pieces of the size of a letter."""
+        low, high = LETTER_HEIGHT
+        w, h, ink = self.stats[:, 2], self.stats[:, 3], self.stats[:, 4]
+        out = ((h >= low * line_height) & (h <= high * line_height) & (w <= LETTER_WIDTH * line_height)
+               & (ink >= SPECK_INK * line_height ** 2))
+        out[0] = False
+        return out
+
+    def free(self, line_height: float) -> np.ndarray:
+        """Pieces larger than a speck that nobody holds."""
+        joined = self.partly & (self.stats[:, 3] > LETTER_HEIGHT[1] * line_height)
+        out = ~(self.text | self.image | self.dirt | joined | self.specks(line_height))
+        out[0] = False
+        return out
+
+
+def text_words(page: Page) -> list[Word]:
+    """The words that are set as text."""
+    return [w for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None
+            for line in r.lines for w in line.words if w.text.strip()]
+
+
+def _shown(page: Page, root: Path, shape: tuple[int, int], finished: bool) -> np.ndarray:
+    """What of the page its images show. While it is not finished, an image that is still to be cut counts."""
+    out = np.zeros(shape, bool)
+    for region in page.regions:
+        if region.fallback_image is None and (finished or region.type != RegionType.FIGURE):
+            continue
+        b = region.box
+        area = out[max(b.y, 0):b.bottom, max(b.x, 0):b.right]
+        if not region.fallback_image:
+            area[:] = area | (not finished)
+            continue
+        image = cv2.imread(str(root / region.fallback_image), cv2.IMREAD_UNCHANGED)
+        if image is None:
+            continue
+        seen = image[..., 3] > 0 if image.ndim == 3 and image.shape[2] == 4 else np.ones(image.shape[:2], bool)
+        if seen.shape != (b.h, b.w):
+            seen = cv2.resize(seen.astype(np.uint8), (b.w, b.h), interpolation=cv2.INTER_NEAREST) > 0
+        area |= seen[max(-b.y, 0):, max(-b.x, 0):][:area.shape[0], :area.shape[1]]
+    return out
+
+
+def page_pieces(page: Page, root: Path, finished: bool = False) -> Pieces | None:
+    """The page's ink and who holds it; None when it has no black-and-white image. finished: after the last stage, when
+    only images that exist count, and only the drop caps that have a font are text."""
+    bilevel = cv2.imread(str(root / page.images.bilevel), cv2.IMREAD_GRAYSCALE) if page.images.bilevel else None
+    if bilevel is None:
+        return None
+    ink = bilevel < 128
+    count, labels, stats, centres = cv2.connectedComponentsWithStats(ink.view(np.uint8), connectivity=8)
+    said = np.zeros(ink.shape, bool)
+    boxes = [w.box for w in text_words(page)] + [i.letter.box for i in page.initials if i.letter.style_id is not None]
+    for b in boxes:
+        said[max(b.y, 0):b.bottom, max(b.x, 0):b.right] = True
+    shown = _shown(page, root, ink.shape, finished)
+
+    def held(mask: np.ndarray, share: float = HELD) -> np.ndarray:
+        return np.bincount(labels[mask], minlength=count) >= share * stats[:, 4]
+
+    dirt = cv2.imread(str(root / page.images.dirt), cv2.IMREAD_GRAYSCALE) if page.images.dirt else None
+    text, image = held(said), held(shown)
+    both = held(said | shown) & ~text & ~image  # a piece half in a word and half in an image
+    return Pieces(labels, stats, centres, text | both, image,
+                  held(dirt > 0) if dirt is not None and dirt.shape == ink.shape else np.zeros(count, bool),
+                  held(said, JOINED))
+
+
+def own_letters(pieces: Pieces, word: Word, words: list[Word], line_height: float) -> list[int]:
+    """The letter-sized pieces in a word's box that stand in no other word's."""
+    b = word.box
+    x, y = pieces.centres.T
+    inside = pieces.letters(line_height) & (x >= b.x) & (x < b.right) & (y >= b.y) & (y < b.bottom)
+    for other in (w.box for w in words if w is not word and w.box.x < b.right and w.box.right > b.x
+                  and w.box.y < b.bottom and w.box.bottom > b.y):
+        inside &= ~((x >= other.x) & (x < other.right) & (y >= other.y) & (y < other.bottom))
+    return [int(i) for i in np.flatnonzero(inside)]
+
+
+def crowded(pieces: Pieces, words: list[Word], line_height: float) -> list[Word]:
+    """Words over far more print than they say: their boxes took in others that were not read."""
+    times, more = CROWDED
+    x, y = pieces.centres[pieces.letters(line_height)].T
+    order = np.argsort(y)
+    x, y = x[order], y[order]
+    out = []
+    for w in words:
+        enough = times * max(sum(c.isalnum() for c in w.text), 1) + more
+        if w.box.w < enough * line_height * LETTER_HEIGHT[0]:
+            continue
+        near = slice(np.searchsorted(y, w.box.y), np.searchsorted(y, w.box.bottom))
+        inside = np.count_nonzero((x[near] >= w.box.x) & (x[near] < w.box.right))
+        if inside >= enough and len(own_letters(pieces, w, words, line_height)) >= enough:
+            out.append(w)
+    return out

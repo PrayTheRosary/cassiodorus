@@ -149,6 +149,15 @@ class FurnitureTest(unittest.TestCase):
         types = [(r.type, len(r.lines)) for r in page.regions]
         self.assertEqual(types, [(RegionType.RUNNING_HEADER, 1), (RegionType.TEXT, 10), (RegionType.PAGE_NUMBER, 1)])
 
+    def test_a_page_number_above_a_librarys_label_counts(self):
+        body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
+        for label in ("IRIS - LILLIAD - Université Lille, Sciences", "Université Lille"):
+            for text, kinds in (("35", [RegionType.PAGE_NUMBER]), ("Lille.", [])):
+                lines = [*body, _line(11, 1060, text, x=800), _line(12, 1300, label)]
+                region = Region("r0", RegionType.TEXT, Box(100, 300, 1500, 1100), lines, reading_order=0)
+                page = Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
+                self.assertEqual([r.type for r in mark_furniture(page)[0].regions if r.type != RegionType.TEXT], kinds)
+
     def test_chapter_title_at_top_stays_text(self):
         body = [_line(i + 1, 400 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
         title = _line(0, 160, "Erstes Kapitel")

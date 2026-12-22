@@ -412,6 +412,13 @@ class TesseractRecognizer:
             cached = [ln for _, _, lines in parse_hocr(hocr, f"{region.id}-{self.model}", dx, dy) for ln in lines]
         return RegionRead(region.id, mean_confidence(cached), self._provenance(), lines=cached)
 
+    def read_alone(self, page: Page, image: np.ndarray, area: Box, name: str, workspace: Workspace) -> list[Line]:
+        """The words in an image (gray) of the one line of print that stands in an area of the page."""
+        path = workspace.page_dir(page.index) / "crops" / f"{name}.png"
+        _write_alone(path, image)
+        read = self.config.hocr(path, self.model, 7), area
+        return [ln for _, _, lines in _parse(read, f"p{page.index:04d}-{name}") for ln in lines]
+
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
         out = []
         for i, word in enumerate(words):

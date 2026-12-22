@@ -288,11 +288,10 @@ draft transcriptions to cross-check against Tesseract and Kraken. The rules:
 
 ## Unfinished work (2026-12-22, evening)
 
-- **White paper (stage 1), branch `preprocess-fidelity`: do not land a3b998304c.** Its `clear_edges` takes a staff line
-  near the foot of a page for the edge of a leaf and clears the print below it (Missale 1962 p. 318 lost a line; 8 of 46
-  sampled pages of that book, 2 of 68 of the 1852 Missale). The dev books do not show it. A fix with a test is written in
-  the branch's worktree, not committed yet. The run `wp-dev` still uses the faulty rule: compare the old and new rule on
-  the dev pages, then reread the books that change. Every clearing step is to be checked on the missal samples too.
+- **All ink in text or images** (asked for by the maintainer on 2026-12-22): done. Stage 3 deals with print that nothing
+  holds (docs/pipeline.md, "Print that nothing holds") and stage 7 checks the finished book ("Ink check"; exit code 3
+  when ink is missing). Open: line numbers close to the text join its lines; dotted leaders are specks; the check starts
+  from the page as stage 1 left it, so a second check of stage 1's own clearing against the untouched scan is missing.
 - **Margins of finished pages:** measured, not built, waits for the maintainer (`runs/experiments/margins/notes.md`).
 - **Rebuilt letters, what is left:** sharpened letters are in (docs/pipeline.md, "The font builder"). They come out 1 to 9%
   lighter than the scan's ink; `typeset.py` compares with the scan's ink cut at half darkness, which is unfair on soft

@@ -14,7 +14,8 @@ def _area(book: Book, fallback: bool) -> float:
     return covered / total
 
 
-def build_report(book: Book) -> dict:
+def build_report(book: Book, ink: dict | None = None) -> dict:
+    """ink: the last check's account of the pages' ink (inkcheck.py)."""
     regions = [(p.index, r) for p in book.pages for r in p.regions]
     return {
         "book": book.id,
@@ -25,6 +26,7 @@ def build_report(book: Book) -> dict:
                              for i, r in regions if r.fallback_image is not None or r.fallback_reason],
         "text_area_read": round(_area(book, fallback=False), 4),
         "text_area_fallback": round(_area(book, fallback=True), 4),
+        "ink": ink,
         "fonts": [{"id": f.id, "family": f.family, "glyphs": f.glyph_count, "pass": f.iteration} for f in book.fonts],
         "flags": [{"page": f.page, "region": f.region_id, "reason": f.reason} for f in book.flags],
     }

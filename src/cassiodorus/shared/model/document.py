@@ -184,6 +184,7 @@ class PageImages:
     master: str  # native-resolution image from the PDF, untouched
     gray: str = ""  # cleaned grayscale: figure crops and glyph shapes come from here
     bilevel: str = ""  # cleaned black-and-white: OCR input
+    dirt: str = ""  # white where the black-and-white image has ink that is no print: a shadow, a stain (stage 3)
 
 
 @dataclass

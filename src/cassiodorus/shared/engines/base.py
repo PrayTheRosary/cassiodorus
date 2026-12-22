@@ -59,7 +59,9 @@ class Recognizer(Protocol):
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
         """Read these words again as `script`: one Word back per word given, same order and boxes."""
 
-    # Optional: `for_book(decisions) -> recognizer`, the recognizer bound to the book probe's decisions.
+    # Optional: `for_book(decisions) -> recognizer`, the recognizer bound to the book probe's decisions;
+    # `read_alone(page, image, area, name, workspace) -> list[Line]`, the words in a gray image (an array) of the one
+    #   line of print that stands in an area of the page, for print that was left out (recognize/leftovers.py).
 
 
 def for_book(tool: T, decisions: Decisions | None) -> T:
