@@ -14,7 +14,8 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, with_initial
 from cassiodorus.stages.assets.opencv import OpenCvCropper
-from cassiodorus.stages.recognize.decorate import _beside, _filled, _misread_cap, cap_letter, fold
+from cassiodorus.stages.recognize.decorate import (_beside, _filled, _letters, _misread_cap, cap_letter,
+                                                   decorate_page, fold)
 from cassiodorus.stages.recognize.ornaments import find_decoration
 
 LH = 40  # line height of the synthetic page
@@ -127,6 +128,31 @@ class BesideTest(unittest.TestCase):
         (title,) = self._regions(0.2)
         self.assertEqual((title.lines, title.fallback_image), ([], ""))
         self.assertTrue(title.box.h < 60)
+
+    def test_letters_the_layer_shows_are_none(self):
+        self.assertEqual(len(_letters(self.free, self.region.box, LH)), 1)
+        self.assertEqual(_letters(self.free & ~self.free, self.region.box, LH), [])
+
+    def test_a_title_under_a_band_is_not_lost_with_its_region(self):
+        img, words = _page()
+        cv2.rectangle(img, (100, 80), (800, 130), 0, -1)  # a head band, and under it a title
+        for c in range(9):
+            cv2.rectangle(img, (350 + 22 * c, 150), (364 + 22 * c, 176), 0, -1)
+        lines = [Line(f"l{y}", Box(100, y, 700, 32), [Word(t, b, c) for b, t, c in words if b.y == y])
+                 for y in sorted({b.y for b, _, _ in words})]
+        lines += [Line(f"k{k}", Box(100, 700 + 40 * k, 110, 32), [Word("verba", Box(100, 700 + 40 * k, 110, 32), 0.9)])
+                  for k in range(3)]
+        head = Region("head", RegionType.TEXT, Box(90, 70, 720, 115), fallback_image="", fallback_reason="unsure")
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("gray.png", "bilevel.png"):
+                cv2.imwrite(str(Path(tmp) / name), img)
+            page = Page(0, 900, 1200, 300.0, PageImages("gray.png", "gray.png", "bilevel.png"),
+                        regions=[head, Region("text", RegionType.TEXT, Box(100, 200, 700, 620), lines=lines)])
+            router = SimpleNamespace(read=lambda *_: None, candidates=lambda _: [])
+            got, _, _ = decorate_page(page, LH, router, Workspace(Path(tmp)))
+        (title,) = [r for r in got.regions if r.id.startswith("head")]
+        self.assertTrue(140 <= title.box.y <= 150 and 176 <= title.box.bottom <= 185, title.box)
+        self.assertEqual(title.fallback_image, "")
 
     def test_specks_are_nothing(self):
         self.free[:] = False

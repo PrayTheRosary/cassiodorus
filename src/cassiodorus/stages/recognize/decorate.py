@@ -47,6 +47,7 @@ LEAD = 2.0  # ...and this many times the next letter's
 HINT_WEIGHT = 2  # each read of the cap that names a letter adds this many times its book count
 CAP_HEIGHT = 64  # a cap is read alone at this height in pixels, which Tesseract reads best
 LEADING_LETTERS = re.compile(r"[^\W\d_]+")
+BESIDE = "-beside"  # in the id of a region made of the letters beside decoration
 
 
 @dataclass(frozen=True)
@@ -159,15 +160,19 @@ def _reread(router, page: Page, region: Region, line: Line, cap: Box, workspace:
     return replace(line, words=words, box=enclosing([w.box for w in words]))
 
 
+def _letters(ink: np.ndarray, b: Box, line_height: float) -> list[Box]:
+    """The areas of letters in box b of the page's ink."""
+    areas, _ = unread_areas(ink[b.y:b.bottom, b.x:b.right].astype(np.uint8), [], line_height)
+    return [Box(a.x + b.x, a.y + b.y, a.w, a.h) for a in areas]
+
+
 def _beside(router, page: Page, region: Region, free_ink: np.ndarray, line_height: float,
             workspace: Workspace) -> list[Region]:
     """What an image region holds besides decoration, when the layer takes its place: its areas of letters, each as
     text when read alone with confidence, and as an image otherwise. Without this they would be lost."""
-    b = region.box
-    areas, _ = unread_areas(free_ink[b.y:b.bottom, b.x:b.right].astype(np.uint8), [], line_height)
     out = []
-    for n, a in enumerate(areas):
-        part = replace(region, id=f"{region.id}-beside{n}", box=Box(a.x + b.x, a.y + b.y, a.w, a.h))
+    for n, box in enumerate(_letters(free_ink, region.box, line_height)):
+        part = replace(region, id=f"{region.id}{BESIDE}{n}", box=box)
         routed = router.read(page, replace(part, fallback_image=None, fallback_reason=""), workspace, 0)
         lines = confident(routed.read.lines) if routed else []
         if lines:
@@ -194,9 +199,10 @@ def _filled(mask: np.ndarray, gray: np.ndarray, words: list[Box], line_height: f
     return np.where(inside & (amount > 1e-6) & (gray < (tone + paper) / 2), 255, mask).astype(np.uint8)
 
 
-def _layer(page: Page, deco: Decoration, workspace: Workspace, line_height: float) -> Region | None:
+def _layer(page: Page, deco: Decoration, workspace: Workspace,
+           line_height: float) -> tuple[Region, np.ndarray] | None:
     """The page's decoration as one figure region: its ink from the cleaned grayscale image, transparent
-    elsewhere, so that it can lie over or under the text without hiding any."""
+    elsewhere, so that it can lie over or under the text without hiding any. Also what of the page it shows."""
     ys, xs = np.nonzero(deco.mask)
     if not len(xs):
         return None
@@ -210,9 +216,11 @@ def _layer(page: Page, deco: Decoration, workspace: Workspace, line_height: floa
     tone = np.where(alpha > 0, gray[box.y:box.bottom, box.x:box.right], 255).astype(np.uint8)  # an even ground is small
     path = workspace.page_dir(page.index) / "decoration.png"
     cv2.imwrite(str(path), cv2.merge([tone, tone, tone, alpha]))
+    shown = np.zeros(mask.shape, bool)
+    shown[box.y:box.bottom, box.x:box.right] = alpha > 0
     return Region(f"p{page.index:04d}-decoration", RegionType.FIGURE, box, fallback_image=workspace.rel(path),
                   fallback_reason="printed decoration: rules, ornaments, drop caps",
-                  provenance=[Provenance("recognize", "opencv-decoration")])
+                  provenance=[Provenance("recognize", "opencv-decoration")]), shown
 
 
 def _read_cap(bilevel: np.ndarray, cap: Box, models: list[str]) -> list[str]:
@@ -285,7 +293,10 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
         caps.append(Cap(page.index, cap, line_id, tuple(r for r in [page_read, *_read_cap(bilevel, cap, list(models))] if r)))
     layer = _layer(replace(page, regions=regions), deco, workspace, line_height)
     if layer is not None:
-        regions.append(layer)
+        region, shown = layer
+        # the layer may hold more than the decoration found, such as words between staves: no image twice
+        regions = [r for r in regions if BESIDE not in r.id or r.lines or _letters(ink & ~shown, r.box, line_height)]
+        regions.append(region)
     return replace(page, regions=regions), caps, dropped
 
 
