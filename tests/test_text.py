@@ -10,6 +10,7 @@ from cassiodorus.offline.evaluation.scoring import adjust, levenshtein, score_pa
 from cassiodorus.offline.evaluation.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
 from cassiodorus.shared.model import Box, Line, Page, PageImages, Region, RegionType, Word
 from cassiodorus.stages.structure.furniture import mark_furniture
+from cassiodorus.stages.structure.sidenotes import place_side_notes
 from cassiodorus.offline.training.lines import align_lines
 
 
@@ -188,6 +189,31 @@ class LettersTest(unittest.TestCase):
         verse = "Thiếu chi thợ ở trên nhì, Gáe lò đường phối ở tà mé sông. Chảo lò thợ sắm sáng dùng."
         self.assertEqual(identify(verse).languages, ("vi",))
         self.assertEqual(identify("Pater Thisbēs. Hem! Venī mēcum, filia mea.").languages, ())
+
+
+def _block(name: str, order: int, x: int, y: int, w: int, texts: list[str]) -> Region:
+    lines = [Line(f"{name}-{i}", Box(x, y + 60 * i, w, 50), [Word(t, Box(x, y + 60 * i, w, 50))])
+             for i, t in enumerate(texts)]
+    return Region(name, RegionType.TEXT, Box(x, y, w, 60 * len(texts)), lines, reading_order=order)
+
+
+class SideNoteTest(unittest.TestCase):
+    def _order(self, *regions: Region) -> list[tuple[str, str]]:
+        page, _ = place_side_notes(Page(0, 2400, 3000, 300.0, PageImages("m.png"), regions=list(regions)))
+        return [(r.id, r.type.value) for r in sorted(page.regions, key=lambda r: r.reading_order)]
+
+    def test_each_note_is_read_before_the_paragraph_it_stands_beside(self):
+        first, second = _block("a", 0, 200, 300, 1500, ["Articolo"] * 8), _block("b", 1, 200, 900, 1500, ["La strada"] * 9)
+        order = self._order(first, second, _block("n1", 2, 1760, 310, 300, ["Durata", "della"]),
+                            _block("n2", 3, 1760, 905, 300, ["Garanzia"]))
+        self.assertEqual(order, [("n1", "marginalia"), ("a", "text"), ("n2", "marginalia"), ("b", "text")])
+
+    def test_columns_headings_and_numbers_stay(self):
+        columns = [_block("a", 0, 200, 300, 900, ["links"] * 9), _block("b", 1, 1200, 300, 900, ["rechts"] * 9)]
+        self.assertEqual([i for i, _ in self._order(*columns)], ["a", "b"])
+        page = [_block("h", 0, 800, 200, 300, ["Titel"]), _block("a", 1, 200, 300, 1500, ["Text und Text"] * 9),
+                _block("v", 2, 1760, 500, 60, ["15"]), _block("t", 3, 1712, 700, 200, ["torn off"])]
+        self.assertEqual(self._order(*page), [("h", "text"), ("a", "text"), ("v", "text"), ("t", "text")])
 
 
 if __name__ == "__main__":

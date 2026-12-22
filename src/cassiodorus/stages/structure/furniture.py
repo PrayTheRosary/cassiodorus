@@ -1,4 +1,4 @@
-"""Stage 5 rules (our own code): page furniture first; headings, paragraphs and hyphens later.
+"""Stage 5 rules (our own code): page furniture first, then side notes; headings, paragraphs and hyphens later.
 
 Furniture is what a page prints for navigation or for the binder: running headers, page numbers,
 catchwords, signature marks, and verse or line numbers in the margin. They sit above or below the text block, set off by extra space, and
@@ -14,6 +14,7 @@ from statistics import median
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import FURNITURE, TEXT_REGIONS, Book, Box, Line, Page, Region, RegionType
+from .sidenotes import place_side_notes
 
 NUMBER = re.compile(r"^[\[\(\-–—*.\s]*(\d{1,4}|[ivxlcdmIVXLCDM]{1,8})[\]\)\-–—*.\s]*$")
 # a header carrying its page number (Arabic, or Roman in front matter) at one end
@@ -216,10 +217,10 @@ def mark_furniture(page: Page, top: float | None = None, capitals: bool = False)
 
 
 class FurnitureRules:
-    """StructureAnalyzer: page furniture only, for now."""
+    """StructureAnalyzer: page furniture and side notes, for now."""
 
     name = "furniture-rules"
 
     def analyze(self, book: Book, workspace: Workspace) -> Book:
         top, capitals = book_top(book), _capital_headers(book)
-        return replace(book, pages=[mark_furniture(page, top, capitals)[0] for page in book.pages])
+        return replace(book, pages=[place_side_notes(mark_furniture(page, top, capitals)[0])[0] for page in book.pages])

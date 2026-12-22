@@ -97,7 +97,8 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    - Of the other books' errors, 22% are misread letters, 22% lost text, 15% extra text, 14% text in the wrong place,
      10% garbled stretches; punctuation, digits, accents, spaces and case make up the rest.
    - Lost text: the Vietnamese book, and notes by Wikisource's editors that were never printed (*Prosector*).
-   - Wrong place: side notes (*Documenti principali*), captions beside text (Krafft), columns (the Marburg newspaper).
+   - Wrong place: captions beside text (Krafft), columns (the Marburg newspaper). Side notes (*Documenti principali*)
+     were the largest part and are now read beside their paragraphs: core 3.886% → 3.798%.
 4. **Measure the decoration step on dev (task #22).** Stage 3 takes frames, ornaments and drop caps out of
    the text (pipeline.md, "Printed decoration"). It is on by default but **not yet measured on dev**: run
    `cassiodorus bench --same-as RUN --from 3` with `--set decoration=0` and `decoration=1`, and compare.
