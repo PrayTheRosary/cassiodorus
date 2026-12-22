@@ -162,7 +162,7 @@ the dev split and score the test split only at checkpoints.
 | `src/cassiodorus/shared/model/` | Document model (geometry + meaning) and its JSON round trip |
 | `src/cassiodorus/shared/core/` | Shared plumbing: the `@stage` decorator (cache, `--from`/`--to`, network guard, logs), per-stage code fingerprints, tool and model identities, settings, the work folder, page-parallel work, GPU choice, profiles |
 | `src/cassiodorus/shared/text/` | Scripts (support level, direction, LaTeX language), language identification from function words, word lists |
-| `src/cassiodorus/shared/engines/` | Tesseract (`tesseract.py`, its hOCR, its models by language, the book probe) and Kraken, and the recognizer, layout and judge interfaces |
+| `src/cassiodorus/shared/engines/` | Tesseract (`tesseract.py`, its hOCR, its models by language, the book probe; ruled columns, their footnotes, print it passed over) and Kraken, and the recognizer, layout and judge interfaces |
 | `src/cassiodorus/stages/ingest/` | Stage 0: page images from a PDF (Poppler), DjVu (DjVuLibre) or image folder |
 | `src/cassiodorus/stages/preprocess/` | Stage 1: scaling, deskewing, evening out the lighting, black-and-white copy (OpenCV) |
 | `src/cassiodorus/stages/layout/` | Stage 2: the book probe's decisions, then regions and reading order |

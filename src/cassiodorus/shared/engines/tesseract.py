@@ -23,14 +23,18 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 from cassiodorus.shared.core.config import BackendKind
 from cassiodorus.shared.core.workspace import Workspace, is_current
 from cassiodorus.shared.model import Book, Box, Decisions, Line, Page, Provenance, Region, RegionType, TEXT_REGIONS, Word
 from .base import RegionRead
-from .hocr import mean_confidence, parse_hocr
+from .columns import Part, page_parts
+from .footnotes import footnotes_last
+from .hocr import mean_confidence, parse_hocr, within
 from .models import LANGUAGE_MODELS, SCRIPT_MODELS, SYSTEM_TESSDATA, book_models, book_script
 from .probe import LATIN_LANGUAGE_PROBES, NON_LATIN_PROBES, probe_book
+from .unread import add_lines, confident, unread_areas
 
 
 log = logging.getLogger(__name__)
@@ -137,12 +141,80 @@ def read_hocr(image: Path, model: str, psm: int, tessdata: str = "") -> str:
     return _hocr_head() + body + _HOCR_TAIL
 
 
+Read = tuple[str, Box | None]  # an image's hOCR and the area it shows inside a margin of paper; None: the whole page
+
+
+def _parse(read: Read, prefix: str) -> list[tuple[Box, RegionType, list[Line]]]:
+    hocr, area = read
+    if area is None:
+        return parse_hocr(hocr, prefix)
+    return within(parse_hocr(hocr, prefix, area.x - CROP_MARGIN, area.y - CROP_MARGIN), area)
+
+
+def _write_alone(path: Path, image: np.ndarray) -> None:
+    """Writes part of a page on a margin of paper; a file that shows the same keeps its time, and so its cached read."""
+    m = CROP_MARGIN
+    image = cv2.copyMakeBorder(image, m, m, m, m, cv2.BORDER_CONSTANT, value=float(np.percentile(image, 75)))
+    old = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE) if path.exists() else None
+    if old is None or not np.array_equal(old, image):
+        path.parent.mkdir(exist_ok=True)
+        cv2.imwrite(str(path), image)
+
+
 @functools.lru_cache(maxsize=64)
-def _blocks(hocr: str, prefix: str) -> tuple[tuple[str, Box, RegionType, list[Line]], ...]:
-    """A page read's blocks with their region ids. Parsed once per page read: layout and every region's
-    recognizer ask for the same page."""
+def _parts(bilevel: Path, source: Path, changed: int) -> tuple[tuple[Part, Path], ...]:
+    """The parts of a page to read one after the other, each with its image: the page's own when it is whole. Found
+    once for the layout and all of its regions; changed: when the black-and-white image was last written."""
+    parts = page_parts((cv2.imread(str(bilevel), cv2.IMREAD_GRAYSCALE) < 128).view(np.uint8))
+    if len(parts) == 1:
+        return ((parts[0], source),)
+    gray = cv2.imread(str(source), cv2.IMREAD_GRAYSCALE)
+    out = []
+    for n, part in enumerate(parts):
+        b = part.box
+        path = bilevel.parent / "crops" / f"part{n}-{b.x}-{b.y}-{b.w}-{b.h}.png"
+        _write_alone(path, part.cut(gray, np.percentile(gray[b.y:b.bottom, b.x:b.right], 75)))
+        out.append((part, path))
+    return tuple(out)
+
+
+@functools.lru_cache(maxsize=64)
+def _unread(bilevel: Path, source: Path, changed: int, reads: tuple[Read, ...]) -> tuple[tuple[int, Box, Path], ...]:
+    """Where each part of the page holds print that its read left out: (part, area on the page, its image)."""
+    image = (cv2.imread(str(bilevel), cv2.IMREAD_GRAYSCALE) < 128).view(np.uint8)
+    gray = None
+    out = []
+    parts = _parts(bilevel, source, changed)
+    for n, ((part, _), (hocr, area)) in enumerate(zip(parts, reads)):
+        x, y = part.box.x, part.box.y
+        lines = [ln for _, _, found in _parse((hocr, area and Box(0, 0, area.w, area.h)), "part") for ln in found]
+        areas, other = unread_areas(part.cut(image, 0), lines)
+        if areas and gray is None:
+            gray = cv2.imread(str(source), cv2.IMREAD_GRAYSCALE)
+        for a in areas:
+            on_page = Box(a.x + x, a.y + y, a.w, a.h)
+            paper = np.percentile(gray[on_page.y:on_page.bottom, on_page.x:on_page.right], 75)
+            crop = replace(part, box=on_page).cut(gray, paper)
+            crop[cv2.dilate(other[a.y:a.bottom, a.x:a.right].astype(np.uint8), np.ones((5, 5), np.uint8)) > 0] = paper
+            path = bilevel.parent / "crops" / f"unread-{on_page.x}-{on_page.y}-{a.w}-{a.h}.png"
+            _write_alone(path, crop)
+            out.append((n, on_page, path))
+    return tuple(out)
+
+
+@functools.lru_cache(maxsize=64)
+def _blocks(parts: tuple[Part, ...], reads: tuple[Read, ...], again: tuple[tuple[int, Read], ...],
+            prefix: str) -> tuple[tuple[str, Box, RegionType, list[Line]], ...]:
+    """A page's blocks with their region ids, from the reads of its parts and of the areas those left out (each
+    with its part's number). Parsed once per page: layout and every region's recognizer ask for the same page."""
+    read_parts = []
+    for n, (part_of_page, read) in enumerate(zip(parts, reads)):
+        areas = [confident([ln for _, _, lines in _parse(area, f"{prefix}-u{i}") for ln in lines])
+                 for i, (part, area) in enumerate(again) if part == n]
+        blocks = add_lines(_parse(read, f"{prefix}-c{n}" if len(reads) > 1 else prefix), areas)
+        read_parts.append((part_of_page, blocks))
     return tuple((f"{prefix}-r{order}", box, rtype, lines)
-                 for order, (box, rtype, lines) in enumerate(parse_hocr(hocr, prefix)))
+                 for order, (box, rtype, lines) in enumerate(footnotes_last(read_parts)))
 
 
 @dataclass(frozen=True)
@@ -193,8 +265,22 @@ class TesseractConfig:
 
     def page_blocks(self, page: Page, workspace: Workspace,
                     model: str) -> tuple[tuple[str, Box, RegionType, list[Line]], ...]:
-        """The page's blocks from one full-page read (psm 3): (region id, box, type, lines)."""
-        return _blocks(self.hocr(self.image_path(page, workspace), model, 3), f"p{page.index:04d}")
+        """The page's blocks (region id, box, type, lines) from one read of the full page (psm 3), or one of
+        each part when printed rules part its columns (columns.py), with what those left out (unread.py)."""
+        source, prefix = self.image_path(page, workspace), f"p{page.index:04d}"
+        if not page.images.bilevel:
+            whole = Part(Box(0, 0, page.width, page.height))
+            return _blocks((whole,), ((self.hocr(source, model, 3), None),), (), prefix)
+        bilevel = workspace.abs(page.images.bilevel)
+        seen = bilevel, source, bilevel.stat().st_mtime_ns
+        parts = _parts(*seen)
+        if len(parts) > 1:  # psm 4: a single column, of text of any sizes
+            reads = tuple((self.hocr(path, model, 3 if part.box.w == page.width else 4), part.box)
+                          for part, path in parts)
+        else:
+            reads = ((self.hocr(source, model, 3), None),)
+        again = tuple((n, (self.hocr(path, model, 6), area)) for n, area, path in _unread(*seen, reads))
+        return _blocks(tuple(part for part, _ in parts), reads, again, prefix)
 
     def read_crop(self, page: Page, box: Box, model: str, psm: int, tag: str,
                   workspace: Workspace) -> tuple[str, int, int]:

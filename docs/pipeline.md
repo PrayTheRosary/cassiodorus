@@ -211,7 +211,29 @@ The probe's choices are kept in the book (`Book.decisions`), so a stage run late
 process (`--from 3`), reads with the same models.
 
 Layout itself is one full-page Tesseract run per page (page segmentation mode 3). It gives regions,
-lines, baselines and text in one pass. Stage 3 takes the lines of each region from that read (the
+lines, baselines and text in one pass. Three things are done around it:
+
+- **Columns with a printed rule between them are read one by one** (`shared/engines/columns.py`). Tesseract often reads
+  straight across the rule, so that every line mixes two columns. A long thin vertical stroke with lines of
+  text on both sides divides the page: what stands above it, the columns, what stands below. The rule is followed
+  over its worn parts until a line of print or a printed line crosses it, and the cut bends with it, since letters
+  stand close by. A printed line across all columns ends them too: under it a newspaper's serial story
+  starts again at the left. Rules close together, or one beside a picture or at a frame, divide nothing, so tables
+  stay whole, also inside a column. Columns with only white space between them are left to Tesseract: a gutter cannot
+  be told from chance by its width alone.
+- **Footnotes under a column go behind the other columns** (`shared/engines/footnotes.py`), as the text runs on in the
+  next one. A line with smaller type below it is not enough: newspapers have such lines between articles (52 of 113
+  lines across columns on dev). The print below must also begin with a footnote mark, a figure, a star or a short raised word.
+  Footnotes that go on from the page before have no mark and stay in their column.
+- **Print that was passed over is read again** (`shared/engines/unread.py`). Ink the size of letters outside every
+  word shows where Tesseract left some out: beside drop caps, between rules, at the edge of a narrow column. Each such
+  area is read by itself, without the read words, drop caps and rules around it. What reads with a confidence of 0.7 or
+  more joins its line or block, or makes a block of its own; noise and pictures read at 0.6 or less, and only lines of
+  4 letters or more that read clearly are kept from such an area. A drop cap that was run together with the
+  words beside it, and so misread, gives way to them. What is found inside a word that was already read is a leftover of
+  its letters.
+
+Stage 3 takes the lines of each region from that read (the
 cached hOCR file) rather than reading the page again. With
 `engine=kraken`, Kraken's baseline segmenter does layout instead; the probe still picks the typeface.
 

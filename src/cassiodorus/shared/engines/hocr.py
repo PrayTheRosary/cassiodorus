@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 
 from cassiodorus.shared.model import Baseline, Box, Glyph, Line, RegionType, Word
 
@@ -78,6 +79,29 @@ def parse_hocr(hocr: str, id_prefix: str, dx: int = 0, dy: int = 0) -> list[tupl
         if lines:
             blocks.append((_box(_title(area)["bbox"], dx, dy), _region_type(line_els), lines))
     return blocks
+
+
+def _cut(box: Box, area: Box) -> Box:
+    """The box without what lies beyond the area's edges, at least a pixel of it."""
+    x0, y0 = min(max(box.x, area.x), area.right - 1), min(max(box.y, area.y), area.bottom - 1)
+    return Box(x0, y0, max(min(box.right, area.right) - x0, 1), max(min(box.bottom, area.bottom) - y0, 1))
+
+
+def within(blocks: list[tuple[Box, RegionType, list[Line]]], area: Box) -> list[tuple[Box, RegionType, list[Line]]]:
+    """The blocks without what Tesseract saw beyond the area's edges, on paper added around it: boxes end at the
+    edge, and words that lie mostly beyond it are marks of its own making."""
+    out = []
+    for box, rtype, lines in blocks:
+        kept = []
+        for line in lines:
+            words = [replace(w, box=cut, glyphs=[replace(g, box=_cut(g.box, area)) for g in w.glyphs])
+                     for w, cut in ((w, _cut(w.box, area)) for w in line.words)
+                     if 2 * cut.w * cut.h >= w.box.w * w.box.h]
+            if words:
+                kept.append(replace(line, box=_cut(line.box, area), words=words))
+        if kept:
+            out.append((_cut(box, area), rtype, kept))
+    return out
 
 
 def mean_confidence(lines: list[Line]) -> float:
