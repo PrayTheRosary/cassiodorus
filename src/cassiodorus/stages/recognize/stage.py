@@ -19,8 +19,9 @@ from cassiodorus.shared.engines.base import for_book
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Flag, Page, Region, RegionType
 from cassiodorus.shared.text.scripts import Support, script_info
 from .boundaries import label_from_text, misread_scripts, reread_words, with_words
-from .decorate import book_line_height, decorate_page, decoration_flags, letter_caps
+from .decorate import book_line_height, decorate_page, decoration_flags
 from .doubtful import LEAST, settle
+from .initials import letter_caps
 from .router import Router
 
 log = logging.getLogger(__name__)

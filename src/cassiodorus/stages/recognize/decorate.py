@@ -12,19 +12,13 @@ drop caps. Then, per page:
 - pictures become figure regions of their own, shown whole but for the words printed in them, which stay text;
 - all the other decoration becomes one figure region, a transparent image of its ink.
 
-Then, over the book, each drop cap's letter is chosen: the letter that, put before the first word of
-the line beside it, makes a word the book prints elsewhere, weighted by how often it does and by
-Tesseract's reads of the cap as a single letter ("Uos" -> "Quos", not "Suos" or "Tuos"). It is kept
-as that line's initial (Line.initial), so the line's text reads whole while its words stay as printed.
+Then, over the book, the drop caps' letters are found (initials.py).
 """
 
 from __future__ import annotations
 
-import re
 import statistics
-import unicodedata
-from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -32,8 +26,9 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.unread import confident, unread_areas
 from cassiodorus.shared.model import (TEXT_REGIONS, Book, Box, Flag, Line, Page, Provenance, Region, RegionType,
-                                      enclosing, with_initial)
+                                      enclosing)
 from .boundaries import label_from_text
+from .initials import Cap, cap_picture
 from .ornaments import Decoration, find_decoration
 
 MIN_LINES = 5  # pages with fewer lines read (plates, handwriting, blanks) are left alone
@@ -41,28 +36,12 @@ OWN_HEIGHT = 10  # with fewer lines than this, a page's line height is the book'
 DECORATION_INK = 0.6  # a word with this share of its ink in rules or ornaments is a misread of them
 IN_CAP = 0.5  # a word with this share of its box inside a drop cap is a misread of the cap...
 STARTS_IN_CAP = 0.2  # ...and so is one that starts inside it with this share (the cap and the word beside it)
-LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-MIN_SCORE = 3  # a cap's letter needs this much support (book occurrences, LEXICON_SCORE for the word list)...
-LEXICON_SCORE = 3
-LEAD = 2.0  # ...and this many times the next letter's
-HINT_WEIGHT = 2  # each read of the cap that names a letter adds this many times its book count
 CAP_HEIGHT = 64  # a cap is read alone at this height in pixels, which Tesseract reads best
-LEADING_LETTERS = re.compile(r"[^\W\d_]+")
 BESIDE = "-beside"  # in the id of a region made of the letters beside decoration
 PAPER = 90  # percentile of a page's brightness that is its paper
 LIGHT = 0.7  # share of the paper's brightness that what is around a printed word has at least...
 NEARBY = 6  # ...the paper being the brightest spot within this many line heights...
 CERTAIN = 0.9  # ...unless it was read with this confidence: white letters on black
-
-
-@dataclass(frozen=True)
-class Cap:
-    """A drop cap found on a page, and the line it stands beside."""
-
-    page: int
-    box: Box
-    line_id: str | None  # the line of its first row; None when no line was read there
-    hints: tuple[str, ...] = ()  # Tesseract's reads of it as one capital letter: on the page, and alone
 
 
 def book_line_height(book: Book) -> float:
@@ -344,7 +323,9 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
                     regions[ri] = replace(regions[ri], lines=region_lines)
             line_id = line.id
         page_read = hints.get(cap, (0, ""))[1]
-        caps.append(Cap(page.index, cap, line_id, tuple(r for r in [page_read, *_read_cap(bilevel, cap, list(models))] if r)))
+        reads = tuple(r for r in [page_read, *_read_cap(bilevel, cap, list(models))] if r)
+        caps.append(Cap(page.index, cap, line_id, reads, cap.h / line_height,
+                        cap_picture(deco.mask[cap.y:cap.bottom, cap.x:cap.right] > 0)))
     pictures = _picture_regions(replace(page, regions=regions), deco, workspace)
     if len(pictures) < len(deco.pictures):
         deco.pictures.clear()  # no image to cut them from: their ink stays in the layer
@@ -357,70 +338,6 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
         regions = [r for r in regions if BESIDE not in r.id or r.lines or _letters(ink & ~shown, r.box, line_height)]
         regions += [*pictures, *([layer[0]] if layer is not None else [])]
     return replace(page, regions=regions), caps, dropped
-
-
-def fold(word: str) -> str:
-    """A word for counting: lower case, without accents (é, ë), long s as s."""
-    decomposed = unicodedata.normalize("NFD", word.replace("ſ", "s").lower())
-    return "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
-
-
-def _counts(book: Book, skip: set[tuple[int, str]]) -> Counter:
-    """How often the book prints each word (folded), leaving out the first words of the lines in skip:
-    those beside drop caps, where Tesseract makes the same misreading at every cap ("Nillo")."""
-    counts: Counter = Counter()
-    for page in book.pages:
-        for region in page.regions:
-            if region.type in TEXT_REGIONS:
-                for line in region.lines:
-                    for w in line.words[1 if (page.index, line.id) in skip else 0:]:
-                        m = LEADING_LETTERS.match(w.text)
-                        if m:
-                            counts[fold(m.group())] += 1
-    return counts
-
-
-def cap_letter(word: str, hints: tuple[str, ...], counts: Counter, lexicons: list[frozenset[str]]) -> str:
-    """The drop cap's letter that best completes the first word beside it, or "" when none is clear."""
-    m = LEADING_LETTERS.match(word)
-    if not m:
-        return ""
-    scores = {}
-    for letter in LETTERS:
-        joined = fold(with_initial(letter, m.group()))
-        score = counts[joined]  # the book must print the word elsewhere; the word list only adds weight
-        if score and any(joined in lex or joined.replace("æ", "ae").replace("œ", "oe") in lex for lex in lexicons):
-            score += LEXICON_SCORE
-        scores[letter] = score * (1 + HINT_WEIGHT * hints.count(letter))
-    ranked = sorted(scores.items(), key=lambda kv: -kv[1])
-    (best, top), (_, second) = ranked[0], ranked[1]
-    return best if top >= MIN_SCORE and top >= LEAD * second else ""
-
-
-def letter_caps(book: Book, caps: list[Cap], lexicons: list[frozenset[str]]) -> tuple[Book, int]:
-    """The book with each drop cap's letter set on the line beside it; how many were set."""
-    wanted: dict[tuple[int, str], Cap] = {(c.page, c.line_id): c for c in caps if c.line_id}
-    counts = _counts(book, set(wanted))
-    if not wanted:
-        return book, 0
-    pages, done = [], 0
-    for page in book.pages:
-        if not any(p == page.index for p, _ in wanted):
-            pages.append(page)
-            continue
-        regions = []
-        for region in page.regions:
-            lines = []
-            for line in region.lines:
-                cap = wanted.get((page.index, line.id))
-                if cap is not None and line.words:
-                    letter = cap_letter(line.words[0].text, cap.hints, counts, lexicons)
-                    if letter:
-                        line, done = replace(line, initial=letter), done + 1
-                lines.append(line)
-            regions.append(replace(region, lines=lines))
-        pages.append(replace(page, regions=regions))
-    return replace(book, pages=pages), done
 
 
 def decoration_flags(caps: list[Cap], lettered: int, dropped: int, pages: int) -> list[Flag]:

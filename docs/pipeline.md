@@ -395,22 +395,27 @@ Until 2026-12-22 a word read with confidence under 0.5 was dropped wherever it s
 column: on nine Missale pages, 48 stretches of ink inside text lines had no word, 19 since. A misread ornament
 ("SAEIA") also kept its own ornament out of the layer.
 
-Last, over the book, each drop cap's letter is chosen. Each letter A-Z is put before the first word
-beside the cap (`with_initial`: "Q" + "Uos" → "Quos"; the printed capital after a cap is lowered when
-the rest of the word is in lower case). A letter scores the number of times the book prints the
-resulting word elsewhere (first words beside caps left out, since Tesseract repeats the same misreading
-at every cap: "N illo" as "Nillo"), plus 3 when the word list has it too. Its score is multiplied by
-(1 + 2 × its reads): Tesseract's reads of the cap as one capital, in the page and alone (psm 10, scaled to 64 pixels, by the
-script model and each language model). Word counts alone cannot choose between "Quos", "Suos" and
-"Tuos". The best letter is kept when it scores at least 3 and twice the next. It is stored as the
-line's `initial`: the line's text, ALTO and the benchmark read the whole word, while the LaTeX sets
-the words as printed beside the cap's image.
+Last, over the book, the drop caps get their letters (`stages/recognize/initials.py`). A printer used the same few
+sets of initials throughout, so the caps are first grouped into **designs** by shape alone: two prints are of one design
+when their pictures (32 pixels tall) correlate by 0.76 on average, and no spot of 5 x 5 pixels differs by more than 0.45
+in its share of ink. The second condition tells E from F and C from G, which share all but one spot. Without it, half of
+the solid letters of five ordinary typefaces fell together; with it, none did, and of 415 initials of the Missale of
+1852 only four stand in a group of another letter.
 
-On the Missale Romanum of 1852 (825 pages), an earlier version of these rules found decoration on 772
-pages and 3,519 drop caps; 1,896 were lettered, and 13,599 misread words were dropped. On a sample of
-three pages, after the later fixes, 13 of 15 caps were lettered, 11 of them correctly. The two wrong
-ones were "Nillo" for "In illo": in that trial the counts still held the same misreading beside the
-other pages' caps. Still missing:
+A design's prints settle its letter together. Each letter A-Z is put before the first words beside them (`with_initial`:
+"Q" + "Uos" → "Quos"; the printed capital after a cap is lowered when the rest of the word is in lower case), and scores
+the number of times the book prints the resulting words elsewhere (first words beside caps left out, since Tesseract
+repeats the same misreading at every cap: "N illo" as "Nillo"), plus 3 when the word list has them too. Tesseract's reads
+of the caps as one capital, in the page and alone (psm 10, scaled to 64 pixels, by the script model and each language
+model), count as well; alone they decide only when they name the same letter for two of three prints. "No letter" is an
+answer too: an ornament that stands where an initial does has whole words beside it. Where a design's letter is not
+clear, each of its caps gets the letter that its own word and reads give, if that scores at least 3 and twice the next.
+The letter is stored as the line's `initial`: the line's text, ALTO and the benchmark read the whole word, while the
+LaTeX sets the words as printed beside the cap's image.
+
+On 150 pages of the Missale, 350 initials of known letter, 313 of them with a line of text beside them: 277 right, 6 wrong,
+30 left open. With every cap judged by itself, 194 were right and 11 wrong. On 60 other pages 285 of 393 caps, ornaments
+among them, got a letter (227 before). Still missing:
 
 - a second capital touching the cap ("IN illo": the N goes into the cap's image, and the text keeps
   only "illo");

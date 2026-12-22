@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +14,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, with_initial
 from cassiodorus.stages.assets.opencv import OpenCvCropper
 from cassiodorus.stages.recognize.decorate import (_beside, _filled, _layer, _letters, _misread_cap, _picture_regions,
-                                                   _shading, cap_letter, decorate_page, fold)
+                                                   _shading, decorate_page)
 from cassiodorus.stages.recognize.ornaments import Decoration, find_decoration
 
 LH = 40  # line height of the synthetic page
@@ -291,20 +290,6 @@ class InitialTest(unittest.TestCase):
         line = Line("l", Box(0, 0, 10, 10), [Word("Uos", Box(0, 0, 5, 5)), Word("tantis,", Box(6, 0, 4, 5))],
                     initial="Q")
         self.assertEqual(line.text, "Quos tantis,")
-
-    def test_cap_letter(self):
-        counts = Counter({"quos": 150, "suos": 100, "tuos": 90, "fratres": 110, "deus": 300, "meus": 40})
-        lexicons = [frozenset({"quos", "suos", "tuos", "fratres", "deus", "meus", "nillo"})]
-        self.assertEqual(cap_letter("Ratres:", (), counts, lexicons), "F")  # only one letter makes a word
-        self.assertEqual(cap_letter("Eus,", (), counts, lexicons), "D")  # far more often than "meus"
-        self.assertEqual(cap_letter("Uos", (), counts, lexicons), "")  # quos, suos, tuos: too close...
-        self.assertEqual(cap_letter("Uos", ("Q",), counts, lexicons), "Q")  # ...until the cap is read
-        self.assertEqual(cap_letter("illo", (), counts, lexicons), "")  # in the word list, never in the book
-        self.assertEqual(cap_letter("—", (), counts, lexicons), "")
-
-    def test_fold(self):
-        self.assertEqual(fold("Concéde"), "concede")
-        self.assertEqual(fold("Chriſtus"), "christus")
 
 
 class CropperTest(unittest.TestCase):

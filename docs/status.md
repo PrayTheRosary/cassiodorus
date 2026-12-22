@@ -297,12 +297,10 @@ draft transcriptions to cross-check against Tesseract and Kraken. The rules:
 - **Rebuilt letters, what is left:** sharpened letters are in (docs/pipeline.md, "The font builder"). They come out 1 to 9%
   lighter than the scan's ink; `typeset.py` compares with the scan's ink cut at half darkness, which is unfair on soft
   scans, so it should blur our page as the scan is before it compares.
-- **Initials as a typeface of their own** (asked for by the maintainer on 2026-12-22). Drop caps are set as images today,
-  and their letter is known for only 2,523 of the 3,885 in the Missale of 1852. They are to be set as text, in a font of
-  their own and in red or black as printed; only pictorial or single ones stay images. A study on 150 pages
-  (`runs/experiments/initials/`) grouped 430 initials by shape alone: every group of plain initials held one letter, and
-  the group settles readings that differ (69 I's were read as I 28 times, N 15 times, L twice, not at all 22 times).
-  Steps: (1) stage 3 groups a book's initials by shape and size, letters each group once, cuts off text caught with a
-  letter ("I" with "N") and takes out ornaments that recur (stars); (2) the document keeps each initial's place,
-  baseline and ink; (3) stage 4 builds a font for each design from the averaged letters; (4) stage 7 sets the initial in
-  it, and the decoration image leaves it out. Large woodcut initials still mix in one group and stay images for now.
+- **Initials as a typeface of their own** (asked for by the maintainer on 2026-12-22). Drop caps are set as images today.
+  They are to be set as text, in a font of their own and in red or black as printed; only pictorial or single ones stay
+  images. Done: stage 3 groups a book's initials into designs by shape and settles each design's letter
+  (`stages/recognize/initials.py`, docs/pipeline.md; test data and pictures in `runs/experiments/initials/`). Next:
+  (1) the document keeps each initial's design, place, baseline and ink; (2) stage 4 builds a font from the averaged
+  prints of each design; (3) stage 7 sets the initial in it, and the decoration image leaves it out. Open: text caught
+  with a letter ("I" with "N"), initials without a line beside them (one in ten), and large woodcut initials.

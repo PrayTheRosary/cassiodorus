@@ -11,7 +11,7 @@ from collections.abc import Container
 from dataclasses import replace
 
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Region
-from .decorate import fold
+from .initials import fold
 
 LEAST = 0.45  # confidence under which a block is a picture whatever was read (dev: a third of the letters wrong or more)
 KNOWN = 0.8  # share of a block's letters in known words at which it is text (dev: 20 blocks, one of them bad; 9% of the
@@ -31,7 +31,7 @@ def _book_words(book: Book) -> set[str]:
 
 
 def is_text(region: Region, known: Container[str]) -> bool:
-    """Whether most of the block's letters stand in known words (folded, see decorate.fold)."""
+    """Whether most of the block's letters stand in known words (folded, see initials.fold)."""
     lines = [" ".join(w.text for w in line.words) for line in region.lines]
     letters = [sum(c.isalnum() for c in line) for line in lines]
     found = [sum(len(m) for m in WORD.findall(line) if fold(m) in known) for line in lines]  # letters in known words
