@@ -39,6 +39,21 @@ LEAN_LEAD = 1.05  # a part's best angle must score this many times any different
 MIN_LEAN = 0.3  # degrees by which the parts must lean apart for the page to be straightened...
 LEAN_GAIN = 1.05  # ...and how many times better its strokes must then line up than after any one turn (dev, 57 pages
 # leaning apart: the 3 made worse gain 1.04 at most; from 1.05 on, every page whose lines were read got better)
+CURL_BORDER = 0.06, 0.01  # share of the page's height and width left out at each side when its curl is measured
+CURL_EDGES = 200_000
+CURL_STRIPS = 40  # upright strips the page is cut into: the print of each is fitted to that of the page's middle
+CURL_MIDDLE = 0.3, 0.7  # ...which is this part of the printed width, or of the fullest column's
+COLUMN_GAP = 0.005, 0.35  # share of the page's width from which a gap parts two columns, and of the usual number of
+# stroke edges up to which it counts as empty, since headings cross it (found on 55 of 59 pages of the 1852 Missale)
+CURL_MIN_EDGES = 150  # stroke edges a strip needs
+CURL_LEAD = 1.1  # a strip's best place must fit this many times better than any more than half a letter away
+CURL_STEP = 0.2  # letter heights two neighbouring strips may stand apart: a page bends, it does not break
+CURL_REACH = 2.0  # letter heights a strip may stand off in all
+CURL_GAP = 3  # strips without a clear place after which the print has ended (another page may follow)
+MIN_CURL = 0.07  # letter heights by which some strip must stand off for the lines to be straightened...
+MIN_CURL_PIXELS = 1.2  # ...and pixels: moving the letters of a small scan by about one blurs them more than it levels
+                       # them (one book, Versluys at 100 dpi: 1,085 errors with it, 1,060 without; unproven on others)
+CURL_GAIN = 1.02  # ...and how many times better the strokes must then line up
 TARGET_LETTER = 0  # median letter height to scale up to, in pixels; 0 = never scale (see OpenCvPreprocessor)
 MAX_SCALE = 3.0
 MIN_ROTATION = 0.15  # degrees of skew below which the page is not rotated: smaller skew drifts a few pixels
@@ -94,21 +109,22 @@ def clear_bed(gray: np.ndarray) -> np.ndarray:
     return gray
 
 
-def _stroke_edges(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _stroke_edges(gray: np.ndarray, border: tuple[float, float] = SKEW_BORDER,
+                  most: int = SKEW_EDGES) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Tops and bottoms of the strokes in the middle of the page (the borders hold scanner bed, page edge
     and gutter): each one's row, to a fraction of a pixel (where the gray level crosses from paper to ink),
     its column counted from the centre, and whether it is a top."""
     scale = SKEW_SIZE / max(gray.shape)
     small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else gray
     h, w = small.shape
-    dy, dx = int(h * SKEW_BORDER[0]), int(w * SKEW_BORDER[1])
+    dy, dx = int(h * border[0]), int(w * border[1])
     small = small[dy:h - dy, dx:w - dx]
     level, _ = cv2.threshold(small, 0, 1, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     level += 0.5  # between two gray levels: no pixel sits on it
     above, below = small[:-1].astype(np.float32), small[1:].astype(np.float32)
     y, x = np.nonzero((above < level) != (below < level))
-    if len(y) > SKEW_EDGES:
-        some = np.linspace(0, len(y) - 1, SKEW_EDGES).astype(np.int64)
+    if len(y) > most:
+        some = np.linspace(0, len(y) - 1, most).astype(np.int64)
         y, x = y[some], x[some]
     a, b = above[y, x], below[y, x]
     return y + (a - level) / (a - b), x - small.shape[1] / 2, b < a
@@ -194,19 +210,107 @@ def estimate_lean(gray: np.ndarray) -> tuple[float, ...]:
     return tuple(round(float(a), 3) for a in lean)
 
 
-def straighten(image: np.ndarray, angle: float, lean: tuple[float, ...] = ()) -> np.ndarray:
+def _in_rows(rows: np.ndarray, tops: np.ndarray, height: int) -> np.ndarray:
+    """How many tops and how many bottoms of strokes lie in each half row, a little blurred."""
+    counts = [np.bincount((rows[tops == top] * 2).astype(np.int64), minlength=height).astype(np.float32)
+              for top in (False, True)]
+    return cv2.GaussianBlur(np.stack(counts), (0, 0), sigmaX=1.5, sigmaY=1e-3)
+
+
+def _columns(cols: np.ndarray, width: float) -> np.ndarray:
+    """The number of the column of print each stroke edge lies in, by its place counted from the page's centre."""
+    fine = 800
+    place = np.clip((cols / width + 0.5) * fine, 0, fine - 1).astype(np.int64)
+    count = np.bincount(place, minlength=fine)
+    left, right = np.percentile(place, (2, 98)).astype(np.int64)
+    empty = np.zeros(fine, bool)
+    empty[left:right] = count[left:right] < COLUMN_GAP[1] * np.median(count[left:right])
+    wide = np.ones((1, round(COLUMN_GAP[0] * fine)), np.uint8)
+    empty = cv2.morphologyEx(empty.astype(np.uint8)[None], cv2.MORPH_OPEN, wide)[0]
+    return np.cumsum(np.diff(empty.astype(np.int64), prepend=0) == 1)[place]
+
+
+def estimate_curl(gray: np.ndarray) -> tuple[float, ...]:
+    """How many pixels too low the print stands at CURL_STRIPS places evenly spread over the page's width (the middles
+    of as many strips), because the page curls into the gutter there and the ends of its lines with it; () when the
+    lines are straight or there is too little print to tell.
+
+    A strip's stroke edges fall on the same rows as those of the page's middle, only higher or lower. From the
+    middle outwards each strip is placed where they fit best, near its neighbour's place; none is read for this.
+    A page bends, but a column may also be set a little higher or lower than its neighbour, and stays so: each is
+    measured against its own middle."""
+    letter = letter_height(gray)
+    rows, cols, tops = _stroke_edges(gray, CURL_BORDER, CURL_EDGES)
+    if len(rows) < SKEW_MIN_EDGES or not letter:
+        return ()
+    scale = min(SKEW_SIZE / max(gray.shape), 1)
+    unit = 2 * letter * scale  # a letter's height in half rows
+    reach = int(CURL_REACH * unit) + 1
+    height = 2 * (int(rows.max()) + 2)
+    width = gray.shape[1] * scale
+    column = _columns(cols, width)
+    main = int(np.bincount(column).argmax())
+    left, right = np.percentile(cols[column == main], (2, 98))
+    share = (cols - left) / (right - left)
+    inner = (column == main) & (share > CURL_MIDDLE[0]) & (share < CURL_MIDDLE[1])
+    middle = _in_rows(rows[inner], tops[inner], height)[:, reach:height - reach]
+    strip = ((cols / width + 0.5) * CURL_STRIPS).astype(np.int64)
+    start = int(((left + right) / 2 / width + 0.5) * CURL_STRIPS)
+    offsets = np.arange(-reach, reach + 1) / unit
+    curl, among = np.zeros(CURL_STRIPS), np.full(CURL_STRIPS, -1)  # each strip's place, and the column it was seen in
+    for way in (range(start, CURL_STRIPS), range(start - 1, -1, -1)):
+        place, missed, last = 0.0, 0, main
+        for at in way:
+            own = strip == at
+            clear = False
+            if missed < CURL_GAP and own.sum() >= CURL_MIN_EDGES:
+                here = int(np.bincount(column[own]).argmax())
+                own &= column == here
+                part = _in_rows(rows[own], tops[own], height)
+                fit = np.array([(middle * part[:, s:s + middle.shape[1]]).sum() for s in range(2 * reach + 1)])
+                near = np.abs(offsets - place) <= (CURL_STEP * (missed + 1) if here == last else 1)
+                best = int(np.where(near, fit, -1).argmax())
+                clear = fit[best] > CURL_LEAD * fit[(np.abs(offsets - offsets[best]) > 0.5)
+                                                    & (np.abs(offsets - place) < 1)].max()
+            missed = 0 if clear else missed + 1
+            if clear:
+                place, last = float(offsets[best]), here
+                among[at] = here
+            curl[at] = place
+    seen = np.flatnonzero(among >= 0)
+    if not len(seen):
+        return ()
+    for here in np.unique(among[seen]):
+        curl[among == here] -= np.median(curl[among == here])
+    curl = np.interp(np.arange(CURL_STRIPS), seen, curl[seen])
+    smooth = np.convolve(np.pad(curl, 1, mode="edge"), (0.25, 0.5, 0.25), "valid")
+    if np.abs(smooth).max() < max(MIN_CURL, MIN_CURL_PIXELS / letter):
+        return ()
+    level = rows - np.interp((cols / (gray.shape[1] * scale) + 0.5) * CURL_STRIPS, np.arange(CURL_STRIPS) + 0.5,
+                             smooth * letter * scale)
+    if _lined_up(level - min(level.min(), 0), cols, tops, 0.0, 0.0) < CURL_GAIN * _lined_up(rows, cols, tops, 0.0, 0.0):
+        return ()
+    return tuple(round(float(c), 2) for c in smooth * letter)
+
+
+def straighten(image: np.ndarray, angle: float, lean: tuple[float, ...] = (),
+               curl: tuple[float, ...] = ()) -> np.ndarray:
     """The image turned by `angle`, and its lines then made horizontal by the angles `lean`, which are given at even
-    distances from the top of the page to the bottom; resampled once, since each time softens the print."""
-    if not any(lean):
+    distances from the top of the page to the bottom, and by `curl` (see estimate_curl); resampled once, since each
+    time softens the print."""
+    if not any(lean) and not any(curl):
         return rotate(image, angle) if angle else image
     h, w = image.shape[:2]
+    lean = lean or (0.0, 0.0)
     slopes = np.tan(np.radians(np.interp(np.linspace(0, 1, h), np.linspace(0, 1, len(lean)), lean))).astype(np.float32)
+    drop = np.interp((np.arange(w) + 0.5) / w * len(curl), np.arange(len(curl)) + 0.5, curl).astype(
+        np.float32) if curl else np.zeros(w, np.float32)
     back = cv2.invertAffineTransform(cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)).astype(np.float32)
     x = np.arange(w, dtype=np.float32)[None, :]
     out = np.empty_like(image)
     for top in range(0, h, ROWS):
         rows = np.arange(top, min(top + ROWS, h), dtype=np.float32)[:, None]
-        y = rows + (x - w / 2) * slopes[top:top + ROWS, None]
+        y = rows + (x - w / 2) * slopes[top:top + ROWS, None] + drop
         out[top:top + ROWS] = cv2.remap(image, back[0, 0] * x + back[0, 1] * y + back[0, 2],
                                         back[1, 0] * x + back[1, 1] * y + back[1, 2],
                                         cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
@@ -296,7 +400,10 @@ class OpenCvPreprocessor:
             angle = 0.0
         level = straighten(gray, angle)
         lean = estimate_lean(level)
-        gray = straighten(gray, angle, lean) if lean else level
+        if lean:
+            level = straighten(gray, angle, lean)
+        curl = estimate_curl(level)
+        gray = straighten(gray, angle, lean, curl) if curl else level
         if uneven(gray, self.flatten_spread):  # Tesseract's own global threshold loses text at the dark side of such pages
             gray = flatten(gray)
         out = master.parent
@@ -304,4 +411,5 @@ class OpenCvPreprocessor:
         _write_if_changed(out / "bilevel.png", sauvola(gray, dpi))
         images = replace(page.images, gray=workspace.rel(out / "gray.png"), bilevel=workspace.rel(out / "bilevel.png"))
         height, width = gray.shape
-        return [replace(page, images=images, width=width, height=height, dpi=dpi, rotation=angle, lean=lean)]
+        return [replace(page, images=images, width=width, height=height, dpi=dpi, rotation=angle, lean=lean,
+                        curl=curl)]

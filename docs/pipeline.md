@@ -184,8 +184,21 @@ estimate is 11% off at the median. A large folio cannot be told from its pixels:
    strokes of the whole page then line up at least 1.05 times better than after any one turn: pages where hatching or
    a table misled a part gain less. Checked against the slopes of the lines read on 140 dev pages, 80 of them picked
    because they lean: 64 straightened, 63 better, the usual slope of a line 0.28 → 0.06 degrees.
-   Not handled yet: lines whose ends curl into the gutter. On 99 of 830 dev pages the first or last letters stand off
-   the line through its middle by more than 0.15 of the x-height.
+   **Curl.** Where a page curls into the gutter, the ends of its lines rise or fall. On 99 of 830 dev pages the first
+   or last letters stand off the line through its middle by more than 0.15 of the x-height, on 26 by more than 0.25
+   (Keller and Krafft most). The strokes of an upright strip of the page fall on the same rows as those of its middle,
+   only higher or lower: `estimate_curl` cuts the page into 40 strips and, from the middle outwards, places each where
+   its strokes fit best, at most 0.2 letter heights from its neighbour. On a page of several columns each is measured
+   against its own middle: a column set a little lower than its neighbour is no curl. No text is read for this; against
+   the letters read, the usual error is 0.01 of the x-height. Each column is then moved by its strip's place, in the same
+   resampling as the turn and the lean, when that moves some letters by 0.07 of their height or more and makes the
+   strokes line up at least 1.02 times better. On 200 dev pages, 130 of them picked for their curl: 121 straightened,
+   119 better, the worse end of a line 0.17 → 0.04 of the x-height. A curl of 1.2 pixels or less is left: on
+   Versluys, scanned at 100 dpi, resampling letters 7 pixels high for it cost 25 errors in 1,060 (the only such book on
+   dev). Not handled: a curl that differs between the top and the bottom of the page, and letters that are narrower in
+   the gutter. Known limit: where the white gap between
+   two columns is not recognized (4 of 59 pages of the Missale), the columns are measured as one, and one of them may
+   be moved as a whole by a pixel or two (index 38: 2 px).
 4. **Even out lighting.** When the paper's brightness varies by more than 40 gray levels across the
    central 80% of the page (a photographed page under uneven light), the page is divided by its
    background, estimated with a morphological closing at quarter size.
@@ -193,8 +206,8 @@ estimate is 11% off at the median. A large folio cannot be told from its pixels:
    local mean and spread come from OpenCV box filters; scikit-image's version gave the same pixels
    but ran slower on several threads than on one.
 
-The master is kept untouched. Spreads (two pages in one image) are not split yet, curved pages are
-not dewarped, and the scan's edges are not cropped.
+The master is kept untouched. Spreads (two pages in one image) are not split yet, a page is not
+dewarped beyond its lean and curl, and the scan's edges are not cropped.
 
 ## Stage 2: Layout, and the book probe
 

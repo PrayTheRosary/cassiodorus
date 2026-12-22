@@ -9,8 +9,8 @@ import cv2
 import numpy as np
 
 from cassiodorus.stages.preprocess import opencv
-from cassiodorus.stages.preprocess.opencv import (MAX_SKEW_DEG, clear_bed, estimate_lean, estimate_skew, measure_skew,
-                                                    rotate, straighten)
+from cassiodorus.stages.preprocess.opencv import (MAX_SKEW_DEG, clear_bed, estimate_curl, estimate_lean,
+                                                    estimate_skew, measure_skew, rotate, straighten)
 
 
 def _page(seed: int = 0) -> np.ndarray:
@@ -123,6 +123,53 @@ class LeanTest(unittest.TestCase):
         page = self._leaning(0.7, -0.5)
         color = straighten(cv2.cvtColor(page, cv2.COLOR_GRAY2BGR), 1.2, (0.7, -0.5))[..., 1].astype(int)
         self.assertLess(int(np.abs(color - straighten(page, 1.2, (0.7, -0.5))).max()), 2)
+
+
+class CurlTest(unittest.TestCase):
+    """Lines whose ends rise or fall into the gutter."""
+
+    @staticmethod
+    def _curled(deep: float) -> np.ndarray:
+        """The page with the first letters of its lines `deep` pixels too low, and less and less further in."""
+        page = _page()
+        y, x = np.mgrid[0:page.shape[0], 0:page.shape[1]].astype(np.float32)
+        return cv2.remap(page, x, y - deep * np.clip(1 - (x - 180) / 350, 0, 1) ** 2, cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_REPLICATE)
+
+    def test_curled_line_ends_are_made_level(self):
+        for deep in (12, -12):
+            page = self._curled(deep)
+            curl = estimate_curl(page)
+            self.assertAlmostEqual(curl[len(curl) * 200 // 1400], deep, delta=2.5)
+            before = np.abs(page.astype(int) - _page())[:, :500].mean()
+            after = np.abs(straighten(page, 0.0, (), curl).astype(int) - _page())[:, :500].mean()
+            self.assertLess(after, before / 2)
+
+    def test_a_curl_of_a_pixel_is_left(self):
+        """Letters 7 pixels high came out blurred, and were read worse, for lines that were hardly straighter."""
+        for deep, straightened in ((2, False), (5, True)):
+            small = cv2.resize(self._curled(deep), None, fx=0.4, fy=0.4, interpolation=cv2.INTER_AREA)
+            self.assertEqual(bool(estimate_curl(small)), straightened, deep)
+
+    @staticmethod
+    def _two_columns(lower: int, deep: float = 0.0) -> np.ndarray:
+        """Two columns, the right one `lower` pixels lower; the first letters of the left one `deep` pixels too low."""
+        left, right = CurlTest._curled(deep)[:, 100:980], np.roll(CurlTest._curled(0), lower, axis=0)[:, 180:1160]
+        return np.hstack([left, np.full((2000, 24), 235, np.uint8), right, np.full((2000, 80), 235, np.uint8)])
+
+    def test_a_column_set_lower_than_its_neighbour_is_no_curl(self):
+        for lower in (0, 3, 6, 9, 13):
+            self.assertEqual(estimate_curl(self._two_columns(lower)), (), lower)
+
+    def test_the_curl_of_one_column_is_found_beside_a_lower_one(self):
+        for lower in (0, 4):
+            curl = estimate_curl(self._two_columns(lower, 12))
+            self.assertAlmostEqual(curl[1], 12, delta=2.5)  # where the lines begin
+            self.assertLess(max(abs(c) for c in curl[len(curl) // 3:]), 1)
+
+    def test_straight_lines_are_left_alone(self):
+        self.assertEqual(estimate_curl(_page()), ())
+        self.assertEqual(estimate_curl(np.full((2000, 1400), 235, np.uint8)), ())
 
 
 class StripsTest(unittest.TestCase):

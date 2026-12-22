@@ -198,6 +198,8 @@ class Page:
     regions: list[Region] = field(default_factory=list)
     lean: tuple[float, ...] = ()  # degrees its lines still leaned by after that, at even distances from the top of
     # the page to the bottom, before the cleaned images were straightened; () = they did not
+    curl: tuple[float, ...] = ()  # pixels by which the print then stood too low at even distances across the page, before
+    # its curled line ends were straightened; () = they were straight
 
     def lines(self) -> list[Line]:
         ordered = sorted(self.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))

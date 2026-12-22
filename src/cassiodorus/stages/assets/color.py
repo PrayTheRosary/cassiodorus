@@ -26,7 +26,7 @@ def color_page(page: Page, workspace: Workspace) -> np.ndarray | None:
         return None
     if image.shape[:2] != (page.height, page.width):
         image = cv2.resize(image, (page.width, page.height), interpolation=cv2.INTER_CUBIC)  # as stage 1 enlarges it
-    return straighten(image, page.rotation, page.lean)
+    return straighten(image, page.rotation, page.lean, page.curl)
 
 
 def on_white(image: np.ndarray, paper: np.ndarray) -> np.ndarray:
