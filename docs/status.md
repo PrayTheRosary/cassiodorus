@@ -27,11 +27,15 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   5.838%, 2,381 words changed on the Missale. It runs whenever fonts are built. Next for it:
   a second round over the changed words ("hoec" → "hoe" → "hoc"), readings with two errors, more lost apostrophes, and
   whether fonts rebuilt from the corrected text are worth another pass.
-- **Baseline** (2026-12-22, run `lo-dev`): dev core without Pataky, 796 pages, everything on: 0.941% (12,806 errors);
+- **Baseline** (2026-12-22, run `fr-dev`): dev core without Pataky, 796 pages, everything on: 0.652% (8,869 errors);
+  with Pataky 0.675%. The scorer no longer counts leaders (dots up to a page number), which the transcriptions leave
+  out; it changes 5 of 836 pages. By the scorer before it `fr-dev` has 0.667%. The runs named below were scored by that
+  one; their `results.jsonl` still say so.
+- **Before the second reading** (run `lo-dev`): dev core without Pataky, everything else on: 0.941% (12,806 errors);
   the run before the fonts, the word check and the ink check, `cap2-dev`: 0.971%.
 - **Second reading** (2026-12-22, `recognize/second.py`; `--set second_reader=none` turns it off): fête reads every line
   again. Dev core without Pataky 0.941% → 0.682% (12,806 → 9,275 errors, runs `lo-dev`, `fete-dev`; a fix since then
-  takes about 260 more away: page numbers beside a table of contents were read twice). The 18 books it was not tuned on:
+  takes 190 more away: page numbers beside a table of contents were read twice). The 18 books it was not tuned on:
   5.478% → 4.842% (25,147 → 22,227, runs `one-var`, `fete-var`); two of them got worse, a Czech one by 7 errors and the
   Sicilian dictionary (Traina) by 394: fête drops some of its accents and misreads the sign ‖ between its senses. On 40
   pages of the Missale 999 of 3,825 lines changed, and ǽ is read for the first time. Open: ℣ and ℟ are read as V. and

@@ -40,6 +40,12 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(adjust("oui ; « non »"), "oui;«non»")
         self.assertNotEqual(adjust("Thür"), adjust("Tür"))  # spelling still counts
 
+    def test_leaders_do_not_count(self):
+        gold = "Vorwort V\nGrauvieh 90\nEnde"
+        for ours in ("Vorwort . . . . V\nGrauvieh. . . 90\nEnde", "Vorwort . . .\nV\nGrauvieh . 90\nEnde . . . ."):
+            self.assertEqual(adjust(ours).split(), gold.split())
+        self.assertEqual(adjust("Und dann ... nichts...\nEr . . . . ging."), "Und dann... nichts... Er.... ging.")
+
     def test_page_score(self):
         s = score_page("Der Hund bellt.", "Der Hund belt.")
         self.assertEqual((s.errors, s.chars, s.perfect), (1, 15, False))

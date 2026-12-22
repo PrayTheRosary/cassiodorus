@@ -170,7 +170,7 @@ accuracy 97.2%).
 `src/cassiodorus/offline/evaluation/scoring.py` defines two character error rates per page:
 
 - **strict**: every difference from the transcription counts (NFC, whitespace collapsed);
-- **adjusted**: transcription conventions are removed from both sides first (`ADJUSTMENTS`): long s,
+- **adjusted**: transcription conventions are removed from both sides first (`ADJUSTMENTS`): leader dots, long s,
   r rotunda, Romanian ş ţ with cedilla or comma below, Fraktur ͤ-umlauts, ligature characters,
   line-end hyphens (the word is joined), dash and quote variants, ellipsis, spaces before
   punctuation, invisible characters. Spelling, case and

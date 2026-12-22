@@ -71,6 +71,9 @@ ADJUSTMENTS: list[tuple[str, re.Pattern, str]] = [
     ("hyphen and dash variants", re.compile("[\u2010\u2011\u2012\u2013\u2014\u2015\u2e3a\u2e3b\u2e17]"), "-"),
     ("single quotes and apostrophes", re.compile("[\u2018\u2019\u201a\u201b\u2032\u02bc`´]"), "'"),
     ("double quotes", re.compile("[\u201c\u201d\u201e\u201f\u2033]"), '"'),
+    ("leaders: dots set apart by spaces, up to the end of a line or to the page number there",
+     re.compile(r"\.?(?:[ \t]+[.·])+(?=[ \t]+(?:\d+(?:-\d+)?|[ivxlcIVXLC]+(?:-[ivxlcIVXLC]+)?)[ \t]*(?:\n|$))"
+                r"|\.?(?:[ \t]+[.·]){2,}[ \t]*(?=\n|$)"), ""),
     ("ellipsis character", re.compile("\u2026"), "..."),
     ("space before closing punctuation (French and Catalan spacing)", re.compile(r"\s+([,.;:!?)\]»›])"), "\\1"),
     ("space after an elided apostrophe (Italian and French print: nell' immenso)",
