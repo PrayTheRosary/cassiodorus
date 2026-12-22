@@ -93,6 +93,7 @@ class Glyph:
     # print stands; None for a letter set as part of the ligature before it, or not measured
     origin: float | None = None
     baseline: float | None = None  # set with origin: page y (pixel edges) of the baseline its print stands on
+    ink: str | None = None  # only when it differs from its word's ink: a red initial, a black rest
     # set with origin: 1 when the print is its rebuilt font's second shape for its text (a small capital among
     # capitals), set with the character alternate() gives
     variant: int = 0
@@ -107,6 +108,7 @@ class Word:
     glyphs: list[Glyph] = field(default_factory=list)
     script: str | None = None  # ISO 15924, Latf for Fraktur; None = the line's script
     language: str | None = None  # BCP 47 ("ru", "la"); None = not known
+    ink: str | None = None  # one of Book.inks; None = the ink most of the book is printed in
 
 
 @dataclass
@@ -211,6 +213,14 @@ class TextStyle:
 
 
 @dataclass
+class Ink:
+    """One of the inks a book is printed in: its color on white paper."""
+
+    id: str
+    rgb: tuple[int, int, int]
+
+
+@dataclass
 class Font:
     id: str
     family: str
@@ -263,6 +273,7 @@ class Book:
     pages: list[Page] = field(default_factory=list)
     styles: list[TextStyle] = field(default_factory=list)
     fonts: list[Font] = field(default_factory=list)
+    inks: list[Ink] = field(default_factory=list)  # the usual one first; empty when the book is in one ink
     structure: list[StructureNode] = field(default_factory=list)
     flags: list[Flag] = field(default_factory=list)
     decisions: Decisions | None = None  # None until the book probe has run

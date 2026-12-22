@@ -106,6 +106,11 @@ class FakeTagger:
 class FakeCropper:
     name = "fake-cropper"
 
-    def crop(self, page: Page, box_xywh: tuple[int, int, int, int], dest: Path, workspace: Workspace) -> Path:
+    def crop(self, page: Page, box_xywh: tuple[int, int, int, int], dest: Path, workspace: Workspace,
+             print_only: bool = False) -> Path:
         shutil.copyfile(workspace.abs(page.images.master), dest)
         return dest
+
+    def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], dest: Path,
+                    workspace: Workspace) -> Path | None:
+        return None

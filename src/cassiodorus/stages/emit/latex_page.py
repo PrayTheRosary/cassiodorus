@@ -173,6 +173,15 @@ def _run_tex(key: tuple[str, float | None, str, Direction], text: str, line_dir:
     return f"{{{turn}{body}}}" if turn or (face and not lang) else body
 
 
+def _inked(ink: str | None, tex: str) -> str:
+    return f"\\textcolor{{{ink}}}{{{tex}}}" if ink else tex
+
+
+def _one_style(word: Word) -> bool:
+    """Whether the word is in one style, whatever its inks."""
+    return len({run.style_id for run in style_runs(word)}) == 1
+
+
 def _x_heights(line: Line) -> list[int]:
     """Ink heights of the line's x-height letters (a c e m n o r s u v w x z, unaccented), in pixels."""
     return [g.box.h for w in line.words for g in w.glyphs if g.text in XHEIGHT_LETTERS and g.box.h > 0]
@@ -192,7 +201,7 @@ def _font_x_heights(line: Line, font_cmds: dict[str, str]) -> list[float]:
     out = []
     for word in line.words:
         path, _ = _word_fonts(word, font_cmds)
-        if not path or len(style_runs(word)) != 1:
+        if not path or not _one_style(word):
             continue
         for g in word.glyphs:
             text = unicodedata.normalize("NFC", g.text)
@@ -232,46 +241,45 @@ def _line_sizes(region: Region, dpi: float, font_cmds: dict[str, str] | None = N
 
 
 def _word_tex(word: Word, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
-    """A word's text with a switch wherever its font, size, language or direction changes."""
+    """A word's text with a switch wherever its font, size, language, direction or ink changes."""
     lang = _language(word)
     direction = script_info(word.script).direction if word.script else Direction.LTR
-    groups: list[tuple[tuple[str, float | None, str, Direction], str]] = []
+    groups: list[tuple[tuple[str, float | None, str, Direction], str | None, str]] = []  # and ink, text
     body = font_cmds.get(f"*{word.script}") or font_cmds.get("**", "")
     for run in style_runs(word):
         style = styles.get(run.style_id or "")
         cmd = font_cmds.get(run.style_id, "") if run.style_id else body
         key = (cmd, style.size_pt if style else None, lang, direction)
-        if groups and groups[-1][0] == key:
-            groups[-1] = (key, groups[-1][1] + tex_escape(run.text))
+        if groups and groups[-1][:2] == (key, run.ink):
+            groups[-1] = (key, run.ink, groups[-1][2] + tex_escape(run.text))
         else:
-            groups.append((key, tex_escape(run.text)))
-    return "".join(_run_tex(key, text, Direction.LTR) for key, text in groups)
+            groups.append((key, run.ink, tex_escape(run.text)))
+    return "".join(_inked(ink, _run_tex(key, text, Direction.LTR)) for key, ink, text in groups)
 
 
-def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, str, float | None]] | None:
-    """Where the font builder measured the word's letters: (origin x and baseline y in page pixels, and
-    text, a second shape's private-use character) for each glyph with an origin, a glyph without one (a
+def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, str, float | None, str | None]] | None:
+    """Where the font builder measured the word's letters: (origin x in page pixels, text (a second shape's
+    private-use character), baseline y, ink) for each glyph with an origin, a glyph without one (a
     ligature's later letters) going with the one before. None
     when the word cannot be set letter by letter: its first glyph unmeasured, its glyphs not spelling
     it, more than one style, not in a rebuilt font, or not left to right."""
     glyphs = word.glyphs
     if not glyphs or glyphs[0].origin is None or "".join(g.text for g in glyphs) != word.text:
         return None
-    runs = style_runs(word)
-    if len(runs) != 1 or (word.script and script_info(word.script).direction != Direction.LTR):
+    if not _one_style(word) or (word.script and script_info(word.script).direction != Direction.LTR):
         return None
     first, _ = _word_fonts(word, font_cmds)
     if not first:
         return None
-    units: list[tuple[float, str, float | None]] = []
+    units: list[tuple[float, str, float | None, str | None]] = []
     for g in glyphs:
         if g.origin is not None:
             # the font's second shape for the letter (a small capital) is under a private-use character; the
             # word's text in the PDF is its own (ActualText)
             text = (g.variant and alternate(unicodedata.normalize("NFC", g.text))) or tex_escape(g.text)
-            units.append((g.origin, text, g.baseline))
+            units.append((g.origin, text, g.baseline, g.ink or word.ink))
         else:
-            units[-1] = (units[-1][0], units[-1][1] + tex_escape(g.text), units[-1][2])
+            units[-1] = (units[-1][0], units[-1][1] + tex_escape(g.text), *units[-1][2:])
     return units
 
 
@@ -279,7 +287,7 @@ def _actual_text(text: str) -> str:
     return "FEFF" + text.encode("utf-16-be").hex().upper()
 
 
-def _placed_word_tex(word: Word, units: list[tuple[float, str, float | None]], dpi: float,
+def _placed_word_tex(word: Word, units: list[tuple[float, str, float | None, str | None]], dpi: float,
                      font_cmds: dict[str, str], styles: dict[str, TextStyle], space: bool,
                      rises: list[float] | None = None) -> str:
     """The word with each unit in a box of no width at its origin, raised by its rise (bp): the pen ends
@@ -288,14 +296,17 @@ def _placed_word_tex(word: Word, units: list[tuple[float, str, float | None]], d
     run = style_runs(word)[0]
     style = styles.get(run.style_id or "")
     cmd = font_cmds.get(run.style_id, "") if run.style_id else body
-    parts = []
-    for i, (origin, text, _) in enumerate(units):
+    parts, inks = [], {ink for *_, ink in units}
+    for i, (origin, text, _, ink) in enumerate(units):
+        text = _inked(ink, text) if len(inks) > 1 else text
         if i:
             parts.append(f"\\kern{_bp(origin - units[i - 1][0], dpi):.2f}bp")
         rise = rises[i] if rises else 0.0
         parts.append(f"\\rlap{{\\raisebox{{{rise:.2f}bp}}{{{text}}}}}" if abs(rise) >= 0.05 else f"\\rlap{{{text}}}")
     tex = _run_tex((cmd, style.size_pt if style else None, _language(word), Direction.LTR), "".join(parts),
                    Direction.LTR)
+    if len(inks) == 1:
+        tex = _inked(inks.pop(), tex)
     return f"\\cetext{{{_actual_text(word.text + (' ' if space else ''))}}}{{{tex}}}"
 
 
@@ -326,7 +337,7 @@ def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles
             tight = n < len(words) - 1 and _bp(words[n + 1].box.x - word.box.right, dpi) < TIGHT_SPACE * size
             # each letter on the baseline its print stands on, else on the line's
             rises = [_bp(base_y - (y if y is not None else (base.y_at(x) if base else base_y)), dpi)
-                     for x, _, y in units]
+                     for x, _, y, _ in units]
             parts.append(_placed_word_tex(word, units, dpi, font_cmds, styles, space=tight, rises=rises))
             cursor, past = units[-1][0], 0.0
             continue
@@ -386,6 +397,8 @@ def book_to_latex(book: Book, workspace_root: Path) -> str:
         "\\usepackage{fontspec}",
         "\\usepackage{graphicx}",
         "\\usepackage{polyglossia}",
+        *(["\\usepackage{color}"] if book.inks else []),
+        *(f"\\definecolor{{{ink.id}}}{{RGB}}{{{','.join(map(str, ink.rgb))}}}" for ink in book.inks),
         f"\\setmainfont{{{PLACEHOLDER_FONT}}}",
         *_fallback(book),
         f"\\setdefaultlanguage{_language_options(default)}{{{default}}}",

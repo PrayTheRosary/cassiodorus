@@ -178,7 +178,7 @@ class OriginTest(unittest.TestCase):
         word = Word("che", Box(0, 0, 100, 30), glyphs=glyphs, style_id="s0")
         cmds = {"s0": "\\cefontA", "@\\cefontA": "/fonts/s0.otf"}
         units = _placed_units(word, cmds)
-        self.assertEqual(units, [(10.0, "ch", 50.0), (82.0, "e", 49.0)])
+        self.assertEqual(units, [(10.0, "ch", 50.0, None), (82.0, "e", 49.0, None)])
         tex = _placed_word_tex(word, units, 72.0, cmds, {}, space=False, rises=[0.0, 1.0])  # 72 dpi: px = bp
         self.assertIn("\\rlap{ch}\\kern72.00bp\\rlap{\\raisebox{1.00bp}{e}}", tex)
         self.assertTrue(tex.startswith("\\cetext{FEFF006300680065}"))  # the PDF's text: "che"

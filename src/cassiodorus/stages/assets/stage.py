@@ -1,4 +1,4 @@
-"""Stage 6, assets: crops of figures and of regions that fell back to an image."""
+"""Stage 6, assets: crops of figures and of regions that fell back to an image, and the inks the text is in."""
 
 from __future__ import annotations
 
@@ -7,19 +7,26 @@ from pathlib import Path
 
 from cassiodorus.shared.core.run import RunEnv, stage, with_flags
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import Book, Flag, Page, Provenance, Region, RegionType
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Flag, Page, Provenance, Region, RegionType
+from .inks import find_inks
 
 
 def _crop_region(cropper, page: Page, region: Region, dest_dir: Path,
                  workspace: Workspace) -> tuple[Region, list[Flag]]:
     wants_image = region.type == RegionType.FIGURE or region.fallback_image is not None
-    if not wants_image or region.fallback_image:
+    if not wants_image:
         return region, []
+    b = region.box
+    if region.fallback_image:  # an image made before: the page's decoration, in gray
+        layer = workspace.abs(region.fallback_image)
+        colored = cropper and cropper.color_layer(page, layer, (b.x, b.y, b.w, b.h), dest_dir / f"{region.id}.png",
+                                                  workspace)
+        return (replace(region, fallback_image=workspace.rel(colored)) if colored else region), []
     if cropper is None:
         region = replace(region, fallback_image=region.fallback_image if region.fallback_image is not None else "")
         return region, [Flag(page.index, "crop not produced: no cropper chosen", region.id)]
-    b = region.box
-    path = cropper.crop(page, (b.x, b.y, b.w, b.h), dest_dir / f"{region.id}.png", workspace)
+    path = cropper.crop(page, (b.x, b.y, b.w, b.h), dest_dir / f"{region.id}.png", workspace,
+                        print_only=region.type in TEXT_REGIONS)
     return replace(region, fallback_image=workspace.rel(path),
                    provenance=[*region.provenance, Provenance("assets", cropper.name)]), []
 
@@ -32,4 +39,4 @@ def crop_images(book: Book, env: RunEnv) -> Book:
         cropped = [_crop_region(cropper, page, region, dest_dir, env.workspace) for region in page.regions]
         pages.append(replace(page, regions=[region for region, _ in cropped]))
         flags += [f for _, region_flags in cropped for f in region_flags]
-    return with_flags(replace(book, pages=pages), *flags)
+    return with_flags(find_inks(replace(book, pages=pages), env.workspace, env.workers), *flags)

@@ -1,0 +1,132 @@
+"""Inks: which words are printed in color, and how the LaTeX and ALTO files say so."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import Book, Box, Glyph, Ink, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.stages.assets.color import color_page
+from cassiodorus.stages.assets.inks import find_inks
+from cassiodorus.stages.assets.opencv import OpenCvCropper
+from cassiodorus.stages.emit.alto import NS, page_to_alto
+from cassiodorus.stages.emit.latex_page import book_to_latex
+from cassiodorus.stages.preprocess.opencv import OpenCvPreprocessor
+
+PAPER, BLACK, RED = (190, 220, 232), (45, 50, 55), (50, 45, 190)  # BGR: yellowed paper, scanned inks
+
+
+def _draw(root: Path, lines: list[list[list[tuple[int, int, int]]]], gray: bool = False,
+          ) -> tuple[Workspace, Page]:
+    """A page of block letters: lines of words of letters' colors."""
+    image = np.full((900, 1000, 3), PAPER, np.uint8)
+    out = []
+    for n, words in enumerate(lines):
+        x, y, made = 60, 60 + 60 * n, []
+        for letters in words:
+            glyphs = []
+            for color in letters:
+                image[y + 4:y + 36, x + 3:x + 9] = color
+                image[y + 28:y + 36, x + 3:x + 17] = color
+                glyphs.append(Glyph("l", Box(x, y, 20, 40)))
+                x += 20
+            made.append(Word("l" * len(letters), Box(glyphs[0].box.x, y, 20 * len(letters), 40), glyphs=glyphs))
+            x += 20
+        out.append(Line(f"l{n}", Box(60, y, x - 80, 40), made))
+    image = cv2.GaussianBlur(image, (3, 3), 0)
+    if gray:
+        image = cv2.cvtColor(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    ws = Workspace(root)
+    folder = ws.page_dir(0)
+    cv2.imwrite(str(folder / "master.png"), image)
+    ink = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) < 140
+    cv2.imwrite(str(folder / "bilevel.png"), np.where(ink, 0, 255).astype(np.uint8))
+    images = PageImages(ws.rel(folder / "master.png"), bilevel=ws.rel(folder / "bilevel.png"))
+    return ws, Page(0, 1000, 900, 300.0, images, regions=[Region("r", RegionType.TEXT, Box(50, 50, 900, 800), out, 0)])
+
+
+def _inks(book: Book) -> list[list[str]]:
+    """Each word's letters' inks, b for the usual one."""
+    return [["b" if (g.ink or w.ink) in (None, "ink0") else "r" for g in w.glyphs]
+            for p in book.pages for r in p.regions for ln in r.lines for w in ln.words]
+
+
+class InkTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def _find(self, lines, **kw) -> Book:
+        ws, page = _draw(self.root, lines, **kw)
+        return find_inks(Book("b", "", "", pages=[page]), ws)
+
+    def test_red_words_and_red_initials(self):
+        plain, rubric, initial = [BLACK] * 4, [RED] * 5, [RED] + [BLACK] * 3
+        book = self._find([[plain, rubric, plain], [initial, plain, plain], [plain, rubric, initial]] * 3)
+        self.assertEqual([i.id for i in book.inks], ["ink0", "ink1"])
+        r, g, b = book.inks[1].rgb
+        self.assertTrue(r > 170 and g < 80 and b < 90, book.inks[1])
+        one = [["b"] * 4, ["r"] * 5, ["b"] * 4, ["r", "b", "b", "b"], ["b"] * 4, ["b"] * 4, ["b"] * 4, ["r"] * 5,
+               ["r", "b", "b", "b"]]
+        self.assertEqual(_inks(book), one * 3)
+
+    def test_a_stray_letter_of_color_changes_nothing(self):
+        plain = [BLACK] * 6
+        book = self._find([[plain, plain], [[BLACK, BLACK, RED, BLACK, BLACK, BLACK], plain]] * 4)
+        self.assertEqual(book.inks, [])
+
+    def test_a_gray_scan_and_a_one_ink_book_have_no_inks(self):
+        self.assertEqual(self._find([[[RED] * 5, [BLACK] * 5]] * 8, gray=True).inks, [])
+        self.assertEqual(self._find([[[BLACK] * 5, [BLACK] * 5]] * 8).inks, [])
+
+    def test_the_writers_name_the_inks(self):
+        book = self._find([[[BLACK] * 4, [RED] * 5, [RED] + [BLACK] * 3]] * 8)
+        tex = book_to_latex(book, self.root)
+        self.assertIn("\\definecolor{ink1}{RGB}", tex)
+        self.assertIn("\\textcolor{ink1}{lllll}", tex)
+        self.assertIn("\\textcolor{ink1}{l}", tex)
+        alto = page_to_alto(book, book.pages[0]).getroot()
+        styles = {s.get("ID"): s.get("FONTCOLOR") for s in alto.iter(f"{{{NS}}}TextStyle")}
+        self.assertEqual(styles["ink1"], "%02X%02X%02X" % book.inks[1].rgb)
+        self.assertTrue({s.get("STYLEREFS") for s in alto.iter(f"{{{NS}}}String")} - {None} <= set(styles))
+
+    def test_a_one_ink_book_is_written_without_color(self):
+        self.assertNotIn("color", book_to_latex(self._find([[[BLACK] * 4]] * 8), self.root))
+
+
+class ColorPageTest(unittest.TestCase):
+    setUp = InkTest.setUp
+
+    def test_the_color_page_fits_the_cleaned_images(self):
+        ws, page = _draw(self.root, [[[BLACK] * 20, [RED] * 20]] * 12)
+        master = ws.abs(page.images.master)
+        turn = cv2.getRotationMatrix2D((500, 450), -1.0, 1.0)
+        cv2.imwrite(str(master), cv2.warpAffine(cv2.imread(str(master)), turn, (1000, 900), borderMode=cv2.BORDER_REPLICATE))
+        [cleaned] = OpenCvPreprocessor().process(page, ws)
+        self.assertAlmostEqual(cleaned.rotation, 1.0, delta=0.1)
+        color = cv2.cvtColor(color_page(cleaned, ws), cv2.COLOR_BGR2GRAY).astype(int)
+        gray = cv2.imread(str(ws.abs(cleaned.images.gray)), cv2.IMREAD_GRAYSCALE).astype(int)
+        self.assertLess(np.abs(color - gray)[50:-50, 50:-50].mean(), 2.0)
+
+    def test_crops_are_in_color_on_white(self):
+        ws, page = _draw(self.root, [[[RED] * 20]])
+        crop = cv2.imread(str(OpenCvCropper().crop(page, (60, 60, 200, 40), self.root / "c.png", ws)))
+        self.assertGreater(crop.reshape(-1, 3).max(0).min(), 250)  # paper
+        b, g, r = crop.reshape(-1, 3)[crop.reshape(-1, 3).sum(1).argmin()]
+        self.assertTrue(r > 170 and g < 80, (r, g, b))
+
+    def test_a_dark_plate_to_the_edges_is_not_brightened(self):
+        ws, page = _draw(self.root, [[[RED] * 20]])
+        cv2.imwrite(str(ws.abs(page.images.master)), np.full((900, 1000, 3), (40, 60, 90), np.uint8))
+        crop = cv2.imread(str(OpenCvCropper().crop(page, (0, 0, 1000, 900), self.root / "c.png", ws)))
+        self.assertEqual(crop[10, 10].tolist(), [40, 60, 90])
+
+
+if __name__ == "__main__":
+    unittest.main()

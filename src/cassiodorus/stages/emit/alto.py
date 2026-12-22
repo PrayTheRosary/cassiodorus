@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from cassiodorus import __version__
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Line, LineEnd, Page, Region, TextStyle, with_initial
-from .runs import style_runs
+from .runs import StyleRun, style_runs
 
 NS = "http://www.loc.gov/standards/alto/ns-v4#"
 XSI = "http://www.w3.org/2001/XMLSchema-instance"
@@ -44,15 +44,28 @@ def _description(root: ET.Element, book: Book, page: Page) -> None:
     _sub(sw, "softwareVersion").text = __version__
 
 
-def _styles(root: ET.Element, book: Book) -> None:
-    if not book.styles:
-        return
+def _style_ref(run: StyleRun) -> str:
+    """The TextStyle a run refers to. ALTO keeps color with the font, so a style has one entry per ink."""
+    return "-".join(part for part in (run.style_id, run.ink) if part)
+
+
+def _styles(root: ET.Element, book: Book, page: Page) -> None:
     fonts = {f.id: f for f in book.fonts}
+    inks = {i.id: "%02X%02X%02X" % i.rgb for i in book.inks}
+    known = {s.id: s for s in book.styles}
+    colored = {(run.style_id, run.ink): _style_ref(run) for line in page.lines() for word in line.words
+               for run in style_runs(word) if run.ink} if inks else {}
+    entries = [(s.id, s, "") for s in book.styles]
+    entries += [(ref, known.get(style or ""), inks.get(ink, "")) for (style, ink), ref in
+                sorted(colored.items(), key=lambda item: item[1])]
+    if not entries:
+        return
     styles = _sub(root, "Styles")
-    for s in book.styles:
-        family = fonts[s.font_id].family if s.font_id in fonts else ""
+    for ref, s, color in entries:
+        family = fonts[s.font_id].family if s and s.font_id in fonts else ""
         # FONTSIZE is required by the schema; 0 marks "not measured yet"
-        _sub(styles, "TextStyle", ID=s.id, FONTFAMILY=family, FONTSIZE=f"{s.size_pt or 0:g}", FONTSTYLE=_font_style(s))
+        _sub(styles, "TextStyle", ID=ref, FONTFAMILY=family, FONTSIZE=f"{(s and s.size_pt) or 0:g}",
+             FONTSTYLE=_font_style(s) if s else "", FONTCOLOR=color)
 
 
 def _line(block: ET.Element, line: Line) -> None:
@@ -71,7 +84,7 @@ def _line(block: ET.Element, line: Line) -> None:
             if i == 0 and j == 0 and line.initial:  # the drop cap's letter, printed beside the line
                 content = with_initial(line.initial, content)
             s = _sub(el, "String", run.box, ID=f"{line.id}-w{i}" + (f"-{j}" if len(runs) > 1 else ""),
-                     CONTENT=content, WC=f"{word.confidence:.3f}", STYLEREFS=run.style_id or "",
+                     CONTENT=content, WC=f"{word.confidence:.3f}", STYLEREFS=_style_ref(run),
                      LANG=word.language or "")
             for g in run.glyphs:
                 _sub(s, "Glyph", g.box, CONTENT=g.text, GC=f"{g.confidence:.3f}")
@@ -96,7 +109,7 @@ def page_to_alto(book: Book, page: Page) -> ET.ElementTree:
     ET.register_namespace("xsi", XSI)
     root = ET.Element(f"{{{NS}}}alto", {f"{{{XSI}}}schemaLocation": SCHEMA})
     _description(root, book, page)
-    _styles(root, book)
+    _styles(root, book, page)
     layout = _sub(root, "Layout")
     pg = _sub(layout, "Page", ID=f"p{page.index:04d}", PHYSICAL_IMG_NR=str(page.index + 1),
               PRINTED_IMG_NR=page.label, WIDTH=str(page.width), HEIGHT=str(page.height))

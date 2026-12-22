@@ -97,7 +97,7 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    Turn it off by default if dev gets worse. Remaining Missale issues:
    - a second capital touching the cap ("IN illo": the N goes into the cap's image);
    - misread first words ("Nelina") leave the cap unlettered;
-   - chant staves are kept as ornaments; the ornament crops are the gray image, not the colour scan;
+   - chant staves are kept as ornaments;
    - drop caps are read with Tesseract's stock models, not the ones the book probe chose.
 
    The lab scripts are in `runs/ornaments/` (`probe.py`, `sheet.py`, `trial.py`).
@@ -110,8 +110,21 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
 6. **Fine-tune `lat` on Church Latin (task #21).** Needed: ǽ, ℣ and ℟, plus æ, œ and the acutes.
    - Orthography rules are in the memory note *church-latin-orthography*. Never normalize spelling.
    - Wikisource has few proofread Church Latin books; more sources are needed.
-7. **Container image** (Docker or Podman) and a devcontainer. Proposed to the user; not yet approved.
-8. **Font builder, remaining issues:**
+7. **Text in the original's colors** (asked for by the maintainer, 2026-12-21; matters most in Catholic liturgical
+   books, whose rubrics are red). Done: words, single letters, drop caps, ornaments and figures keep their color in the
+   LaTeX, and words and letters in ALTO (pipeline.md, stage 6). Still to do:
+   - measure it: the share of words given the right ink, on pages marked by hand. This needs a public-domain
+     liturgical book with red print (issue 2); the maintainer is making a list of such books. The Missale can only be
+     checked on the maintainer's machine;
+   - books with a third ink, or with text on a tinted ground, have not been seen yet;
+   - ALTO does not give the color of a drop cap's letter, which it reads as part of the first word.
+8. **Page clean-up beyond skew** (to be scoped with the maintainer). Stage 1 now paints the scanner bed as paper. Still
+   open, in order of the errors they seem to cost:
+   - photographed pages under uneven light, where shadowed paper is as dark as the bed (the Vietnamese dev book);
+   - pages whose lines curve or lean differently across the page: no single angle fits them (Civilprozessordnung);
+   - a strip of the facing page at the edge, read as text.
+9. **Container image** (Docker or Podman) and a devcontainer. Proposed to the user; not yet approved.
+10. **Font builder, remaining issues:**
    - spurious alternates;
    - lines with no x-height letters;
    - display headings;

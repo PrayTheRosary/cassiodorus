@@ -70,7 +70,12 @@ class Cropper(Protocol):
 
     name: str
 
-    def crop(self, page: Page, box_xywh: tuple[int, int, int, int], dest: Path, workspace: Workspace) -> Path: ...
+    def crop(self, page: Page, box_xywh: tuple[int, int, int, int], dest: Path, workspace: Workspace,
+             print_only: bool = False) -> Path: ...
+
+    def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], dest: Path,
+                    workspace: Workspace) -> Path | None:
+        """`layer`, a gray image with transparency made from the box, in the page's colors; None if it has none."""
 
 
 @dataclass

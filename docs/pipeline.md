@@ -47,8 +47,9 @@ as `stages/NN-name/book.json` after each stage. A book holds pages; a page holds
 heading, footnote, figure, table, furniture, line numbers); a text region holds lines; a line holds
 words; a word holds glyphs. Every level carries its box on the page, and words and glyphs carry a
 confidence. Words also carry a script (ISO 15924, with Latf for Fraktur), a language and a text style;
-glyphs carry the cluster they belong to once the typography loop has run. Coordinates refer to the
-preprocessed page, not the master.
+glyphs carry the cluster they belong to once the typography loop has run. A book printed in more than one ink
+lists its inks, and words and glyphs name theirs. Coordinates refer to the preprocessed page, not the
+master; a page's `rotation` and size say how to get from one to the other.
 
 A stage that has no tool for its slot does not fail: it leaves the model as it found it and adds a
 flag that says what was skipped, and the flag reaches the quality report.
@@ -536,14 +537,29 @@ Paragraphs, headings, footnote links and line-end hyphens are not yet analyzed.
 
 ## Stage 6: Assets
 
-Figures, and regions kept as images, are cropped from the page's cleaned grayscale image into
-`out/images/` (`stages/assets/opencv.py`). The decoration layer of stage 3 is already an image and is
-kept as it is.
+Figures, and regions kept as images, are cropped into `out/images/` (`stages/assets/opencv.py`): from the
+master, turned and scaled as stage 1 did it, when the scan is in color (`stages/assets/color.py`), else from the
+cleaned grayscale image. The page's paper is made white, except on a page that shows none (a dark plate to its
+edges). The decoration layer of stage 3 keeps its transparency and gets the page's colors.
+
+**Inks** (`stages/assets/inks.py`). Rubrics are red in liturgical books, and the finished book has to show it:
+
+- Each letter's color is measured against the paper of its own line, since scans have color casts and paper
+  yellows, and compared by hue and strength (Lab a and b) with the ink most of the book is printed in.
+- Letters 30 or more away from it are gathered by hue into the book's few other inks; an ink needs 20 letters. All
+  words in an ink get exactly the same color, and the usual ink is written as black.
+- A word may change ink once, where a letter does ("Deus" with a red D). More changes than that are noise.
+- A gray scan, or a book in one ink, is written without colors.
+
+On 9 pages of an 825-page missal, 23,097 letters fall into two groups: nearly all within 10 of the usual ink or
+beyond 55, with 61 in between. In 21 dev books in one ink that were scanned in color (about 150,000 letters), none
+reaches 30; of the 40 past 20, 39 are in photographs under uneven light. How often a word gets the wrong ink has
+not been measured: that needs pages marked by hand, from a public-domain book with red print.
 
 ## Stage 7: Emit
 
 - **ALTO 4** (`stages/emit/alto.py`): one XML file per page with regions, lines, words, glyphs, confidences
-  and the processing record.
+  and the processing record. ALTO keeps color with the font (`FONTCOLOR`), so a style has one entry per ink.
 - **LuaLaTeX** (`stages/emit/latex_page.py`): one PDF page per scanned page at the same size. Each line is
   placed at its measured baseline and each word at its measured left edge, scaled horizontally to its
   measured width, so words stand where the scan has them and the text stays selectable. The baseline
@@ -559,7 +575,7 @@ kept as it is.
   of its lines, so a line without round letters or one touching a drop cap is not set smaller or
   larger than its neighbours; a line keeps its own size only where enough letters show one that
   clearly differs (a heading inside a block). Sizing by line-box height, as before, set 22% of the
-  Missale's lines more than 20% off their page's size. Font, size, language and direction switch
+  Missale's lines more than 20% off their page's size. Font, size, language, direction and ink switch
   wherever a word or part of a word does: directions use LuaTeX's `\textdir`, languages use
   polyglossia. French is declared with polyglossia's `autospacing` and `autospaceguillemets` off: it put
   a thin space of its own before ; : ! ? (24 px on the French dev book), on top of the scan's (line ink

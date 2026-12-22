@@ -162,7 +162,7 @@ def _layer(page: Page, deco: Decoration, workspace: Workspace) -> Region | None:
     if gray is None or gray.shape != deco.mask.shape:
         return None
     alpha = cv2.dilate(deco.mask, np.ones((3, 3), np.uint8))[box.y:box.bottom, box.x:box.right]
-    tone = gray[box.y:box.bottom, box.x:box.right]
+    tone = np.where(alpha > 0, gray[box.y:box.bottom, box.x:box.right], 255).astype(np.uint8)  # an even ground is small
     path = workspace.page_dir(page.index) / "decoration.png"
     cv2.imwrite(str(path), cv2.merge([tone, tone, tone, alpha]))
     return Region(f"p{page.index:04d}-decoration", RegionType.FIGURE, box, fallback_image=workspace.rel(path),
