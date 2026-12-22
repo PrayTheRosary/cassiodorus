@@ -225,6 +225,7 @@ class MemoryGuardTest(unittest.TestCase):
         self.assertEqual(memguard.floor_bytes(64 * 2**30), int(6.4 * 2**30))
         self.assertEqual(memguard.floor_bytes(8 * 2**30), 2 * 2**30)
 
+    @unittest.skipUnless(Path("/proc").is_dir(), "the memory guard reads Linux's /proc")
     def test_descendants_include_grandchildren(self):
         child = subprocess.Popen(["sh", "-c", "sleep 30 & wait"])
         try:

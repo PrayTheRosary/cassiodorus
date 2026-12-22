@@ -1,0 +1,30 @@
+# Running on macOS (Homebrew)
+
+The pipeline is developed on Ubuntu. On a Mac, ingest to emit and the benchmark run with Homebrew's
+tools; Kraken, training and LuaLaTeX were not tried.
+
+```
+brew install tesseract tesseract-lang djvulibre potrace pkgconf poppler
+uv sync        # builds tesserocr against Homebrew's libtesseract
+```
+
+Homebrew keeps Tesseract's script models (`Latin`, `Fraktur`, ...) in `share/tessdata/script/`, while
+the code asks for them by bare name, as Ubuntu's packages install them. Make one flat folder of links
+in `models/tessdata_flat`; `shared/core/paths.py` (`SYSTEM_TESSDATA`) uses it when Ubuntu's folder is
+not there:
+
+```
+mkdir -p models/tessdata_flat
+ln -sf "$(brew --prefix)"/share/tessdata/*.traineddata "$(brew --prefix)"/share/tessdata/script/*.traineddata models/tessdata_flat/
+ln -sfn "$(brew --prefix)"/share/tessdata/configs models/tessdata_flat/configs
+```
+
+Then add our fine-tuned models as on Ubuntu; `fetch-models` finds the same folder:
+
+```
+uv run cassiodorus fetch-models
+```
+
+Differences from the development machine: Homebrew installs Tesseract 5.5.5 (Ubuntu 24.04: 5.3.4), so
+scores are close to, not equal to, the ones in the README. The memory guard reads `/proc/meminfo`, so
+it does nothing on macOS: watch memory yourself on very large books.

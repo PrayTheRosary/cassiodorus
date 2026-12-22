@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import zipfile
 from collections import defaultdict
@@ -264,7 +265,8 @@ def _copy_base(base: Path, out: Path, first: int) -> None:
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    subprocess.run(["cp", "-a", "--reflink=auto", str(base / "src"), str(base / "work"), str(out)], check=True)
+    clone = "-c" if sys.platform == "darwin" else "--reflink=auto"  # macOS cp spells it differently
+    subprocess.run(["cp", "-a", clone, str(base / "src"), str(base / "work"), str(out)], check=True)
     for folder in (out / "work" / "stages").iterdir():
         if int(folder.name.split("-", 1)[0]) >= first:
             shutil.rmtree(folder)
