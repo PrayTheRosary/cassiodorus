@@ -178,6 +178,21 @@ class FurnitureTest(unittest.TestCase):
             self.assertEqual(kinds(mark, confidence), [RegionType.RUNNING_HEADER, RegionType.TEXT], mark)
         self.assertEqual(kinds("Q", 0.9), [RegionType.TEXT])  # a letter read well may be a heading
 
+    def test_a_short_last_line_is_text_unless_it_is_written_like_a_signature_mark(self):
+        def foot(text: str, y: int = 2300) -> str | None:
+            lines = [_line(i, 400 + 60 * i, "eine Zeile des Textes, so lang wie die anderen auf der Seite") for i in range(20)]
+            region = Region("b0", RegionType.TEXT, Box(100, 400, 800, 2000), [*lines, _line(20, y, text)])
+            page, moved = mark_furniture(Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region]))
+            return next((r.type for r in page.regions if r.type != RegionType.TEXT), None) if moved else None
+
+        for text in ("beim Rennpferde.", "Breslau 1873.", "Pau d'Arco—1904", "1) S. 403 ff.", "2 Ibid., p. 88",
+                     "1) Bacon, novum organum I, 84."):
+            self.assertIsNone(foot(text), text)
+        for text in ("Krafft, Lehrb. d. Landw. III. 11", "Biblioteka — T 9", "B 2", "20 [305]"):
+            self.assertEqual(foot(text), RegionType.SIGNATURE_MARK, text)
+        self.assertIsNone(foot("Eigenthum der Bibliothek"))
+        self.assertEqual(foot("Eigenthum der Bibliothek", 2950), RegionType.SIGNATURE_MARK)  # a label below the page
+
     def test_spaced_header_number_stays_with_header(self):
         body = [_line(i + 1, 300 + 70 * i, "Dies ist eine ganz normale Zeile Text mit mehr Worten drin") for i in range(10)]
         header = Line("h", Box(100, 160, 2300, 50), [Word("12", Box(100, 160, 80, 50)),

@@ -647,6 +647,15 @@ beside the text are verse or line numbers. A mark on the paper read as a line (s
 with less than 0.6) counts for nothing at the top: between a header and the text it filled the gap that sets the header
 off, and three dev pages had theirs in the text.
 
+At the bottom, a short row set off below the text is a page number, a catchword (one word) or a **signature mark**, and
+the last only when it is written like one: it ends in a sheet number of at most three digits ("Krafft, Lehrb. d. Landw.
+III. 11") and does not begin like a note, or it is at most four characters long ("B 2"). What ends in the lowest 3% of
+the scan is a label of the library or of who made the scan, and stays out of the text too (of these rows on dev, the
+printed ones end above 96% of the height and the labels below 97%). Anything else is text: the last words of a paragraph,
+a note, the date under a foreword. Before, every such row became a signature mark: of 156 on dev nearly all were labels
+and 11 were text. Dev without Pataky 1.343% → 1.329%, no page worse; the new books 5.743% → 5.732%, one page worse by 7
+errors and one by 1.
+
 **Order.** Layout sometimes reads a block before one that stands above it in the same column. `stages/structure/order.py`
 puts such blocks right: of two blocks about equally wide and over each other, the upper one comes first. Blocks side by
 side keep layout's order, and so does a block across two columns: moving those spoiled a newspaper (0.87% → 4.49%). Two

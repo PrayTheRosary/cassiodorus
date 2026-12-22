@@ -33,6 +33,11 @@ TOP_SLACK = 0.02  # ...or at most this share of the page below where the book's 
 CAPITALS = 0.8  # a top line with this share of capital letters is a running header...
 CAPITAL_PAGES = 0.3  # ...in a book where such lines head at least this share of the pages
 MID_NUMBER = re.compile(r"\w[.,;:)]\s+\d{1,4}\s+\W*\w")  # a page number between two guide words
+# a signature mark ends in the number of its sheet ("Krafft, Lehrb. d. Landw. III. 11", "5*")...
+SHEET = re.compile(r"(^|[\s.*\[–—-])\d{1,3}\s?[*°\]\"'”’|]*$")
+NOTE = re.compile(r"^\W*(\d{1,2}\W*\s+\W*[^\W\d]|\d{0,2}\s?\))")  # ...which a note may do too ("2 Ibid., p. 88")
+SIGNS = 4  # ...or is at most this many characters long ("B 2", "A ij")
+LABEL = 0.97  # what ends below this share of the scan's height is a label of the library or of who made the scan
 LINE_NUMBER = re.compile(r"^\d{1,4}$")  # a verse or line count printed in the margin
 NUMBER_GAP = 2.5  # ...set off from its line's text by at least this many line heights
 COLUMN = 3  # numbers under each other that show whether they count lines...
@@ -57,13 +62,17 @@ def _kind_at_top(text: str, capitals: bool = False) -> RegionType | None:
     return None
 
 
-def _kind_at_bottom(text: str) -> RegionType:
+def _kind_at_bottom(text: str, label: bool = False) -> RegionType | None:
+    """Page number; catchword; signature mark, and whatever stands where labels do (label); or None: the last line of
+    the text, a note or a date may be short and set off too."""
     if NUMBER.match(text):
         return RegionType.PAGE_NUMBER
     words = text.split()
     if len(words) == 1 and any(c.isalpha() for c in text) and not any(c.isdigit() for c in text):
         return RegionType.CATCHWORD
-    return RegionType.SIGNATURE_MARK
+    if label or len("".join(words)) <= SIGNS or (SHEET.search(text) and not NOTE.match(text)):
+        return RegionType.SIGNATURE_MARK
+    return None
 
 
 def _rows(lines: list[Line]) -> list[list[Line]]:
@@ -130,7 +139,11 @@ def _furniture_lines(lines: list[Line], page_height: int, book_top: float | None
         if any(ln.id in found for ln in run) or not all(len(ln.text) <= SHORT * chars for ln in run):
             break
         if ys[len(rows) - 1 - k] - ys[len(rows) - 2 - k] >= PITCH * pitch:
-            found.update((ln.id, _kind_at_bottom(ln.text)) for ln in run)
+            for row in rows[len(rows) - 1 - k:]:
+                label = max(ln.box.bottom for ln in row) >= LABEL * page_height
+                whole = _kind_at_bottom(" ".join(ln.text for ln in sorted(row, key=lambda ln: ln.box.x)), label)
+                kinds = {ln.id: _kind_at_bottom(ln.text, label) or whole for ln in row}  # a mark may be read in pieces
+                found.update((i, kind) for i, kind in kinds.items() if kind)
             break
     return found
 
