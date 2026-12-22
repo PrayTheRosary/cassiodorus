@@ -1,8 +1,15 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.stages.typography import styles
+from cassiodorus.stages.typography.loop import LabelPolicy
 from cassiodorus.stages.typography.styles import word_slant, word_stroke
 
 
@@ -46,6 +53,25 @@ class WordStroke(unittest.TestCase):
 
     def test_a_smudge_is_not_bold(self):
         self.assertEqual(word_stroke(np.ones((4, 30), np.uint8)), 0.0)
+
+
+class SlantStylesTest(unittest.TestCase):
+    def test_italic_words_get_their_style_with_one_worker_or_two(self):
+        found = []
+        for workers in (1, 2):
+            with tempfile.TemporaryDirectory() as d, patch.object(styles, "POOL_WORDS", 1):
+                book = Book("b", "", "")
+                for n in range(2):
+                    words = [Word("nunc", Box(160 * i, 0, 160, 40)) for i in range(4)]
+                    ink = np.hstack([_strokes(15 if i == n else 0) for i in range(4)])
+                    cv2.imwrite(str(Path(d) / f"{n}.png"), np.where(ink >= 0.5, 0, 255).astype(np.uint8))
+                    region = Region(f"r{n}", RegionType.TEXT, Box(0, 0, 640, 40), lines=[Line("l", Box(0, 0, 640, 40), words)])
+                    book.pages.append(Page(n, 640, 40, 300.0, PageImages(f"{n}.png", bilevel=f"{n}.png"),
+                                           regions=[region]))
+                labels = styles.SlantStyles(workers).assign(book, [], LabelPolicy(0.02, 2), Workspace(Path(d)))
+            self.assertEqual([s.id for s in labels.styles], ["s0", "s1"])
+            found.append([w.style_id for p in book.pages for w in p.regions[0].lines[0].words])
+        self.assertEqual(found, [["s1", "s0", "s0", "s0", "s0", "s1", "s0", "s0"]] * 2)
 
 
 if __name__ == "__main__":

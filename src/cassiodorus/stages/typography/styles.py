@@ -14,12 +14,14 @@ ink's ridges, over the line's x-height, against the book's median. The Missale's
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 
 import cv2
 import numpy as np
 
+from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Font, TextStyle, Word
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, TextStyle, Word
 from .loop import LabelPolicy, Labels
 from .shapes import _line_xheights
 
@@ -30,6 +32,7 @@ TANGENTS = np.tan(np.radians(SLANTS))
 SLANT_HEIGHT = 40  # pixels: a taller word is measured shrunk to this height
 ITALIC_SLANT = 8.0  # degrees: a word slanting this much or more is italic
 MIN_LETTERS = 3  # letters a word needs for its slant or weight to be measured
+POOL_WORDS = 20_000  # words from which worker processes, slow to start, are worth it
 BOLD = 1.3  # a word whose strokes are this much heavier than the book's median (for its x-height) is bold
 
 
@@ -66,31 +69,46 @@ def word_stroke(ink: np.ndarray) -> float:
     return 2.0 * float(np.median(dist[ridge]))
 
 
-def _measure(book: Book, workspace: Workspace) -> tuple[dict[int, float], dict[int, float]]:
-    """Slant, and stroke width over x-height, of every text word with enough letters, by id()."""
+def _measure_page(job: tuple[str, list[Box]]) -> list[tuple[float, float]] | None:
+    """Slant and stroke width of the words in these boxes of a black-and-white page. None without the image."""
+    path, boxes = job
+    image = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        return None
+    ink = (image < 128).view(np.uint8)
+    crops = (ink[max(b.y, 0):b.bottom, max(b.x, 0):b.right] for b in boxes)
+    return [(word_slant(crop), word_stroke(crop)) for crop in crops]
+
+
+def _share_nothing() -> None:
+    pass
+
+
+def _measure(book: Book, workspace: Workspace, workers: int = 1) -> tuple[dict[int, float], dict[int, float]]:
+    """Slant, and stroke width over x-height, of every text word with enough letters, by id(). A large book's
+    pages are shared among processes: the work is many small steps that hold Python's lock."""
+    xheights = _line_xheights(book)
+    pages = [(page, [(word, xheights.get(id(line), 0.0)) for region in page.regions
+                     if region.type in TEXT_REGIONS and region.fallback_image is None
+                     for line in region.lines for word in line.words
+                     if sum(ch.isalpha() for ch in word.text) >= MIN_LETTERS])
+             for page in book.pages if page.images.bilevel]
+    jobs = ((str(workspace.abs(page.images.bilevel)), [word.box for word, _ in words]) for page, words in pages)
     slants: dict[int, float] = {}
     weights: dict[int, float] = {}
-    xheights = _line_xheights(book)
-    for page in book.pages:
-        if not page.images.bilevel:
-            continue
-        image = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
-        if image is None:
-            continue
-        ink = (image < 128).view(np.uint8)
-        for region in page.regions:
-            if region.type not in TEXT_REGIONS or region.fallback_image is not None:
-                continue
-            for line in region.lines:
-                xh = xheights.get(id(line), 0.0)
-                for word in line.words:
-                    if sum(ch.isalpha() for ch in word.text) < MIN_LETTERS:
-                        continue
-                    b = word.box
-                    crop = ink[max(b.y, 0):b.bottom, max(b.x, 0):b.right]
-                    slants[id(word)] = word_slant(crop)
-                    if xh > 0:
-                        weights[id(word)] = word_stroke(crop) / xh
+
+    def gather(results: Iterable[list[tuple[float, float]] | None]) -> None:
+        for (_, words), measured in zip(pages, results):
+            for (word, xh), (slant, stroke) in zip(words, measured or ()):
+                slants[id(word)] = slant
+                if xh > 0:
+                    weights[id(word)] = stroke / xh
+
+    if workers > 1 and sum(len(words) for _, words in pages) >= POOL_WORDS:
+        with process_pool(workers, _share_nothing) as pool:
+            gather(in_order(pool, _measure_page, jobs, 2 * workers))
+    else:
+        gather(map(_measure_page, jobs))
     return slants, weights
 
 
@@ -124,13 +142,14 @@ class SlantStyles:
     """BoundaryLabeler: roman (s0) and, when enough words call for them, italic (s1) and bold (s2).
     Decided once, on the first pass, from the words' pixels; later passes keep it."""
 
-    def __init__(self) -> None:
+    def __init__(self, workers: int = 1) -> None:
         self.styles: list[TextStyle] | None = None
+        self.workers = workers  # pages measured at once
 
     def assign(self, book: Book, fonts: list[Font], policy: LabelPolicy, workspace: Workspace) -> Labels:
         if self.styles is not None:
             return Labels(self.styles, 0, [])
-        slants, weights = _measure(book, workspace)
+        slants, weights = _measure(book, workspace, self.workers)
         italic, bold = _italic_words(book, slants), _bold_words(weights)
         styles = [TextStyle("s0")]
         found = {}
