@@ -66,7 +66,8 @@ class GoldTest(unittest.TestCase):
         self.assertEqual([pages[n].left_out for n in (1, 2, 3)], ["a table", "", "a passage"])
 
     def test_editors_notes_are_not_print(self):
-        self.assertEqual(html_to_text('<p>Fig. 1.</p><span class="Annotation">[Nicht gemeinfrei.]</span>'), "Fig. 1.")
+        self.assertEqual(html_to_text('<p>Fig. 1.</p><span class="Annotation">[Nicht gemeinfrei.]</span>'
+                                      '<div class="error mw-ext-cite-error">Cite error: no list</div>'), "Fig. 1.")
 
     def test_html_text_and_furniture_split(self):
         full = ('<div class="prp-page-qualityheader">validated</div><div><p>116</p><p>Hamilton.</p></div>'

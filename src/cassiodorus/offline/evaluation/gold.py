@@ -22,7 +22,8 @@ from html.parser import HTMLParser
 _BLOCK = {"p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "table", "center", "dd", "dt",
           "blockquote", "pre", "hr", "ul", "ol", "dl", "section"}
 _SKIP_CLASSES = ("prp-page-qualityheader", "mw-editsection", "reference-text-hidden", "noprint", "ws-noexport",
-                 "mw-empty-elt", "mw-cite-backlink", "Annotation")  # the last: notes by Wikisource's editors, not print
+                 "mw-empty-elt", "mw-cite-backlink", "mw-ext-cite-error",
+                 "Annotation")  # the last: notes by Wikisource's editors, not print
 _VOID = {"br", "hr", "img", "meta", "link", "input", "wbr", "col", "area", "base", "source"}
 
 
