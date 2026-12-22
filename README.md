@@ -1,7 +1,8 @@
 # Cassiodorus
 
-Turns scanned book PDFs into a page-for-page LuaLaTeX edition, extracted images, ALTO XML and rebuilt
-OpenType versions of the book's typefaces, with no human in the loop.
+Cassiodorus is a program intended to vertically integrate and automate all steps of the process of turning
+a raw scanned book into an OCRed and typeset document that can be stored and consumed more efficiently while 
+not losing any of the visual integrity of a well-designed typeset.
 
 Status: first working pipeline. Stages 0-5 run with real tools (Poppler, DjVuLibre, OpenCV,
 Tesseract; Kraken as an option), scored against gold transcriptions with
