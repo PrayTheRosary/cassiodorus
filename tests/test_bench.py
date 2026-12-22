@@ -10,7 +10,8 @@ import numpy as np
 
 from cassiodorus.offline.evaluation.bench import (ArchiveScan, _copy_base, _page_image, compare_runs, find_books,
                                                   run_bench)
-from cassiodorus.offline.evaluation.typeset import line_overlap
+from cassiodorus.offline.evaluation.typeset import line_overlap, line_score
+from cassiodorus.shared.model import Box
 
 
 class RerunTest(unittest.TestCase):
@@ -87,6 +88,18 @@ class LineOverlapTest(unittest.TestCase):
         iou, f1 = line_overlap(ink, np.roll(ink, 1, axis=1))
         self.assertAlmostEqual(iou, 0.6)
         self.assertAlmostEqual(f1, 1.0)
+
+    def test_letters_as_fat_as_the_black_and_white_page_are_told_from_the_print(self):
+        gray, fat = np.full((60, 200), 250, np.uint8), np.full((60, 200), 255, np.uint8)
+        right = fat.copy()
+        for x in range(20, 180, 16):
+            gray[20:40, x - 1:x + 5], fat[20:40, x - 1:x + 5] = 160, 0  # a gray edge, black on that page
+            gray[20:40, x:x + 4], right[20:40, x:x + 4] = 20, 0
+        box = Box(18, 20, 164, 20)
+        iou, _, iou_gray, weight = line_score(fat, gray, fat, box)
+        self.assertEqual((iou, weight), (1.0, 1.5))
+        self.assertAlmostEqual(iou_gray, 2 / 3)
+        self.assertEqual(line_score(fat, gray, right, box)[2:], (1.0, 1.0))
 
 
 if __name__ == "__main__":

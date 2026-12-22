@@ -433,12 +433,14 @@ def summarize(results: list[dict]) -> str:
         lines += ["", f"Furniture (pages whose gold records it: {len(furn)}): adjusted CER {_rate(s.errors, s.chars)}"]
     typeset = [r for r in results if r.get("typeset", {}).get("lines")]
     if typeset:
-        lines += ["", "Typeset lines against the scan's ink (medians per book):", "",
-                  "| book | lines | IoU | F1 at 1 px |", "|---|---|---|---|"]
-        lines += [f"| {r['book']} | {r['typeset']['lines']} | {r['typeset']['iou']:.3f} | {r['typeset']['f1']:.3f} |"
-                  for r in typeset]
-        lines.append(f"| **mean of books** | | {np.mean([r['typeset']['iou'] for r in typeset]):.3f} | "
-                     f"{np.mean([r['typeset']['f1'] for r in typeset]):.3f} |")
+        kinds = ("iou", "f1", "iou_gray", "weight")
+        lines += ["", "Typeset lines against the scan's ink (medians per book; gray: against the gray page's ink; "
+                  "weight: our ink over that):", "",
+                  "| book | lines | IoU | F1 at 1 px | IoU gray | weight |", "|---|---|---|---|---|---|"]
+        lines += [f"| {r['book']} | {r['typeset']['lines']} | "
+                  + " | ".join(f"{r['typeset'].get(k, 0):.3f}" for k in kinds) + " |" for r in typeset]
+        lines.append("| **mean of books** | | "
+                     + " | ".join(f"{np.mean([r['typeset'].get(k, 0) for r in typeset]):.3f}" for k in kinds) + " |")
     if errors:
         lines += ["", f"Not scored ({len(errors)}):"] + [f"- {r['book']}: {r['error']}" for r in errors]
     return "\n".join(lines) + "\n"
