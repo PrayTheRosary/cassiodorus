@@ -42,6 +42,9 @@ uv run cassiodorus run SOURCE --work WORKDIR [--profile local] [--from N] [--to 
 uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--books N] [--pages 12] [--set KEY=VALUE]
     # scores the pipeline on gold pages of downloaded corpus books; results in runs/bench/RUN/
     # --same-as RUN: exactly RUN's books, to compare variants while downloads continue
+    # --from N: only stages N and later, on copies of the --same-as run's work folders (quick experiments)
+    # --typeset: also compile the LaTeX and score each line's ink against the scan (IoU); with
+    #   --set typography.fonts=1 this measures the rebuilt fonts
     # --set options: target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
     #   tesseract_models=script|lang|lang+script, engine=kraken, glyphs=0 (no glyph corrector),
     #   typography.fonts=1 (rebuild the typefaces)
@@ -50,7 +53,7 @@ uv run cassiodorus lines --out corpus/lines/NAME [--pages 40]
 uv run cassiodorus train-tess --lines corpus/lines/NAME --base models/tessdata_best/Fraktur.traineddata --name NEW
     # fine-tunes a Tesseract float model on those lines; writes models/tessdata_mixed/NEW.traineddata
 uv run cassiodorus stages            # the eight stages
-uv run cassiodorus profiles          # local / hybrid / max-quality
+uv run cassiodorus profiles          # the run profiles (local)
 PYTHONPATH=src:tests .venv/bin/python -m unittest discover -s tests
 ```
 
@@ -151,19 +154,19 @@ the dev split and score the test split only at checkpoints.
 | --- | --- |
 | `src/cassiodorus/pipeline.py` | The pipeline: the eight stage functions called in order |
 | `src/cassiodorus/shared/model/` | Document model (geometry + meaning) and its JSON round trip |
-| `src/cassiodorus/shared/core/` | Shared plumbing: the `@stage` decorator (cache, `--from`/`--to`, network guard, logs), per-stage code fingerprints, settings, the work folder, page-parallel work, GPU choice, profiles |
+| `src/cassiodorus/shared/core/` | Shared plumbing: the `@stage` decorator (cache, `--from`/`--to`, network guard, logs), per-stage code fingerprints, tool and model identities, settings, the work folder, page-parallel work, GPU choice, profiles |
 | `src/cassiodorus/shared/text/` | Scripts (support level, direction, LaTeX language), language identification from function words, word lists |
-| `src/cassiodorus/shared/engines/` | Tesseract (with the book probe) and Kraken, and the recognizer, layout and judge interfaces |
+| `src/cassiodorus/shared/engines/` | Tesseract (`tesseract.py`, its hOCR, its models by language, the book probe) and Kraken, and the recognizer, layout and judge interfaces |
 | `src/cassiodorus/stages/ingest/` | Stage 0: page images from a PDF (Poppler), DjVu (DjVuLibre) or image folder |
 | `src/cassiodorus/stages/preprocess/` | Stage 1: scaling, deskewing, evening out the lighting, black-and-white copy (OpenCV) |
 | `src/cassiodorus/stages/layout/` | Stage 2: the book probe's decisions, then regions and reading order |
 | `src/cassiodorus/stages/recognize/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script) |
-| `src/cassiodorus/stages/typography/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts) and the glyph clusterer and corrector |
+| `src/cassiodorus/stages/typography/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts), the glyph clusterer and corrector (`glyphs.py`), and the font builder (`fonts.py` over `shapes.py`, `outlines.py`, `fontfile.py`) |
 | `src/cassiodorus/stages/structure/` | Stage 5 rules: page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
 | `src/cassiodorus/stages/assets/` | Stage 6: crops of figures and of regions kept as images |
 | `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX, quality report |
 | `src/cassiodorus/tools.py` | Tool slots (`Toolkit`), their interfaces, `default_toolkit` (the approved tools) and `open_resources` |
-| `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the benchmark runner |
+| `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the typeset pages' ink against the scan, the benchmark runner |
 | `src/cassiodorus/offline/training/` | Training lines from gold pages; Tesseract fine-tuning |
 | `corpus/` | Catalog, selection and download scripts for the gold-standard corpus |
 

@@ -31,9 +31,6 @@ class Profile:
 
 PROFILES: dict[str, Profile] = {p.name: p for p in (
     Profile("local", frozenset({BackendKind.LOCAL}), 0.90, 0.60, 5, 0.002, 0.02, 20),
-    Profile("hybrid", frozenset({BackendKind.LOCAL, BackendKind.GPU, BackendKind.API}), 0.90, 0.60, 5, 0.002, 0.02, 20),
-    Profile("max-quality", frozenset({BackendKind.LOCAL, BackendKind.GPU, BackendKind.API}), 0.98, 0.50, 10, 0.0005,
-            0.01, 20),
 )}
 
 

@@ -63,7 +63,7 @@ DIR/
   pages/0000/                          master.tif, gray.png, bilevel.png, cached Tesseract hOCR
   stages/NN-name/book.json             the document model after stage NN (compact JSON)
   stages/NN-name/manifest.json         what the stage ran on
-  cache/remote/                        results of remote backends, keyed by content
+  run.log                              what every run did, with times and peak memory, and how it ended
   out/alto, out/latex, out/images, out/fonts, out/report
 ```
 
@@ -91,15 +91,21 @@ probe's decisions travel in the book (`Book.decisions`), and a stage binds the r
 reading.
 
 A stage is skipped when its manifest shows the same input (the previous stage's `book.json`) and the
-same key. The key holds the stage's version, the profile, the code the stage can run, the tools in the
-slots it uses and the settings sections it reads. "The code it can run" (`shared/core/fingerprint.py`) is its
-own package, the shared packages (`model`, `core`, `text`, `engines`), the earlier stage packages it
-imports and the wiring (`tools.py`, `pipeline.py`). So editing the LaTeX writer reruns stage 7 only,
-and a preprocessing setting reruns stage 1, then the later stages only if the pages came out different.
+same key. The key holds the stage's version, the profile's values, the code the stage can run, its tools
+and the settings sections it reads.
+
+- **Code** (`shared/core/fingerprint.py`): the modules of its own package, those its tools come from, and
+  every module these import. Comments and docstrings do not count. So editing the LaTeX writer reruns
+  stage 7 only, and editing `tools.py`, the command line or the runner reruns nothing by itself.
+- **Tools** (`shared/core/identity.py`): the name and every setting of each tool, and the contents of the
+  model files it may read, so a model trained again under the same name is read with.
+
+A preprocessing setting reruns stage 1, then the later stages only if the pages came out different.
 A stage package imports only shared packages and earlier stages' packages, and `pipeline.py` and
 `tools.py` never import an offline package; `tests/test_imports.py` keeps it so. A cached stage's output is not loaded, only hashed: a run that resumes at stage 7 of the
 Missale does not read its 684 MB stage-3 book. Tesseract's hOCR is cached per page image, model
-and page-segmentation mode, so a rerun that changes only later stages does not read again. Page
+and page-segmentation mode, so a rerun that changes only later stages does not read again; a cached read is
+used only while newer than its page image and its model files. Page
 images are rewritten only when their bytes change, so even a rerun of preprocessing keeps those reads.
 
 Stages 1-3 work on several pages at once (`--workers`, default: the CPUs the process may use, less
@@ -117,10 +123,8 @@ Profiles (`cassiodorus profiles`) decide which backends may run and how cautious
 | Profile | Backends | Retry on next backend below | Keep as image below | Font-loop passes |
 | --- | --- | --- | --- | --- |
 | `local` | local only, network blocked | 0.90 | 0.60 | up to 5 |
-| `hybrid` | local, rented GPU, API | 0.90 | 0.60 | up to 5 |
-| `max-quality` | local, rented GPU, API | 0.98 | 0.50 | up to 10 |
 
-Only `local` is used today: no API backend is approved. Under `local`, every stage runs inside a
+`local` is the only profile: no remote backend is approved. Under `local`, every stage runs inside a
 network guard.
 
 Tools are wired into slots by `tools.default_toolkit`. Variants for experiments are passed as
@@ -162,7 +166,7 @@ not dewarped, and dark scan edges are not cropped.
 
 ## Stage 2: Layout, and the book probe
 
-Before any page is laid out, the **book probe** (`probe_book` in `shared/engines/tesseract.py`)
+Before any page is laid out, the **book probe** (`shared/engines/probe.py`)
 decides once for the whole book which Tesseract model to use:
 
 1. Pages at 35%, 50% and 65% of the book are read with Tesseract's Latin and Fraktur script models,
@@ -331,8 +335,10 @@ Each pass of the loop:
 6. **Corrects glyphs** whose image fits another cluster better than its label (a "c" that is
    really an "e").
 
-The loop stops when a pass changes no labels and no clusters and corrects nothing, or when the
-match with the scan improves by less than the profile's minimum gain. Otherwise it stops at the
+After a pass that changes no word's style or script, the loop stops when no cluster changed either and
+nothing was corrected, or when the match with the scan improved by less than the profile's minimum
+gain, even if some cuts still move (a few hundred shift back and forth on every pass without
+improving anything). Otherwise it stops at the
 pass limit.
 
 ### The font builder (`stages/typography/fonts.py`)
@@ -560,6 +566,14 @@ script the book's languages use. Figures and image fallbacks are
 - **Quality report** (`stages/emit/report.py`): every flag raised along the way, per page and region.
 
 ## Measuring
+
+Every `cassiodorus run` writes each stage's time and peak memory to `run.log` in its work folder. Run a
+change to stages 3-7 on a whole book as well as on the benchmark's 12-40 page samples: memory and time
+that grow with the book do not show on a sample.
+
+`cassiodorus bench --from N --same-as RUN` reruns only the later stages on copies of another run's work
+folders, and `--typeset` also compiles the pages and scores each text line's ink against the scan's
+(`offline/evaluation/typeset.py`); with `typography.fonts=1` that measures the rebuilt fonts.
 
 `cassiodorus bench` runs stages 0-5 on gold pages of corpus books and scores body text and page
 furniture separately with strict and adjusted character error rates; "perfect" means zero adjusted

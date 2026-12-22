@@ -149,7 +149,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
     Empty slots (script tagger, judge, and typography when its settings are off) degrade as each stage describes.
     Options (strings, for benchmark variants; core/settings.py names them by section, as in
     tesseract.image, and accepts these older flat names): tesseract_image = gray | bilevel;
-    tesseract_models = script | lang | lang+script (see engines.tesseract.book_model);
+    tesseract_models = script | lang | lang+script (see engines.models.book_model);
     tesseract_fraktur, tesseract_latin = the Tesseract script models for Fraktur and Antiqua books, one
       name or per language ("de:Latin_ce,*:Latin"); our fine-tuned models are the default when present
       (FINE_TUNED), unless tessdata is set;

@@ -31,7 +31,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.engines.tesseract import LANGUAGE_MODELS
+from cassiodorus.shared.engines.models import LANGUAGE_MODELS
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, Line, Page, TextStyle
 from cassiodorus.shared.text.lexicon import known, lexicon, words
 from .loop import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts
@@ -47,7 +47,7 @@ NEIGHBOURS = 9
 PEERS_PER_LABEL = 5000  # neighbours are sought among at most this many glyphs of each label (all of a rare one)
 SEARCH_BYTES = 256 * 2**20  # memory for one block of the neighbour search
 SAY_EVERY = 30.0  # seconds between progress lines of a long search
-CUT_TYPE = np.float16  # cut-framed shapes as kept: values are 0..1
+CUT_LEVELS = 255  # cut-framed shapes are kept as bytes, 0..CUT_LEVELS for 0..1
 MIN_CLUSTER = 5  # glyphs a label needs before it has an average shape
 POOR_FIT = 1.2  # a glyph fits poorly when its distance to its cluster exceeds this many times the median
 MEASURE_BATCH = 256  # shapes compared at once
@@ -82,14 +82,14 @@ class _BookGlyphs:
 
     glyphs: list[_Glyph] = field(default_factory=list)
     words: dict[tuple[int, str, int], list[int]] = field(default_factory=dict)  # (page, line, word) -> glyphs
-    cuts: np.ndarray = field(default_factory=lambda: np.zeros((0, CUT_H * CUT_W), CUT_TYPE))  # cut-framed shapes
+    cuts: np.ndarray = field(default_factory=lambda: np.zeros((0, CUT_H * CUT_W), np.uint8))  # cut-framed
     has_cut: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))  # False: no ink in its bounds
     fit: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))  # distance to its average shape
 
     def allocate(self) -> None:
         """The arrays, once every glyph is in."""
         n = len(self.glyphs)
-        self.cuts = np.zeros((n, CUT_H * CUT_W), CUT_TYPE)
+        self.cuts = np.zeros((n, CUT_H * CUT_W), np.uint8)
         self.has_cut, self.fit = np.zeros(n, bool), np.zeros(n, np.float32)
 
     def with_cuts(self) -> dict[str, np.ndarray]:
@@ -234,7 +234,7 @@ def _prototypes(data: _BookGlyphs) -> dict[str, np.ndarray]:
             total = np.zeros(CUT_H * CUT_W, np.float64)
             for k in range(0, len(rows), SHAPE_BATCH):
                 total += data.cuts[rows[k:k + SHAPE_BATCH]].sum(0, dtype=np.float64)
-            out[label] = (total / len(rows)).astype(np.float32)
+            out[label] = (total / (len(rows) * CUT_LEVELS)).astype(np.float32)
     return out
 
 
@@ -247,13 +247,13 @@ def _measure(data: _BookGlyphs, inks: dict[int, _Ink], protos: dict[str, np.ndar
             cut = None if ink is None else _cut_shape(ink, g.line, g.x0, g.x1)
             data.has_cut[i] = cut is not None
             if cut is not None:
-                data.cuts[i] = cut
+                data.cuts[i] = np.rint(cut * CUT_LEVELS)
             g.cut_span = (g.x0, g.x1)
     data.fit[:] = 0.0
 
     def fit(batch: tuple[str, np.ndarray]) -> None:
         label, rows = batch
-        data.fit[rows] = _shift_distances(data.cuts[rows].astype(np.float32), protos[label])
+        data.fit[rows] = _shift_distances(data.cuts[rows].astype(np.float32) / CUT_LEVELS, protos[label])
 
     batches = [(label, rows[k:k + MEASURE_BATCH]) for label, rows in data.with_cuts().items() if label in protos
                for k in range(0, len(rows), MEASURE_BATCH)]

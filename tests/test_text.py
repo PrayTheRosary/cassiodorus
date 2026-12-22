@@ -185,7 +185,7 @@ if __name__ == "__main__":
 
 class ModelAlphabetTest(unittest.TestCase):
     def test_letters_the_book_uses_and_the_model_lacks(self):
-        from cassiodorus.shared.engines.tesseract import missing_letters
+        from cassiodorus.shared.engines.models import missing_letters
 
         text = "Ecclesiæ quǽsumus ætérnæ glóriam " * 20 + "þ"  # þ: once, noise
         lacking = missing_letters(text, frozenset("abcdefghijklmnopqrstuvwxyzEéóǽ"))
@@ -197,7 +197,7 @@ class ModelAlphabetTest(unittest.TestCase):
         import shutil
         from pathlib import Path
 
-        from cassiodorus.shared.engines.tesseract import SYSTEM_TESSDATA, complete_models
+        from cassiodorus.shared.engines.models import SYSTEM_TESSDATA, complete_models
 
         if shutil.which("combine_tessdata") is None or not (SYSTEM_TESSDATA / "lat.traineddata").exists():
             self.skipTest("Tesseract's lat model or combine_tessdata missing")

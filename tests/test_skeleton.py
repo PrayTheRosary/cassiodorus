@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -90,10 +91,10 @@ class RouterTest(unittest.TestCase):
     def test_escalates_only_when_unsure(self):
         local = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
         api = FakeRecognizer("api", BackendKind.API, 0.99)
-        routed = Router([api, local], get_profile("hybrid")).read(self.page, self.region, self.ws)
+        routed = Router([api, local], ANY_BACKEND).read(self.page, self.region, self.ws)
         self.assertEqual((routed.tried, api.calls), (["local"], 0))
         local.confidence = 0.7
-        routed = Router([api, local], get_profile("hybrid")).read(self.page, self.region, self.ws)
+        routed = Router([api, local], ANY_BACKEND).read(self.page, self.region, self.ws)
         self.assertEqual(routed.tried, ["local", "api"])
         self.assertEqual(routed.read.provenance.backend, "api")
 
@@ -105,6 +106,7 @@ class NetGuardTest(unittest.TestCase):
                 "r", RegionType.TEXT, Box(0, 0, 1, 1)), None)
 
 
+ANY_BACKEND = replace(get_profile("local"), name="any", allowed=frozenset(BackendKind))
 POLICY = LabelPolicy(margin=0.02, min_support=20)
 
 

@@ -65,7 +65,7 @@ flowchart TD
   %% ---------- stage 2 ----------
   s2 --> forbook["shared.engines.base.for_book"]
   s2 --> mappages
-  s2 -.->|"layout: probe"| lprobe["TesseractLayout.probe"] --> probebook["tesseract.probe_book"]
+  s2 -.->|"layout: probe"| lprobe["TesseractLayout.probe"] --> probebook["probe.probe_book"]
   probebook --> ptext["_probe_text / _probe_confidence"]
   probebook --> identify["shared.text.language.identify"]
   probebook --> tscript["shared.text.scripts.text_script"]
@@ -75,7 +75,7 @@ flowchart TD
   lanalyze --> bmodels["book_models / book_script"]
   pblocks --> hocr["TesseractConfig.hocr"]
   ptext --> hocr
-  pblocks --> parse["tesseract.parse_hocr"]
+  pblocks --> parse["hocr.parse_hocr"]
   ptext --> parse
   hocr --> tess[["tesseract (cached hOCR)"]]:::ext
 
@@ -112,7 +112,7 @@ flowchart TD
   loop -.->|"comparer"| cmpfit["ClusterFit.compare"]
   loop -.->|"corrector"| correct["NeighbourCorrector.correct"]
   refine --> cuts["_initial_cuts / _recut / _measure / _prototypes"]
-  correct --> nbrs["_projected / _neighbours / _worth_changing"] --> lexicon
+  correct --> nbrs["_asked / _neighbours / _worth_changing"] --> lexicon
 
   %% ---------- stage 5 ----------
   s5 -.->|"structure"| furn["FurnitureRules.analyze"]
@@ -140,14 +140,15 @@ flowchart TD
 
 - **Order.** `run_pipeline` calls the eight stages one after another, each on the previous stage's
   `BookRef`. `shared.core.run.stage` skips a stage whose cached output has the same key: profile, the stage's
-  code closure (`fingerprint.stage_code`), its tools and the settings it reads.
+  code closure (`fingerprint.stage_code`), its tools with their setup and models (`identity`), and the
+  settings it reads.
 - **Page workers.** Stages 1, 2 and 3 call their per-page work through `shared.core.pages.map_pages`, which
   runs `--workers` pages at once.
 - **Shared hOCR.** Tesseract output is cached beside each image. The probe (stage 2), layout analysis
   (stage 2) and recognition (stage 3) all reach `TesseractConfig.hocr`, so a page is read once per model
   and psm.
 - **Kraken engine.** With `stages.recognize.engine=kraken`, the layout slot holds `KrakenLayout` (its `probe`
-  still calls `tesseract.probe_book`) and the recognizers are `KrakenRecognizer`. Otherwise the shape of
+  still calls `probe.probe_book`) and the recognizers are `KrakenRecognizer`. Otherwise the shape of
   the chart is the same.
 - **Empty slots.** The script tagger and judge slots are empty by default. The typography slot
   is filled by default (`typography.glyphs`, on unless set to 0); with `typography.glyphs=0` and fonts

@@ -6,7 +6,7 @@
   pages/0000/...             page images written by ingest and preprocess
   stages/NN-name/book.json   the document model after stage NN
   stages/NN-name/manifest.json  what the stage ran on: input hash, stage version, profile
-  cache/remote/              stored results of remote backends, keyed by content
+  run.log                    what every run did and how it ended
   out/alto, out/latex, out/images, out/fonts, out/report
 """
 
@@ -82,10 +82,6 @@ class Workspace:
             return folder
         found = sorted(self.root.glob("source.*"))
         return found[0] if found else self.root / "source.pdf"
-
-    @property
-    def remote_cache(self) -> Path:
-        return self.root / "cache" / "remote"
 
     def page_dir(self, index: int) -> Path:
         d = self.root / "pages" / f"{index:04d}"

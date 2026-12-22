@@ -15,7 +15,6 @@ import functools
 import logging
 import os
 import subprocess
-import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -27,7 +26,9 @@ from cassiodorus.shared.model import Baseline, Book, Box, Decisions, Glyph, Line
 from cassiodorus.shared.text.lexicon import known, lexicon
 from .base import RegionRead
 from .kraken_lines import KRAKEN, MODELS, KrakenLineReader, KrakenPool, _nfc
-from .tesseract import LANGUAGE_MODELS, TesseractConfig, TesseractRecognizer, book_script, probe_book
+from .models import LANGUAGE_MODELS, book_script
+from .probe import probe_book
+from .tesseract import TesseractConfig, TesseractRecognizer
 
 log = logging.getLogger(__name__)
 

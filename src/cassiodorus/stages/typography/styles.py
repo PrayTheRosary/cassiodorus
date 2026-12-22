@@ -20,8 +20,8 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Font, TextStyle, Word
-from .fonts import _line_xheights
 from .loop import LabelPolicy, Labels
+from .shapes import _line_xheights
 
 log = logging.getLogger(__name__)
 

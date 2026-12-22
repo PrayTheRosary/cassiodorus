@@ -73,7 +73,7 @@ def _read_page(router: Router, tagger, page: Page, workspace: Workspace) -> tupl
 
 def _decorate(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
     """Rules, ornaments and drop caps out of the text, into a layer per page; drop caps lettered."""
-    from cassiodorus.shared.engines.tesseract import LANGUAGE_MODELS, SCRIPT_MODELS, book_script
+    from cassiodorus.shared.engines.models import LANGUAGE_MODELS, SCRIPT_MODELS, book_script
     from cassiodorus.shared.text.lexicon import lexicon
 
     height = book_line_height(book)

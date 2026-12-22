@@ -13,9 +13,11 @@ from fontTools.ttLib import TTFont
 from cassiodorus.shared.model import Baseline, Box, Glyph, Line, Word, ink_baseline
 from cassiodorus.stages.typography import fonts
 from cassiodorus.stages.emit.latex_page import _placed_units, _placed_word_tex
-from cassiodorus.stages.typography.fonts import (CANVAS_XH, UPM, XHEIGHT_EM, _advance, _baseline_row, _canvas_size,
-                                          _parse_svg_paths, _Print, _set_origins, _Shape, _Spacing, _trace,
-                                          _write_font)
+from cassiodorus.stages.typography.fontfile import _Spacing, _write_font
+from cassiodorus.stages.typography.fonts import _advance, _set_origins
+from cassiodorus.stages.typography.outlines import _parse_svg_paths, _trace
+from cassiodorus.stages.typography.shapes import (CANVAS_XH, UPM, XHEIGHT_EM, _baseline_row, _canvas_size, _Print,
+                                                  _Shape)
 
 
 def ring(label: str, width_px: int, height_px: int = CANVAS_XH, accent: bool = False) -> _Shape:
