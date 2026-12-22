@@ -647,6 +647,12 @@ beside the text are verse or line numbers. A mark on the paper read as a line (s
 with less than 0.6) counts for nothing at the top: between a header and the text it filled the gap that sets the header
 off, and three dev pages had theirs in the text.
 
+A header whose page number was misread ("72" as "n") reads like any short line, and a dictionary's guide words carry no
+number at all. The book shows where its headers stand: when at least 30% of the pages with a header, and three, have it
+at the height of this page's top row, and the row is set off from the text, it is a header whatever was read there. This
+begins after the first page with a header, since title pages stand before it. A header read in pieces is one when any
+piece reads like one.
+
 At the bottom, a short row set off below the text is a page number, a catchword (one word) or a **signature mark**, and
 the last only when it is written like one: it ends in a sheet number of at most three digits ("Krafft, Lehrb. d. Landw.
 III. 11") and does not begin like a note, or it is at most four characters long ("B 2"). What ends in the lowest 3% of

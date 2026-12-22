@@ -9,8 +9,9 @@ from dataclasses import replace
 from cassiodorus.offline.evaluation.bench import split_word_adjust
 from cassiodorus.offline.evaluation.scoring import adjust, levenshtein, score_page
 from cassiodorus.offline.evaluation.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
-from cassiodorus.shared.model import Box, Line, Page, PageImages, Region, RegionType, Word, enclosing
-from cassiodorus.stages.structure.furniture import mark_furniture
+from cassiodorus.shared.model import (FURNITURE, Book, Box, Line, Page, PageImages, Region, RegionType, Word,
+                                       enclosing)
+from cassiodorus.stages.structure.furniture import FurnitureRules, mark_furniture
 from cassiodorus.stages.structure.order import cut_apart, order_columns
 from cassiodorus.stages.structure.sidenotes import place_side_notes
 from cassiodorus.offline.training.lines import align_lines
@@ -201,6 +202,36 @@ class FurnitureTest(unittest.TestCase):
         for mark, confidence in (("©", 0.9), ("==", 0.4), ("Q", 0.3)):
             self.assertEqual(kinds(mark, confidence), [RegionType.RUNNING_HEADER, RegionType.TEXT], mark)
         self.assertEqual(kinds("Q", 0.9), [RegionType.TEXT])  # a letter read well may be a heading
+
+    def test_a_header_is_known_by_its_height_when_its_number_was_misread(self):
+        def page(i: int, *tops: tuple[str, int], first: int = 400) -> Page:
+            lines = [_line(k, y, text, 100 + 700 * k) for k, (text, y) in enumerate(tops)]
+            lines += [_line(10 + k, first + 60 * k, "eine Zeile des Textes, so lang wie alle") for k in range(12)]
+            region = Region("b0", RegionType.TEXT, enclosing([ln.box for ln in lines]), lines, reading_order=0)
+            return Page(i, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
+
+        def headers(*pages: Page) -> list[list[str]]:
+            book = FurnitureRules().analyze(Book("b", "", "", pages=list(pages)), None)
+            return [[ln.text for r in p.regions if r.type in FURNITURE for ln in r.lines] for p in book.pages]
+
+        title = "Aelteste Zeit bis zu den Kreuzzuegen"  # too long to be furniture without its number
+        good = [page(i, (f"{70 + i} {title}", 250)) for i in range(1, 5)]
+        self.assertEqual(headers(*good, page(5, (f"n {title}", 255)))[4], [f"n {title}"])
+        self.assertEqual(headers(*good, page(5, ("Seite", 250), ("der Zeitung", 252)))[4], ["Seite", "der Zeitung"])
+        self.assertEqual(headers(page(0, (title, 250)), *good)[0], [])  # a title page, before any header
+        self.assertEqual(headers(*good, page(5, (title, 340), first=600))[4], [])  # a chapter opens lower
+        self.assertEqual(headers(*good, page(5, (title, 250), first=310))[4], [])  # the text itself, not set off
+        self.assertEqual(headers(*good[:2], page(5, (title, 250)))[2], [])  # two pages show no custom
+        # the row under a header is text, though a figure stands in it
+        close = page(5, (f"74 {title}", 250), first=420)
+        close.regions[0].lines[1:1] = [_line(30, 300, "geteilt unter die dazu berechtigten Leute"), _line(31, 302, "3", 1900)]
+        self.assertNotIn("geteilt unter die dazu berechtigten Leute", headers(*good, close)[4])
+
+    def test_a_header_read_in_pieces_has_its_number_in_one_of_them(self):
+        body = [_line(10 + k, 400 + 60 * k, "eine Zeile des Textes, so lang wie alle") for k in range(12)]
+        lines = [_line(0, 250, "Seite 2"), _line(1, 255, "Marburger Zeitung", 700), *body]
+        region = Region("b0", RegionType.TEXT, enclosing([ln.box for ln in lines]), lines, reading_order=0)
+        self.assertEqual(mark_furniture(Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=[region]))[1], 2)
 
     def test_a_short_last_line_is_text_unless_it_is_written_like_a_signature_mark(self):
         def foot(text: str, y: int = 2300) -> str | None:

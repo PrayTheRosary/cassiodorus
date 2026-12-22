@@ -32,6 +32,8 @@ TOP_BAND = 0.12  # running headers start in this top share of the page; chapter 
 TOP_SLACK = 0.02  # ...or at most this share of the page below where the book's pages usually begin
 CAPITALS = 0.8  # a top line with this share of capital letters is a running header...
 CAPITAL_PAGES = 0.3  # ...in a book where such lines head at least this share of the pages
+HEADED = 0.3  # a top row is a header, whatever was read there, when this share of the pages with a header (and three)
+SAME_HEIGHT = 1.0  # ...have theirs at the same height, give or take this many line heights
 MID_NUMBER = re.compile(r"\w[.,;:)]\s+\d{1,4}\s+\W*\w")  # a page number between two guide words
 # a signature mark ends in the number of its sheet ("Krafft, Lehrb. d. Landw. III. 11", "5*")...
 SHEET = re.compile(r"(^|[\s.*\[–—-])\d{1,3}\s?[*°\]\"'”’|]*$")
@@ -95,15 +97,20 @@ def _is_speck(line: Line) -> bool:
     return not any(ch.isalnum() for ch in text) or max((w.confidence for w in line.words), default=0.0) < SPECK
 
 
+def _row_text(row: list[Line]) -> str:
+    return " ".join(ln.text for ln in sorted(row, key=lambda ln: ln.box.x))
+
+
 def _furniture_lines(lines: list[Line], page_height: int, book_top: float | None = None,
-                     capitals: bool = False) -> dict[str, RegionType]:
+                     capitals: bool = False, headers: list[float] | None = None) -> dict[str, RegionType]:
     """Line id -> furniture type, for the lines at the page's top and bottom edges.
 
     At each edge, furniture is the shortest run of rows of short lines (at most MAX_TOP or MAX_BOTTOM
     rows) set off from the text block by at least PITCH normal line pitches (top to top). A top run must
     start in the page's TOP_BAND, or near book_top, where the book's pages usually begin (scans with wide
-    margins). capitals: the book's running headers are set in capitals (`_capital_headers`). At the top,
-    specks count for nothing: one below a header would fill the gap that sets it off.
+    margins). capitals: the book's running headers are set in capitals (`_capital_headers`). headers: the heights at
+    which the book's other pages have theirs (`_header_heights`). At the top, specks count for nothing: one below a
+    header would fill the gap that sets it off.
     """
     if len(lines) < 4:
         return {}
@@ -121,15 +128,23 @@ def _furniture_lines(lines: list[Line], page_height: int, book_top: float | None
         top = max(top, book_top + TOP_SLACK * page_height)
     clean = _rows([ln for ln in lines if not _is_speck(ln)])
     starts = [min(ln.box.y for ln in row) for row in clean]
+    near = sum(abs(y - starts[0]) <= SAME_HEIGHT * height for y in headers or ()) if clean else 0
+    expected = near >= max(3, HEADED * len(headers or ()))
     for k in range(min(MAX_TOP, len(clean) - 1)):
         run = [ln for row in clean[:k + 1] for ln in row]
         if starts[0] > top:
             break
         # a header with its page number at one end may be as long as a text line
-        if not all(len(ln.text) <= SHORT * chars or EDGE_NUMBER.search(ln.text) for ln in run):
+        if not (k == 0 and expected) and not all(len(ln.text) <= SHORT * chars or EDGE_NUMBER.search(ln.text)
+                                                 for ln in run):
             break
         gap = starts[k + 1] - starts[k]
         kinds = {ln.id: _kind_at_top(ln.text, capitals) for ln in run}
+        for row in clean[:k + 1]:  # a header may be read in pieces, its number in one of them
+            if any(kinds[ln.id] for ln in row) or _kind_at_top(_row_text(row), capitals):
+                kinds.update((ln.id, kinds[ln.id] or RegionType.RUNNING_HEADER) for ln in row)
+        if k == 0 and expected and gap >= PITCH * pitch:
+            kinds = {i: kind or RegionType.RUNNING_HEADER for i, kind in kinds.items()}
         if gap >= PITCH * pitch or (gap >= HEADER_PITCH * pitch and all(kinds.values())):
             if all(kinds.values()):
                 found.update(kinds)
@@ -141,7 +156,7 @@ def _furniture_lines(lines: list[Line], page_height: int, book_top: float | None
         if ys[len(rows) - 1 - k] - ys[len(rows) - 2 - k] >= PITCH * pitch:
             for row in rows[len(rows) - 1 - k:]:
                 label = max(ln.box.bottom for ln in row) >= LABEL * page_height
-                whole = _kind_at_bottom(" ".join(ln.text for ln in sorted(row, key=lambda ln: ln.box.x)), label)
+                whole = _kind_at_bottom(_row_text(row), label)
                 kinds = {ln.id: _kind_at_bottom(ln.text, label) or whole for ln in row}  # a mark may be read in pieces
                 found.update((i, kind) for i, kind in kinds.items() if kind)
             break
@@ -287,11 +302,27 @@ def _capital_headers(book: Book) -> bool:
     return hits >= max(2, CAPITAL_PAGES * len(pages))
 
 
-def mark_furniture(page: Page, top: float | None = None, capitals: bool = False) -> tuple[Page, int]:
+def _header_heights(book: Book, top: float | None, capitals: bool) -> tuple[list[float], int]:
+    """Where the pages have their running header or page number, on those whose top row reads like one, and the
+    place in the book of the first such page: title pages stand before it."""
+    heights, first = [], len(book.pages)
+    for i, page in enumerate(book.pages):
+        lines = _text_lines(page)
+        found = _furniture_lines(lines, page.height, top, capitals)
+        rows = _rows([ln for ln in lines if not _is_speck(ln)]) if found else []
+        if rows and any(ln.id in found for ln in rows[0]):
+            heights.append(min(ln.box.y for ln in rows[0]))
+            first = min(first, i)
+    return heights, first
+
+
+def mark_furniture(page: Page, top: float | None = None, capitals: bool = False,
+                   headers: list[float] | None = None) -> tuple[Page, int]:
     """The page with furniture lines moved into regions of their own, typed; and how many lines were moved.
-    top: where the book's pages usually begin (`book_top`); capitals: the book's headers are in capitals."""
+    top: where the book's pages usually begin (`book_top`); capitals: the book's headers are in capitals; headers:
+    the heights at which its pages have them (`_header_heights`)."""
     text_regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None]
-    found = _furniture_lines([ln for r in text_regions for ln in r.lines], page.height, top, capitals)
+    found = _furniture_lines([ln for r in text_regions for ln in r.lines], page.height, top, capitals, headers)
     # line numbers only among the other lines: a header's page number is set off by a wide gap too
     text_regions, split = _split_line_numbers(text_regions, set(found))
     if split:
@@ -343,5 +374,8 @@ class FurnitureRules:
 
     def analyze(self, book: Book, workspace: Workspace) -> Book:
         top, capitals = book_top(book), _capital_headers(book)
-        marked = (mark_furniture(page, top, capitals)[0] for page in book.pages)
-        return replace(book, pages=[place_side_notes(order_columns(cut_apart(page))[0])[0] for page in marked])
+        headers, first = _header_heights(book, top, capitals)
+        marked = (mark_furniture(page, top, capitals, headers if i > first else None)[0]
+                  for i, page in enumerate(book.pages))
+        ordered = (order_columns(cut_apart(page))[0] for page in marked)
+        return replace(book, pages=[place_side_notes(page)[0] for page in ordered])
