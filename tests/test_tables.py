@@ -18,11 +18,11 @@ from cassiodorus.stages.emit.alto import NS, page_to_alto
 from cassiodorus.stages.emit.data import write_tables
 from cassiodorus.stages.emit.latex_page import book_to_latex
 from cassiodorus.stages.recognize.decorate import find_decoration
-from cassiodorus.stages.recognize.grid import (_are_aligned, _are_figures, _number_rows, _of_the_head, _rows,
+from cassiodorus.stages.recognize.grid import (Grid, _are_aligned, _are_figures, _number_rows, _of_the_head, _rows,
                                                _with_dashes, _without_crossed, _without_frame, _without_sparse,
                                                find_tables, print_in, without_letters)
 from cassiodorus.stages.recognize.rules import printed_rules
-from cassiodorus.stages.recognize.tables import _parts, _with_dash, read_tables
+from cassiodorus.stages.recognize.tables import _parts, _short_rules, _with_dash, read_tables
 from cassiodorus.stages.structure.furniture import mark_furniture
 from cassiodorus.stages.structure.order import cut_apart, order_columns
 
@@ -344,6 +344,16 @@ class ReadTest(unittest.TestCase):
         parts = _parts(area, [Box(100, 0, 3, 100), Box(250, 50, 3, 50)], [Box(102, 49, 298, 3)], SIZE)
         self.assertEqual(sorted((b.x, b.y, b.w, b.h) for b in parts),
                          [(0, 0, 102, 100), (102, 0, 298, 50), (102, 50, 150, 50), (252, 50, 148, 50)])
+
+
+    def test_an_upright_rule_in_a_head_ends_at_another_one(self):
+        ink = np.zeros((600, 500), bool)
+        ink[100:260, 100:103] = True  # from top to bottom
+        ink[180:183, 103:400] = ink[180:260, 250:253] = True  # under a heading over two columns
+        ink[140:215, 450:453] = True  # stems of large letters in two rows
+        grid = Grid(Box(0, 100, 500, 400), [(0, 100), (103, 250), (253, 500)], [(260, 500)], 260, [], True)
+        found = {(b.x, b.y, b.w, b.h) for b in _short_rules(ink, grid, [], SIZE)}
+        self.assertEqual({b for b in found if b[1] < 260}, {(100, 100, 3, 160), (100, 180, 300, 3), (250, 180, 3, 80)})
 
 
 def _table_page() -> Page:

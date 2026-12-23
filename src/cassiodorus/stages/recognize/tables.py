@@ -46,6 +46,7 @@ CRUMB = 0.35  # a piece smaller than this and farther than this from a word is d
 NARROW, ON_RULE = 0.15, 0.2  # a piece this narrow and this near an upright rule is a crumb of it
 THROUGH = 0.7  # share of a head's height or width that a rule runs over to cut it
 SHORT = 2.5  # line heights that a level rule under a heading is long at least
+MEETS = 0.7  # line heights from a level rule, or the head's edge, within which an upright rule in the head ends
 ROW_END = 0.55  # share of a row's height over which the end of an upright rule shows unbroken ink
 OWN_RULE = 0.5  # share of a rule that is on the page's list already
 LETTER = 0.5  # letters this tall show where a row's baseline is
@@ -462,7 +463,10 @@ def _short_rules(ink: np.ndarray, grid: Grid, lines: list[Line], size: float) ->
     if head.shape[0] < size:
         return _goes_on(ink, grid, size)
     level = [Box(b.y, b.x, b.h, b.w) for b in upright_strokes(head.T, size) if b.h >= SHORT * size]
-    found = [Box(b.x + left, b.y + top, b.w, b.h) for b in upright_strokes(head, size) + level]
+    ends = [0, head.shape[0], *(b.y for b in level)]  # an upright one begins or ends there, letters in two rows do not
+    upright = [b for b in upright_strokes(head, size)
+               if min(abs(e - y) for e in ends for y in (b.y, b.bottom)) <= MEETS * size]
+    found = [Box(b.x + left, b.y + top, b.w, b.h) for b in upright + level]
     return without_letters(found, lines) + _goes_on(ink, grid, size)
 
 
