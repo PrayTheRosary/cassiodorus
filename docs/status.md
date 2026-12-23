@@ -66,8 +66,17 @@ Handover, 2026-12-23. Read this before picking up work; [pipeline.md](pipeline.m
     Judged by things that had no part in finding the moves, on 62 sides of dev books the right edge of the text now
     spreads by 0.96 pt (2.64 before), and the running title by 0.54 pt (1.78).
   - *Columns:* blocks that begin at almost the same place begin at the same place, and lines keep one distance.
-  - Left: the same moves applied to the scan, so that the finished PDF can be checked against it; a section of the report
-    that lists the corrections, the largest first.
+  - *Shown:* the report's `corrections` section lists them, the largest first.
+- **The finished PDF is held against the scan** (2026-12-23; `cassiodorus typeset WORKDIR`, docs/pipeline.md, "Finished
+  pages"): each page is laid on its scan, moved as the page was, and print that is missing, added or out of its place is
+  listed. On the Missale's 825 pages it found titles over both columns squeezed into the first, the line after "Léctio
+  Epístolæ" 11 pt too far right on most pages that have one, and paragraphs that crept up where the printer had added a
+  little space; all fixed in `emit/latex_blocks.py`.
+  On 116 pages spread over the book, print out of its place fell from 347 pieces to 268 and missing print by 63%; on the
+  52 dev books, words not found near their place fell from 1.32% to 1.21% (runs `par0-dev`, `par1-dev`).
+  - Left, by what the check still shows: letters lost beside drop caps ("Udica" as "dica"), titles read wrongly
+    ("ORDO MINNÆ"), corner ornaments read as "N" or "S. A", an initial read into the text and so set small (84), and the
+    handwritten leaves at the end (798–804), which should be pictures.
 - **Pictures that were lost** (2026-12-23): the Missale's six full-page engravings and its covers were left out as
   shadows in every run so far, and no check said so; a corner of the printed frame was missing on 34 pages, read as
   letters. Both are fixed (docs/pipeline.md, "Print that nothing holds" and "Printed decoration"). To find such faults,

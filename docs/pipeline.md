@@ -1091,10 +1091,14 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   **Blocks of text** (`stages/emit/latex_blocks.py`). A column of lines is one box (`\cebox`) with its measured place and width,
   its type size and its leading. In it stands plain text with the book's line breaks (`\cebr`), and TeX justifies the
   lines. How a line stands between the edges that several of the column's lines share says what it is: justified, the last
-  of a paragraph, indented (`\ceindent`), beside a drop cap or a picture (`\cehang`, `\cedrop`), centered, set right. A
-  step to the next line more than 1.3 times the leading begins a paragraph, and `\vskip` makes up what the leading does
-  not. A gap after a sentence is a double space where the printer made it one (`\cegap`: it stretches with the line's
-  other spaces), one three times as wide as the others an `\hfill`; in lines that are not justified, words stand as far
+  of a paragraph, indented (`\ceindent`), beside a drop cap or a picture (`\cehang`, `\cedrop`), centered, set right. Lines
+  that begin and end at the same places beside a picture are a justified block, not lines set right; a line centered beside
+  one is centered in the room that is left. Each size of type in a column has its own leading. A line more than a fifth of
+  the leading off its place begins a paragraph, unless the next line is back in place and it was only measured a little
+  off; `\vskip` makes up what the leading does not. A title over two columns has a box of its own, as wide as it is: in the
+  first column's box it was squeezed to half its width. A gap after a sentence is a double space where the printer made it one (`\cegap`: it stretches with the line's
+  other spaces), one three times as wide as the others an `\hfill`
+  ("Introitus.     Ps. 33."); in lines that are not justified, words stand as far
   apart as in the book (verse is often set wide), and clearly wider gaps are kept (`\hspace`), so that the syllables of a
   chant stand under their notes. Words printed with their letters apart have a wider face of their font,
   capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. A line that would not
