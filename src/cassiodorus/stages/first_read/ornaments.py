@@ -13,6 +13,7 @@ All sizes are in units of the page's text line height, so the rules hold at any 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 import cv2
@@ -44,6 +45,8 @@ MAX_LARGE_LETTER_HEIGHT_RATIO = 3.6
 MIN_BLOB_THICKNESS_LINE_HEIGHTS = 0.25
 MAX_TEXT_HEIGHT_LINE_HEIGHTS = 1.5  # a word of two letters is at most this many line heights tall, but in a title...
 MIN_LEVEL_HEIGHT_SHARE = 0.8  # ...where this share of the height of the lower of two words lies beside the other
+SIGN_PATTERN = re.compile(r"[^\W\d_]\.")  # a letter that stands for a word: who speaks, a verse, a response
+MAX_SIGN_GAP_LINE_HEIGHTS = 1.5  # line heights from it to the word after it
 MIN_TEXT_INK_SHARE = 0.5  # a blob with this share of its ink inside well-read words is text...
 MIN_WHOLE_LETTER_INK_SHARE = 0.8  # ...even if it looks like a drop cap, with this one
 MIN_MISREAD_INK_SHARE = 0.6  # a word with this share of its ink in decoration was read out of it
@@ -213,13 +216,21 @@ def compute_max_rule_thickness(line_height: float, length: float) -> float:
 def _mask_text(shape, words: list[tuple[Box, str, float]], line_height: float,
                min_confidence: float = 0.6) -> np.ndarray:
     """Where the page holds well-read words: two or more letters, and either text height, or three or more letters (a
-    title's large type), or a word like that level with them ("IN EPIPHANIA"). A drop cap misread as one or two tall
-    letters is not among them."""
+    title's large type), or a word like that level with them ("IN EPIPHANIA"); and a letter with a full stop right
+    before such a word ("V. Glória"). A drop cap misread as one or two tall letters is not among them."""
     mask = np.zeros(shape, np.uint8)
     well_read = [(box, sum(ch.isalpha() for ch in text)) for box, text, confidence in words
                  if confidence >= min_confidence]
     title_boxes = [box for box, letter_count in well_read
                    if letter_count >= 3 and box.h > MAX_TEXT_HEIGHT_LINE_HEIGHTS * line_height]
+    max_text_height = MAX_TEXT_HEIGHT_LINE_HEIGHTS * line_height
+    text_boxes = [box for box, letter_count in well_read if letter_count >= 2 and box.h <= max_text_height]
+    signs = [box for box, text, confidence in words if confidence >= min_confidence and SIGN_PATTERN.fullmatch(text)
+             and box.h <= max_text_height]
+    for box in signs:
+        if any(0 <= other.x - box.right <= MAX_SIGN_GAP_LINE_HEIGHTS * line_height and _is_level_with(box, other)
+               for other in text_boxes):
+            mask[box.y:box.bottom, box.x:box.right] = 255
     for box, letter_count in well_read:
         if letter_count >= 3 or (letter_count == 2 and (box.h <= MAX_TEXT_HEIGHT_LINE_HEIGHTS * line_height
                                                         or any(_is_level_with(box, title) for title in title_boxes))):

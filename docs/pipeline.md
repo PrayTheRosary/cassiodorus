@@ -479,6 +479,9 @@ than 10 lines; pages with fewer than 5 are skipped):
   together) and not inside the frame is part of it when it lies between two lines of the frame or in strokes that run on
   beyond it. A folio number there has whole letters and stays. In the Missale that takes 844 words on 784 pages; the 128
   looked at, and all of three letters or more, are pieces of the frame. No word of the 52 dev books is touched.
+- **Signs before a word**: a single letter counts as no text, for a drop cap may be read as one; but one with a full
+  stop, as tall as the text and right before a word ("V. Glória", as ℣ is read), is text and not a leaf of the vine
+  beside it. On 110 pages of the Missale that brings back 9 of 565 such signs.
 - **Pictures**: ornaments at least 4 line heights both ways with at most one well-read word in them, 2% of the page or
   more from its edges (on dev, pictures hold 0 or 1 such words, framed newspaper notices 16 to 90). A picture takes in the
   dots, lines and frame within a line height of it, up to the next line of text. A drop cap inside one is part of it.

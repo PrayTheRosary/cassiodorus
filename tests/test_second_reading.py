@@ -124,6 +124,14 @@ class SecondReadingTest(unittest.TestCase):
         self.assertEqual([_is_whole_words(list("ab cde fg"), start, end) for start, end in places],
                          [True, True, False, False])
 
+    def test_a_misread_beginning_has_room_up_to_the_next_word(self):
+        got = self._on_ink(_line(("`", 100), ("Gloria", 200)), "Vers. Gloria", (120, 130), (133, 143), (146, 170))
+        self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
+                         [("Vers.", 100, 170), ("Gloria", 200, 260)])
+        got = self._on_ink(_line(("Gloria", 100), ("`", 250)), "Gloria Patri", (180, 190), (193, 203), (206, 240))
+        self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
+                         [("Gloria", 100, 160), ("Patri", 180, 260)])
+
     def test_a_number_between_two_words_stands_on_its_ink(self):
         got = self._on_ink(_line(("Psal.", 100), ("Deus", 220)), "Psal. 71. Deus", (160, 170), (173, 183), (186, 189))
         self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
@@ -169,7 +177,7 @@ class SecondReadingTest(unittest.TestCase):
             layer[10:30, 20:40] = layer[10:30, 100:119] = layer[10:50, 119:130] = (0, 0, 0, 255)
             cv2.imwrite(f"{folder}/layer.png", layer)
             decoration = np.zeros((100, 300), bool)
-            # its ink, of which the image shows a pixel more: two letters, and a stem of the vine that nearly touches one
+            # its ink, of which the image shows a pixel more: two letters, and a stem of the vine close to one
             decoration[21:39, 71:89] = decoration[21:39, 151:168] = decoration[21:60, 169:179] = True
             loose = LooseInk(np.zeros_like(decoration), [], decoration, 20)
             span, piece_idxs = loose.find_decoration_beside(Box(180, 20, 50, 20), 180, True, 20, 20, True, 10)

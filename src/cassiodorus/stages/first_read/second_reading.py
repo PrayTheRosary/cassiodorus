@@ -446,6 +446,13 @@ def _find_letter_room(letter_count: int, own_box: Box | None, before: _Letter | 
     usual_letter_width = widths[len(widths) // 2]
     if own_box is not None and own_box.w >= MIN_SHARED_BOX_LETTER_WIDTHS * usual_letter_width * letter_count:
         return own_box.x, own_box.right
+    if own_box is not None and not (before and after):  # there may be print between that and the one neighbour, too
+        inner_span = loose.find_between(line.box, *((before.box.right, own_box.x) if before
+                                                    else (own_box.right, after.box.x)))
+        if inner_span:
+            own_box = own_box.union(Box(inner_span[0], own_box.y, inner_span[1] - inner_span[0], own_box.h))
+        if own_box.w >= MIN_SHARED_BOX_LETTER_WIDTHS * usual_letter_width * letter_count:
+            return own_box.x, own_box.right
     own_width = own_box.w if own_box else 0
     edge_box = own_box or (before or after).box
     place = (line.box, edge_box.right if before else edge_box.x, not before,

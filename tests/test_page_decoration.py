@@ -126,6 +126,18 @@ class DecorationTest(unittest.TestCase):
         for box in (Box(420, 80, 90, 50), Box(420, 125, 300, 112)):  # a word of the text beside it; a title a row lower
             self.assertGreater(count_title_ink([title[0], (box, "Epiphania", 0.95)])[0], 0, box)
 
+    def test_a_sign_before_a_word_is_text_and_not_the_vine_around_it(self):
+        def measure_sign_ink(sign: tuple[str, float], word_x: int) -> int:
+            img, words = _page()
+            cv2.ellipse(img, (210, 714), (110, 110), 0, 50, 310, 0, 8)  # a vine around it, open to the right
+            cv2.rectangle(img, (180, 700), (205, 728), 0, -1)
+            words += [(Box(180, 698, 34, 32), *sign), (Box(word_x, 698, 110, 32), "Gloria", 0.95)]
+            return int(np.count_nonzero(find_decoration(img, LH, words).mask[700:729, 180:206]))
+
+        self.assertEqual(measure_sign_ink(("V.", 0.8), 240), 0)
+        for sign, word_x in ((("V.", 0.8), 400), (("v", 0.8), 240), (("V.", 0.4), 240)):
+            self.assertGreater(measure_sign_ink(sign, word_x), 0, (sign, word_x))
+
     def test_the_line_a_little_above_a_cap(self):
         cap = Box(100, 200, 80, 90)
         lines = [Line(name, Box(190, y, 400, 32), [Word("Edérunt", Box(190, y, 110, 32), 0.9)])
