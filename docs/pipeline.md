@@ -633,60 +633,43 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    100 px, the baseline a fixed row, the baseline's slope removed. Each line's paper and ink levels
    (90th and 2nd percentile of gray) map to 0 and 1, so a faint page weighs as much as a dark one. At
    most 400 prints per letter, chosen evenly through the book.
-2. **Align and average.** Prints are centred on the ink centroid inside their cut. The first mean is
-   taken only from prints whose cut has about the usual width for their letter: Tesseract's boxes for
-   thin letters often take in a neighbour or miss part of the letter (a quarter of the Fraktur l's).
-   Every print, not only the averaged sample, is then aligned to the mean by phase correlation (at most
-   0.15 x-height) on the canvas reduced three times (125 x 108 pixels): at full resolution the scan's
-   noise and wear pulled the alignment about; reduced, line ink IoU rose by 0.02 to 0.03 on every book
-   (English dev 0.780 → 0.801, French 0.739 → 0.765, Fraktur 0.750 → 0.784, Missale 0.758 → 0.784,
-   a Vietnamese book 0.441 → 0.557; halving gave 0.803, 0.761 and 0.773, a quarter 0.796, 0.758 and
-   0.775), and stage 4 runs a fifth faster. The canvas is 375 x 320 pixels, sizes the Fourier
-   transform is fast for. Every print is aligned so that the spacing below measures every word from where its letters really are; a
-   print whose cut is unusual is first found in the mean by template matching within half an x-height.
-   Each print is drawn straight onto the reduced canvas for this, which takes less than half the time of drawing
-   it in full and reducing it, and puts 95% of prints within 0.5% of an x-height of the same place (mean line IoU over
-   15 dev books 0.8056 → 0.8060, no book more than 0.003 apart).
-   When a letter's prints form two clear shapes (2-means on small thumbnails, the smaller group at
-   least 10% and well apart), a capital keeps the group seen more in mixed-case words, which sets
-   small capitals apart from capitals; any other letter keeps the larger group. The best 75% of the
-   kept prints by correlation are averaged (with prints aligned on the reduced canvas, 75% rather than
-   85% made Fraktur 0.784 → 0.789 and left the rest within 0.001; 65% did no better, 95% worse). The other group of a single character becomes a second
-   glyph of its own (`E.alt`), averaged from all its prints, which the font maps to the private-use
-   character U+F0000 plus the letter's code point (`model.alternate`); prints left out of the sample
-   join whichever group's thumbnail they are nearer. On Le Cid the 101 lines without lowercase
-   (speaker names in small capitals) went from 0.116 to 0.717 line ink IoU; English dev 0.769 →
-   0.777, Fraktur 0.732 → 0.739, French unchanged. Aligned this way, a single print matches its letter's
-   averaged shape with an IoU of 0.76 to 0.82 (English dev pages).
+2. **Sort out, align and average.** (`stages/typography/agreement.py`) The prints under one label are never all alike:
+   some are other letters read wrongly, marks, or letters cut in the wrong place, and often there are two cuts of type
+   or more. Averaged together they give a smudge. So each print is centred on the ink centroid inside its cut and drawn
+   on the canvas reduced three times (125 x 106 pixels), where the scan's noise and wear do not pull the alignment
+   about, and the prints of a label are compared with each other:
+   - The shape most of them agree on starts from the print that has the most others like it, not from the mean of all. A
+     print belongs to it when their correlation inside the letter's cut (`cv2.matchTemplate`, to a fraction of a pixel)
+     is close to what the others reach: from 0.72 to 0.9, by how well they fit. On most simulated books 99% of the true
+     prints reach 0.87; misread ones have a median of 0.5 to 0.7. A shape of eight prints or fewer is held against the
+     mean of its others each time, so that no print vouches for itself.
+   - Prints left over that agree among themselves (three or more, 8% of the label's, correlation with the first shape under
+     0.94) are the letter's second shape. A capital's first shape is the one with more prints in mixed-case words, which
+     sets small capitals and the cuts of headings apart from the text's capitals. The second shape becomes a glyph of
+     its own (`E.alt`), which the font maps to the private-use character U+F0000 plus the letter's code point
+     (`model.alternate`).
+   - Letters with few prints (60 or fewer) are held against the font's letters that are sure: a "k" that fits the
+     book's "h" better than the other k's, or that has no ascender, is left out.
 
-   The glyphs are taken in reading order and the sample is seeded. Repeated builds measure the same to
-   within 0.001 line ink IoU. (Once, the same code measured 0.644 and later 0.626 on French; the cause
-   was not found, and the numbers in commits before 0767e3cdec may carry that error.) Measured
-   repeatably on the three dev books (English, French, Fraktur), the template search is worth 0.581 → 0.596, 0.612 → 0.627 and
-   0.540 → 0.596; keeping 85% rather than 70% of the prints, 0.596 → 0.621, 0.627 → 0.629 and 0.596 →
-   0.615. Seeding the first mean from all prints, or splitting only capitals, did no better.
+   Every print, not only the sample, is then aligned to its settled shapes, within 5 of the reduced canvas's pixels, or
+   16 to the side when its cut is of an unusual width (Tesseract's boxes for thin letters often take in a neighbour),
+   so that the spacing below measures every word from where its letters really are. The best 75% of the sampled prints
+   that show a shape are averaged at full size.
+
+   The glyphs are taken in reading order and the sample is seeded, so that repeated builds measure the same to within
+   0.001 line ink IoU.
 3. **Sharpen and trace.** The mean is as soft as the scan, and softer where its prints never line up exactly, so no
-   single darkness cuts it right: low, a sharp scan's letters come out too fat; high, thin strokes break or vanish on
-   a soft one. The blur is therefore taken out first (`stages/typography/sharpen.py`; Richardson and Lucy's method, 40
-   rounds: the ink that, blurred again, gives the mean) and the letter is cut at half darkness. All letters of a font
-   have the scan's blur; it is read from the steepest edges of those with 20 prints or more.
-   Tested on pages set in two known fonts (Old Standard with its italic, UnifrakturMaguntia) and made into clean, worn
-   and soft scans, by the ink a letter shares with the font's own (median IoU of its letters):
-
-   | | roman | | | italic | | | Fraktur | |
-   |---|---|---|---|---|---|---|---|---|
-   | | clean | worn | soft | clean | worn | soft | clean | worn |
-   | cut where the mean fits the black-and-white page | 0.835 | 0.700 | 0.723 | 0.769 | 0.668 | 0.696 | 0.874 | 0.816 |
-   | sharpened, cut at half darkness | 0.914 | 0.785 | 0.799 | 0.814 | 0.739 | 0.810 | 0.870 | 0.893 |
-
-   An outline now lies at most 0.006 x-heights too far out or in (0.015 before). The worn pages were made with ink that
-   spread by about 0.014, so there the letters are a little thinner than their print. Reading the darkness of full ink
-   from the letters too, instead of taking each line's own level for it, did better on clean pages and worse on soft
-   ones (mean 0.80 to 0.81, against 0.83).
-   On real books (four German ones, two in Fraktur) the typeset lines were 4 to 25% heavier than the scan's ink and are
-   now 1 to 9% lighter. Where the scan is soft, its ink cut at half darkness is no fair measure: it has the eyes of the
-   letters filled. With each typeset page blurred as its scan is, its lines correlate better with the scan in all four
-   (0.946 → 0.954, 0.928 → 0.940, 0.947 → 0.958, 0.956 → 0.960).
+   single darkness cuts it right: low, a sharp scan's letters come out too fat; high, thin strokes break or vanish on a
+   soft one. The blur is therefore taken out first (`stages/typography/sharpen.py`; Richardson and Lucy's method, 20
+   rounds: the ink that, blurred again, gives the mean) and the letter is cut at half the darkness of solid ink. All
+   letters of a font have the scan's blur; it is read from the steepest edges of the commonest. Solid ink is measured
+   inside the font's own wide strokes, because each line's darkest pixels, which set its scale, are darker than the ink
+   of heavy or red type. It is one level for the whole font: a level of its own for letters that measured paler, many of
+   their prints being red, made the Missale's e, s and t bolder than its u and n. Measured so, a soft scan's solid ink
+   comes out darker than any of its pixels (up to 1.15). On simulated pages that is right, but two real German books
+   lost by it (line ink IoU 0.756 → 0.730 and 0.794 → 0.785), so it is never taken for darker than the line's ink.
+   Beside a letter's cut, and up to 4 reduced pixels inside it, ink counts as the letter's only where three quarters of
+   its prints have it: in heavy type the mean of the letters that stand there left slivers at the cut.
    On the canvas, rows beyond the print's line box (plus 0.05 x-height) are paper: averaged, the lines above and below
    left a faint band, which stage 7 then drew along the baseline of the line above. The glyph is the component with most
    ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. It is enlarged
@@ -729,12 +712,12 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
 
 On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes about 55 s
 with one page worker and 22 s with eight (`--workers`): the font builder's passes over the pages run in
-threads, since OpenCV, which does nearly all of their work (phase correlation of each of the 21,000
-prints most of all), runs outside Python; each pass's per-page sums are added in page order, so a
+threads, since OpenCV, which does nearly all of their work, runs outside Python; each pass's per-page sums are added in page order, so a
 build is the same however many workers there are. From 100,000 prints on, centring and aligning run in worker
 processes instead: their many small steps hold Python's lock, and a print took over twice as long to align
-with eight threads as with one. On the 40-page Missale the roman font took 153 s
-on one core, phase correlation 89 s of it. A word set in the font from its letters predicts the measured word's ink width within
+with eight threads as with one. The whole 1852 Missale's three text fonts (787 pages, 1.98 million glyphs) take 239 s
+with four workers, 319 s before prints were sorted out by agreement (the correlation inside a letter's cut costs a third
+of a phase correlation). A word set in the font from its letters predicts the measured word's ink width within
 2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
 lines cover the scan's ink with a median intersection-over-union of 0.74 per line, and 0.93 counting
 ink within 1 px of the other's as matched (F1); FreeSerif: 0.44. On the English and Fraktur dev
@@ -749,9 +732,9 @@ measured with pdftoppm and compare only with each other. At 66 px x-height a 1 p
 costs 0.07 IoU, so the IoU mostly measures placement to the pixel: with words set whole, moving each
 word by its best whole-pixel shift would have raised the median word's IoU by 0.03 to 0.07, and each
 letter by its own, by another 0.03 to 0.08 (`runs/fontlab/decompose.py`). Known gaps: accented letters with
-few prints are noisy; the hook of f and the right of é are slightly short; a second shape is
-aligned against the mean of both shapes, so it comes out softer than the first; letters Tesseract misread ("[" for I) add stray
-prints.
+few prints are noisy; a font has one second shape per letter, so of three cuts under one label (headings beside two sizes of
+text) one is dropped; a style that is no typeface at all (the Missale's s1: handwritten notes and misjudged words)
+still gets a font, of whatever its prints happen to agree on.
 
 ### What the glyph experiments found
 
@@ -1056,9 +1039,33 @@ at the same x-height: proportions, stems and hairlines, and letter by letter the
 rounded corners), widths and side bearings, with the letters missing or mistaken. `--work WORK --style s0` also holds
 both against the letters on the book's own pages, and `--picture OUT.png` draws them side by side. The nearest free
 font for a book is in `corpus/typefaces.csv`, but a revival is a redrawing: only a page set in a known font shows
-what the font builder itself changes. `--typeset` scores against the black-and-white page, where sharp gray scans get
+what the font builder itself changes.
+
+`python -m cassiodorus.offline.evaluation.fontsim FONT.otf --text TEXT.txt --out FOLDER` makes such pages and measures it:
+text set in the font, printed and scanned in ten grades (clean, worn, soft, low resolution, black and white, too much ink,
+too little, few pages, many misread letters, red print), labelled with the mistakes stage 3 makes, rebuilt, and every
+letter held against the true one. `--second FONT.otf` sets 28% of the text in another cut. "IoU" is the ink the median
+letter shares with the true one, "worst" the worst tenth's, "whole" the share of prints set with as many pieces of ink and
+of paper as the true letter. A change to the font builder should gain there and on real books: simulated soft scans once
+asked for thinner letters than real ones have.
+
+Since prints are sorted out by agreement and cut at solid ink (2026-12-23), over 13 kinds of book each (the ten grades
+and three with several cuts):
+
+| Letters of | median IoU | worst tenth | whole |
+|---|---|---|---|
+| 7 fonts it was developed on | 0.879 → 0.911 | 0.584 → 0.730 | 0.61 → 0.70 |
+| 6 fonts it was never tuned on | 0.879 → 0.918 | 0.576 → 0.742 | 0.62 → 0.73 |
+
+Line ink IoU on six dev books: Drude 0.714 → 0.756, Keller 0.757 → 0.792, *Church and State* 0.832 → 0.864, Darien 0.774 →
+0.793, Marinetti 0.793 → 0.842, Colón 0.817 → 0.860; and on six more that no choice was made on: Kafka 0.754 → 0.763, Mayer
+0.733 → 0.767, Pataky (Fraktur) 0.650 → 0.705, Le Cid 0.824 → 0.869, Garibaldi 0.809 → 0.844, Nam Kỳ 0.583 → 0.615. In the
+1852 Missale, words of the main font against the gray page cut at half darkness: 0.845 → 0.878, the worst tenth 0.672 →
+0.768.
+
+`--typeset` scores against the black-and-white page, where sharp gray scans get
 up to a quarter more ink than half way between paper and ink (Kafka 1925: 24%), so there it prefers a font that is too
-fat; this comparison reads the gray page.
+fat; `typefaces` reads the gray page.
 
 `cassiodorus bench` runs stages 0-5 on gold pages of corpus books and scores body text and page
 furniture separately with strict and adjusted character error rates; "perfect" means zero adjusted

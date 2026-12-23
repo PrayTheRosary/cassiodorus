@@ -19,7 +19,7 @@ from cassiodorus.stages.typography import fontfile, fonts, shapes
 from cassiodorus.stages.emit import latex_page
 from cassiodorus.stages.emit.latex_page import _placed_units, _placed_word_tex, _set_text
 from cassiodorus.stages.typography.fontfile import _Spacing, _write_font
-from cassiodorus.stages.typography.outlines import _parse_svg_paths, _trace
+from cassiodorus.stages.typography.outlines import _glyph_bitmap, _parse_svg_paths, _trace
 from cassiodorus.stages.typography.setting import _advance, set_origins
 from cassiodorus.stages.typography.shapes import (CANVAS_XH, UPM, XHEIGHT_EM, _baseline_row, _canvas_size, _Print,
                                                   _Shape)
@@ -69,6 +69,22 @@ class TraceTest(unittest.TestCase):
         cv2.circle(shape.mean, (int(w / 2 + 160), 30), 6, 1.0, -1)  # a speck far off to the side
         _trace(shape)
         self.assertEqual(len(shape.contours), 3)  # ring, counter and accent; no speck
+
+    def test_a_neighbours_sliver_goes_and_the_letters_own_piece_stays(self):
+        w, h = _canvas_size()
+        mean = np.zeros((h, w), np.float32)
+        mid, base = w // 2, int(_baseline_row())
+        mean[base - 90:base, mid - 20:mid + 10] = 1  # the letter
+        mean[base - 60:base - 10, mid + 40:mid + 70] = 1  # a neighbour that stands beside it
+        mean[base - 130:base - 105, mid - 5:mid + 60] = 1  # the letter's own arm, which touches the neighbour's column
+        own = np.ones((h, w), bool)
+        own[:, mid + 48:] = False  # from here on the prints show something else each time
+        shape = _Shape("x", mean, prints=10, cut=(mid - 25, mid + 50), own=own)
+        out = _glyph_bitmap(shape)
+        self.assertTrue(out[base - 50, mid])
+        self.assertFalse(out[base - 40, mid + 44])
+        self.assertTrue(out[base - 120, mid + 20])
+        self.assertFalse(out[base - 120, mid + 52])
 
     def test_written_font(self):
         shapes = {"o": ring("o", 90), "n": ring("n", 80)}
