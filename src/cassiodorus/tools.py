@@ -175,7 +175,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
     engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface);
     second_reader = fete | kraken | none (default fete, when it is installed): fête reads every line again, and its
       text is taken where it reads the same line (engines/fete.py, recognize/second.py); fete.device = auto | cpu |
-      cuda:0 (auto: a discrete graphics card, else the processor);
+      cuda:0 | mps (auto: a discrete graphics card or an Apple chip's graphics, else the processor);
     second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading
       (dictionary words, text/lexicon.py) is kept; kraken_device = cuda:0 | cpu; kraken_latn, kraken_latf =
       model files under models/kraken/ in place of the defaults (engines/kraken.py KRAKEN_MODELS);

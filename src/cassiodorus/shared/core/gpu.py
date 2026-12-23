@@ -1,4 +1,4 @@
-"""Which GPUs Cassiodorus may use: discrete ones only.
+"""Which GPUs Cassiodorus may use: discrete ones, and the graphics part of an Apple chip.
 
 ROCm opens every AMD GPU it can see, so a Kraken process also takes memory on an integrated GPU,
 which the desktop needs. Every GPU process is started with ROCR_VISIBLE_DEVICES naming only the
@@ -11,6 +11,8 @@ from __future__ import annotations
 import fcntl
 import logging
 import os
+import platform
+import sys
 import tempfile
 from pathlib import Path
 from typing import IO
@@ -48,6 +50,12 @@ def discrete_gpus() -> list[int]:
     nodes = sorted((p for p in TOPOLOGY.iterdir() if p.name.isdigit()), key=lambda p: int(p.name))
     gpus = [props for props in map(_properties, nodes) if props.get("simd_count", 0) > 0]
     return [i for i, props in enumerate(gpus) if _vram(props) >= MIN_VRAM]
+
+
+def best_device() -> str:
+    """The device to ask for when none is named: an Apple chip's own graphics ("mps", PyTorch's name for it, which shares
+    the machine's memory), else the first discrete card."""
+    return "mps" if sys.platform == "darwin" and platform.machine() == "arm64" else "cuda:0"
 
 
 def take_turn() -> IO[str]:
