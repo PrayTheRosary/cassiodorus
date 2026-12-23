@@ -34,10 +34,12 @@ OWN_SIZE_SAMPLES = 8  # letters a line needs before it may differ from its block
 OWN_SIZE_CAPITALS = 5  # ...so many when it has no x-height letters, and is measured by its font's...
 OWN_SIZE_CHANGE = 0.2  # ...by more than this share
 STRETCH_SAMPLES = 5  # capitals that a line needs, and no other letters, before they are set narrower or wider than
-STRETCHED = 0.85, 1.2  # their font has them: when they are printed so many times as wide, or beyond
+STRETCHED = 0.85, 1.2  # their font has them: when they are printed so many times as wide, or beyond...
+MISREAD = 0.4, 2.0  # ...but not beyond this: such letters are not what they were read as
 
 _TEX_ESCAPES = {"\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "$": r"\$", "&": r"\&", "#": r"\#",
-                "^": r"\textasciicircum{}", "_": r"\_", "%": r"\%", "~": r"\textasciitilde{}"}
+                "^": r"\textasciicircum{}", "_": r"\_", "%": r"\%", "~": r"\textasciitilde{}",
+                "[": "{[}"}  # a font's switch takes what stands in brackets after it for options
 
 
 def tex_escape(text: str) -> str:
@@ -336,7 +338,8 @@ def widened(line: Line, size: float, dpi: float, font_cmds: dict[str, str]) -> f
     if len(ratios) < STRETCH_SAMPLES:
         return 1.0
     ratio = statistics.median(ratios)
-    return 1.0 if STRETCHED[0] <= ratio <= STRETCHED[1] else ratio
+    cut = MISREAD[0] <= ratio < STRETCHED[0] or STRETCHED[1] < ratio <= MISREAD[1]
+    return ratio if cut else 1.0
 
 
 def word_tex(word: Word, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:

@@ -69,7 +69,7 @@ class HeadingTest(unittest.TestCase):
         self.assertEqual(sizes["a"], sizes["b"])
 
     def test_narrow_and_wide_capitals(self):
-        for wide, expected in ((0.6, 0.6), (1.5, 1.5), (0.95, 1.0), (1.1, 1.0)):
+        for wide, expected in ((0.6, 0.6), (1.5, 1.5), (0.95, 1.0), (1.1, 1.0), (3.0, 1.0)):
             line = _set("a", "FERIA QUINTA", 100, wide)
             self.assertAlmostEqual(widened(line, 100, 72.0, CMDS), expected, delta=0.01)
         self.assertEqual(widened(_set("a", "FERIA quinta", 100, 0.6), 100, 72.0, CMDS), 1.0)  # text

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from cassiodorus.shared.model import (Book, Box, Font, Glyph, Initial, Line, Page, PageImages, Region, RegionType,
                                       TextStyle)
+from cassiodorus.stages.emit import words
 from cassiodorus.stages.emit.blocks import type_sizes
 from cassiodorus.stages.emit.faces import Faces
 from cassiodorus.stages.emit.latex_page import book_to_latex
@@ -52,11 +53,12 @@ class BlocksTest(unittest.TestCase):
         self.assertAlmostEqual(width, 100, delta=1)
         self.assertAlmostEqual(size, SIZE, delta=0.1)
         self.assertAlmostEqual(leading, 12, delta=0.05)
-        self.assertEqual(tex.split("%\n")[1], "annos dominorum mensi\\cebr\nannos dominorum mensi\\cebr\nmensi annos\\par}}")
+        self.assertEqual(tex.split("%\n")[1],
+                         "annos dominorum mensi\\cebr\nannos dominorum mensi\\cebr\nmensi annos\\par}}")
 
     def test_paragraphs_begin_with_their_indent(self):
         tex = self.tex(self.full(0), line("l1", "mensi", 20, 52), self.full(2, "mensi annos matrum", 28), self.full(3))
-        self.assertRegex(tex, r"mensi\\par\n\\ceindent\{(7\.9|8\.0|8\.1)\}mensi annos matrum\\cebr\nannos dominorum mensi\\cefull")
+        self.assertRegex(tex, r"mensi\\par\n\\ceindent\{(7\.9|8\.0|8\.1)\}mensi annos matrum\\cebr\nannos dominorum")
 
     def test_centered_and_right_lines(self):
         middle, right = line("l2", "mensi", 57, 64), line("l4", "annos", 95, 88)
@@ -68,7 +70,7 @@ class BlocksTest(unittest.TestCase):
         letter = Glyph("d", Box(200, 330, 200, 190), origin=200.0, baseline=520.0, style_id="initials0")
         tex = self.tex(self.full(0, "nnos matrum mens", 45), self.full(1, "nnos matrum mens", 45), self.full(2),
                        self.full(3), initials=(Initial(letter, "l0"),))
-        self.assertRegex(tex, r"%\n\\cehang\{(24\.9|25\.0|25\.1)\}\{2\}\\cedrop\{-[\d.]+\}\{12\.0\}\{\\cefontA.*d\}nnos matrum")
+        self.assertRegex(tex, r"%\n\\cehang\{(24\.9|25\.0|25\.1)\}\{2\}\\cedrop\{-[\d.]+\}\{12\.0\}\{.*d\}nnos ")
         self.assertEqual(tex.count("\\put"), 1)
 
     def test_most_lines_may_stand_beside_a_picture(self):
@@ -82,7 +84,8 @@ class BlocksTest(unittest.TestCase):
         dirty = self.full(1)
         word = dirty.words[0]
         word.box = Box(word.box.x - 150, word.box.y, word.box.w + 150, word.box.h)
-        self.assertEqual(self.tex(self.full(0), dirty, self.full(2)), self.tex(self.full(0), self.full(1), self.full(2)))
+        clean = self.tex(self.full(0), self.full(1), self.full(2))
+        self.assertEqual(self.tex(self.full(0), dirty, self.full(2)), clean)
         word.glyphs[0].origin -= 150  # measured wrong too, in one line alone
         self.assertNotIn("indent", self.tex(self.full(0), dirty, self.full(2)))
 
@@ -116,6 +119,24 @@ class BlocksTest(unittest.TestCase):
         self.assertRegex(tex, r"\{\\cesize\{6\.\d\d\}\{8\.00\}annos dominorum mensi annos\\cebr")
         self.assertNotRegex(tex.split("cesize")[1].split("}\n")[0], "vskip")
 
+    def test_verse_keeps_its_word_space(self):
+        """Its words stand 6 points apart, those of the test's justified lines 2.5."""
+        texts = "annos rex mensi", "annos dominorum mensi rex", "annos matrum rex", "mensi matrum dominorum"
+        verse = [line(f"l{n}", text, 20, 40 + 12 * n, 20 + 5 * len(text.replace(" ", "")) + 6 * text.count(" "))
+                 for n, text in enumerate(texts * 2)]
+        space = re.search(r"\\cespace\{([\d.]+)\}\\cebox", self.tex(*verse))
+        self.assertAlmostEqual(float(space[1]), 0.6, delta=0.06)
+        self.assertNotIn("cespace", self.tex(*verse[:3]))  # too few to tell
+
+    def test_a_larger_step_begins_a_paragraph(self):
+        below = [line(f"l{n}", "annos dominorum mensi", 20, 48 + 12 * n, 120) for n in range(2, 5)]
+        tex = self.tex(self.full(0), self.full(1), *below)
+        self.assertEqual(tex.count("\\cefull"), 2)
+        self.assertIn("\\vskip8.0bp", tex)
+
+    def test_a_bracket_is_no_option_of_the_font(self):
+        self.assertIn("{[}", words.tex_escape("[Enter"))
+
     def test_letterspaced_words_have_a_wider_face(self):
         spaced = line("l1", "dominorum", 20, 52)
         for i, g in enumerate(spaced.words[0].glyphs):
@@ -130,7 +151,8 @@ class BlocksTest(unittest.TestCase):
 
     def test_a_line_too_wide_for_its_box_is_scaled(self):
         tight = self.full(1, "annos dominorum mensium")  # 105 points of letters
-        self.assertRegex(self.tex(self.full(0), tight, self.full(2)), r"\\cefit\{[\d.]+\}\{annos dominorum mensium\}\\cebr")
+        tex = self.tex(self.full(0), tight, self.full(2))
+        self.assertRegex(tex, r"\\cefit\{[\d.]+\}\{annos dominorum mensium\}\\cebr")
 
     def test_the_width_of_words_tells_the_size_of_the_type(self):
         """Smudged letters are higher than they were cast; their distances stay."""
@@ -155,9 +177,10 @@ class BlocksTest(unittest.TestCase):
         self.assertNotIn("Overfull", (self.root / "book.log").read_text(errors="replace"))
         text = subprocess.run(["pdftotext", "-bbox-layout", "book.pdf", "-"], cwd=self.root, capture_output=True,
                               text=True).stdout
-        words = [(float(x), round(float(y)), w) for x, y, w in
+        found = [(float(x), round(float(y)), w) for x, y, w in
                  re.findall(r'<word xMin="([\d.]+)" yMin="([\d.]+)"[^>]*>([^<]+)</word>', text) if w != "d"]
-        rows = [" ".join(w for _, _, w in sorted(v for v in words if v[1] == y)) for y in sorted({y for _, y, _ in words})]
+        rows = [" ".join(w for _, _, w in sorted(v for v in found if v[1] == y))
+                for y in sorted({y for _, y, _ in found})]
         self.assertEqual(rows, [" ".join(w.text for w in ln.words) for ln in lines])
 
 

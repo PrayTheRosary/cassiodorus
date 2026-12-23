@@ -9,8 +9,8 @@ of the box. No letter, word or line has a place of its own.
   does, and lines of about one size are of one type, in the whole book.
 - `text_blocks`: the lines of a page as columns, each with the edges that most of its lines keep. How a line stands
   between them says what it is: justified, the last of a paragraph, indented, beside a drop cap, centered, set right.
-- A gap much wider than the others of its line is a \\hfill or \\hspace, one about twice as wide a double space (\\cegap),
-  as many printers put after a sentence. Letterspaced words have a wider face of their
+- A gap much wider than the others of its line is a \\hfill or \\hspace, one about twice as wide a double space
+  (\\cegap), as many printers put after a sentence. Letterspaced words have a wider face of their
   font (Faces), capitals in a narrow or wide cut are scaled (words.widened).
 - A line that does not fit even with narrow word spaces, or whose font was not rebuilt, is scaled to its width
   (\\cefit).
@@ -51,19 +51,22 @@ SET_RIGHT = 0.45  # share of the width from which on a line that ends at the rig
 STEP_LEAST, STEP_MOST = 0.5, 2.6  # font sizes from a line to the next of its column
 ROUNDED = 0.1  # bp less than its room for a scaled line
 ASIDE = 3.0  # em by which a line may stand out of its column's edges
+UNEVEN = 1.3  # times the leading, or less than its share, from line to line where a new paragraph begins
 SHIFTED = 0.1  # em by which a paragraph stands off its box's leading to be moved
 CLOSE, CLOSE_LINES = 1.0, 20  # em between columns that stand close, and the lines of them that a book needs to have
 CLOSE_PAGES = 100  # pages looked at for them
 JOINED, SMALLEST = 1.03, 0.5  # how much larger than needed the fonts' nominal size is, and its least share of the true
 WIDE_GAP, WIDER = 1.2, 3.0  # em, and times the line's usual one, from which on a gap between words is wide...
+LOOSE_LINES = 4  # lines not justified that a column needs to tell how far their words stand apart
 SENTENCE_ENDS = ".:;!?\"')»«”“’—–-"
-AFTER_SENTENCE, LEAST_GAP = 1.6, 0.2  # ...and from which on it is a double space, as after a sentence; em of a usual one
+AFTER_SENTENCE, LEAST_GAP = 1.6, 0.2  # ...and from which on it is a double space after a sentence; em of a usual one
 
 MACROS = [
+    f"\\newcommand\\cewordspace{{{SPACE}}}\\newcommand\\cespace[1]{{\\renewcommand\\cewordspace{{#1}}}}",
     # \cesize{size}{leading}: type of this size (bp); its word spaces stretch and shrink as lines need
     "\\newcommand\\cesize[2]{\\fontsize{#1bp}{#2bp}\\selectfont"
-    f"\\spaceskip={SPACE}\\dimexpr#1bp\\relax plus 3\\dimexpr#1bp\\relax"
-    f" minus {SPACE - LEAST_SPACE:.2f}\\dimexpr#1bp\\relax}}",
+    "\\spaceskip=\\cewordspace\\dimexpr#1bp\\relax plus 3\\dimexpr#1bp\\relax"
+    f" minus\\dimexpr\\cewordspace\\dimexpr#1bp\\relax-{LEAST_SPACE}\\dimexpr#1bp\\relax\\relax}}",
     # a paragraph's lines end where the book's do (\cebr) and nowhere else
     "\\newcount\\cebreaks \\directlua{luatexbase.add_to_callback('pre_linebreak_filter', function(head)"
     " if tex.count.cebreaks == 1 then for glue in node.traverse_id(node.id('glue'), head) do"
@@ -101,6 +104,7 @@ class _Row:
     right: float
     y: float  # its baseline, down from the page's top
     size: float
+    letters: float | None = None  # bp that its letters are wide in their fonts; None when some are not rebuilt
     spacing: float = 0.0  # em by which its letters stand apart
     wide: float = 1.0  # times as wide as their font has them
 
@@ -122,6 +126,7 @@ class _Column:
     right: float = 0.0
     size: float = 0.0
     leading: float = 0.0  # bp from line to line
+    space: float = SPACE  # em between words in lines that are not justified
     paragraphs: list[_Paragraph] = field(default_factory=list)
 
 
@@ -196,7 +201,8 @@ def _row(page: Page, line: Line, size: float, font_cmds: FontCommands, styles: d
     feet = [g.baseline for w in words for g in w.glyphs if g.baseline is not None]
     y = statistics.median(feet) if feet else base.y_at(line.box.x + line.box.w / 2) if base else line.box.bottom
     origin = words[0].glyphs[0].origin if words[0].glyphs else None
-    left = words[0].box.x if origin is None else origin  # a word's box may hold dirt or part of a picture
+    first = words[0].box
+    left = first.x if origin is None or origin > first.right else origin  # its box may hold dirt or part of a picture
     row = _Row(line, words, bp(left, dpi), bp(words[-1].box.right, dpi), bp(y, dpi), size)
     row.wide = widened(line, size, dpi, font_cmds)
     if row.wide == 1.0:
@@ -204,13 +210,18 @@ def _row(page: Page, line: Line, size: float, font_cmds: FontCommands, styles: d
         spacing = _apart(steps, size) if len(steps) >= SPACED_LETTERS else 0.0
         row.spacing = spacing if spacing >= SPACED else 0.0
     elif path := word_fonts(words[0], font_cmds)[0]:  # their origins are those of letters as wide as the font's
-        row.left = bp(words[0].box.x, dpi) - metrics(path).left(words[0].text) * size * row.wide
+        row.left = bp(first.x, dpi) - metrics(path).left(words[0].text) * size * row.wide
+    paths = [word_fonts(w, font_cmds)[0] for w in words]
+    if all(paths):
+        texts = ["".join(map(_char, w.glyphs)) if w.glyphs else w.text for w in words]
+        ems = [metrics(path).advance(text) + row.spacing * len(text) for path, text in zip(paths, texts)]
+        row.letters = row.wide * sum(em * (_own_size(w, styles) or size) for em, w in zip(ems, words))
     return row
 
 
 def _edge(places: list[float], outer: int, em: float) -> float:
-    """The outermost place where several lines begin or end (most may stand beside a picture); of any where no two agree.
-    """
+    """The outermost place where several lines begin or end: most may stand beside a picture. Where no two agree, the
+    outermost of all."""
     near = [[y for y in places if abs(y - x) < EDGE * em] for x in places]
     agreed = [(outer * x, n) for x, n in zip(places, near) if len(n) >= max(2, AGREED * len(places))]
     if not agreed:
@@ -273,11 +284,14 @@ def _paragraphs(column: _Column) -> list[_Paragraph]:
             i += 1
             continue
         hung = i
-        while hung < len(rows) and from_left[hung] > INSET and (from_right[hung] < FULL or hung > i) \
-                and (hung - i < 2 or abs(from_left[hung] - from_left[hung - 1]) < max(FULL, HUNG * from_left[hung - 1])):
+        while hung < len(rows) and from_left[hung] > INSET and (from_right[hung] < FULL or hung > i):
+            above = from_left[hung - 1]
+            if hung - i > 1 and abs(from_left[hung] - above) >= max(FULL, HUNG * above):
+                break
             hung += 1
-        end = i
+        end, usual = i, (column.leading, column.leading * rows[i].size / em)
         while end + 1 < len(rows) and from_right[end] < FULL and rows[end + 1].size == rows[end].size \
+                and min(usual) / UNEVEN < rows[end + 1].y - rows[end].y < UNEVEN * max(usual) \
                 and (-INSET < from_left[end + 1] < EDGE or end + 1 < hung):
             end += 1
         lines, hung = rows[i:end + 1], min(hung, end + 1) - i
@@ -289,6 +303,18 @@ def _paragraphs(column: _Column) -> list[_Paragraph]:
         out.append(_Paragraph("text", lines, indent, hang, hung if hung > 1 else 0, from_right[end] < FULL))
         i = end + 1
     return out
+
+
+def _word_space(column: _Column) -> float:
+    """The space between words where no line had to be filled, in em: verse is often set wider than other text."""
+    loose = [row for p in column.paragraphs for n, row in enumerate(p.rows)
+             if p.kind != "text" or (n == len(p.rows) - 1 and not p.full)]
+    spaces = [(row.right - row.left - row.letters) / (len(row.words) - 1) / row.size
+              for row in loose if row.letters and len(row.words) > 2]
+    spaces = [s for s in spaces if LEAST_SPACE < s < WIDE_GAP]
+    if len(spaces) < LOOSE_LINES or abs(statistics.median(spaces) - SPACE) < 0.04:
+        return SPACE
+    return round(statistics.median(spaces), 2)
 
 
 def _word_parts(word: Word, row: _Row, base: str, font_cmds: FontCommands, styles: dict[str, TextStyle],
@@ -329,11 +355,11 @@ def _gaps(row: _Row, dpi: float, filled: bool) -> list[str]:
               for word, gap in zip(row.words, gaps)]
     if filled and sum(wide) == 1:
         return ["\\hfill " if w else space for w, space in zip(wide, spaces)]
-    return [f"\\hspace{{{g:.1f}bp}}" if w else space for g, w, space in zip(gaps, wide, spaces)]
+    return [f"\\hspace{{{g / row.wide:.1f}bp}}" if w else space for g, w, space in zip(gaps, wide, spaces)]
 
 
-def _row_tex(row: _Row, room: float, filled: bool, base: str, font_cmds: FontCommands, styles: dict[str, TextStyle],
-             dpi: float) -> str:
+def _row_tex(row: _Row, room: float, filled: bool, space: float, base: str, font_cmds: FontCommands,
+             styles: dict[str, TextStyle], dpi: float) -> str:
     """A line's text, scaled to its width where it would not fit."""
     out, current, text = "", None, ""
 
@@ -344,7 +370,6 @@ def _row_tex(row: _Row, room: float, filled: bool, base: str, font_cmds: FontCom
             out += inked(ink, run_tex(key, text, Direction.LTR) if key else text)
         text = ""
 
-    width = known = 0.0
     gaps = _gaps(row, dpi, filled)
     spaces = len(gaps) + sum(gap.startswith("\\cegap") for gap in gaps)
     for word, gap in zip(row.words, ["", *gaps]):
@@ -355,20 +380,14 @@ def _row_tex(row: _Row, room: float, filled: bool, base: str, font_cmds: FontCom
                 out, current, text = out + before, (key, ink), piece
             else:
                 text += before + piece
-        path, _ = word_fonts(word, font_cmds)
-        if path:
-            letters = "".join(map(_char, word.glyphs)) if word.glyphs else word.text
-            ems = metrics(path).advance(letters) + row.spacing * len(letters)
-            width += ems * (_own_size(word, styles) or row.size)
-            known += 1
     close()
     if row.wide != 1.0:
-        out, width = f"\\scalebox{{{row.wide:.3f}}}[1]{{{out}}}", width * row.wide
-    if known < len(row.words):  # in a font whose widths are not the book's
+        out = f"\\scalebox{{{row.wide:.3f}}}[1]{{{out}}}"
+    if row.letters is None:  # in a font whose widths are not the book's
         return f"\\cefit{{{max(row.right - row.left, 0.5):.1f}}}{{{out}}}"
-    if not filled and width + spaces * SPACE * row.size > (row.right - row.left) * NARROW:
+    if not filled and row.letters + spaces * space * row.size > (row.right - row.left) * NARROW:
         return f"\\cefit{{{row.right - row.left:.1f}}}{{{out}}}"
-    if filled and width + spaces * LEAST_SPACE * row.size > room:
+    if filled and row.letters + spaces * LEAST_SPACE * row.size > room:
         return f"\\cefit{{{room - ROUNDED:.1f}}}{{{out}}}"
     return out
 
@@ -393,7 +412,7 @@ def _column_tex(page: Page, column: _Column, drops: dict[str, tuple[float, float
         for n, row in enumerate(rows):
             room = width - (paragraph.hang if n < paragraph.hung else 0.0) - (paragraph.indent if n == 0 else 0.0)
             filled = paragraph.kind == "text" and (n < len(rows) - 1 or paragraph.full)
-            texts.append(_row_tex(row, room, filled, base, font_cmds, styles, page.dpi))
+            texts.append(_row_tex(row, room, filled, column.space, base, font_cmds, styles, page.dpi))
         text = "\\cebr\n".join(texts)
         if rows[0].size != size:
             text = f"\\cesize{{{rows[0].size:.2f}}}{{{apart:.2f}}}{text}"
@@ -412,8 +431,9 @@ def _column_tex(page: Page, column: _Column, drops: dict[str, tuple[float, float
         y += apart * len(rows)
     height = bp(page.height, page.dpi)
     # the font before its size: LuaLaTeX loads the font that is current at every new size, and FreeSerif takes 10 MB
-    return (f"\\put({column.left:.2f},{height - column.rows[0].y:.2f}){{{base}\\cebox{{{width:.1f}}}{{{size:.2f}}}"
-            f"{{{leading:.2f}}}{{%\n" + "\n".join(parts) + "}}")
+    space = f"\\cespace{{{column.space:.2f}}}" if column.space != SPACE else ""
+    return (f"\\put({column.left:.2f},{height - column.rows[0].y:.2f}){{{base}{space}"
+            f"\\cebox{{{width:.1f}}}{{{size:.2f}}}{{{leading:.2f}}}{{%\n" + "\n".join(parts) + "}}")
 
 
 def line_text(page: Page, line: Line, size: float, font_cmds: FontCommands,
@@ -423,7 +443,7 @@ def line_text(page: Page, line: Line, size: float, font_cmds: FontCommands,
     if row is None:
         return None
     base = run_font(row.words[0], style_runs(row.words[0])[0].style_id, font_cmds)
-    text = _row_tex(row, row.right - row.left, False, base, font_cmds, styles, page.dpi)
+    text = _row_tex(row, row.right - row.left, False, SPACE, base, font_cmds, styles, page.dpi)
     return row.left, row.y * page.dpi / 72, f"{base}\\cesize{{{size:.2f}}}{{{size * 1.2:.2f}}}{text}"
 
 
@@ -435,6 +455,7 @@ def _page_columns(page: Page, regions: list[Region], sizes: dict[tuple[int, str]
     for column in columns:
         _measure(column)
         column.paragraphs = _paragraphs(column)
+        column.space = _word_space(column)
     return columns
 
 
