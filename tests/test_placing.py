@@ -99,6 +99,39 @@ class PlaceLettersTest(unittest.TestCase):
         before = [[g.origin for g in w.glyphs] for w in book.pages[0].regions[0].lines[0].words]
         self.assertEqual(self._place(book), (0, before))
 
+    def test_letters_crowded_into_a_part_of_their_word_are_spread_through_it(self):
+        for apart in (0.0, 12.0):  # pixels of letterspacing in print
+            with self.subTest(apart=apart):
+                book, printed = self._book([("Beata", 60.0), ("Decreto", 300.0)], {})
+                word = book.pages[0].regions[0].lines[0].words[1]
+                image = Image.open(Path(self._folder.name) / "gray.png")
+                image.paste(255, (290, 0, 900, 200))
+                places = [300.0 + self.font.getlength(word.text[:i]) + apart * i for i in range(7)]
+                for at, g in zip(places, word.glyphs):
+                    ImageDraw.Draw(image).text((at, FOOT), g.text, font=self.font, fill=0, anchor="ls")
+                image.save(Path(self._folder.name) / "gray.png")
+                end = round(places[-1] + self.font.getlength("o"))
+                word.box = Box(300, word.box.y, end - 300, word.box.h)
+                for i, g in enumerate(word.glyphs):  # read as if all stood at the word's end
+                    g.origin = end - 45.0 + 6 * i
+                moved, found = self._place(book)
+                self.assertEqual(moved, 1)
+                self.assertPlaces(found, [printed[0], places], 1.5)
+
+    def test_a_pale_word_printed_lower_than_its_line(self):
+        book, _ = self._book([("Dicto", 60.0), ("ultimo", 230.0), ("Kyrie", 470.0)], {})
+        word = book.pages[0].regions[0].lines[0].words[2]
+        image = Image.open(Path(self._folder.name) / "gray.png")
+        image.paste(255, (460, 0, 900, 200))
+        places = [470.0 + self.font.getlength("Kyrie"[:i]) for i in range(5)]
+        for at, g in zip(places, word.glyphs):
+            ImageDraw.Draw(image).text((at, FOOT + 9), g.text, font=self.font, fill=150, anchor="ls")
+            g.origin, g.baseline = at + 14, FOOT + 9.0
+        image.save(Path(self._folder.name) / "gray.png")
+        moved, found = self._place(book)
+        self.assertEqual(moved, 1)
+        self.assertPlaces(found[2:], [places], 1.5)
+
     def _sized(self, printed: float, read: float) -> tuple[Book, Line]:
         """A page with a line printed at one share of the type's size and measured as another, and lines that make the
         book's two sizes known: 32 and 24 pixels, both in the one font."""

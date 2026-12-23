@@ -7,7 +7,12 @@ they keep their order and, within a word, nearly the font's distances. What a le
 less what differs from the letter, so that a letter over blank paper or over another letter's ink loses by it.
 
 A word moves only when its letters then explain clearly more of its ink than before; the measured places are finer than
-this comparison, and stay wherever the two agree.
+this comparison, and stay wherever the two agree. A word that explains little even so, its cuts being crowded into a
+part of it ("EX DECRETO" with four letters on its C), is looked for in its whole box: spread evenly through it, and with
+the font's own distances anywhere in it.
+
+Each word is held against the print at its own height and by its own ink: a red word was printed by itself, a little
+above or below the black ones of its line, and is paler than they are.
 
 A line that its font explains poorly is also set in the book's next larger and smaller sizes of type, and is of another
 size when that explains clearly more. The height of a few pale letters tells sizes apart that lie 2 pixels from each
@@ -23,6 +28,7 @@ import time
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
+from itertools import pairwise
 
 import cv2
 import numpy as np
@@ -40,6 +46,8 @@ log = logging.getLogger(__name__)
 XH = 20  # pixels per x-height at which lines are compared
 ABOVE, BELOW = 2.2, 1.0  # x-heights above and below the baseline that are compared
 BAND = -1.6, 0.55  # x-heights from the baseline to the first and last row whose ink is the line's
+DROP = 0.6  # x-heights above or below its line's baseline at which a word may stand
+FAINT = 0.3  # share of the line's darkness that the palest word's ink has
 SMOOTH = 1.0  # blur, in pixels at XH, that forgives small differences of outline
 REACH = 1.5  # x-heights from its measured place within which a letter is looked for
 APART = 8.0  # cost, in letters' ink, of a step between two letters one x-height off the font's; it goes by the square
@@ -47,6 +55,10 @@ WORDS_APART = 0.3  # the same between two words, whose distance only their boxes
 AWAY = 0.15, 0.5  # what it costs at most to leave the measured place, and the x-heights off where half is due
 NEAR = 0.1  # x-heights by which two places of a letter agree
 GAIN = 0.03  # share of a word's letters' ink that new places must explain beyond the old
+LOST = 0.6  # share of its letters' ink that a word in its right place explains; one that does not is looked for
+FOUND = 0.2  # share that a word found so must explain beyond the old
+FAR = 8  # x-heights from the middle of its box within which it is looked for
+SPREAD = 2.0  # x-heights that may lie between spread letters beyond the font's distances
 POOR = 0.75  # share of its ink that a line set in the right size explains
 SIZES = 1.5  # times larger or smaller than a line's size that others tried for it may be
 SAME = 0.03  # logarithm by which the heights of one size of type may differ
@@ -73,7 +85,8 @@ class _Row:
     """A line as a process that draws it needs it."""
 
     units: tuple[_Unit, ...]
-    ends: tuple[int, int]  # page x of its box
+    boxes: tuple[tuple[int, int], ...]  # page x of each word's box
+    ends: tuple[int, int]  # page x of the line's box
     xh: float
     band: float  # x-height that the rows go by whose ink counts: the line's own, in whatever size it is tried
 
@@ -117,9 +130,10 @@ class _Faces(Faces):
         return self._steps[style, text, after]
 
 
-def _strip(gray: np.ndarray, row: _Row) -> tuple[np.ndarray, float] | None:
-    """The line's ink (0 to 1) at XH pixels per x-height with its baseline level, and the page x of its first column;
-    None when the page shows too little of it."""
+def _strip(gray: np.ndarray, row: _Row) -> tuple[np.ndarray, float, np.ndarray] | None:
+    """The line's ink (0 to 1) at XH pixels per x-height with its baseline level, DROP x-heights more above and below
+    than are compared, the page x of its first column, and how many rows below its baseline each letter stands; None when
+    the page shows too little of it."""
     scale, margin = row.xh / XH, (REACH + 1) * row.xh
     x = np.array([u.origin for u in row.units])
     y = np.array([u.baseline for u in row.units])
@@ -127,8 +141,9 @@ def _strip(gray: np.ndarray, row: _Row) -> tuple[np.ndarray, float] | None:
     foot = float(np.median(y - slope * x))
     left = min(row.ends[0], float(x.min())) - margin
     width = round((max(row.ends[1], float(x.max())) + margin - left) / scale)
-    y0 = max(int(min(foot + slope * left, foot + slope * (left + width * scale)) - (ABOVE + 1) * row.xh), 0)
-    y1 = int(max(foot + slope * left, foot + slope * (left + width * scale)) + (BELOW + 1) * row.xh)
+    above, below = ABOVE + DROP, BELOW + DROP
+    y0 = max(int(min(foot + slope * left, foot + slope * (left + width * scale)) - (above + 1) * row.xh), 0)
+    y1 = int(max(foot + slope * left, foot + slope * (left + width * scale)) + (below + 1) * row.xh)
     x0 = max(int(left) - 1, 0)
     part = gray[y0:y1, x0:int(left + width * scale) + 2]
     if min(part.shape) < 3:
@@ -140,21 +155,40 @@ def _strip(gray: np.ndarray, row: _Row) -> tuple[np.ndarray, float] | None:
         part = cv2.GaussianBlur(part, (0, 0), 0.4 * scale)
     # page x and y (pixel edges) of each strip pixel's middle, on the rows that follow the baseline
     to_page = np.array([[scale, 0, left + scale / 2 - 0.5 - x0],
-                        [slope * scale, scale, foot + slope * left - ABOVE * row.xh + scale / 2 - 0.5 - y0]],
+                        [slope * scale, scale, foot + slope * left - above * row.xh + scale / 2 - 0.5 - y0]],
                        np.float32)
-    size = width, round((ABOVE + BELOW) * XH)
+    size = width, round((above + below) * XH)
     flat = cv2.warpAffine(part, to_page, size, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=float(paper))
     ink = np.clip((float(paper) - flat.astype(np.float32)) / float(paper - dark), 0, 1)
-    return cv2.GaussianBlur(ink, (0, 0), SMOOTH), left
+    most = round(DROP * XH)
+    drops = np.clip(np.round((y - slope * x - foot) / scale), -most, most).astype(np.int64)
+    return cv2.GaussianBlur(ink, (0, 0), SMOOTH), left, drops
 
 
-def _explained(strip: np.ndarray, letter: np.ndarray, first: int, around: int, reach: int) -> np.ndarray:
+def _even_ink(strip: np.ndarray, left: float, row: _Row) -> np.ndarray:
+    """The strip with every word's ink as dark as the darkest's; between words, the nearer one's measure holds."""
+    scale = row.xh / XH
+    top, foot = (round((ABOVE + DROP) * XH + rows * row.band / scale) for rows in BAND)
+    spans = [(max(round((x0 - left) / scale), 0), max(round((x1 - left) / scale), 0)) for x0, x1 in row.boxes]
+    darks = [float(np.percentile(strip[max(top, 0):foot, a:b], 98)) if a < b else 0.0 for a, b in spans]
+    if max(darks) <= 0:
+        return strip
+    at = np.arange(strip.shape[1])
+    off = np.array([np.maximum(np.maximum(a - at, at - b + 1), 0) + 0.001 * (b - a) for a, b in spans])
+    dark = np.clip(np.array(darks), FAINT, 1)[off.argmin(axis=0)]
+    return np.minimum(strip / dark, 1).astype(np.float32)
+
+
+def _explained(strip: np.ndarray, letter: np.ndarray, first: int, around: int, reach: int, drop: int) -> np.ndarray:
     """The ink a letter explains with its origin on each column from around - reach to around + reach: the page's ink
-    there less what differs from the letter. Columns beyond the strip are blank."""
+    there less what differs from the letter. It stands `drop` rows below the line's baseline; columns beyond the strip
+    are blank."""
     a, b = around - reach + first, around + reach + first + letter.shape[1]
-    part = strip[:, max(a, 0):max(b, 0)]
-    if a < 0 or b > strip.shape[1]:
-        part = cv2.copyMakeBorder(part, 0, 0, max(-a, 0), b - max(a, 0) - part.shape[1], cv2.BORDER_CONSTANT, value=0)
+    top = round(DROP * XH) + drop
+    part = np.zeros((letter.shape[0], b - a), np.float32)
+    x0, x1 = max(a, 0), min(b, strip.shape[1])
+    if x0 < x1:
+        part[:, x0 - a:x1 - a] = strip[top:top + letter.shape[0], x0:x1]
     return 2 * cv2.matchTemplate(part, letter, cv2.TM_CCORR)[0] - float((letter ** 2).sum())
 
 
@@ -189,9 +223,52 @@ def _peak(gains: np.ndarray, at: int) -> float:
 def _band_ink(strip: np.ndarray, left: float, row: _Row) -> float:
     """The ink on the line's own rows, between the ends of its box, in the measure of _explained."""
     scale = row.xh / XH
-    top, foot = (round(ABOVE * XH + rows * row.band / scale) for rows in BAND)
+    top, foot = (round((ABOVE + DROP) * XH + rows * row.band / scale) for rows in BAND)
     x0, x1 = (max(round((x - left) / scale), 0) for x in row.ends)
     return max(float((strip[max(top, 0):foot, x0:x1] ** 2).sum()), 1.0)
+
+
+def _at(gains: np.ndarray, starts: np.ndarray, places: np.ndarray) -> float:
+    """What letters explain altogether at these places."""
+    columns = np.arange(gains.shape[1])
+    return sum(float(np.interp(x - start, columns, gain)) for gain, start, x in zip(gains, starts, places))
+
+
+def _slide(strip: np.ndarray, letters: list[tuple[np.ndarray, int]], drops: np.ndarray, around: np.ndarray, reach: int
+           ) -> tuple[np.ndarray, np.ndarray]:
+    """What each letter explains on the columns within reach of its place, and the first of those columns."""
+    middles = np.round(around).astype(np.int64)
+    return np.array([_explained(strip, ink, first, int(at), reach, int(drop))
+                     for (ink, first), at, drop in zip(letters, middles, drops)]), middles - reach
+
+
+def _in_line(places: np.ndarray, steps: np.ndarray) -> np.ndarray:
+    """A word's letters held to each other by the font's distances and their common letterspacing."""
+    if len(places) < 2:
+        return places
+    inner = steps / XH
+    wider = float(np.median(np.diff(places) / XH - inner))
+    return _held(places[None] / XH, (inner + wider)[None], np.ones(1))[0] * XH
+
+
+def _search(strip: np.ndarray, letters: list[tuple[np.ndarray, int]], drops: np.ndarray, steps: np.ndarray,
+            box: tuple[float, float]) -> tuple[float, np.ndarray]:
+    """The best places of a word's letters in its box, given in columns, wherever they were measured; and what they
+    explain there."""
+    (_, first), (ink, last) = letters[0], letters[-1]
+    wide = float(steps.sum()) + last + ink.shape[1] - first
+    room = box[1] - box[0] - wide
+    unit = float((np.concatenate([i.ravel() for i, _ in letters]) ** 2).sum()) / len(letters)
+    found = []
+    for extra, start, reach in ((min(max(room / len(steps), 0), SPREAD * XH), box[0] - first, REACH * XH),
+                                (0.0, box[0] - first + room / 2, min(max(room / 2, 0) + XH, FAR * XH))):
+        apart = steps + extra
+        around = start + np.concatenate([[0.0], np.cumsum(apart)])
+        gains, starts = _slide(strip, letters, drops, around, round(reach))
+        best = _best_places(gains / unit, starts, apart, np.zeros(len(steps), bool))
+        places = _in_line(np.array([starts[i] + _peak(gains[i], int(k)) for i, k in enumerate(best)]), steps)
+        found.append((_at(gains, starts, places), places))
+    return max(found, key=lambda one: one[0])
 
 
 def _place(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool = False) -> _Placed | None:
@@ -200,49 +277,44 @@ def _place(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool = False) -> _P
     found = _strip(gray, row)
     if found is None:
         return None
-    strip, left = found
-    scale, reach = row.xh / XH, round(REACH * XH)
+    strip, left, drops = found
+    strip = _even_ink(strip, left, row)
+    scale = row.xh / XH
     was = np.array([(u.origin - left) / scale for u in row.units])
-    starts = np.round(was).astype(np.int64) - reach
     letters = [faces.letter(u.style, u.text) for u in row.units]
     full = np.array([float((ink ** 2).sum()) for ink, _ in letters])
     usual = max(float(full.mean()), 1.0)
-    gains = np.array([_explained(strip, ink, first, s + reach, reach) for (ink, first), s in zip(letters, starts)])
-    gains /= usual
+    gains, starts = _slide(strip, letters, drops, was, round(REACH * XH))
     pairs = list(zip(row.units, row.units[1:]))
     loose = np.array([b.starts for _, b in pairs], bool)
-    steps = np.array([place[1] - place[0] if b.starts or a.style != b.style
-                      else faces.step(a.style, a.text, b.text) * XH
-                      for (a, b), place in zip(pairs, zip(was, was[1:]))])
+    font = np.array([0.0 if b.starts or a.style != b.style else faces.step(a.style, a.text, b.text) * XH
+                     for a, b in pairs])
+    steps = np.where(font > 0, font, np.diff(was))
     off = (starts[:, None] + np.arange(gains.shape[1])[None, :] - was[:, None]) / XH
     price = AWAY[0] * off ** 2 / (off ** 2 + AWAY[1] ** 2)
-    best = _best_places(gains - price, starts, steps, loose)
+    best = _best_places(gains / usual - price, starts, steps, loose)
     peaks = np.array([starts[i] + _peak(gains[i], int(k)) for i, k in enumerate(best)])
-
-    def gained(places: np.ndarray, word: slice) -> float:
-        return sum(float(np.interp(places[i] - starts[i], np.arange(gains.shape[1]), gains[i]))
-                   for i in range(word.start, word.stop))
 
     out: list[float | None] = [None] * len(row.units)
     explained = 0.0
     begins = [i for i, u in enumerate(row.units) if u.starts or not i] + [len(row.units)]
-    for a, b in zip(begins, begins[1:]):
+    for (a, b), box in zip(pairwise(begins), row.boxes, strict=True):
         word = slice(a, b)
-        before = gained(was, word)
+        ink, before, new = float(full[word].sum()), _at(gains[word], starts[word], was[word]), None
         if anew or np.abs(peaks[word] - was[word]).max() > NEAR * XH:
-            places = peaks[word] / XH
-            if b - a > 1:
-                inner = steps[a:b - 1] / XH
-                wider = float(np.median(np.diff(places) - inner))
-                places = _held(places[None], (inner + wider)[None], np.ones(1))[0]
-            new = was.copy()
-            new[word] = places * XH
-            after = gained(new, word)
-            if after - before > (0.0 if anew else GAIN * full[word].sum() / usual):
-                out[a:b] = [round(left + p * scale, 2) for p in new[word].tolist()]
-                before = after
+            places = _in_line(peaks[word], steps[a:b - 1])
+            after = _at(gains[word], starts[word], places)
+            if after - before > (0.0 if anew else GAIN * ink):
+                new, before = places, after
+        if before < LOST * ink and b - a > 1 and (font[a:b - 1] > 0).all():
+            after, places = _search(strip, letters[a:b], drops[word], font[a:b - 1],
+                                    ((box[0] - left) / scale, (box[1] - left) / scale))
+            if after >= max(before + FOUND * ink, LOST * ink):
+                new, before = places, after
+        if new is not None:
+            out[a:b] = [round(left + p * scale, 2) for p in new.tolist()]
         explained += before
-    return _Placed(tuple(out), explained * usual / _band_ink(strip, left, row))
+    return _Placed(tuple(out), explained / _band_ink(strip, left, row))
 
 
 def _best_size(gray: np.ndarray, sizes: tuple[_Row, ...], faces: _Faces) -> tuple[int, _Placed] | None:
@@ -327,13 +399,13 @@ def _row(line: Line, usual: str, faces: _Faces) -> tuple[_Row, list[Glyph]] | No
     """The line's words that are set letter by letter, from left to right."""
     if not line.x_height or line.x_height < MIN_XH:
         return None
-    words = [units for w in line.words if (units := _units(w, usual, faces))]
-    words.sort(key=lambda units: units[0][0].origin)
+    words = [(units, (w.box.x, w.box.right)) for w in line.words if (units := _units(w, usual, faces))]
+    words.sort(key=lambda word: word[0][0][0].origin)
     if not words:
         return None
-    units = [pair for word in words for pair in word]
-    return (_Row(tuple(u for u, _ in units), (line.box.x, line.box.right), line.x_height, line.x_height),
-            [g for _, g in units])
+    units = [pair for word, _ in words for pair in word]
+    return (_Row(tuple(u for u, _ in units), tuple(box for _, box in words), (line.box.x, line.box.right),
+                 line.x_height, line.x_height), [g for _, g in units])
 
 
 def _answers(jobs: Iterable[tuple[str, list[tuple[_Row, ...]]]], paths: dict[str, str], pages: int, workers: int

@@ -704,7 +704,10 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    too far left. So each line is set once in the finished fonts and held against the page: every letter slides within
    1.5 x-heights of its place to where it explains the most ink, all letters of the line together, in their order and at
    nearly the font's distances. A word moves only if its letters then explain at least 3% more of their ink; all others
-   keep their measured places, which are finer.
+   keep their measured places, which are finer. A word whose letters explain less than 60% of their ink even so, its cuts
+   being crowded into a part of it, is looked for in its whole box, spread evenly through it and with the font's own
+   distances anywhere in it. Each word is compared at its own height and by its own darkness: red words were printed by
+   themselves, a little above or below the black ones of their line, and are paler.
    A line whose letters explain less than three quarters of its ink is also set in the book's other sizes of the same
    type, and takes the one that explains at least 0.03 more: table entries and dates often measure a size too large.
    On 60 pages of the 1852 Missale 1,426 words moved, and the lines' ink IoU went from 0.714 to 0.720 (headings 0.569 →
