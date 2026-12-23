@@ -15,7 +15,8 @@ Each pass:
 5. re-set every line in the rebuilt fonts and compare it with the scan;
 6. correct glyphs whose image disagrees with their label (e.g. a cluster member that matches 'e' better).
 
-After the last pass, the doubtful words are set in the finished fonts and held against the scan, each beside the
+After the last pass, letters get the accents that the readers do not know (MarkReader, marks.py) and the fonts are
+built. The doubtful words are set in the finished fonts and held against the scan, each beside the
 other readings the book makes likely (WordChecker, wordcheck.py). Then every line is, and the letters of words that
 were cut in the wrong place move to their ink (placing.py).
 
@@ -110,6 +111,11 @@ class Corrector(Protocol):
         """Relabel suspect glyphs where another cluster fits the image better; return how many changed."""
 
 
+class AccentReader(Protocol):
+    def read(self, book: Book, workspace: Workspace) -> int:
+        """Give letters the marks they are printed with, where the readers do not know them; return how many."""
+
+
 class WordChecker(Protocol):
     def check(self, book: Book, fonts: list[Font], workspace: Workspace) -> int:
         """Set doubtful words in the finished fonts and change those another reading fits better; return how many."""
@@ -134,6 +140,7 @@ class TypographyParts:
     corrector: Corrector
     fonts_each_pass: bool = True  # whether a part reads the fonts of the pass before; if none does, they are
     # built once, after the last pass: a book's fonts take minutes
+    marks: AccentReader | None = None  # run once, before the last fonts are built
     words: WordChecker | None = None  # run once, on the last fonts
     places: Callable[[Book, list[Font], Workspace], Placement] | None = None  # moves letters to their ink, in the last
     # fonts
@@ -161,7 +168,8 @@ class PassStats:
 class LoopReport:
     passes: list[PassStats] = field(default_factory=list)
     stopped_because: str = ""
-    words_changed: int = 0  # by the word check, after the last pass
+    letters_marked: int = 0  # by the accent reader, after the last pass
+    words_changed: int = 0  # by the word check, after that
     placement: Placement = field(default_factory=Placement)  # the move to their ink, after that
 
 
@@ -238,6 +246,8 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
         previous = mean
     else:
         report.stopped_because = "iteration cap"
+    if parts.marks is not None:
+        report.letters_marked = parts.marks.read(book, workspace)
     if not parts.fonts_each_pass:
         fonts = build(labels.styles, len(report.passes))
     if parts.words is not None:

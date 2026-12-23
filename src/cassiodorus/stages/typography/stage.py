@@ -81,6 +81,7 @@ def rebuild_fonts(book: Book, env: RunEnv) -> Book:
     out.write_text(json.dumps({"stopped_because": report.stopped_because,
                                "passes": [asdict(p) for p in report.passes],
                                "corrections": getattr(parts.corrector, "changes", []),
+                               "letters_marked": report.letters_marked,
                                "words": getattr(parts.words, "changes", []),
                                "words_moved": report.placement.moved,
                                "words_doubted": report.placement.doubted},

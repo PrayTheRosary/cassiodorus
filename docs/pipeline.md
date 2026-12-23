@@ -868,6 +868,18 @@ a letter; 182 are set as text in three faces, red and black as printed, and the 
 prints has the wrong letter (an I run together with the N beside it, taken for T), but those prints stay images.
 `--set typography.initials=0` leaves all drop caps in the image.
 
+### Accents that the readers do not know (`stages/typography/marks.py`, on with the glyph corrector)
+
+Both readers are nearly always right about á, é, ó and ú, but Tesseract has no ǽ, and fête misses a third of those in the
+1852 Missale: "quæsumus" stood there 189 times beside 827 "quǽsumus". After the last pass, before the fonts are built,
+the strip from 0.95 to 1.95 x-heights above each letter is compared with the mean strips of the typeface's plain and
+accented prints of that letter. On 130 Missale pages the two stand 15 times their spread apart for æ, and 10 to 12
+times for a, e, o and u. Where at least a tenth as many plain letters bear the mark as were read with it, and 2% of the
+plain ones, the readers do not know the letter, and those prints get it. So 147 æ of 2,318 became ǽ on these pages, all
+of the 41 nearest the bar rightly. For a, e, o and u it is 0.1 to 0.3%, and there the ink above is of the line above, a
+rule or dirt. On 98 benchmark books it acts on one: 17 r become ř in a Czech book ("Trebíč" → "Třebíč"), all rightly.
+Marks below a letter (ç, ț, ę) are not looked for, nor is i, whose dot is in the way.
+
 ### The word check (`stages/typography/wordcheck.py`, on when fonts are built)
 
 The glyph corrector votes on one letter at a time, and cannot turn "rn" into "m" or decide between two real words.

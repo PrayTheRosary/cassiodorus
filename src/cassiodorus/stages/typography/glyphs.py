@@ -661,6 +661,10 @@ class ShapeClusterer:
     def glyphs(self) -> _BookGlyphs | None:
         return self._data
 
+    def letters(self) -> list[_Glyph]:
+        """The book's letters as they are cut and read now."""
+        return self._data.glyphs if self._data is not None else []
+
     def inks(self) -> dict[int, _Ink]:
         return self._inks
 
@@ -822,6 +826,7 @@ def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1, che
     pages or batches of glyphs are worked on at once."""
     from .fonts import TracedFonts
     from .initials import build_initials
+    from .marks import MarkReader
     from .placing import place_letters
     from .styles import SlantStyles
     from .wordcheck import FontWordCheck
@@ -831,6 +836,7 @@ def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1, che
                            TracedFonts(clusterer, workers) if fonts else PlaceholderFonts(),
                            ClusterFit(clusterer), NeighbourCorrector(clusterer) if correct else NoCorrections(),
                            fonts_each_pass=False,  # all of them go by the clusters
+                           marks=MarkReader(clusterer.letters, _set_letter, workers) if correct else None,
                            words=FontWordCheck(workers) if fonts and check else None,
                            places=functools.partial(place_letters, workers=workers) if fonts else None,
                            initials=functools.partial(build_initials, workers=workers) if initials else None,
