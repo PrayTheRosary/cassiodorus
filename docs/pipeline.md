@@ -1206,6 +1206,7 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   put there when TeX has broken the lines. The letters stand where they stood. A letter printed in its font's second shape
   (`Glyph.variant`, a small capital) has a character that the PDF gives as the letter it is.
 
+  The document names its images and fonts from its own folder, so `out/` can be moved or sent whole.
   Figures and image fallbacks are placed at their boxes, and rules are drawn as lines under them, in their ink. Each
   page's picture sits in a box of no height, so TeX never breaks a page itself and the PDF has exactly one page per
   scan. The `.tex` file is written but not compiled by the pipeline: `cassiodorus typeset WORKDIR` does that, or `lualatex book.tex` (not

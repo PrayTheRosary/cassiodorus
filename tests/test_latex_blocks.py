@@ -45,6 +45,15 @@ class BlocksTest(unittest.TestCase):
     def full(self, n: int, text: str = "annos dominorum mensi", x: float = 20) -> Line:
         return line(f"l{n}", text, x, 40 + 12 * n, 120)
 
+    def test_images_are_named_from_the_documents_folder(self):
+        picture = Region("p", RegionType.FIGURE, Box(0, 0, 100, 100), fallback_image="out/images/p.png")
+        page = Page(0, 2000, 2000, DPI, PageImages("m.png"), regions=[picture])
+        tex = convert_book_to_latex(Book("b", "", "", pages=[page]), self.root, self.root / "out" / "latex" / "fonts")
+        self.assertIn("{../images/p.png}", tex)
+        self.assertNotIn(str(self.root), tex)
+        self.assertIn(f"{{{self.root.resolve()}/out/images/p.png}}",
+                      convert_book_to_latex(Book("b", "", "", pages=[page]), self.root))
+
     def test_a_block_is_one_box_of_plain_text(self):
         tex = self.tex(self.full(0), self.full(1), line("l2", "mensi annos", 20, 64))
         self.assertEqual(tex.count("\\put"), 1)
