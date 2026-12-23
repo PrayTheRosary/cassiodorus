@@ -185,6 +185,13 @@ class DiscreteGpuTest(unittest.TestCase):
     def test_cpu_work_is_left_alone(self):
         self.assertEqual(gpu.gpu_env("cpu", {"A": "1"}), ("cpu", {"A": "1"}))
 
+    def test_an_apple_chip_is_asked_for_its_own_graphics(self):
+        for system, machine, device in (("darwin", "arm64", "mps"), ("darwin", "x86_64", "cuda:0"),
+                                        ("linux", "aarch64", "cuda:0"), ("linux", "x86_64", "cuda:0")):
+            with mock.patch.object(gpu.sys, "platform", system), mock.patch.object(gpu.platform, "machine", lambda: machine):
+                self.assertEqual(gpu.best_device(), device)
+        self.assertEqual(gpu.gpu_env("mps", {"A": "1"}), ("mps", {"A": "1"}))
+
 
 class NeighbourSearchTest(unittest.TestCase):
     def setUp(self):
