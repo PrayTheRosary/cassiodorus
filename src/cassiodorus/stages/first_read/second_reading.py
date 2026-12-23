@@ -47,7 +47,7 @@ from cassiodorus.shared.model.line_measures import measure_book_line_height, mea
 from cassiodorus.shared.text.writing_systems import split_graphemes
 from .isolated_unread import is_unread, select_lines_to_ask, fill_unread_block
 from .script_boundaries import label_from_text
-from .unread_ink import LooseInk, find_loose_ink
+from .unread_ink import LooseInk, find_loose_ink, is_decoration
 from .misread_lines import reread_line
 
 log = logging.getLogger(__name__)
@@ -67,6 +67,7 @@ MIN_KEPT_WORD_CONFIDENCE = 0.5
 MAX_FAILED_PAGES_IN_A_ROW = 3  # pages in a row that the second reader may fail on before it is asked no more
 MIN_SHARED_BOX_LETTER_WIDTHS = 0.7  # width of a box, in usual letters, that a letter read for fewer others needs
 MIN_LOOSE_INK_LETTER_WIDTHS = 0.4  # width of loose ink, in usual letters, that a letter needs to be put on it
+MIN_LETTERS_IN_DECORATION = 2  # letters that may stand among a page's decoration; a single one may be the drop cap
 MIN_FREE_SPACE_LINE_HEIGHTS = 0.25  # line heights of free space that a letter needs to stand in it
 
 
@@ -269,6 +270,9 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, t
             new_lines.append(line_read)
         region, _ = label_from_text(replace(region, lines=new_lines))
         new_regions.append(region)
+    if loose is not None:
+        for region in filter(is_decoration, page.regions):
+            loose.clear_letters_from(region, workspace.root)
     return replace(page, regions=new_regions), len(lines), changed_count, other_count
 
 
@@ -400,29 +404,27 @@ def _put_between(letters: list[_Letter], before: _Letter | None, after: _Letter 
 def _find_letter_room(letter_count: int, own_box: Box | None, before: _Letter | None, after: _Letter | None, line: Line,
                       loose: LooseInk, space_count: int) -> tuple[int, int] | None:
     """From where to where so many letters may stand, for which the first reading had only its own box or none: that
-    and the loose ink between the letters on both sides, or, at the line's end, the loose ink that goes on there."""
+    and the loose ink between the letters on both sides, or, at the line's end, the loose ink that goes on there; where
+    there is none, print that passed for decoration."""
     widths = sorted(g.box.w for w in line.words for g in w.glyphs) or [line.box.h // 2]
     usual_letter_width = widths[len(widths) // 2]
     if own_box is not None and own_box.w >= MIN_SHARED_BOX_LETTER_WIDTHS * usual_letter_width * letter_count:
         return own_box.x, own_box.right
-    if before and after:
-        loose_span = loose.find_between(line.box, before.box.right, after.box.x)
-    else:
-        edge_box = own_box or (before or after).box
-        loose_span = loose.beside(
-            line.box,
-            edge_box.right if before else edge_box.x,
-            not before,
-            usual_letter_width * letter_count + line.box.h * space_count / 2 - (own_box.w if own_box else 0),
-            line.box.h,
-            space_count > 0,
-        )
+    own_width = own_box.w if own_box else 0
+    edge_box = own_box or (before or after).box
+    place = (line.box, edge_box.right if before else edge_box.x, not before,
+             usual_letter_width * letter_count + line.box.h * space_count / 2 - own_width, line.box.h, space_count > 0)
+    loose_span = (loose.find_between(line.box, before.box.right, after.box.x) if before and after
+                  else loose.beside(*place))
+    min_width = MIN_LOOSE_INK_LETTER_WIDTHS * usual_letter_width * letter_count
+    if (letter_count >= MIN_LETTERS_IN_DECORATION
+            and own_width + (loose_span[1] - loose_span[0] if loose_span else 0) < min_width):
+        loose_span = loose.claim_decoration_beside(*place, min_width - own_width,
+                                                   after.box.x if before and after else None) or loose_span
     if own_box is not None:
         return ((min(own_box.x, loose_span[0]), max(own_box.right, loose_span[1]))
                 if loose_span else (own_box.x, own_box.right))
-    return (loose_span if loose_span
-            and loose_span[1] - loose_span[0] >= MIN_LOOSE_INK_LETTER_WIDTHS * usual_letter_width * letter_count
-            else None)
+    return loose_span if loose_span and loose_span[1] - loose_span[0] >= min_width else None
 
 
 def _is_kept(line: Line, word_idx: int) -> bool:

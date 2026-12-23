@@ -152,6 +152,18 @@ class BlocksTest(unittest.TestCase):
             boxes = self.tex(*lines).split("\\put(")[1:]
             self.assertEqual([box[:3] for box in boxes if "nono" in box], ["130"])
 
+    def test_a_line_that_fits_two_columns_stands_under_its_own(self):
+        title = line("t", "annos dominorum mensi annos", 25, 40, 188)
+        left = [self.full(n) for n in range(1, 8)]
+        beside = [line(f"r{n}", "annos mensi", 130, 40 + 12 * n, 190) for n in range(1, 8)]
+        beside[2] = line("r3", "nono", 145, 40 + 12 * 3)  # a heading: the first column has a line there further on
+        boxes = self.tex(title, *left[:2], *beside, *left[2:]).split("\\put(")[1:]
+        self.assertEqual([box[:3] for box in boxes if "nono" in box], ["130"])
+
+    def test_a_heading_under_a_short_line_stays_in_its_column(self):
+        tex = self.tex(self.full(0), self.full(1), line("l2", "et", 20, 64), line("l3", "nono", 60, 76), self.full(4))
+        self.assertEqual(len(self.boxes(tex)), 1)
+
     def test_a_title_over_both_columns_has_its_own_width(self):
         title = line("t", "annos dominorum mensi annos", 45, 40, 188)
         left = [self.full(n) for n in range(1, 8)]

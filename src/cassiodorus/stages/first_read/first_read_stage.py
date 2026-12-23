@@ -27,6 +27,7 @@ from .script_boundaries import label_from_text, find_misread_words, reread_words
 from .daggers import read_daggers
 from .page_decoration import decorate_page, flag_decoration
 from .doubtful_blocks import MIN_DOUBTFUL_CONFIDENCE, settle_doubtful_blocks
+from .double_reads import drop_double_reads
 from .find_initials import Cap, assign_cap_letters
 from .unclaimed_print import claim_leftovers, flag_leftovers
 from .unread_pages import LOW_CONFIDENCE_REASON, keep_unread_pages_whole
@@ -58,8 +59,10 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
             book, more_flags = _read_book_tables(book, router, environment, doubtful)
             flags += more_flags
     book, flags = _read_book_again(book, environment, doubtful, flags)
+    book, line_heirs, more_flags = drop_double_reads(book)
+    caps = [_move_to_heirs(cap, line_heirs) for cap in caps]
     book, unread_page_flags = keep_unread_pages_whole(book)
-    flags += unread_page_flags
+    flags += more_flags + unread_page_flags
     if environment.tools.settings.get("first_read.leftovers", "1") == "1":
         book, more_flags = _claim_book_leftovers(book, router, environment)
         flags += more_flags
@@ -193,6 +196,12 @@ def _claim_book_leftovers(book: Book, router: Router, environment: RunEnvironmen
                              lambda page: claim_leftovers(page, line_height, router, environment.workspace))
     pages = [page for page, _ in page_results]
     return replace(book, pages=pages), flag_leftovers(pages, [d for _, d in page_results])
+
+
+def _move_to_heirs(cap: Cap, line_heirs: dict[tuple[int, str], str]) -> Cap:
+    """The drop cap, beside the lines that have the words of the ones it stood beside."""
+    line_id, line_id_above = (line_heirs.get((cap.page, i), i) for i in (cap.line_id, cap.line_id_above))
+    return replace(cap, line_id=line_id, line_id_above=line_id_above)
 
 
 def _letter_drop_caps(book: Book, caps: list[Cap], dropped_count: int) -> tuple[Book, list[Flag]]:

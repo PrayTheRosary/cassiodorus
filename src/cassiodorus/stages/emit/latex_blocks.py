@@ -458,10 +458,12 @@ def _measure_letter_steps(word: Word, dpi: float, font_commands: FontCommands) -
 
 
 def _group_columns(rows: list[tuple[_Row, bool]]) -> list[_Column]:
-    """The lines (each with whether it is the page's furniture) as columns, in the order they are read."""
+    """The lines (each with whether it is the page's furniture) as columns, in the order they are read. A line goes to
+    the column that it shares most of its width with. A column that begins with a title over two has room for the lines
+    of both; so where two have the same room, it goes to the one whose last line it stands under."""
     columns: list[tuple[_Column, bool]] = []
     for row, is_furniture in rows:
-        best_column, best_overlap = None, 0.0
+        best_column, best_fit = None, (0, 0.0)
         for column, is_furniture_column in columns[-4:]:
             row_above = column.rows[-1]
             left, right = _measure_reach(column.rows)
@@ -472,8 +474,10 @@ def _group_columns(rows: list[tuple[_Row, bool]]) -> list[_Column]:
                 continue
             if row.left < left - MAX_OUTSIDE_COLUMN_EM * em or row.right > right + MAX_OUTSIDE_COLUMN_EM * em:
                 continue
-            if (overlap := min(row.right, right) - max(row.left, left)) > best_overlap:
-                best_column, best_overlap = column, overlap
+            overlap = min(row.right, right) - max(row.left, left)
+            overlap_above = min(row.right, row_above.right) - max(row.left, row_above.left)
+            if overlap > 0 and (fit := (round(overlap), overlap_above)) > best_fit:
+                best_column, best_fit = column, fit
         if best_column is None:
             columns.append((_Column([row]), is_furniture))
         else:

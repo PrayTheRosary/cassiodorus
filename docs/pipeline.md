@@ -385,7 +385,10 @@ the line. So, after the decoration is out of the text:
   letter Tesseract lost gets the free space beside its neighbours, or a share of theirs. Stage 4 cuts letters anew from
   the ink, so these places need only be near. Where Tesseract lost several letters or a whole word, there is no space
   left between its boxes, and the word was squeezed into a few pixels: then its place is the ink beside them that no
-  letter, picture or rule holds (`unread_ink.py`);
+  letter, picture or rule holds (`unread_ink.py`). Beside a vine there is none, for what stands among its leaves and
+  Tesseract did not read is in the image of the decoration, and the word was on the page twice. So where two letters or
+  more have no place, pieces of the decoration that go on from the line and are as tall as its letters are theirs, and
+  leave the image. A single one may be the drop cap's letter;
 - blocks that Tesseract was too unsure of, and that would be kept as images, are asked for too (`isolated_unread.py`): page
   numbers between dashes, headings in capitals, short running titles. fête tells print from dirt: a block it reads with
   a mean confidence of 0.9 is text (0.95 for a single letter), and its words are placed at gaps in the ink that are wide and
@@ -408,6 +411,11 @@ takes 1.1 s, for the same text, and half precision is no faster on that card. Ea
 others are asked for, so its text is kept by its box in `pages/NNNN/fete.json`, for that page image and model: a run that
 was stopped goes on where it was, and after a change of layout only the changed lines are read again. Not installed, it is skipped with a flag in the report; a page it fails on keeps
 Tesseract's text, with a flag too.
+
+Then words that were read twice go (`double_reads.py`): beside a picture, the areas of letters that are read alone
+overlap, and a line that lies in two of them was in the book twice, one over the other. Of two words at one place that
+read alike, or of which one is a piece of the other, the one in the longer line stays. In the Missale that is 49 words on
+29 pages. Two words at one place that read differently both stay: their boxes may be wrong.
 
 **Kraken as second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
 Tesseract found, using CATMuS-Print Large for Antiqua and Austrian Newspapers for Fraktur. Where the
@@ -1144,7 +1152,8 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   one is centered in the room that is left. Each size of type in a column has its own leading. A line more than a fifth of
   the leading off its place begins a paragraph, unless the next line is back in place and it was only measured a little
   off; `\vskip` makes up what the leading does not. A title over two columns has a box of its own, as wide as it is: in the
-  first column's box it was squeezed to half its width. A gap after a sentence is a double space where the printer made it one (`\cegap`: it stretches with the line's
+  first column's box it was squeezed to half its width. A line that fits two columns equally well, as a heading of the
+  second does when the first begins with such a title, goes to the one whose last line it stands under. A gap after a sentence is a double space where the printer made it one (`\cegap`: it stretches with the line's
   other spaces), one three times as wide as the others an `\hfill`
   ("Introitus.     Ps. 33."); in lines that are not justified, words stand as far
   apart as in the book (verse is often set wide), and clearly wider gaps are kept (`\hspace`), so that the syllables of a
