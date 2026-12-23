@@ -47,6 +47,9 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   fewer on 12 pages, 27 more on 7, most of these for print that is read right but is not in the gold's text). Two
   mistakes found on the way: words of the line beside were not recognized as such when they had accents, and the first
   words of a line, read as a block of their own, stood there twice.
+- **Tables, columns and doubtful blocks on books they were not tuned on** (2026-12-22, runs `tab-var`, `cols-var`): the 18
+  new books 4.812% → 4.613%, 1,083 errors fewer and 170 more on 213 pages. 649 of them are one page of Dalgado whose
+  columns are now read in order. Worse: a page of the Auckland handbook (+66) and one of the Sarawak Gazette (+57).
 - **Models release** `models-v1` is published on GitHub; a fresh clone sets up `models/` with
   `cassiodorus fetch-models`.
 - **Architecture review (2026-12-21)**, commits 086a7a2908 and 729671fbf9: whole-book stage 4, exact cache
@@ -257,7 +260,8 @@ In this order, each step of use without the next:
    - **many tables of other books are still missed.** Only two dev books have tables, and the first rules were made on
      them. They were widened on 58 tables of 10 training books (2026-12-22): of the 40 with three columns or more it finds
      16, ten before; lists of a label and a value stay lines of text on purpose. On 1,940 training pages it takes two
-     for a table that are at most lists with rules. The 18 books kept for confirmation have not been read again yet;
+     for a table that are at most lists with rules. For the 18 books kept for confirmation see "Tables, columns and
+     doubtful blocks" above;
    - the calendar and the Easter tables of the Missale (pages 27 to 34) are found and set. They stand in the page's
      ornamental frame, whose box held every rule inside it, so on eleven such pages the rules stayed a picture. The
      two-row tables of page 25, with Roman numerals, are not found;
