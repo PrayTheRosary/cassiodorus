@@ -12,7 +12,6 @@ from fontTools.misc.bezierTools import calcCubicBounds
 from .average_shapes import (
     CANVAS_EM_PX,
     CANVAS_XHEIGHT_PX,
-    CUT_MARGIN_X_HEIGHTS,
     UNITS_PER_EM,
     _compute_baseline_row,
     _Shape,
@@ -89,8 +88,8 @@ def _extract_glyph_bitmap(shape: _Shape) -> np.ndarray:
     is_kept = np.zeros(piece_count, bool)
     is_kept[main_idx] = True
     for piece_idx in range(1, piece_count):
-        top, bottom = stats[piece_idx, cv2.CC_STAT_TOP], stats[piece_idx, cv2.CC_STAT_TOP] + stats[piece_idx,
-                                                                                                   cv2.CC_STAT_HEIGHT]
+        top = stats[piece_idx, cv2.CC_STAT_TOP]
+        bottom = stats[piece_idx, cv2.CC_STAT_TOP] + stats[piece_idx, cv2.CC_STAT_HEIGHT]
         is_from_next_line = top == 0 or bottom == ink.shape[0]  # the canvas edge cuts it: the line above or below
         is_kept[piece_idx] |= (
             left <= centroids[piece_idx][0] <= right and not is_from_next_line and piece_idx not in sliver_idxs

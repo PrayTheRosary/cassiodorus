@@ -191,9 +191,8 @@ def simulate(cuts: list[Cut], text: str, grade: Grade, seed: int, folder: Path) 
         regions: dict[int, Region] = {}
         for line_idx, (cut_idx, words) in enumerate(page_lines):
             ink, rows = _set_line(words, cuts[cut_idx], scale * xheight, grade, rng)
-            left, baseline_y = MARGIN_X_HEIGHTS * xheight + rng.uniform(0, 1), (
-                MARGIN_X_HEIGHTS + 1.5 + line_idx * LEADING_X_HEIGHTS
-            ) * xheight + rng.uniform(0, 1)
+            left = MARGIN_X_HEIGHTS * xheight + rng.uniform(0, 1)
+            baseline_y = (MARGIN_X_HEIGHTS + 1.5 + line_idx * LEADING_X_HEIGHTS) * xheight + rng.uniform(0, 1)
             ink = cv2.blur(cv2.GaussianBlur(ink, (0, 0), grade.blur * scale), (int(scale), int(scale)))
             _place_line(darkness, ink, scale, left, baseline_y, measure_bend)
             line, truth = Line(f"{page_number}-{line_idx}", Box(0, 0, 0, 0)), []
@@ -203,14 +202,12 @@ def simulate(cuts: list[Cut], text: str, grade: Grade, seed: int, folder: Path) 
                 labels = _pick_labels([r[0] for r in row], grade, alphabet, rng)
                 word = Word("".join(labels), Box(0, 0, 0, 0))
                 for letter_idx, ((char, _, top, _, bottom), label) in enumerate(zip(row, labels)):
-                    cut_left, cut_right = int(round(boundaries[letter_idx])), max(
-                        int(round(boundaries[letter_idx + 1])), int(round(boundaries[letter_idx])) + 1
-                    )
+                    cut_left = int(round(boundaries[letter_idx]))
+                    cut_right = max(int(round(boundaries[letter_idx + 1])), int(round(boundaries[letter_idx])) + 1)
                     letter_baseline_y = float(measure_bend((cut_left + cut_right) / 2)) + baseline_y
                     # the recognizer's box ends where the black-and-white page's ink does
-                    glyph_top, glyph_bottom = int(np.floor(letter_baseline_y + top / scale
-                                                           + 0.35)), int(np.ceil(letter_baseline_y + bottom / scale
-                                                                                 - 0.35))
+                    glyph_top = int(np.floor(letter_baseline_y + top / scale + 0.35))
+                    glyph_bottom = int(np.ceil(letter_baseline_y + bottom / scale - 0.35))
                     word.glyphs.append(Glyph(label, Box(cut_left, glyph_top, cut_right - cut_left,
                                                         max(glyph_bottom - glyph_top, 1))))
                     truth.append(PrintedGlyph(char, cut_idx))
@@ -339,15 +336,14 @@ class _SizedFont:
 def _compose_lines(text: str, cuts: list[Cut], letters: int, rng: np.random.Generator) -> list[tuple[int, list[str]]]:
     """Lines of words, each in one cut, until there are enough letters; every cut gets its share of them."""
     words = [w for w in unicodedata.normalize("NFC", text).split() if len(w) < 25]
-    word_idx, wanted_shares = int(rng.integers(len(words))), np.array([c.share for c in cuts]) / sum(c.share
-                                                                                                     for c in cuts)
+    word_idx = int(rng.integers(len(words)))
+    wanted_shares = np.array([c.share for c in cuts]) / sum(c.share for c in cuts)
     letter_counts, lines = np.zeros(len(cuts)), []
     while letter_counts.sum() < letters:
         cut_idx = int(np.argmax(wanted_shares * (letter_counts.sum() + 1) - letter_counts))
-        image_font, line, room = _load_sized_font(cuts[cut_idx].font,
-                                                  MIN_FINE_PX_PER_X_HEIGHT
-                                                  * cuts[cut_idx].size).image_font, [], (PAGE_X_HEIGHTS_AND_LINES[0]
-                                                                                         - 1) * MIN_FINE_PX_PER_X_HEIGHT
+        image_font = _load_sized_font(cuts[cut_idx].font, MIN_FINE_PX_PER_X_HEIGHT * cuts[cut_idx].size).image_font
+        line = []
+        room = (PAGE_X_HEIGHTS_AND_LINES[0] - 1) * MIN_FINE_PX_PER_X_HEIGHT
         while True:
             word = words[word_idx % len(words)].upper() if cuts[cut_idx].capitals else words[word_idx % len(words)]
             room -= image_font.getlength(word + " ") + 0.12 * image_font.size

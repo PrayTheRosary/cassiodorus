@@ -12,14 +12,14 @@ from .ink_colors import find_inks
 
 
 @stage(6, "assets", "2", slots=("cropper",))
-def crop_images(book: Book, env: RunEnvironment) -> Book:
-    cropper, dest_dir = env.tools.cropper, env.workspace.make_output_folder("images")
+def crop_images(book: Book, environment: RunEnvironment) -> Book:
+    cropper, dest_dir = environment.tools.cropper, environment.workspace.make_output_folder("images")
     pages, flags = [], []
     for page in book.pages:
-        cropped = [_crop_region(cropper, page, region, dest_dir, env.workspace) for region in page.regions]
+        cropped = [_crop_region(cropper, page, region, dest_dir, environment.workspace) for region in page.regions]
         pages.append(replace(page, regions=[region for region, _ in cropped if region is not None]))
         flags += [f for _, region_flags in cropped for f in region_flags]
-    return add_flags(find_inks(replace(book, pages=pages), env.workspace, env.workers), *flags)
+    return add_flags(find_inks(replace(book, pages=pages), environment.workspace, environment.workers), *flags)
 
 
 def _crop_region(cropper, page: Page, region: Region, dest_dir: Path,

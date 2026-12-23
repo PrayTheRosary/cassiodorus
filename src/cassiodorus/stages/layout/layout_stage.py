@@ -14,8 +14,8 @@ log = logging.getLogger(__name__)
 
 
 @stage(2, "layout", "2", slots=("layout",), reads=("tesseract", "first_read", "kraken"))
-def find_regions(book: Book, env: RunEnvironment) -> Book:
-    analyzers = [a for a in env.tools.layout if a.kind in env.profile.allowed and a.is_available()]
+def find_regions(book: Book, environment: RunEnvironment) -> Book:
+    analyzers = [a for a in environment.tools.layout if a.kind in environment.profile.allowed and a.is_available()]
     if not analyzers:  # whole page as one region: it will fall back to an image
         pages = [replace(page, regions=[Region(f"p{page.index:04d}-r0", RegionType.UNKNOWN,
                                                Box(0, 0, page.width, page.height), reading_order=0)])
@@ -25,14 +25,15 @@ def find_regions(book: Book, env: RunEnvironment) -> Book:
     analyzer, notes = analyzers[0], []
     if hasattr(analyzer, "probe"):  # book-level decisions before the pages
         log.info("layout: probing the book (typeface, languages, models)")
-        decisions, notes = analyzer.probe(book, env.workspace, env.workers)
+        decisions, notes = analyzer.probe(book, environment.workspace, environment.workers)
         if decisions is not None:
             book = replace(book, decisions=decisions, languages=book.languages or list(decisions.languages))
         analyzer = bind_to_book(analyzer, decisions)
     if hasattr(analyzer, "prepare_pages"):
-        notes = notes + analyzer.prepare_pages(book.pages, env.workspace)
+        notes = notes + analyzer.prepare_pages(book.pages, environment.workspace)
     for note in notes:
         log.info("layout: %s", note)
-    page_regions = map_pages(env.workers, "layout", book.pages, lambda page: analyzer.analyze(page, env.workspace))
+    page_regions = map_pages(environment.workers, "layout", book.pages,
+                             lambda page: analyzer.analyze(page, environment.workspace))
     pages = [replace(page, regions=found) for page, found in zip(book.pages, page_regions)]
     return add_flags(replace(book, pages=pages), *(Flag(-1, note) for note in notes))

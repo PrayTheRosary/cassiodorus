@@ -7,7 +7,7 @@ from cassiodorus.shared.model import Book, Flag
 
 
 @stage(5, "structure", "2", slots=("structure",))
-def mark_structure(book: Book, env: RunEnvironment) -> Book:
-    if env.tools.structure is None:
+def mark_structure(book: Book, environment: RunEnvironment) -> Book:
+    if environment.tools.structure is None:
         return add_flags(book, Flag(-1, "structure skipped: no structure analyzer chosen"))
-    return env.tools.structure.analyze(book, env.workspace)
+    return environment.tools.structure.analyze(book, environment.workspace)

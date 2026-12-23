@@ -200,23 +200,24 @@ class DecorationTest(unittest.TestCase):
 class PictureTest(unittest.TestCase):
     def test_a_picture_is_a_region_of_its_own_without_the_words_in_it(self):
         with tempfile.TemporaryDirectory() as folder:
-            ws = Workspace(Path(folder))
+            workspace = Workspace(Path(folder))
             gray = np.full((1200, 900), 200, np.uint8)
             gray[300:700, 200:700] = 90
-            cv2.imwrite(str(ws.make_page_folder(0) / "gray.png"), gray)
+            cv2.imwrite(str(workspace.make_page_folder(0) / "gray.png"), gray)
             word = Word("Fig.", Box(220, 640, 60, 40), 0.9)
-            page = Page(0, 900, 1200, 300.0, PageImages("m", gray=ws.to_relative(ws.make_page_folder(0) / "gray.png")),
+            page = Page(0, 900, 1200, 300.0,
+                        PageImages("m", gray=workspace.to_relative(workspace.make_page_folder(0) / "gray.png")),
                         regions=[Region("r", RegionType.TEXT, word.box, [Line("l", word.box, [word])])])
             mask = np.zeros((1200, 900), np.uint8)
             mask[300:304, 200:700] = mask[40:44, 100:800] = 255  # the picture's outline, and a rule
             deco = Decoration(rules=[Box(100, 40, 700, 4)], pictures=[Box(180, 280, 540, 440)], mask=mask)
-            (region,) = _build_picture_regions(page, deco, ws)
+            (region,) = _build_picture_regions(page, deco, workspace)
             self.assertEqual((region.type, region.box), (RegionType.FIGURE, deco.pictures[0]))
-            image = cv2.imread(str(ws.to_absolute(region.fallback_image)), cv2.IMREAD_UNCHANGED)
+            image = cv2.imread(str(workspace.to_absolute(region.fallback_image)), cv2.IMREAD_UNCHANGED)
             self.assertEqual((int(image[5, 5, 0]), int(image[5, 5, 3])), (255, 255))  # white paper
             self.assertTrue(100 < image[200, 200, 0] < 130)  # the dark inside, though it is no ink
             self.assertEqual(int(image[365:395, 45:95, 3].max()), 0)  # the word stays text
-            layer, shown = _build_layer(page, deco.mask, deco, ws, LH)
+            layer, shown = _build_layer(page, deco.mask, deco, workspace, LH)
             self.assertTrue(layer.box.bottom < 60 and not shown[280:720].any())  # and nothing is shown twice
 
 

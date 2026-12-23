@@ -164,7 +164,8 @@ def print_report(report: FontReport) -> None:
     print("\nletter    IoU  weight   shape  corner    rise  width     lsb     rsb     gap")
     for letter in report.letters:
         print(
-            f"{letter.label:6s} {letter.iou:6.3f} {letter.weight:+7.3f} {letter.shape:7.3f} {letter.corner:+7.3f} {letter.rise:+7.3f} "
+            f"{letter.label:6s} {letter.iou:6.3f} {letter.weight:+7.3f} {letter.shape:7.3f} {letter.corner:+7.3f} "
+            f"{letter.rise:+7.3f} "
             f"{letter.width:6.3f} {letter.lsb:+7.3f} {letter.rsb:+7.3f} {letter.gap:+7.3f}"
         )
     if report.printed:
@@ -200,8 +201,8 @@ def compare_fonts(ours: Path, reference: Path, work: Path | None = None, style: 
     shared = "".join(ch for ch in wanted_chars if our_face.bounds(ch))
     missing = {ch: 0 for ch in wanted_chars if ch not in shared}
     letters = [_compare_letter(our_face, reference_face, ch) for ch in shared]
-    our_proportions, their_proportions = _measure_proportions(our_face, shared), _measure_proportions(reference_face,
-                                                                                                      shared)
+    our_proportions = _measure_proportions(our_face, shared)
+    their_proportions = _measure_proportions(reference_face, shared)
     printed: list[PrintedLetterComparison] = []
     proportions = {name: (our_proportions[name], their_proportions[name]) for name in our_proportions}
     if work:
@@ -341,9 +342,8 @@ def _measure_agreement(ours: np.ndarray, theirs: np.ndarray) -> tuple[float, flo
     if not all(outlines):
         return iou, 0.0, 0.0, 0.0, dy / DRAWN_PX_PER_X_HEIGHT
     # an outline runs through the middles of the ink's outermost pixels, half a pixel inside its edge
-    our_distances, their_distances = 0.5 + _sample_at(from_theirs, np.concatenate(outlines[0])), -0.5 - _sample_at(
-        from_ours, np.concatenate(outlines[1])
-    )
+    our_distances = 0.5 + _sample_at(from_theirs, np.concatenate(outlines[0]))
+    their_distances = -0.5 - _sample_at(from_ours, np.concatenate(outlines[1]))
     weight = (our_distances.mean() + their_distances.mean()) / 2
     shape = np.sqrt((np.square(our_distances - weight).mean() + np.square(their_distances - weight).mean()) / 2)
     corners = _find_corners(theirs)

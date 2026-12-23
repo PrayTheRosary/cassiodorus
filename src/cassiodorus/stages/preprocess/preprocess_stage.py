@@ -15,18 +15,19 @@ log = logging.getLogger(__name__)
 
 
 @stage(1, "preprocess", "1", slots=("preprocessor",), reads=("preprocess",))
-def clean_pages(book: Book, env: RunEnvironment) -> Book:
-    preprocessor = env.tools.preprocessor
+def clean_pages(book: Book, environment: RunEnvironment) -> Book:
+    preprocessor = environment.tools.preprocessor
     if preprocessor is None:
         pages = [replace(page, images=replace(page.images, gray=page.images.gray or page.images.master,
                                               bilevel=page.images.bilevel or page.images.master))
                  for page in book.pages]
         return add_flags(replace(book, pages=pages), Flag(-1, "preprocessing skipped: no preprocessor chosen"))
-    pages, note = correct_resolutions(book.pages, env.workspace, env.workers,
-                                      float(env.tools.settings.get("preprocess.dpi", 0)))
+    pages, note = correct_resolutions(book.pages, environment.workspace, environment.workers,
+                                      float(environment.tools.settings.get("preprocess.dpi", 0)))
     if note:
         log.warning("preprocess: %s", note)
         book = add_flags(book, Flag(-1, note))
-    processed = map_pages(env.workers, "preprocess", pages, lambda page: preprocessor.process(page, env.workspace))
+    processed = map_pages(environment.workers, "preprocess", pages,
+                          lambda page: preprocessor.process(page, environment.workspace))
     pages = [replace(page, index=i) for i, page in enumerate(out for outs in processed for out in outs)]
     return replace(book, pages=pages)

@@ -127,8 +127,8 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
     gray = cv2.imread(str(workspace.to_absolute(page.images.gray)), cv2.IMREAD_GRAYSCALE)
     if gray is None or gray.shape != pieces.labels.shape:
         return page, Leftovers()
-    between_sides, dark = _find_pieces_between_sides(pieces, _find_text_sides(page),
-                                                     line_height), _find_dark_pieces(pieces, gray)
+    between_sides = _find_pieces_between_sides(pieces, _find_text_sides(page), line_height)
+    dark = _find_dark_pieces(pieces, gray)
     outcome, read_crop = Leftovers(), _find_crop_reader(page, router, workspace)
     if read_crop is not None:
         text_regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.lines]
@@ -139,8 +139,8 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
                                                      read_crop)
         if held_pieces:
             page, pieces, free = _restore_lost_letters(page, pieces, workspace.root, line_height)
-            between_sides, dark = _find_pieces_between_sides(pieces, _find_text_sides(page),
-                                                             line_height), _find_dark_pieces(pieces, gray)
+            between_sides = _find_pieces_between_sides(pieces, _find_text_sides(page), line_height)
+            dark = _find_dark_pieces(pieces, gray)
         page, held_pieces = _widen_boxes_over_pieces(page, pieces, free & dark, line_height)
         free[held_pieces] = False
         outcome.boxes += len(held_pieces)
@@ -339,14 +339,14 @@ def _crop_stretch(stretch: _Stretch, near_words: list[Word], pieces: InkPieces, 
     where it is."""
     height, width = gray.shape
     row_box = find_enclosing_box([stretch.box, *(w.box for w in near_words)])
-    x0, y0 = max(int(row_box.x - CROP_MARGIN_X_LINE_HEIGHTS * line_height),
-                 0), max(int(row_box.y - CROP_MARGIN_Y_LINE_HEIGHTS * line_height), 0)
-    x1, y1 = min(int(row_box.right + CROP_MARGIN_X_LINE_HEIGHTS * line_height),
-                 width), min(int(row_box.bottom + CROP_MARGIN_Y_LINE_HEIGHTS * line_height), height)
+    x0 = max(int(row_box.x - CROP_MARGIN_X_LINE_HEIGHTS * line_height), 0)
+    y0 = max(int(row_box.y - CROP_MARGIN_Y_LINE_HEIGHTS * line_height), 0)
+    x1 = min(int(row_box.right + CROP_MARGIN_X_LINE_HEIGHTS * line_height), width)
+    y1 = min(int(row_box.bottom + CROP_MARGIN_Y_LINE_HEIGHTS * line_height), height)
     crop, labels = gray[y0:y1, x0:x1].copy(), pieces.labels[y0:y1, x0:x1]
     piece_ids = np.unique(labels)
-    middle_ys, in_stretch = pieces.stats[piece_ids, 1] + pieces.stats[piece_ids, 3] / 2, np.isin(piece_ids,
-                                                                                                 stretch.pieces)
+    middle_ys = pieces.stats[piece_ids, 1] + pieces.stats[piece_ids, 3] / 2
+    in_stretch = np.isin(piece_ids, stretch.pieces)
     of_others = (middle_ys < row_box.y) | (middle_ys
                                            > row_box.bottom) | pieces.image[piece_ids] | (pieces.stats[piece_ids, 3]
                                                                                           > 1.7 * line_height)

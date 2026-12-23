@@ -6,7 +6,7 @@ down between them, with a picture over the caption. Each side is then read by it
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 

@@ -39,11 +39,11 @@ LOW_CONFIDENCE_REASON = "no backend read it with enough confidence"
 
 @stage(3, "first_read", "7", slots=("recognizers", "second_reader", "script_tagger", "judge"),
        reads=("tesseract", "first_read", "kraken", "fete"))
-def read_text(book: Book, env: RunEnvironment) -> Book:
-    router = build_router(book, env)
-    tagger = env.tools.script_tagger
-    page_results = map_pages(env.workers, "first_read", book.pages,
-                             lambda page: _read_page(router, tagger, page, env.workspace))
+def read_text(book: Book, environment: RunEnvironment) -> Book:
+    router = build_router(book, environment)
+    tagger = environment.tools.script_tagger
+    page_results = map_pages(environment.workers, "first_read", book.pages,
+                             lambda page: _read_page(router, tagger, page, environment.workspace))
     flags = [f for _, page_flags, _ in page_results
              for f in page_flags]  # in page order, whatever order pages finished in
     if tagger is None:
@@ -51,26 +51,27 @@ def read_text(book: Book, env: RunEnvironment) -> Book:
     book = replace(book, pages=[page for page, _, _ in page_results])
     doubtful = {i: region for _, _, unsure in page_results for i, region in unsure.items()}
     book, flags = _settle_doubtful_blocks(book, doubtful, flags)
-    is_decorated, caps, dropped_count = env.tools.settings.get("first_read.decoration", "1") == "1", [], 0
+    is_decorated, caps, dropped_count = environment.tools.settings.get("first_read.decoration", "1") == "1", [], 0
     if is_decorated:
-        book, caps, dropped_count = _decorate_pages(book, router, env)
-        if env.tools.settings.get("first_read.tables", "1") == "1":  # they need the page's rules
-            book, more_flags = _read_book_tables(book, router, env, doubtful)
+        book, caps, dropped_count = _decorate_pages(book, router, environment)
+        if environment.tools.settings.get("first_read.tables", "1") == "1":  # they need the page's rules
+            book, more_flags = _read_book_tables(book, router, environment, doubtful)
             flags += more_flags
-    book, flags = _read_book_again(book, env, doubtful, flags)
-    if env.tools.settings.get("first_read.leftovers", "1") == "1":
-        book, more_flags = _claim_book_leftovers(book, router, env)
+    book, flags = _read_book_again(book, environment, doubtful, flags)
+    if environment.tools.settings.get("first_read.leftovers", "1") == "1":
+        book, more_flags = _claim_book_leftovers(book, router, environment)
         flags += more_flags
-    book = read_daggers(book, env.workspace, env.workers)
+    book = read_daggers(book, environment.workspace, environment.workers)
     if is_decorated:  # once every word beside a drop cap is read
         book, more_flags = _letter_drop_caps(book, caps, dropped_count)
         flags += more_flags
     return add_flags(book, *flags)
 
 
-def build_router(book: Book, env: RunEnvironment) -> Router:
+def build_router(book: Book, environment: RunEnvironment) -> Router:
     """The run's recognizers bound to the book probe's decisions, behind the router."""
-    return Router([bind_to_book(r, book.decisions) for r in env.tools.recognizers], env.profile, env.tools.judge)
+    return Router([bind_to_book(r, book.decisions) for r in environment.tools.recognizers], environment.profile,
+                  environment.tools.judge)
 
 
 def _read_page(router: Router, tagger, page: Page, workspace: Workspace) -> tuple[Page, list[Flag], dict[str, Region]]:
@@ -129,7 +130,7 @@ def _settle_doubtful_blocks(book: Book, doubtful: dict[str, Region], flags: list
                                     "are known: kept as text") if f.region_id in kept_ids else f for f in flags]
 
 
-def _decorate_pages(book: Book, router: Router, env: RunEnvironment) -> tuple[Book, list[Cap], int]:
+def _decorate_pages(book: Book, router: Router, environment: RunEnvironment) -> tuple[Book, list[Cap], int]:
     """Rules, ornaments and drop caps out of the text, into a layer per page; the drop caps, and how many misread words
     went."""
     from cassiodorus.shared.engines.tesseract_models import LANGUAGE_MODELS, SCRIPT_MODELS, get_book_script
@@ -138,14 +139,14 @@ def _decorate_pages(book: Book, router: Router, env: RunEnvironment) -> tuple[Bo
     # drop caps are read alone by the script model and the language models
     models = tuple(dict.fromkeys([SCRIPT_MODELS.get(get_book_script(book.decisions), "Latin"),
                                   *(LANGUAGE_MODELS[lang] for lang in book.languages if lang in LANGUAGE_MODELS)]))
-    page_results = map_pages(env.workers, "decoration", book.pages,
-                             lambda page: decorate_page(page, line_height, router, env.workspace, models))
+    page_results = map_pages(environment.workers, "decoration", book.pages,
+                             lambda page: decorate_page(page, line_height, router, environment.workspace, models))
     return (replace(book, pages=[page for page, _, _ in page_results]), [c for _, page_caps, _ in page_results
                                                                          for c in page_caps],
             sum(n for _, _, n in page_results))
 
 
-def _read_book_tables(book: Book, router: Router, env: RunEnvironment,
+def _read_book_tables(book: Book, router: Router, environment: RunEnvironment,
                       doubtful: dict[str, Region]) -> tuple[Book, list[Flag]]:
     """The tables read entry by entry. doubtful: what was read of the blocks kept as images, which show where one is."""
     line_height = measure_book_line_height(book)
@@ -156,23 +157,24 @@ def _read_book_tables(book: Book, router: Router, env: RunEnvironment,
                        if hasattr(r, "read_entry")), None)
         unsure_lines = [ln for r in page.regions if r.fallback_image == "" and r.id in doubtful
                         for ln in doubtful[r.id].lines]
-        return (page, 0) if reader is None else read_tables(page, line_height, reader, env.workspace.root, unsure_lines)
+        return ((page, 0) if reader is None else read_tables(page, line_height, reader, environment.workspace.root,
+                                                             unsure_lines))
 
-    page_results = map_pages(env.workers, "tables", book.pages, read_page_tables)
+    page_results = map_pages(environment.workers, "tables", book.pages, read_page_tables)
     return replace(book, pages=[page for page, _ in page_results]), build_table_flags([n for _, n in page_results])
 
 
-def _read_book_again(book: Book, env: RunEnvironment, doubtful: dict[str, Region],
+def _read_book_again(book: Book, environment: RunEnvironment, doubtful: dict[str, Region],
                      flags: list[Flag]) -> tuple[Book, list[Flag]]:
     """The book read again, blocks kept as images too; the flags say which of those are text now."""
-    reader = env.tools.second_reader
+    reader = environment.tools.second_reader
     if reader is None or not reader.reads(book.languages):
         return book, flags
     if not reader.is_available():
         return book, [*flags, Flag(-1, f"no second reading: {reader.name} is not installed; the text is Tesseract's "
                                        "alone")]
     unread_ids = {r.id for page in book.pages for r in page.regions if is_unread(r)}
-    book, more_flags = read_again(book, reader, env.workspace, env.workers, doubtful)
+    book, more_flags = read_again(book, reader, environment.workspace, environment.workers, doubtful)
     confidence_by_id = {r.id: r.confidence for page in book.pages for r in page.regions if r.id in unread_ids
                         and not is_unread(r)}
     return book, [replace(f,
@@ -180,11 +182,11 @@ def _read_book_again(book: Book, env: RunEnvironment, doubtful: dict[str, Region
                   if f.region_id in confidence_by_id else f for f in flags] + more_flags
 
 
-def _claim_book_leftovers(book: Book, router: Router, env: RunEnvironment) -> tuple[Book, list[Flag]]:
+def _claim_book_leftovers(book: Book, router: Router, environment: RunEnvironment) -> tuple[Book, list[Flag]]:
     """Print that nothing holds into words or images."""
     line_height = measure_book_line_height(book)
-    page_results = map_pages(env.workers, "leftovers", book.pages,
-                             lambda page: claim_leftovers(page, line_height, router, env.workspace))
+    page_results = map_pages(environment.workers, "leftovers", book.pages,
+                             lambda page: claim_leftovers(page, line_height, router, environment.workspace))
     pages = [page for page, _ in page_results]
     return replace(book, pages=pages), flag_leftovers(pages, [d for _, d in page_results])
 

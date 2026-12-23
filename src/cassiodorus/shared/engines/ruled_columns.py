@@ -272,8 +272,8 @@ def _extend_rule(ink: np.ndarray, rule: Rule) -> Rule:
 def _trace_bends(strokes: np.ndarray, rule: Rule) -> Rule:
     """The rule with its bends: old type and old paper are seldom straight, and letters stand close by."""
     height, width = strokes.shape
-    rows, offsets = np.arange(height), np.arange(-int(MAX_SAME_RULE_DISTANCE_SHARE * width),
-                                                 int(MAX_SAME_RULE_DISTANCE_SHARE * width) + 1)
+    rows = np.arange(height)
+    offsets = np.arange(-int(MAX_SAME_RULE_DISTANCE_SHARE * width), int(MAX_SAME_RULE_DISTANCE_SHARE * width) + 1)
     columns = np.rint(rule.middle(rows)).astype(int)[:, None] + offsets[None]
     has_stroke = strokes[rows[:, None], np.clip(columns, 0, width - 1)] > 0
     seen_rows = np.flatnonzero(has_stroke.any(axis=1))
@@ -298,9 +298,8 @@ def _add_footnote_rows(column: PagePart, column_ink: np.ndarray, page_width: int
     count, _, stats, _ = cv2.connectedComponentsWithStats(long_runs, connectivity=8)
     footnote_rows = set()
     for _, y, _, h, _ in stats[1:count].tolist():
-        heights_above, heights_below = _measure_letter_heights(
-            column_ink[max(y - width // 2, 0) : max(y - 2, 0)]
-        ), _measure_letter_heights(column_ink[y + h + 2 :])
+        heights_above = _measure_letter_heights(column_ink[max(y - width // 2, 0) : max(y - 2, 0)])
+        heights_below = _measure_letter_heights(column_ink[y + h + 2 :])
         if h <= max(MAX_RULE_WIDTH_SHARE * page_width, 12) and heights_above is not None and heights_below is not None \
                 and (heights_below / heights_above).min() <= MAX_FOOTNOTE_TYPE_RATIO:
             footnote_rows.add(column.box.y + y)

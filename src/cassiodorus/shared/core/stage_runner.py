@@ -115,13 +115,14 @@ def stage(number: int, name: str, version: str, slots: tuple[str, ...] = (), rea
                                                                                   RunEnvironment], BookReference]:
         package = stage_function.__module__.split(".")[2]  # cassiodorus.stages.<package>.stage
 
-        def build_key(env: RunEnvironment) -> str:
-            return "|".join((describe(env.profile), hash_stage_code(package, env.tools.list_modules(slots)),
-                             env.tools.describe(slots), env.tools.settings.describe(reads)))
+        def build_key(environment: RunEnvironment) -> str:
+            return "|".join((describe(environment.profile),
+                             hash_stage_code(package, environment.tools.list_modules(slots)),
+                             environment.tools.describe(slots), environment.tools.settings.describe(reads)))
 
         @functools.wraps(stage_function)
-        def run_stage(previous: BookReference, env: RunEnvironment) -> BookReference:
-            run, workspace = previous.run, env.workspace
+        def run_stage(previous: BookReference, environment: RunEnvironment) -> BookReference:
+            run, workspace = previous.run, environment.workspace
             book_path = workspace.make_stage_folder(number, name) / "book.json"
             if run.is_blocked or number > run.last:
                 return previous
@@ -136,7 +137,7 @@ def stage(number: int, name: str, version: str, slots: tuple[str, ...] = (), rea
             if previous.missing:
                 return block(f"stage {number} needs stage {number - 1}'s output; run from an earlier stage")
             input_hash = previous.compute_hash()
-            stage_key = build_key(env)
+            stage_key = build_key(environment)
             wanted_manifest = StageManifest(name, version, input_hash, stage_key, "")
             cached_manifest = workspace.read_manifest(number, name)
             if (not run.force and cached_manifest is not None and cached_manifest.matches(wanted_manifest)
@@ -146,12 +147,12 @@ def stage(number: int, name: str, version: str, slots: tuple[str, ...] = (), rea
                 return BookReference(run, book_path)
             book = previous.load()
             log.info("stage %d %s: running%s", number, name, f" on {len(book.pages)} pages" if book.pages else "")
-            network_guard = block_network() if not env.profile.can_use_network else contextlib.nullcontext()
+            network_guard = block_network() if not environment.profile.can_use_network else contextlib.nullcontext()
             reset_peak_memory()
             start = time.monotonic()
             try:
                 with network_guard:
-                    book = stage_function(book, env)
+                    book = stage_function(book, environment)
             except MissingTool as e:
                 return block(str(e))
             cost = f"{time.monotonic() - start:.1f} s, peak memory {read_peak_memory_bytes() / 2**30:.1f} GB"

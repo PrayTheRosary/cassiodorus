@@ -71,14 +71,6 @@ class PageScore:
         return self.errors / max(self.chars, 1)
 
     @property
-    def strict_cer(self) -> float:
-        return self.strict_errors / max(self.strict_chars, 1)
-
-    @property
-    def wer(self) -> float:
-        return self.word_errors / max(self.words, 1)
-
-    @property
     def perfect(self) -> bool:
         return self.errors == 0
 

@@ -223,7 +223,8 @@ def _pack_models(args: argparse.Namespace) -> int:
     release_folder = pack_release(args.tag, Path(args.out or f"dist/{args.tag}"))
     print(
         f"wrote {release_folder} and the manifest (src/cassiodorus/offline/release/manifest.json); then:\n"
-        f"  gh release create {args.tag} {release_folder}/* --title 'Fine-tuned models ({args.tag})' --notes-file {release_folder}/release-notes.md"
+        f"  gh release create {args.tag} {release_folder}/* --title 'Fine-tuned models ({args.tag})' "
+        f"--notes-file {release_folder}/release-notes.md"
     )
     return 0
 

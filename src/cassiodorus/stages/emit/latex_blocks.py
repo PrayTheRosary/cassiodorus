@@ -356,14 +356,14 @@ def _split_word(word: Word, row: _Row, base_command: str, font_commands: FontCom
     if (not has_one_style(word) or script_direction != Direction.LTR
         or "".join(g.text for g in word.glyphs) != word.text):
         return [((), None, build_word_tex(word, font_commands, styles))]
-    command, own_size, spacing = find_run_font(word, split_style_runs(word)[0].style_id,
-                                               font_commands), _find_own_size(word, styles), row.spacing
+    command = find_run_font(word, split_style_runs(word)[0].style_id, font_commands)
+    own_size = _find_own_size(word, styles)
+    spacing = row.spacing
     if not spacing and row.wide == 1.0 and len(word.text) >= MIN_LETTERS_IN_SPACED_WORD:
         letterspacing = _measure_letterspacing(_measure_letter_steps(word, dpi, font_commands), own_size or row.size)
         spacing = letterspacing if letterspacing >= MIN_WORD_LETTERSPACING_EM else 0.0
-    font_path, face = font_commands.get("@" + command, ""), font_commands.get_spaced_command(
-        command, round(spacing / LETTER_SPACING_STEP_EM)
-    )
+    font_path = font_commands.get("@" + command, "")
+    face = font_commands.get_spaced_command(command, round(spacing / LETTER_SPACING_STEP_EM))
     part_key = ("" if face == base_command else face, own_size if own_size
                 and abs(own_size / row.size - 1) > 0.02 else None, find_language(word),
                 Direction.LTR)

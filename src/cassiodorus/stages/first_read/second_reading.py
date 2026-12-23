@@ -106,7 +106,8 @@ def read_again(book: Book, reader, workspace: Workspace, workers: int,
     return replace(book, pages=[page for page, *_ in page_results]), [
         Flag(
             -1,
-            f"second reading ({reader.name}): {changed_count} of {line_count} lines read otherwise and taken, {other_count} read "
+            f"second reading ({reader.name}): {changed_count} of {line_count} lines read otherwise and taken, "
+            f"{other_count} read "
             "as something else and left",
         ),
         *failure_flags,

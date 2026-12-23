@@ -121,8 +121,8 @@ def align_lines(lines: list[Line], gold: str, by_lines: bool = True) -> list[Lin
     pairs, start = [], 0
     for line, text in zip(lines, texts):
         end = start + len(text)
-        gold_start, gold_end = snap(gold, gold_positions[start]), snap(gold,
-                                                                       gold_positions[min(end + 1, len(ocr_text))])
+        gold_start = snap(gold, gold_positions[start])
+        gold_end = snap(gold, gold_positions[min(end + 1, len(ocr_text))])
         start = end + 1
         if gold_start is None or gold_end is None or gold_end <= gold_start:
             continue

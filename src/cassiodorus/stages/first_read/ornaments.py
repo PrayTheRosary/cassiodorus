@@ -31,7 +31,6 @@ MIN_BLOB_WIDTH_LINE_HEIGHTS = 4.0
 MAX_MERGE_GAP_LINE_HEIGHTS = 0.0  # blobs closer than this many line heights are one piece of decoration
 MAX_CAP_HEIGHT_LINE_HEIGHTS = 9.0  # a drop cap is at most this many line heights tall...
 MIN_MAX_CAP_ASPECT_RATIO = (0.35, 2.6)  # ...with a width/height ratio in this range
-MAX_CAP_TEXT_GAP_LINE_HEIGHTS = 1.6  # text starts at most this many line heights right of a drop cap
 MIN_ORNAMENT_SIDE_LINE_HEIGHTS = 0.8  # an ornament is at least this many line heights on its longer side
 # a large letter in a line is at most this many times as tall as the words beside it (a primer's capitals: 3.2; the
 # corners of a page's frame: 4 to 6)
@@ -221,7 +220,8 @@ def _is_cap(blob: Box, line_height: float, words: list[tuple[Box, str, float]], 
     if not aligned_boxes:
         return False
     rows = _find_rows_beside(blob, line_height, ink)
-    if len(rows) < 2 or rows[0][0] > blob.y + 0.8 * line_height or rows[-1][1] - rows[0][0] > blob.h + 1.5 * line_height:
+    if (len(rows) < 2 or rows[0][0] > blob.y + 0.8 * line_height
+            or rows[-1][1] - rows[0][0] > blob.h + 1.5 * line_height):
         return False
     boxes_on_left = [b for b, t, c in words if b.y < blob.bottom - 0.3 * line_height
                      and b.bottom > blob.y + 0.3 * line_height
@@ -321,12 +321,10 @@ def _is_frame_corner(ornament: Box, rules: list[Box], shape: tuple[int, int], li
     """The ornament is a corner of the frame around the page: an upright and a level line of the frame end in it. (A
     line between two columns runs past the pictures in them; the edge of the scan beside a picture is one line.)"""
     margin, (height, width) = line_height, shape
-    left, top, right, bottom = (
-        ornament.x - margin,
-        ornament.y - margin,
-        ornament.right + margin,
-        ornament.bottom + margin,
-    )
+    left = ornament.x - margin
+    top = ornament.y - margin
+    right = ornament.right + margin
+    bottom = ornament.bottom + margin
     has_upright = any(r.h > MIN_PAGE_FRAME_SHARE * height and left <= r.x and r.right <= right
                       and (top <= r.y <= bottom or top <= r.bottom <= bottom) for r in rules)
     has_level = any(r.w > MIN_PAGE_FRAME_SHARE * width and top <= r.y and r.bottom <= bottom

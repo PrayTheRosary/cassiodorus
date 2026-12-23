@@ -121,9 +121,8 @@ def _crop_pictures(page: Page, places: list[Box], workspace: Workspace, line_hei
 
 def _crop_picture(gray: np.ndarray, box: Box, line_height: float) -> np.ndarray | None:
     """What is printed at this place of the page and a little around it, from paper (0) to ink (1)."""
-    margin, sign_gray = round(PICTURE_MARGIN_LINE_HEIGHTS * line_height), gray[max(box.y,
-                                                                                   0):box.bottom, max(box.x,
-                                                                                                      0):box.right]
+    margin = round(PICTURE_MARGIN_LINE_HEIGHTS * line_height)
+    sign_gray = gray[max(box.y, 0):box.bottom, max(box.x, 0):box.right]
     if not sign_gray.size:
         return None
     picture = gray[max(box.y - margin, 0):box.bottom + margin, max(box.x - margin, 0):box.right + margin]

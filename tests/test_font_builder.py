@@ -147,8 +147,8 @@ class _Letters:
     def __init__(self, letters: str):
         self.letters = letters
 
-    def has(self, ch: str) -> bool:
-        return ch in self.letters
+    def has(self, letter: str) -> bool:
+        return letter in self.letters
 
 
 class OriginTest(unittest.TestCase):
@@ -167,14 +167,14 @@ class OriginTest(unittest.TestCase):
         width, _ = _compute_canvas_size()
         line = Line("l", Box(0, 0, 1000, 100), [])
         out, origin = [], 100.0
-        for i, ch in enumerate(labels):
-            s = self.shapes[ch]
+        for i, letter in enumerate(labels):
+            s = self.shapes[letter]
             at = origin + (misplaced or {}).get(i, 0.0) * self.em
-            u = s.to_canvas_u(s.x_min - self.spacing.lsb[ch])  # where the font's origin is on the canvas
-            out.append(_Print(0, line, ch, 0, 0, CANVAS_XHEIGHT_PX, False, None, center_x=at - u + width / 2,
-                              glyphs=(Glyph(ch, Box(0, 0, 1, 1)),)))
+            u = s.to_canvas_u(s.x_min - self.spacing.lsb[letter])  # where the font's origin is on the canvas
+            out.append(_Print(0, line, letter, 0, 0, CANVAS_XHEIGHT_PX, False, None, center_x=at - u + width / 2,
+                              glyphs=(Glyph(letter, Box(0, 0, 1, 1)),)))
             after = labels[i + 1] if i + 1 < len(labels) else None
-            origin += _compute_advance(self.shapes, self.spacing, ch, after) / UNITS_PER_EM * self.em
+            origin += _compute_advance(self.shapes, self.spacing, letter, after) / UNITS_PER_EM * self.em
         return out
 
     def test_origins_where_the_prints_stand(self):

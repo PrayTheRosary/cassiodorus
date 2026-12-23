@@ -195,8 +195,8 @@ def _extend_past_breaks(ink: np.ndarray, end: int, step: int, start: float, slop
     last_x, inked_count, piece_length, x = end, 0, 0, end + step
     while 0 <= x < ink.shape[1] and abs(x - last_x) <= max_gap:
         middle_y = start + slope * (x + 0.5)
-        top, bottom = max(round(middle_y - thickness / 2 - tolerance),
-                          0), min(round(middle_y + thickness / 2 + tolerance) + 1, ink.shape[0])
+        top = max(round(middle_y - thickness / 2 - tolerance), 0)
+        bottom = min(round(middle_y + thickness / 2 + tolerance) + 1, ink.shape[0])
         inked_rows = np.flatnonzero(ink[top:bottom, x]) if bottom > top else []
         if (len(inked_rows)
             and inked_rows[-1] - inked_rows[0] + 1 <= thickness + max(MAX_THICKNESS_SPREAD_SHARE_OR_PX[0] * thickness,

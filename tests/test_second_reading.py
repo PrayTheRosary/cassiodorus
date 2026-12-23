@@ -297,21 +297,21 @@ class FeteReaderTest(unittest.TestCase):
                 return {"lines": {ln["id"]: {"text": "avait", "confidences": [0.9] * 5} for ln in job["lines"]}}
 
         with tempfile.TemporaryDirectory() as folder:
-            ws, models = Workspace(Path(folder)), Path(folder) / "models"
+            workspace, models = Workspace(Path(folder)), Path(folder) / "models"
             models.mkdir()
             (models / fete_reader.FETE_MODEL_FILE).write_bytes(b"weights")
-            cv2.imwrite(str(ws.make_page_folder(0) / "gray.png"), np.full((50, 50), 255, np.uint8))
+            cv2.imwrite(str(workspace.make_page_folder(0) / "gray.png"), np.full((50, 50), 255, np.uint8))
             page = Page(0, 50, 50, 300.0, PageImages("m.png", "pages/0000/gray.png"))
             pool = fete_reader.FetePool()
             pool.get_worker = lambda device, threads: Worker()
             with mock.patch.object(fete_reader, "KRAKEN_MODELS_DIR", models):
                 reader = fete_reader.FeteReader(pool=pool)
                 for languages in (["de", "la"], ["de"], ["xx"]):
-                    got = reader.read_lines(page, [_line(("avail", 0))], languages, ws)
+                    got = reader.read_lines(page, [_line(("avail", 0))], languages, workspace)
                     self.assertEqual(got, {"l0": ("avait", [0.9] * 5)})
                 # the layout has changed: one line is new, and the other has another name
                 same, new = replace(_line(("avail", 0)), id="l7"), replace(_line(("les", 100)), id="l8")
-                got = reader.read_lines(page, [new, same], ["xx"], ws)
+                got = reader.read_lines(page, [new, same], ["xx"], workspace)
                 self.assertEqual(got, {i: ("avait", [0.9] * 5) for i in ("l7", "l8")})
         self.assertEqual([job["language"] for job in asked], ["deu", "und", "und"])
         self.assertEqual(asked[0]["lines"], [{"id": "l0", "box": [0, 100, 50, 130]}])

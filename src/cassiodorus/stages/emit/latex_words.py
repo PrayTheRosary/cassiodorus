@@ -72,23 +72,23 @@ class FontMetrics:
                            for first, rules in s.ligatures.items() for rule in rules}
         self._longest_ligature = max(map(len, self._ligatures), default=1)
 
-    def has(self, ch: str) -> bool:
-        return ord(ch) in self._cmap
+    def has(self, letter: str) -> bool:
+        return ord(letter) in self._cmap
 
     @functools.lru_cache(maxsize=None)
-    def height(self, ch: str) -> float | None:
+    def height(self, letter: str) -> float | None:
         """The glyph's ink height in em, or None when the font has no glyph for the character."""
-        glyph_name = self._cmap.get(ord(ch)) if len(ch) == 1 else None
+        glyph_name = self._cmap.get(ord(letter)) if len(letter) == 1 else None
         if glyph_name is None:
             return None
         pen = BoundsPen(self._glyphs)
         self._glyphs[glyph_name].draw(pen)
         return (pen.bounds[3] - pen.bounds[1]) / self._units_per_em if pen.bounds else None
 
-    def width(self, ch: str) -> float | None:
+    def width(self, letter: str) -> float | None:
         """The glyph's ink width in em, or None when the font has no glyph for the character."""
-        sides = self._measure_side_bearings(ch)
-        return self._hmtx[self._cmap[ord(ch)]][0] / self._units_per_em - sum(sides) if sides else None
+        sides = self._measure_side_bearings(letter)
+        return self._hmtx[self._cmap[ord(letter)]][0] / self._units_per_em - sum(sides) if sides else None
 
     @functools.lru_cache(maxsize=1 << 16)
     def advance(self, text: str) -> float:
@@ -113,8 +113,8 @@ class FontMetrics:
         return b[1] if b else 0.0
 
     @functools.lru_cache(maxsize=None)
-    def _measure_side_bearings(self, ch: str) -> tuple[float, float] | None:
-        glyph_name = self._cmap.get(ord(ch)) if len(ch) == 1 else None
+    def _measure_side_bearings(self, letter: str) -> tuple[float, float] | None:
+        glyph_name = self._cmap.get(ord(letter)) if len(letter) == 1 else None
         if glyph_name is None:
             return None
         pen = BoundsPen(self._glyphs)

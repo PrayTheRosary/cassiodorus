@@ -158,8 +158,8 @@ def _extend_double_rules(gray: np.ndarray, strokes: list[_Stroke], ink_level: fl
                             and s.measure_overlap(stroke) > 0.5
                             and abs(s.across((stroke.low + stroke.high) / 2) - stroke.at) <= MAX_DOUBLE_RULE_DISTANCE_PT
                             * pixels_per_point]
-        low, high = min([stroke.low, *(s.low for s in parallel_strokes)]), max([stroke.high,
-                                                                                *(s.high for s in parallel_strokes)])
+        low = min([stroke.low, *(s.low for s in parallel_strokes)])
+        high = max([stroke.high, *(s.high for s in parallel_strokes)])
         goes_on = []
         for start, end in ((low, stroke.low), (stroke.high, high)):
             has_ink = _sample_darkness(gray, stroke, start, end, offsets,

@@ -92,10 +92,6 @@ def create_workspace(root: Path, source: Path) -> Workspace:
     return workspace
 
 
-def hash_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def hash_source(path: Path) -> str:
     """Hash of a source file, or of a folder's file names and contents in name order."""
     if not path.is_dir():

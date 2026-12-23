@@ -25,31 +25,32 @@ MAX_REPORTED_PAGES = 10  # pages named in the report for their doubtful words
 
 @stage(4, "font_loop", "2", slots=("font_loop", "recognizers", "judge"),
        reads=("font_loop", "tesseract", "first_read", "kraken"))
-def rebuild_fonts(book: Book, env: RunEnvironment) -> Book:
-    make_parts = env.tools.font_loop
+def rebuild_fonts(book: Book, environment: RunEnvironment) -> Book:
+    make_parts = environment.tools.font_loop
     if make_parts is None:
         return add_flags(book, Flag(-1, "font loop skipped: no parts chosen for it; original fonts not rebuilt"))
-    parts, book_copy, loop_flags = make_parts(workers=env.workers), copy.deepcopy(book), []
+    parts, book_copy, loop_flags = make_parts(workers=environment.workers), copy.deepcopy(book), []
     if missing := [program for program in parts.programs if shutil.which(program) is None]:
         raise MissingTool(f"stage 4 rebuilds the typefaces with {', '.join(missing)}, which is not installed "
                           "(--set font_loop.fonts=0 --set font_loop.initials=0 does without)")
-    router = build_router(book_copy, env)
+    router = build_router(book_copy, environment)
 
     def reread(word_refs: list[WordRef]) -> int:
-        changed_count, notes = _reread_in_place(router, book_copy, word_refs, env.workspace)
+        changed_count, notes = _reread_in_place(router, book_copy, word_refs, environment.workspace)
         loop_flags.extend(Flag(-1, f"font loop: {note}") for note in notes)
         return changed_count
 
-    profile = env.profile
-    report = run_font_loop(book_copy, env.workspace, parts, profile.max_font_iterations, profile.font_loop_min_gain,
-                           LabelPolicy(profile.relabel_margin, profile.min_style_support), reread)
+    profile = environment.profile
+    report = run_font_loop(book_copy, environment.workspace, parts, profile.max_font_iterations,
+                           profile.font_loop_min_gain, LabelPolicy(profile.relabel_margin, profile.min_style_support),
+                           reread)
     if parts.initials is not None and book_copy.styles and any(page.initials for page in book_copy.pages):
-        placed_count = parts.initials(book_copy, env.workspace)
+        placed_count = parts.initials(book_copy, environment.workspace)
         known_count = sum(len(page.initials) for page in book_copy.pages)
         loop_flags.append(
             Flag(-1, f"initials: {placed_count} of {known_count} drop caps of known letter set in their own fonts")
         )
-    report_path = env.workspace.make_stage_folder(4, "font_loop") / "loop.json"
+    report_path = environment.workspace.make_stage_folder(4, "font_loop") / "loop.json"
     report_path.write_text(json.dumps({"stopped_because": report.stopped_because,
                                        "passes": [asdict(p) for p in report.passes],
                                        "corrections": getattr(parts.corrector, "changes", []),

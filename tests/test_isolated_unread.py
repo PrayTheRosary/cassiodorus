@@ -105,17 +105,17 @@ class PlaceTest(unittest.TestCase):
 class BlockTest(unittest.TestCase):
     def _read(self, ink: np.ndarray, confidence: float = 0.97) -> tuple[Region, _Reader]:
         with tempfile.TemporaryDirectory() as folder:
-            ws = Workspace(Path(folder))
-            path = ws.make_page_folder(0) / "bilevel.png"
+            workspace = Workspace(Path(folder))
+            path = workspace.make_page_folder(0) / "bilevel.png"
             cv2.imwrite(str(path), np.where(ink, 0, 255).astype(np.uint8))
             text = [Line(f"l{n}", Box(100, 150 + 45 * n, 400, 40), [Word("lorem", Box(100, 150 + 45 * n, 90, 40), 0.9)])
                     for n in range(3)]
             block = Region("r0", RegionType.TEXT, Box(95, 105, 140, 35), [], 0, fallback_image="",
                            fallback_reason="unsure")
-            page = Page(0, 600, 300, 300.0, PageImages("m.png", None, ws.to_relative(path)),
+            page = Page(0, 600, 300, 300.0, PageImages("m.png", None, workspace.to_relative(path)),
                         regions=[block, Region("r1", RegionType.TEXT, Box(100, 150, 400, 130), text, 1)])
             reader = _Reader({"r0-l0": _sure("CAPUT IV.", confidence)})
-            book, _ = read_again(Book("b", "", "", pages=[page]), reader, ws, 1)
+            book, _ = read_again(Book("b", "", "", pages=[page]), reader, workspace, 1)
             return book.pages[0].regions[0], reader
 
     def test_a_block_becomes_text(self):
@@ -131,19 +131,19 @@ class BlockTest(unittest.TestCase):
     def test_the_line_beside_does_not_say_it_again(self):
         """The first words of a line, kept as an image: read alone, they are not the line's as well."""
         with tempfile.TemporaryDirectory() as folder:
-            ws = Workspace(Path(folder))
-            path = ws.make_page_folder(0) / "bilevel.png"
+            workspace = Workspace(Path(folder))
+            path = workspace.make_page_folder(0) / "bilevel.png"
             cv2.imwrite(str(path), np.where(_ink([(100, 120), (140, 200)]), 0, 255).astype(np.uint8))
             row = [Line(f"l{n}", Box(260, 107 + 45 * n, 300, 40), [Word(w, Box(260 + 60 * i, 107 + 45 * n, 50, 40), 0.9)
                                                                for i, w in enumerate("der in vielem diesem".split())])
                    for n in range(3)]
             block = Region("r0", RegionType.TEXT, Box(95, 105, 110, 35), [], 0, fallback_image="", fallback_reason="")
-            page = Page(0, 600, 300, 300.0, PageImages("m.png", None, ws.to_relative(path)),
+            page = Page(0, 600, 300, 300.0, PageImages("m.png", None, workspace.to_relative(path)),
                         regions=[block, Region("r1", RegionType.TEXT, Box(260, 107, 300, 130), row, 1)])
             for sure, texts in ((0.97, ["p. 124.", "der in vielem diesem"]),
                                 (0.6, ["", "p. 124. der in vielem diesem"])):
                 reader = _Reader({"r0-l0": _sure("p. 124.", sure), "l0": _sure("p. 124. der in vielem diesem")})
-                read, _ = read_again(Book("b", "", "", pages=[page]), reader, ws, 1)
+                read, _ = read_again(Book("b", "", "", pages=[page]), reader, workspace, 1)
                 self.assertEqual([" ".join(ln.text for ln in r.lines[:1]) for r in read.pages[0].regions], texts)
 
     def test_a_strip_through_other_letters_stays_an_image(self):

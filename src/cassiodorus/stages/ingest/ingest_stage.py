@@ -12,11 +12,11 @@ log = logging.getLogger(__name__)
 
 
 @stage(0, "ingest", "1", slots=("page_extractor",))
-def extract_pages(book: Book, env: RunEnvironment) -> Book:
-    extractor = env.tools.page_extractor
+def extract_pages(book: Book, environment: RunEnvironment) -> Book:
+    extractor = environment.tools.page_extractor
     if extractor is None:
         raise MissingTool("stage 0 needs a page extractor (source -> native page images); none chosen yet")
-    workspace = env.workspace
+    workspace = environment.workspace
     log.info("ingest: extracting page images from %s", workspace.source.name)
     pages = [Page(index=i, width=p.width, height=p.height, dpi=p.dpi,
                   images=PageImages(master=workspace.to_relative(p.image)))

@@ -95,9 +95,8 @@ class MarkReader:
             difference = _find_mark_difference(unmarked, marked)
             if difference is None:
                 continue
-            marked_share, plain_count = float(difference.is_on(unmarked, MIN_CLEAR_MARK_PLACE_SCORE).mean()), len(
-                glyphs_by_letter[face, plain]
-            )
+            marked_share = float(difference.is_on(unmarked, MIN_CLEAR_MARK_PLACE_SCORE).mean())
+            plain_count = len(glyphs_by_letter[face, plain])
             if (marked_share < MIN_UNREAD_MARK_RATIO_SHARE[1]
                 or marked_share * plain_count < MIN_UNREAD_MARK_RATIO_SHARE[0] * len(glyphs_by_letter[face, letter])):
                 continue
@@ -161,8 +160,8 @@ class _MarkDifference:
 
     def is_on(self, strips: np.ndarray, min_place_score: tuple[float, float]) -> np.ndarray:
         """Which strips bear the mark: they lie near its mean, and look like it (a rule or a neighbour does not)."""
-        centered_strips, centered_mean = strips - strips.mean(axis=1,
-                                                              keepdims=True), self.marked_mean - self.marked_mean.mean()
+        centered_strips = strips - strips.mean(axis=1, keepdims=True)
+        centered_mean = self.marked_mean - self.marked_mean.mean()
         correlations = (
             centered_strips
             @ centered_mean

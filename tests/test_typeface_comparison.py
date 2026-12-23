@@ -31,7 +31,7 @@ LETTERS = {  # boxes: left, bottom, right, top
 def _font(path: Path, letters: dict[str, list[tuple]], fatter: int = 0, looser: int = 0) -> Path:
     """A font of boxes, each grown by `fatter` units a side and set with `looser` units more on its right."""
     glyphs, metrics = {".notdef": TTGlyphPen(None).glyph()}, {".notdef": (500, 0)}
-    for ch, boxes in letters.items():
+    for letter, boxes in letters.items():
         pen = TTGlyphPen(None)
         for x0, y0, x1, y1 in boxes:
             x0, y0, x1, y1 = x0 - fatter, y0 - fatter, x1 + fatter, y1 + fatter
@@ -39,8 +39,8 @@ def _font(path: Path, letters: dict[str, list[tuple]], fatter: int = 0, looser: 
             for point in ((x0, y1), (x1, y1), (x1, y0)):
                 pen.lineTo(point)
             pen.closePath()
-        glyphs[ch] = pen.glyph()
-        metrics[ch] = (max(b[2] for b in boxes) + 60 + looser, min(b[0] for b in boxes) - fatter)
+        glyphs[letter] = pen.glyph()
+        metrics[letter] = (max(b[2] for b in boxes) + 60 + looser, min(b[0] for b in boxes) - fatter)
     font = FontBuilder(UPM, isTTF=True)
     font.setupGlyphOrder(list(glyphs))
     font.setupCharacterMap({ord(ch): ch for ch in letters})

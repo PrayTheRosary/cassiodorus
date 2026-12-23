@@ -176,8 +176,8 @@ class _LetterPrints:
     def score_leave_one_out(self, members: np.ndarray, shift: np.ndarray) -> np.ndarray:
         """The score of each of a few prints on the mean of the others: on one it is part of, any print fits well."""
         moved = [_shift_image(self.crops[i], shift[i]) for i in members]
-        total, compared_columns = np.sum(moved, axis=0), find_compared_columns(self.span(members, shift),
-                                                                               self.crops[0].shape[1])
+        total = np.sum(moved, axis=0)
+        compared_columns = find_compared_columns(self.span(members, shift), self.crops[0].shape[1])
         return np.array([fit_print(m, (total - m) / (len(members) - 1), compared_columns, 1)[2] for m in moved])
 
     def fit_prints(self, shape: np.ndarray, span: tuple[float, float], print_idxs: np.ndarray):

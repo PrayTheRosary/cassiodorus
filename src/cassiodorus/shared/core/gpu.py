@@ -47,8 +47,8 @@ def find_discrete_gpus() -> list[int]:
 
 
 def choose_default_device() -> str:
-    """The device to ask for when none is named: an Apple chip's own graphics ("mps", PyTorch's name for it, which shares
-    the machine's memory), else the first discrete card."""
+    """The device to ask for when none is named: an Apple chip's own graphics ("mps", PyTorch's name for it, which
+    shares the machine's memory), else the first discrete card."""
     return "mps" if sys.platform == "darwin" and platform.machine() == "arm64" else "cuda:0"
 
 

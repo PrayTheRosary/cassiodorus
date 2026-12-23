@@ -5,7 +5,7 @@ pruned to the calls that carry the work. Data classes and logging are left out.
 
 - **Solid arrows** are direct calls.
 - **Dotted arrows** go through a toolkit slot: the stage calls whatever `toolkit.build_default_toolkit` put in
-  `env.tools.<slot>`. The label names the slot, and the target is the default implementation.
+  `environment.tools.<slot>`. The label names the slot, and the target is the default implementation.
 - Every stage function is wrapped by `shared.core.stage_runner.stage`, which does its caching and network guard (bottom
   of the chart).
 

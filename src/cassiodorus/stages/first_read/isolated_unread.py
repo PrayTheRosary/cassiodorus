@@ -18,7 +18,7 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
-from cassiodorus.shared.model import TEXT_REGIONS, Box, Glyph, Line, Page, Region, Word
+from cassiodorus.shared.model import TEXT_REGIONS, Box, Glyph, Line, Region, Word
 from cassiodorus.shared.text.writing_systems import split_graphemes
 
 # mean confidence of a block's letters at which it is text (dev: 62 blocks of 179, all print but two)
@@ -156,8 +156,9 @@ def _find_word_boxes(ink: np.ndarray, box: Box, words: list[list[str]]) -> list[
     gaps = np.stack([inked_columns[gap_indices] + 1, inked_columns[gap_indices + 1]], axis=1)
     spans = []
     if len(gaps) >= len(words) - 1:
-        word_widths, start, end = [_estimate_word_width(w)
-                                   for w in words], int(inked_columns[0]), int(inked_columns[-1]) + 1
+        word_widths = [_estimate_word_width(w) for w in words]
+        start = int(inked_columns[0])
+        end = int(inked_columns[-1]) + 1
         letter_width = (end - start) / (sum(word_widths) + WORD_SPACE_LETTER_WIDTHS * (len(word_widths) - 1))
         fits = [_fit_word_spans(gaps, start, end, word_widths, letter_width * share)
                 for share in TRIED_LETTER_WIDTH_SHARES]

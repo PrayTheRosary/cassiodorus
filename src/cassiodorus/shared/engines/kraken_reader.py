@@ -234,11 +234,6 @@ def merge_words(first: Line, other: Line, lexicons: list[frozenset[str]]) -> tup
     return Line(first.id, first.box, merged, first.baseline, first.direction, first.script, first.line_end), taken
 
 
-def parse_alto(path: Path, prefix: str) -> list[tuple[Box, list[Line]]]:
-    """Text blocks in Kraken's reading order: (box, lines). Lines outside any block form their own block."""
-    return _parse_alto(ET.parse(path).getroot(), prefix)
-
-
 @functools.lru_cache(maxsize=64)
 def _parse_page_blocks(alto_bytes: bytes, prefix: str) -> dict[str, tuple[Box, list[Line]]]:
     """A page's Kraken read: region id -> (box, lines). Parsed once per page: layout and every region's

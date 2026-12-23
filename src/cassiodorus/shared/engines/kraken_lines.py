@@ -91,7 +91,8 @@ def _build_line(original: Line, line_read: dict) -> Line:
             words.append(Word(_normalize_nfc("".join(c for c, _, _ in word_characters)), Box(x0, y0, x1 - x0, y1 - y0),
                               sum(g.confidence for g in glyphs) / len(glyphs), glyphs=glyphs))
             word_characters = []
-    return Line(original.id, original.box, words, original.baseline, original.direction, original.script, original.line_end)
+    return Line(original.id, original.box, words, original.baseline, original.direction, original.script,
+                original.line_end)
 
 
 def _normalize_nfc(text: str) -> str:

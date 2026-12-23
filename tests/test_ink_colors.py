@@ -42,13 +42,15 @@ def _draw(root: Path, lines: list[list[list[tuple[int, int, int]]]], gray: bool 
     image = cv2.GaussianBlur(image, (blur, blur), 0)
     if gray:
         image = cv2.cvtColor(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
-    ws = Workspace(root)
-    folder = ws.make_page_folder(0)
+    workspace = Workspace(root)
+    folder = workspace.make_page_folder(0)
     cv2.imwrite(str(folder / "master.png"), image)
     ink = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) < 140
     cv2.imwrite(str(folder / "bilevel.png"), np.where(ink, 0, 255).astype(np.uint8))
-    images = PageImages(ws.to_relative(folder / "master.png"), bilevel=ws.to_relative(folder / "bilevel.png"))
-    return ws, Page(0, 1000, 900, 300.0, images, regions=[Region("r", RegionType.TEXT, Box(50, 50, 900, 800), out, 0)])
+    images = PageImages(workspace.to_relative(folder / "master.png"),
+                        bilevel=workspace.to_relative(folder / "bilevel.png"))
+    return workspace, Page(0, 1000, 900, 300.0, images, regions=[Region("r", RegionType.TEXT, Box(50, 50, 900, 800),
+                                                                        out, 0)])
 
 
 def _inks(book: Book) -> list[list[str]]:
@@ -123,18 +125,18 @@ class ColorPageTest(unittest.TestCase):
     setUp = InkTest.setUp
 
     def test_the_color_page_fits_the_cleaned_images(self):
-        ws, page = _draw(self.root, [[[BLACK] * 20, [RED] * 20]] * 12)
-        master = ws.to_absolute(page.images.master)
+        workspace, page = _draw(self.root, [[[BLACK] * 20, [RED] * 20]] * 12)
+        master = workspace.to_absolute(page.images.master)
         turn = cv2.getRotationMatrix2D((500, 450), -1.0, 1.0)
         cv2.imwrite(str(master), cv2.warpAffine(cv2.imread(str(master)), turn, (1000, 900),
                                                 borderMode=cv2.BORDER_REPLICATE))
-        [cleaned] = PageCleaner().process(page, ws)
+        [cleaned] = PageCleaner().process(page, workspace)
         self.assertAlmostEqual(cleaned.rotation, 1.0, delta=0.1)
         self.assertEqual(build_book_from_dict(convert_book_to_dict(Book("b", "", "", pages=[cleaned]))).pages[0],
                          cleaned)
-        color = flatten(cv2.cvtColor(load_color_page(cleaned, ws),
+        color = flatten(cv2.cvtColor(load_color_page(cleaned, workspace),
                                      cv2.COLOR_BGR2GRAY)).astype(int)  # as stage 1 evens it
-        gray = cv2.imread(str(ws.to_absolute(cleaned.images.gray)), cv2.IMREAD_GRAYSCALE).astype(int)
+        gray = cv2.imread(str(workspace.to_absolute(cleaned.images.gray)), cv2.IMREAD_GRAYSCALE).astype(int)
         self.assertLess(np.abs(color - gray)[50:-50, 50:-50].mean(), 2.0)
 
     def test_crops_are_in_color_on_white(self):

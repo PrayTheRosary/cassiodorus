@@ -628,9 +628,8 @@ def _find_gutter(dark: np.ndarray, allowed_columns: np.ndarray) -> tuple[float, 
         dark_share = cv2.warpAffine(dark, upright_transform, (w, h), flags=cv2.INTER_NEAREST, borderValue=1).mean(0)
         darkest_column = int(np.where(allowed_columns, dark_share, 0).argmax())
         lighter_columns = np.flatnonzero(dark_share < MIN_GUTTER_SIDE_SHARE * dark_share[darkest_column])
-        first_column, end_column = int(lighter_columns[lighter_columns < darkest_column].max(initial=-1)) + 1, int(
-            lighter_columns[lighter_columns > darkest_column].min(initial=w)
-        )
+        first_column = int(lighter_columns[lighter_columns < darkest_column].max(initial=-1)) + 1
+        end_column = int(lighter_columns[lighter_columns > darkest_column].min(initial=w))
         score = round(float(dark_share[darkest_column]),
                       2), int((dark_share[first_column:end_column] > dark_share[darkest_column]
                                - 0.02).sum())  # upright, it is widest

@@ -93,10 +93,6 @@ class BenchmarkBook:
     scan: ArchiveScan | None = None  # where the page images come from, if not from the source itself
 
 
-def count_default_workers() -> int:
-    return max(1, (os.cpu_count() or 2) - 2)
-
-
 def run_benchmark(corpus: Path, run_dir: Path, split: str, strata: set[str] | None, max_books: int, sample_size: int,
                   workers: int, options: dict[str, str], same_as: Path | None = None,
                   listing: str = "milestone1.csv", first_stage: int = 0, typeset: bool = False) -> str:
@@ -204,7 +200,8 @@ def benchmark_book(book: BenchmarkBook, run_dir: Path, options: dict[str, str], 
             matching_page = _find_matching_gold_page(book, page_number, body, all_gold)
             if matching_page is not None:
                 problems.append(
-                    f"page {page_number}: the scan matches gold page {matching_page}, not {page_number} (source page numbering)"
+                    f"page {page_number}: the scan matches gold page {matching_page}, not {page_number} "
+                    f"(source page numbering)"
                 )
                 continue
             if _is_partial_gold(gold.body, body):
@@ -223,7 +220,8 @@ def benchmark_book(book: BenchmarkBook, run_dir: Path, options: dict[str, str], 
             "seconds": round(seconds, 2)})
         (book_dir / "pages" / f"{page_number:04d}.txt").write_text(
             f"# gold body\n{gold_body}\n\n# hypothesis body\n{body}\n\n# gold furniture\n{gold.furniture}\n\n"
-            f"# hypothesis furniture\n{furniture}\n\n# adjusted body differences\n{_format_differences(gold_body, body)}\n"
+            f"# hypothesis furniture\n{furniture}\n\n# adjusted body differences\n"
+            f"{_format_differences(gold_body, body)}\n"
         )
     if typeset:
         results.append(_build_typeset_result(book, book_model, book_dir))
@@ -296,7 +294,8 @@ def summarize(results: list[dict]) -> str:
         perfect_pages = sum(1 for r in group if r["body"]["errors"] == 0)
         lines.append(
             f"| {name} | {len(group)} | {perfect_pages} | {_format_rate(score.errors, score.chars)} | "
-            f"{_format_rate(score.strict_errors, score.strict_chars)} | {_format_rate(score.word_errors, score.words)} |"
+            f"{_format_rate(score.strict_errors, score.strict_chars)} | "
+            f"{_format_rate(score.word_errors, score.words)} |"
         )
 
     core_pages = [r for r in pages if r.get("role", "core") == "core"]
@@ -329,7 +328,8 @@ def summarize(results: list[dict]) -> str:
         furniture_score = sum_scores([PageScore(**r["furniture"]) for r in furniture_pages])
         lines += [
             "",
-            f"Furniture (pages whose gold records it: {len(furniture_pages)}): adjusted CER {_format_rate(furniture_score.errors, furniture_score.chars)}",
+            f"Furniture (pages whose gold records it: {len(furniture_pages)}): adjusted CER "
+            f"{_format_rate(furniture_score.errors, furniture_score.chars)}",
         ]
     typeset_results = [r for r in results if r.get("typeset", {}).get("words")]
     if typeset_results:
@@ -360,8 +360,8 @@ def compare_runs(before_dir: Path, after_dir: Path) -> str:
 
     def add_row(name: str, keys: list[tuple[str, int]]) -> None:
         chars = sum(before[k]["body"]["chars"] for k in keys)
-        before_errors, after_errors = sum(before[k]["body"]["errors"] for k in keys), sum(after[k]["body"]["errors"]
-                                                                                          for k in keys)
+        before_errors = sum(before[k]["body"]["errors"] for k in keys)
+        after_errors = sum(after[k]["body"]["errors"] for k in keys)
         lines.append(
             f"| {name} | {len(keys)} | {_format_rate(before_errors, chars)} | {_format_rate(after_errors, chars)} |"
         )
@@ -503,7 +503,8 @@ def _format_differences(gold: str, hypothesis: str) -> str:
                                                              autojunk=False).get_opcodes():
         if operation != "equal":
             differences.append(
-                f"{operation:7} {gold_text[max(i0 - 20, 0):i0]}[{gold_text[i0:i1]}]{gold_text[i1:i1 + 20]}  ->  [{hypothesis_text[j0:j1]}]"
+                f"{operation:7} {gold_text[max(i0 - 20, 0):i0]}[{gold_text[i0:i1]}]{gold_text[i1:i1 + 20]}  "
+                f"->  [{hypothesis_text[j0:j1]}]"
             )
     return "\n".join(differences)
 

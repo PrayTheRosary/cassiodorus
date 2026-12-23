@@ -107,8 +107,8 @@ def find_unread_areas(ink: np.ndarray, lines: list[Line], line_height: float | N
     side_margin, areas = max(int(AREA_SIDE_MARGIN_LINE_HEIGHTS * line_height), AREA_MARGIN_PX), []
     for area_idx in np.flatnonzero(np.bincount(area_of_letter, minlength=count) >= MIN_AREA_LETTERS):
         area_letters = letter_boxes[is_unread][area_of_letter == area_idx]
-        x0, y0 = max(int(area_letters[:, 0].min()) - side_margin,
-                     0), max(int(area_letters[:, 1].min()) - AREA_MARGIN_PX, 0)
+        x0 = max(int(area_letters[:, 0].min()) - side_margin, 0)
+        y0 = max(int(area_letters[:, 1].min()) - AREA_MARGIN_PX, 0)
         x1 = min(int((area_letters[:, 0] + area_letters[:, 2]).max()) + side_margin, width)
         y1 = min(int((area_letters[:, 1] + area_letters[:, 3]).max()) + AREA_MARGIN_PX, height)
         areas.append(Box(x0, y0, x1 - x0, y1 - y0))

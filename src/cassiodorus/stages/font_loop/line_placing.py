@@ -204,13 +204,11 @@ class _LetterFaces(RenderedFaces):
         self._steps: dict[tuple[str, str, str], float] = {}
 
     def letter(self, style: str, text: str) -> tuple[np.ndarray, int]:
-        """The letter's ink (0 to 1) at X_HEIGHT_PX pixels per x-height on the rows compared, and its first column's place
-        from the origin."""
+        """The letter's ink (0 to 1) at X_HEIGHT_PX pixels per x-height on the rows compared, and its first column's
+        place from the origin."""
         if (style, text) not in self._drawn:
-            font, row_count = self.font(style,
-                                        round(X_HEIGHT_PX / XHEIGHT_EM)), round((COMPARED_ABOVE_X_HEIGHTS
-                                                                                 + COMPARED_BELOW_X_HEIGHTS)
-                                                                                * X_HEIGHT_PX)
+            font = self.font(style, round(X_HEIGHT_PX / XHEIGHT_EM))
+            row_count = round((COMPARED_ABOVE_X_HEIGHTS + COMPARED_BELOW_X_HEIGHTS) * X_HEIGHT_PX)
             image = Image.new("L", (int(font.getlength(text)) + 4 * X_HEIGHT_PX, row_count), 0)
             ImageDraw.Draw(image).text((2 * X_HEIGHT_PX, round(COMPARED_ABOVE_X_HEIGHTS * X_HEIGHT_PX)), text,
                                        font=font, fill=255, anchor="ls")
@@ -422,8 +420,8 @@ def _place_line_once(gray: np.ndarray, type_line: _TypeLine, faces: _LetterFaces
     strip, left, measured_drops = line_strip
     strip = _even_out_ink(strip, left, type_line)
     scale = type_line.xh / X_HEIGHT_PX
-    letters, stretch = [faces.letter(u.style, u.text) for u in type_line.units], _measure_heading_stretch(type_line,
-                                                                                                          faces)
+    letters = [faces.letter(u.style, u.text) for u in type_line.units]
+    stretch = _measure_heading_stretch(type_line, faces)
     # from a letter's place to that of one set narrower or wider about the same middle
     middle_shifts = np.array([(first + ink.shape[1] / 2) * (1 - stretch) for ink, first in letters])
     letters = [_stretch_letter(letter, stretch) for letter in letters]
@@ -470,11 +468,9 @@ def _place_line_once(gray: np.ndarray, type_line: _TypeLine, faces: _LetterFaces
     page_places: list[float | None] = [None] * len(type_line.units)
     for (word_start, word_end), box in zip(pairwise(word_bounds), type_line.boxes, strict=True):
         word_slice = slice(word_start, word_end)
-        total_ink, explained_before, new_places = (
-            float(full_ink[word_slice].sum()),
-            _sum_explained_ink(gains[word_slice], starts[word_slice], measured_places[word_slice]),
-            None,
-        )
+        total_ink = float(full_ink[word_slice].sum())
+        explained_before = _sum_explained_ink(gains[word_slice], starts[word_slice], measured_places[word_slice])
+        new_places = None
         if (is_other_type
             or np.abs(peaks[word_slice] - measured_places[word_slice]).max() > MAX_AGREEING_SHIFT_X_HEIGHTS
             * X_HEIGHT_PX):
@@ -530,9 +526,9 @@ def _place_line_once(gray: np.ndarray, type_line: _TypeLine, faces: _LetterFaces
 
 
 def _extract_line_strip(gray: np.ndarray, type_line: _TypeLine) -> tuple[np.ndarray, float, np.ndarray] | None:
-    """The line's ink (0 to 1) at X_HEIGHT_PX pixels per x-height with its baseline level, MAX_WORD_DROP_X_HEIGHTS x-heights more
-    above and below than are compared; the page x of its first column; and how many rows below its baseline each letter
-    stands. None when the page shows too little of it."""
+    """The line's ink (0 to 1) at X_HEIGHT_PX pixels per x-height with its baseline level, MAX_WORD_DROP_X_HEIGHTS
+    x-heights more above and below than are compared; the page x of its first column; and how many rows below its
+    baseline each letter stands. None when the page shows too little of it."""
     scale, margin = type_line.xh / X_HEIGHT_PX, (LETTER_REACH_X_HEIGHTS + 1) * type_line.xh
     x = np.array([u.origin for u in type_line.units])
     y = np.array([u.baseline for u in type_line.units])
@@ -540,10 +536,8 @@ def _extract_line_strip(gray: np.ndarray, type_line: _TypeLine) -> tuple[np.ndar
     intercept = float(np.median(y - slope * x))
     left = min(type_line.line_span[0], float(x.min())) - margin
     width = round((max(type_line.line_span[1], float(x.max())) + margin - left) / scale)
-    above, below = (
-        COMPARED_ABOVE_X_HEIGHTS + MAX_WORD_DROP_X_HEIGHTS,
-        COMPARED_BELOW_X_HEIGHTS + MAX_WORD_DROP_X_HEIGHTS,
-    )
+    above = COMPARED_ABOVE_X_HEIGHTS + MAX_WORD_DROP_X_HEIGHTS
+    below = COMPARED_BELOW_X_HEIGHTS + MAX_WORD_DROP_X_HEIGHTS
     y0 = max(int(min(intercept + slope * left,
                      intercept + slope * (left + width * scale)) - (above + 1) * type_line.xh), 0)
     y1 = int(max(intercept + slope * left, intercept + slope * (left + width * scale)) + (below + 1) * type_line.xh)

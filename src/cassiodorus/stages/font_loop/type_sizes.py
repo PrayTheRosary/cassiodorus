@@ -243,8 +243,8 @@ def _find_small_letter_heights(line: Line) -> list[int]:
     """The heights of a line's small letters in page pixels; none when its tall letters are hardly taller: then the
     boxes are not the letters' but the line's."""
     glyphs = [g for w in line.words for g in _select_own_boxes(w)]
-    small_heights, tall_heights = [g.box.h for g in glyphs if g.text in SMALL_LETTERS], [g.box.h for g in glyphs
-                                                                                         if g.text in TALL_LETTERS]
+    small_heights = [g.box.h for g in glyphs if g.text in SMALL_LETTERS]
+    tall_heights = [g.box.h for g in glyphs if g.text in TALL_LETTERS]
     return (small_heights if small_heights
             and (not tall_heights
                  or statistics.median(tall_heights) >= MIN_TALL_TO_SMALL_RATIO * statistics.median(small_heights))

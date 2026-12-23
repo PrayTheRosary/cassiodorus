@@ -247,9 +247,8 @@ def _join_designs(found_designs: list[Design]) -> list[Design]:
         if (print_counts[i], j) < (print_counts[j], i):
             i, j = j, i  # the design with fewer prints joins the other
         one, other = remaining[i], remaining[j]
-        views, ink_views = _shift_picture(other.total.reshape(PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX)), _shift_picture(
-            other.ink.reshape(PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX)
-        )
+        views = _shift_picture(other.total.reshape(PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX))
+        ink_views = _shift_picture(other.ink.reshape(PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX))
         view_idx = int(np.argmax(views @ one.total))
         if np.abs(_measure_spot_ink(ink_views[view_idx]) / print_counts[j] - _measure_spot_ink(one.ink)
                   / print_counts[i]).max() > MAX_SPOT_INK_DIFFERENCE_SHARE:
@@ -358,7 +357,3 @@ def _measure_spot_ink(picture: np.ndarray) -> np.ndarray:
     """The share of ink in the spot around each pixel."""
     return cv2.blur(picture.reshape(PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX), (SPOT_SIDE_PX, SPOT_SIDE_PX),
                     borderType=cv2.BORDER_CONSTANT)
-
-
-def _normalize_picture(picture: np.ndarray) -> np.ndarray:
-    return picture / max(float(np.linalg.norm(picture)), 1e-6)

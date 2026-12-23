@@ -31,8 +31,7 @@ from fontTools.ttLib.scaleUpem import scale_upem
 
 from cassiodorus.shared.model import ALTERNATE_CODE_POINT_OFFSET
 
-# font sizes between the lines of a column at most, and between columns at least
-MAX_LINE_DISTANCE_FONT_SIZES, MIN_COLUMN_DISTANCE_FONT_SIZES = 1.5, 0.7
+MAX_LINE_DISTANCE_FONT_SIZES = 1.5  # font sizes between the lines of a column at most
 LETTER_SPACING_STEP_EM = 0.02  # em: letterspaced faces are made for multiples of it
 # em above and below the baseline that a selected line is colored
 SELECTION_ASCENT_EM, SELECTION_DESCENT_EM = 0.75, 0.25
@@ -109,7 +108,8 @@ class Faces:
         self._file_names: dict[tuple[str, int], str] = {}  # (font, steps wider) -> its file's name
 
     def get_file_and_options(self, path: Path, steps: int = 0) -> tuple[str, str]:
-        """The file of this font with its letters so many `LETTER_SPACING_STEP_EM` farther apart, and fontspec's options for it."""
+        """The file of this font with its letters so many `LETTER_SPACING_STEP_EM` farther apart, and
+        fontspec's options for it."""
         if self.folder is None:
             return path.name, f"Path={path.parent}/" + (f",LetterSpace={100 * steps * LETTER_SPACING_STEP_EM:.0f}"
                                                         if steps else "")

@@ -29,7 +29,7 @@ class AssetCropper:
     def __init__(self) -> None:
         self._last: tuple[Path, int, np.ndarray] | None = None
 
-    def crop(self, page: Page, box_xywh: tuple[int, int, int, int], dest: Path, workspace: Workspace,
+    def crop(self, page: Page, box_xywh: tuple[int, int, int, int], destination: Path, workspace: Workspace,
              print_only: bool = False) -> Path:
         """print_only: the box holds print on paper, not a picture whose light parts have tones of their own."""
         image = self._load_page_image(page, workspace)
@@ -41,11 +41,11 @@ class AssetCropper:
         part = image[y0:y1, x0:x1]
         if print_only and part.ndim == 3:
             part = _whiten_paper(part)  # its own corner of the page may be darker than the page's paper
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(dest), part)
-        return dest
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(destination), part)
+        return destination
 
-    def clear(self, layer: Path, boxes: list[Box], dest: Path) -> Path | None:
+    def clear(self, layer: Path, boxes: list[Box], destination: Path) -> Path | None:
         """The layer without its pieces of ink that lie in one of the boxes (in its own pixels): the drop caps that are
         set as text. None when nothing is left of it."""
         image = cv2.imread(str(layer), cv2.IMREAD_UNCHANGED)
@@ -59,11 +59,11 @@ class AssetCropper:
         if not (alpha[~is_removed[labels]]).any():
             return None
         image[is_removed[labels]] = (255, 255, 255, 0)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(dest), image)
-        return dest
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(destination), image)
+        return destination
 
-    def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], dest: Path,
+    def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], destination: Path,
                     workspace: Workspace) -> Path | None:
         """A transparent layer of the page (stage 3's decoration, in gray) with the page's colors under its
         transparency; None when the page or the layer has no such thing."""
@@ -72,10 +72,10 @@ class AssetCropper:
         crop = image[max(y, 0):y + h, max(x, 0):x + w]
         if image.ndim != 3 or mask is None or mask.ndim != 3 or mask.shape[2] != 4 or crop.shape[:2] != mask.shape[:2]:
             return None
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        destination.parent.mkdir(parents=True, exist_ok=True)
         colors = np.where(mask[..., 3:] > 0, crop, 255).astype(np.uint8)  # the page under the rest would weigh 9 MB
-        cv2.imwrite(str(dest), np.dstack((colors, mask[..., 3])))
-        return dest
+        cv2.imwrite(str(destination), np.dstack((colors, mask[..., 3])))
+        return destination
 
     def _load_page_image(self, page: Page, workspace: Workspace) -> np.ndarray:
         if self._last is None or self._last[:2] != (workspace.root, page.index):

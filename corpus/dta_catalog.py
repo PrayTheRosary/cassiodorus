@@ -101,10 +101,5 @@ def extract_text(element) -> str:
     return " ".join("".join(element.itertext()).split()) if element is not None else ""
 
 
-def find_first(root, path: str):
-    return root.find(path.replace("/", "/" + CMDI_NAMESPACE).replace(".//", ".//" + CMDI_NAMESPACE, 1)
-                     if path.startswith(".//") else path)
-
-
 if __name__ == "__main__":
     main()

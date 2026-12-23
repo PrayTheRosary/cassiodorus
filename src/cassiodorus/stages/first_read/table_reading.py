@@ -551,10 +551,8 @@ def _fit_row_baseline(table_print: _TablePrint, row: list[list[int]], box: Box, 
         feet = max((int(table_print.pieces[i, 1] + table_print.pieces[i, 3]) for entry in row for i in entry),
                    default=box.bottom)
         return Baseline(((box.x, feet), (box.right, feet)))
-    x, feet = (
-        table_print.pieces[letters, 0] + table_print.pieces[letters, 2] / 2,
-        table_print.pieces[letters, 1] + table_print.pieces[letters, 3],
-    )
+    x = table_print.pieces[letters, 0] + table_print.pieces[letters, 2] / 2
+    feet = table_print.pieces[letters, 1] + table_print.pieces[letters, 3]
     slope, start = 0.0, float(np.median(feet))
     for _ in range(3):  # letters with descenders fall out
         is_near = np.abs(feet - start - slope * x) <= 0.12 * line_height

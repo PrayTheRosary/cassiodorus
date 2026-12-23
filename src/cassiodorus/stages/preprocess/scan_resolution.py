@@ -50,7 +50,8 @@ def correct_resolutions(pages: list[Page], workspace: Workspace, workers: int,
         dpi = round(estimate_dpi(letter_height_px, page_height_px))
         return (
             [replace(page, dpi=float(dpi)) for page in pages],
-            f"the scan claims {claimed_dpi:.0f} dpi, which would make its pages {page_height_px / claimed_dpi:.0f} inches high: "
+            f"the scan claims {claimed_dpi:.0f} dpi, which would make its pages "
+            f"{page_height_px / claimed_dpi:.0f} inches high: "
             f"taken as {dpi} dpi (state the true one with preprocess.dpi)",
         )
     corrected_pages = [replace(p, dpi=claimed_dpi) if max(p.height,

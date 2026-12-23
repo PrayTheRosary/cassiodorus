@@ -1,8 +1,8 @@
 """Fête (a page-level text recognizer, Zenodo 24602222) as a long-lived process: run by the Kraken environment's Python
 (python -I), not imported by Cassiodorus. It imports nothing from Cassiodorus.
 
-Started with a model path, a device (cpu, cuda:0, mps) and a number of threads, it loads the model once, then reads one JSON
-job per stdin line:
+Started with a model path, a device (cpu, cuda:0, mps) and a number of threads, it loads the model once, then reads one
+JSON job per stdin line:
   {"image": path, "language": ISO 639-3 code or "und", "lines": [{"id": str, "box": [x0, y0, x1, y1]}]}
 and writes one JSON line back:
   {"lines": {id: {"text": str, "confidences": [float]}}}

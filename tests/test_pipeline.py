@@ -125,7 +125,7 @@ class Labeler:
         self.rescripted = iter(rescripted)
         self.seen_fonts: list[int] = []
 
-    def assign(self, book, fonts, policy, ws):
+    def assign(self, book, fonts, policy, workspace):
         self.seen_fonts.append(len(fonts))
         return LabelChanges([TextStyle("s0")], restyled=0, rescripted=next(self.rescripted, []))
 
@@ -136,13 +136,13 @@ class Glyphs:
     def __init__(self, unsettled: int = 0):
         self.unsettled, self.seen = unsettled, []
 
-    def refine(self, book, fonts, matches, iteration, ws):
+    def refine(self, book, fonts, matches, iteration, workspace):
         self.seen.append((iteration, len(fonts), len(matches)))
         return ClusterChanges(3, moved=2 if iteration <= self.unsettled else 0)
 
 
 class Builder:
-    def build(self, book, style, iteration, ws):
+    def build(self, book, style, iteration, workspace):
         return Font(f"f{iteration}", "Rebuilt", iteration=iteration)
 
 
@@ -153,7 +153,7 @@ class ScriptedComparer:
         self.scores = iter(scores)
         self.value = next(self.scores)
 
-    def compare(self, page, line, fonts, ws):
+    def compare(self, page, line, fonts, workspace):
         return LineMatch(line.id, self.value)
 
 
@@ -161,7 +161,7 @@ class ScriptedCorrector:
     def __init__(self, comparer, corrections):
         self.comparer, self.corrections = comparer, corrections
 
-    def correct(self, book, matches, ws):
+    def correct(self, book, matches, workspace):
         self.comparer.value = next(self.comparer.scores, 1.0)
         return self.corrections
 

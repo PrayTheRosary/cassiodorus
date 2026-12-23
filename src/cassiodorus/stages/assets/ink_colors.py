@@ -222,8 +222,8 @@ def _choose_word_inks(inks: np.ndarray, weight: np.ndarray, ink_count: int) -> t
         weight_after = ink_totals - weight_before[change_idx]
         explained = weight_before[change_idx].max() + weight_after.max() - INK_CHANGE_COST_SHARE * ink_totals.sum()
         if explained > best_explained:
-            best, best_explained = (int(weight_before[change_idx].argmax()), change_idx,
-                                    int(weight_after.argmax())), explained
+            best = (int(weight_before[change_idx].argmax()), change_idx, int(weight_after.argmax()))
+            best_explained = explained
     return best
 
 

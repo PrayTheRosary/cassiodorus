@@ -59,7 +59,8 @@ def train(sources: list[Path], base: Path, name: str, out_dir: Path, iterations:
     book_lines, lacking_count = make_lstmf(sources, chars, work, workers, typeface, max_cer, per_book)
     with log_file.open("a") as f:
         f.write(
-            f"{len(book_lines)} lines from {len({b for b, _ in book_lines})} books; {lacking_count} left out for characters "
+            f"{len(book_lines)} lines from {len({b for b, _ in book_lines})} books; "
+            f"{lacking_count} left out for characters "
             f"{base.name} lacks\n"
         )
     if not book_lines:

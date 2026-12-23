@@ -264,7 +264,7 @@ class Page:
     regions: list[Region] = field(default_factory=list)
     lean: tuple[float, ...] = ()  # degrees its lines still leaned by after that, at even distances from the top of
     # the page to the bottom, before the cleaned images were straightened; () = they did not
-    curl: tuple[float, ...] = ()  # pixels by which the print then stood too low at even distances across the page, before
+    curl: tuple[float, ...] = ()  # pixels by which the print then stood too low at even distances across the page,
     # its curled line ends were straightened; () = they were straight
     initials: list[Initial] = field(default_factory=list)  # its drop caps of known letter
     rules: list[Rule] = field(default_factory=list)  # its straight printed lines, drawn as such

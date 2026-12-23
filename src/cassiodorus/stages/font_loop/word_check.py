@@ -30,7 +30,6 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -366,11 +365,10 @@ def _measure_distances(gray: np.ndarray, doubtful_word: _DoubtfulWord, faces: _W
 
 
 def _extract_word_scan(gray: np.ndarray, doubtful_word: _DoubtfulWord) -> tuple[np.ndarray, int] | None:
-    """The word's ink on the page (0 to 1, at X_HEIGHT_PX pixels per x-height) and the row of its baseline; None when the
-    page shows too little of it."""
-    y0, y1 = round(doubtful_word.baseline - COMPARED_ABOVE_X_HEIGHTS * doubtful_word.xh), round(
-        doubtful_word.baseline + COMPARED_BELOW_X_HEIGHTS * doubtful_word.xh
-    )
+    """The word's ink on the page (0 to 1, at X_HEIGHT_PX pixels per x-height) and the row of its baseline; None when
+    the page shows too little of it."""
+    y0 = round(doubtful_word.baseline - COMPARED_ABOVE_X_HEIGHTS * doubtful_word.xh)
+    y1 = round(doubtful_word.baseline + COMPARED_BELOW_X_HEIGHTS * doubtful_word.xh)
     if y0 < 0 or y1 > gray.shape[0]:
         return None
     line_gray = gray[y0:y1, max(doubtful_word.line[0], 0):doubtful_word.line[1]]
@@ -424,8 +422,8 @@ def _measure_distance(drawn: np.ndarray, scan: np.ndarray) -> float:
         costs[3] = column_distances[0, 1] + COLUMN_SHIFT_COST
     for drawn_column in range(1, drawn_width):
         expected_column = drawn_column * (scan_width - 1) / (drawn_width - 1)
-        first_column, end_column = max(int(expected_column - max_shift), 0), min(int(expected_column + max_shift) + 2,
-                                                                                 scan_width)
+        first_column = max(int(expected_column - max_shift), 0)
+        end_column = min(int(expected_column + max_shift) + 2, scan_width)
         next_costs = np.full(scan_width + 2, np.inf)
         next_costs[first_column + 2:end_column + 2] = column_distances[drawn_column,
                                                                        first_column:end_column] + np.minimum(

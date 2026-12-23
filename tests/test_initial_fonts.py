@@ -120,7 +120,7 @@ class OutputTest(unittest.TestCase):
 
     def test_a_red_initial_is_set_in_red_before_its_line(self):
         with tempfile.TemporaryDirectory() as d:
-            ws = Workspace(Path(d))
+            workspace = Workspace(Path(d))
             image = np.full((900, 1000, 3), (190, 220, 232), np.uint8)
             words, initials = [], []
             for n in range(30):  # words of black strokes, and red initials left of every line
@@ -139,7 +139,7 @@ class OutputTest(unittest.TestCase):
             page = Page(0, 1000, 900, 300.0, PageImages("m.png", bilevel="b.png"), initials=initials,
                         regions=[Region("r", RegionType.TEXT, Box(200, 60, 760, 700), lines, 0)])
             book = find_inks(Book("b", "", "", pages=[page], styles=[TextStyle("s0"), TextStyle("initials0", "f1", 40.0)],
-                                  fonts=[Font("f1", "I", path="i.otf")]), ws)
+                                  fonts=[Font("f1", "I", path="i.otf")]), workspace)
             (Path(d) / "i.otf").touch()
             self.assertEqual({i.letter.ink for i in book.pages[0].initials}, {"ink1"})
             self.assertEqual(build_book_from_dict(convert_book_to_dict(book)), book)

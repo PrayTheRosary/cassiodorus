@@ -85,7 +85,9 @@ class FurnitureRules:
 def mark_furniture(page: Page, top: float | None = None, has_capital_headers: bool = False,
                    header_heights: list[float] | None = None) -> tuple[Page, int]:
     """The page with furniture lines moved into regions of their own, typed; and how many lines were moved.
-    top: where the book's pages usually begin (`measure_book_top`); has_capital_headers: the book's headers are in capitals; header_heights: the heights at which its pages have them (`_find_header_heights`)."""
+    top: where the book's pages usually begin (`measure_book_top`); has_capital_headers: the book's headers are in
+    capitals;
+    header_heights: the heights at which its pages have them (`_find_header_heights`)."""
     text_regions = _list_text_regions(page)
     text_line_ids = {ln.id for r in text_regions for ln in r.lines}
     found = {i: kind for i, kind in _find_furniture_lines(_list_text_lines(page), page.height, top, has_capital_headers,

@@ -126,9 +126,9 @@ def _measure_misfits(gaps: list[np.ndarray], letterspacing: list[float], lines: 
         deviations = np.concatenate([gaps[n] - letterspacing[n] for n in line])
         deviations = np.abs(deviations[np.isfinite(deviations)])
         if len(deviations) >= LINE_SPACING_WEIGHT_STEPS:
-            fitting_deviation, line_deviation = max(FITTING_DEVIATION_X_HEIGHTS_PX[0],
-                                                    FITTING_DEVIATION_X_HEIGHTS_PX[1]
-                                                    / xheights[line[0]]), 1.48 * float(np.median(deviations))
+            fitting_deviation = max(FITTING_DEVIATION_X_HEIGHTS_PX[0],
+                                    FITTING_DEVIATION_X_HEIGHTS_PX[1] / xheights[line[0]])
+            line_deviation = 1.48 * float(np.median(deviations))
             for word_idx in line:
                 misfits[word_idx] = min(max(line_deviation / fitting_deviation, 1.0), MAX_MISFIT_RATIO)
     return misfits
@@ -149,8 +149,9 @@ def _correct_places(places: np.ndarray, steps: np.ndarray, misfit: np.ndarray) -
     advanced = np.concatenate([np.zeros((word_count, 1)), np.cumsum(known_steps, axis=1)], axis=1)
     expected_places = advanced + np.nanmedian(np.where(is_known, known_places - advanced, np.nan), axis=1,
                                               keepdims=True)
-    matrix, k, d = np.zeros((word_count, letter_count,
-                             letter_count)), np.arange(letter_count - 1), np.arange(letter_count)
+    matrix = np.zeros((word_count, letter_count, letter_count))
+    k = np.arange(letter_count - 1)
+    d = np.arange(letter_count)
     matrix[:, d, d] += weights
     matrix[:, k, k] += link_weights
     matrix[:, k + 1, k + 1] += link_weights
@@ -179,8 +180,9 @@ def _find_well_measured(places: np.ndarray, steps: np.ndarray, tolerance: np.nda
             is_better = is_known[:, i] & is_known[:, j] & (is_unlinked
                                                            | (widening >= -tolerance)) & (totals > best_totals[:, j])
             best_totals[is_better, j], previous_letters[is_better, j] = totals[is_better], i
-    is_well_measured, letter_idxs, word_idxs = np.zeros((word_count, letter_count),
-                                                        bool), best_totals.argmax(axis=1), np.arange(word_count)
+    is_well_measured = np.zeros((word_count, letter_count), bool)
+    letter_idxs = best_totals.argmax(axis=1)
+    word_idxs = np.arange(word_count)
     while (is_tracing := letter_idxs >= 0).any():
         is_well_measured[word_idxs[is_tracing], letter_idxs[is_tracing]] = True
         letter_idxs = np.where(is_tracing, previous_letters[word_idxs, letter_idxs], -1)

@@ -17,13 +17,13 @@ CMDS = FontCommands(Book("b", "", "", styles=[TextStyle("s0", "f0")], fonts=[Fon
 class _Font:
     """Capitals 0.7 em high, small letters as high as their x-height; all have ink 0.6 em wide after 0.05 em."""
 
-    def has(self, ch: str) -> bool:
-        return ch.isalpha()
+    def has(self, letter: str) -> bool:
+        return letter.isalpha()
 
-    def height(self, ch: str) -> float:
-        return 0.7 if ch.isupper() else XHEIGHT_EM
+    def height(self, letter: str) -> float:
+        return 0.7 if letter.isupper() else XHEIGHT_EM
 
-    def width(self, ch: str) -> float:
+    def width(self, letter: str) -> float:
         return 0.6
 
     def left(self, text: str) -> float:
