@@ -127,6 +127,9 @@ class SecondReadingTest(unittest.TestCase):
         self.assertEqual(fit("n hodierna")[1], set())  # one letter may be the drop cap
         self.assertEqual(fit("nos hodierna", height=60)[1], set())  # no letters of this line's
         self.assertEqual(fit("nos hodierna", letters=[(294, 5)])[1], set())  # too narrow for three
+        specks = [(x, 2) for x in range(230, 256, 6)]  # of a drop cap or a picture; one among the letters is theirs
+        xs, taken = fit("nos hodierna", 3, [*letters, *specks, (269, 2)])
+        self.assertEqual((xs[0], len(taken)), (258, 4))
         self.assertEqual(fit("hodierna")[1], set())
 
     def test_letters_found_among_the_decoration_leave_its_image(self):
@@ -138,8 +141,9 @@ class SecondReadingTest(unittest.TestCase):
             # its ink, of which the image shows a pixel more: two letters, and a stem of the vine that all but touches one
             decoration[21:39, 71:89] = decoration[21:39, 151:168] = decoration[21:60, 169:179] = True
             loose = LooseInk(np.zeros_like(decoration), [], decoration, 20)
-            self.assertEqual(loose.claim_decoration_beside(Box(180, 20, 50, 20), 180, True, 20, 20, True, 10),
-                             (151, 180))
+            span, piece_idxs = loose.find_decoration_beside(Box(180, 20, 50, 20), 180, True, 20, 20, True, 10)
+            self.assertEqual(span, (151, 180))
+            loose.letters_in_decoration.update(piece_idxs)
             loose.clear_letters_from(Region("p0-decoration", RegionType.FIGURE, Box(50, 10, 200, 50),
                                             fallback_image="layer.png"), Path(folder))
             shown = cv2.imread(f"{folder}/layer.png", cv2.IMREAD_UNCHANGED)[..., 3] > 0

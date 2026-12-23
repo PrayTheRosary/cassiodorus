@@ -419,8 +419,11 @@ def _find_letter_room(letter_count: int, own_box: Box | None, before: _Letter | 
     min_width = MIN_LOOSE_INK_LETTER_WIDTHS * usual_letter_width * letter_count
     if (letter_count >= MIN_LETTERS_IN_DECORATION
             and own_width + (loose_span[1] - loose_span[0] if loose_span else 0) < min_width):
-        loose_span = loose.claim_decoration_beside(*place, min_width - own_width,
-                                                   after.box.x if before and after else None) or loose_span
+        found_letters = loose.find_decoration_beside(*place, min_width - own_width,
+                                                     after.box.x if before and after else None)
+        if found_letters:
+            loose_span, piece_idxs = found_letters
+            loose.letters_in_decoration.update(piece_idxs)
     if own_box is not None:
         return ((min(own_box.x, loose_span[0]), max(own_box.right, loose_span[1]))
                 if loose_span else (own_box.x, own_box.right))

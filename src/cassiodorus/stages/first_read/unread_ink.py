@@ -24,6 +24,7 @@ MAX_WORD_GAP_LINE_HEIGHTS = 1.0  # ...and between two words of a line
 MIN_COLUMN_INK_PX = 2  # ink pixels of a column that make it a letter's; a single one is dust
 MAX_LETTERS_WIDTH_RATIO = 1.8  # times the width that so many letters usually have, at most
 MAX_LETTER_HEIGHT_LINE_HEIGHTS = 1.3  # of a piece of decoration that may be a letter: times its line's height, or usual
+MIN_LETTER_INK_SQUARE_LINE_HEIGHTS = 0.02  # ink of a full stop, at least, in squares of the usual line height
 LAYER_EDGE_PX = 2  # pixels around ink that a layer shows with it
 DECORATION_ID_SUFFIX = "-decoration"  # of the region with a page's decoration
 
@@ -57,11 +58,11 @@ class LooseInk:
                                      *((edge - reach, edge) if is_leftward else (edge, edge + reach)))
         return _join_runs(runs, edge, is_leftward, reach, line_height, has_spaces)
 
-    def claim_decoration_beside(self, line_box: Box, edge: int, is_leftward: bool, letters_width: float,
-                                line_height: float, has_spaces: bool, min_width: float,
-                                limit: int | None = None) -> tuple[int, int] | None:
-        """The same in the page's decoration, of pieces that stand in the line like its letters, and not beyond the
-        limit to the right. When they are at least so wide together they are letters, and no decoration any more."""
+    def find_decoration_beside(self, line_box: Box, edge: int, is_leftward: bool, letters_width: float,
+                               line_height: float, has_spaces: bool, min_width: float,
+                               limit: int | None = None) -> tuple[tuple[int, int], list[int]] | None:
+        """The same in the page's decoration, of pieces that stand in the line like its letters, are at least so wide
+        together and not beyond the limit to the right; and which pieces those are."""
         if self._decoration_labels is None:
             return None
         x, y, w, h = self._decoration_stats[:, :4].T
@@ -75,13 +76,16 @@ class LooseInk:
             is_letter &= x + w <= limit
         is_letter[0] = False  # the paper
         is_letter[list(self.letters_in_decoration)] = False
-        piece_idxs = np.flatnonzero(is_letter)
-        span = _join_runs(_merge_runs(sorted((int(x[i]), int(x[i] + w[i])) for i in piece_idxs)), edge, is_leftward,
-                          reach, line_height, has_spaces)
+        is_speck = self._decoration_stats[:, 4] < MIN_LETTER_INK_SQUARE_LINE_HEIGHTS * self.usual_line_height ** 2
+        runs = _merge_runs(sorted((int(x[i]), int(x[i] + w[i])) for i in np.flatnonzero(is_letter & ~is_speck)))
+        span = _join_runs(runs, edge, is_leftward, reach, line_height, has_spaces)
         if span is None or span[1] - span[0] < min_width:
             return None
-        self.letters_in_decoration.update(int(i) for i in piece_idxs if x[i] >= span[0] and x[i] + w[i] <= span[1])
-        return span
+        return span, np.flatnonzero(is_letter & (x >= span[0]) & (x + w <= span[1])).tolist()
+
+    def draw_decoration(self, piece_idxs: list[int]) -> np.ndarray:
+        """Where on the page these pieces of its decoration have ink."""
+        return np.isin(self._decoration_labels, piece_idxs) if piece_idxs else np.zeros(self.ink.shape, bool)
 
     def clear_letters_from(self, region: Region, root: Path) -> None:
         """Takes the letters found in the decoration out of its image."""
