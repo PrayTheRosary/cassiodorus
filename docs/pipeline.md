@@ -1167,6 +1167,17 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   exit code 3. The check sees the page as stage 1 left it, so it cannot tell when the clean-up there took print away,
   and it does not judge whether words were read right.
 
+**Corrections** (`stages/emit/corrections.py`). Up to here the book model says where things stand on the scan. The LaTeX is
+made from a copy in which small faults of the press and the scan are mended, as the Scope section asks. So far these are
+the printed rules. Each is measured again in the gray image, by the darkness across it: in the black-and-white one a
+hairline is two or three pixels thick, and the frame of the 1852 Missale came out twice as heavy as printed. Rules that ran
+together there become two again, pieces of a worn rule are joined, those within 1.5° of level or upright are made so,
+corners are closed, the two halves of a double rule end together, and thicknesses that lie close together are made one.
+Of the Missale's 19,201 rules 10,667 were off level by more than 0.25 pt, by 5 pt at most, and none is now; the usual
+thickness goes from 0.62 to 0.32 pt; and ends of double rules lie more than half a point apart in 13% instead of 72%.
+It takes 15 s for 825 pages. ALTO and the check of the ink keep the scan's places. Still to come: page sizes and margins, the
+left edges and leading of text, a list of the corrections in the report, and a check of the finished PDF.
+
 ## Measuring
 
 Every `cassiodorus run` writes each stage's time and peak memory to `run.log` in its work folder. Run a
