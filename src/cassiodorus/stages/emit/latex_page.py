@@ -351,7 +351,7 @@ def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, st
 
 def _stretched(word: Word, units: list[tuple[float, str, float | None, str | None]], stretch: float, size: float,
                dpi: float, font_cmds: dict[str, str]) -> list[tuple[float, str, float | None, str | None]]:
-    """The word's units made so many times as wide, each glyph in the middle of its print."""
+    """The word's units made so many times as wide, each glyph about the middle of where it was measured."""
     first, _ = _word_fonts(word, font_cmds)
     out = []
     for g, (origin, text, baseline, ink) in zip((g for g in word.glyphs if g.origin is not None), units):
@@ -359,8 +359,7 @@ def _stretched(word: Word, units: list[tuple[float, str, float | None, str | Non
         char = (g.variant and alternate(char)) or char
         width = _bearings(first).width(char) if len(char) == 1 else None
         if width:
-            middle = (_bearings(first).left(char) + width / 2) * size * stretch
-            origin = g.box.x + g.box.w / 2 - middle * dpi / 72
+            origin += (_bearings(first).left(char) + width / 2) * size * (1 - stretch) * dpi / 72
         out.append((origin, f"\\scalebox{{{stretch:.3f}}}[1]{{{text}}}", baseline, ink))
     return out
 

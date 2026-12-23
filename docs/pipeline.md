@@ -711,6 +711,9 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    A line whose letters explain less than three quarters of its ink is also set in the book's other sizes of the same
    type, and takes the one that explains at least 0.03 more: table entries and dates often measure a size too large.
    A line whose few letters told no size gets the one that explains three quarters of its ink ("V. Glória Patri.").
+   Headings in capitals are tried in the same way in each of the book's founts that has their letters, as wide as they
+   are printed; and a letter whose font has two shapes for it takes the one that explains more where it stands ("DOMINICA
+   XXI." with the X of the text's "xxi"). On those 60 pages headings went from 0.667 to 0.678.
    On 60 pages of the 1852 Missale 1,426 words moved, and the lines' ink IoU went from 0.714 to 0.720 (headings 0.569 →
    0.590, large type 0.582 → 0.614), 365 lines gaining more than 0.03 and none losing as much. It takes 10 s there.
 

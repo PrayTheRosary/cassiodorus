@@ -36,7 +36,8 @@ def _set(name: str, text: str, size: float, wide: float = 1.0, pitch: float = 0.
         glyphs = []
         for c in word:
             box = Box(round(x), 100, round(0.6 * size * wide), round(_Font().height(c) * size))
-            glyphs.append(Glyph(c, box, origin=x - 0.05 * size))
+            # measured by the middle of its print
+            glyphs.append(Glyph(c, box, origin=x + 0.3 * size * wide - 0.35 * size))
             x += pitch * size * wide
         words.append(Word(word, Box(glyphs[0].box.x, 100, glyphs[-1].box.right - glyphs[0].box.x, 70), glyphs=glyphs,
                           style_id="s0"))

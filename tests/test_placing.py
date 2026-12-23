@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -171,6 +172,32 @@ class PlaceLettersTest(unittest.TestCase):
                 self._place(book)
                 self.assertEqual({w.style_id for w in line.words}, {style})
                 self.assertAlmostEqual(line.x_height, XHEIGHT * EM * printed, delta=0.5)
+
+    def test_a_letter_takes_the_shape_that_fits(self):
+        book, _ = self._book([("Beatus", 60.0), ("xi.", 400.0)], {})
+        words = book.pages[0].regions[0].lines[0].words
+        words[1].text = "Xi."
+        words[1].glyphs[0].text = "X"  # read as a capital, and the font's first X is one; its second is a small x
+        both = {"X": "X", "\U000f0058": "x"}
+        real, has = placing._Faces.letter, placing._Faces.has
+        with (mock.patch.object(placing._Faces, "letter", lambda s, style, c: real(s, style, both.get(c, c))),
+              mock.patch.object(placing._Faces, "has", lambda s, style, c: has(s, style, both.get(c, c)))):
+            self._place(book)
+        self.assertEqual([g.variant for w in words for g in w.glyphs], [0] * 6 + [1, 0, 0])
+
+    def test_a_heading_is_tried_in_the_other_founts(self):
+        paths = dict.fromkeys(("s0", "c0"), str(Path(self._folder.name) / "font.ttf"))
+        faces = placing._Faces(paths)
+        book, _ = self._book([("DOMINICA", 60.0), ("XXI.", 500.0)], {})
+        line = book.pages[0].regions[0].lines[0]
+        book.pages[0].regions[0].lines.append(replace(line, words=[replace(w, style_id="c0") for w in line.words]))
+        ladder = placing._Ladder(book, faces)
+        row, _ = placing._row(line, "s0", faces, {})
+        (other, instead), = ladder.others(row)
+        self.assertEqual(({u.style for u in other.units}, other.xh, instead), ({"c0"}, row.xh, {"s0": "c0"}))
+        text, _ = self._book([("Dominica", 60.0)], {})
+        row, _ = placing._row(text.pages[0].regions[0].lines[0], "s0", faces, {})
+        self.assertEqual(list(ladder.others(row)), [])  # it comes in one size, and is no heading
 
     def test_a_size_without_the_lines_letters_is_not_tried(self):
         book, line = self._sized(0.75, 1.0)
