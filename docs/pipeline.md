@@ -567,6 +567,19 @@ entry, its row, its column, how many it spans, and its lines. The rules stay the
 their figures are no page or line numbers. ALTO has a `ComposedBlock` of type `table`, with a block for each entry named
 after its row and column. For LaTeX see stage 7. `--set first_read.tables=0` turns all of it off.
 
+### Pages that cannot be read (`first_read/unread_pages.py`)
+
+Handwriting is rendered as an image (Scope, above). The readers cannot tell it from print, but they fail at it: of a leaf
+written by hand most blocks become images for lack of confidence, and a few words between them are guessed. So when both
+readers are done, a page with at least half of its text's area unread becomes one image, of the whole page, without its
+guessed words, rules and drop caps, and the report says so. Thirteen of the fifteen handwritten leaves bound into the
+Missale of 1852 have 77 to 97% unread; of 1,429 benchmark pages none with a word on it has more than 30%, nor any printed
+page of the Missale but four leaves that are blank except for stamps and pencil. Blocks in a script without a reader do
+not count, or a Latin column beside a Greek one would be lost.
+
+Still missing: a leaf that was read by half (the Missale's handwritten index, page index 804, and 793, most of which
+passes for a picture) and single handwritten notes on a printed page.
+
 ### Print that nothing holds (`first_read/unclaimed_print.py`, on by default)
 
 Recognition drops print without saying so. On 937 dev pages 0.65% of the ink was in no word and no image: 2,552 pieces

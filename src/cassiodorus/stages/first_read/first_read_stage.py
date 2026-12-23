@@ -5,9 +5,9 @@ font loop revisits every one of these decisions. Blocks read with little confide
 their words are known (doubtful_blocks.py). Then printed decoration (rules, frames,
 ornaments, drop caps) is taken out of the text into an image layer per page (page_decoration.py; off with
 `--set decoration=0`). Tables are read entry by entry (table_reading.py; off with `--set first_read.tables=0`). Then a
-second reader reads the lines again (second_reading.py). Print that neither a word nor an image holds is read, or kept
-as an image (unclaimed_print.py; off with `--set first_read.leftovers=0`). Last, crosses are told from plus signs
-(daggers.py).
+second reader reads the lines again (second_reading.py). A page that is mostly unread even so, such as a handwritten
+leaf, is one image (unread_pages.py). Print that neither a word nor an image holds is read, or kept as an image
+(unclaimed_print.py; off with `--set first_read.leftovers=0`). Last, crosses are told from plus signs (daggers.py).
 """
 
 from __future__ import annotations
@@ -29,12 +29,12 @@ from .page_decoration import decorate_page, flag_decoration
 from .doubtful_blocks import MIN_DOUBTFUL_CONFIDENCE, settle_doubtful_blocks
 from .find_initials import Cap, assign_cap_letters
 from .unclaimed_print import claim_leftovers, flag_leftovers
+from .unread_pages import LOW_CONFIDENCE_REASON, keep_unread_pages_whole
 from .reader_routing import Router
 from .second_reading import read_again
 from .table_reading import read_tables, build_table_flags
 
 log = logging.getLogger(__name__)
-LOW_CONFIDENCE_REASON = "no backend read it with enough confidence"
 
 
 @stage(3, "first_read", "7", slots=("recognizers", "second_reader", "script_tagger", "judge"),
@@ -58,11 +58,15 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
             book, more_flags = _read_book_tables(book, router, environment, doubtful)
             flags += more_flags
     book, flags = _read_book_again(book, environment, doubtful, flags)
+    book, unread_page_flags = keep_unread_pages_whole(book)
+    flags += unread_page_flags
     if environment.tools.settings.get("first_read.leftovers", "1") == "1":
         book, more_flags = _claim_book_leftovers(book, router, environment)
         flags += more_flags
     book = read_daggers(book, environment.workspace, environment.workers)
     if is_decorated:  # once every word beside a drop cap is read
+        image_page_idxs = {flag.page for flag in unread_page_flags}
+        caps = [cap for cap in caps if cap.page not in image_page_idxs]
         book, more_flags = _letter_drop_caps(book, caps, dropped_count)
         flags += more_flags
     return add_flags(book, *flags)
