@@ -67,6 +67,17 @@ class DecorationTest(unittest.TestCase):
         ink = img[464:536, 290:680] < 128
         self.assertTrue((deco.mask[464:536, 290:680][ink] > 0).all())
 
+    def test_an_ornament_read_into_the_line_beside_it_is_no_letter_of_it(self):
+        for tall, letter in ((140, False), (100, True)):  # the frame's corner beside the page's title; a primer's capital
+            with self.subTest(tall=tall):
+                img, words = _page()
+                cv2.ellipse(img, (150, 120), (45, tall // 2), 0, 0, 360, 0, 6)
+                blob = Box(105, 120 - tall // 2, 90, tall)
+                title = [(Box(x, 104, 110, 32), "Festa", 0.95) for x in (300, 440, 580)]
+                line = Box(105, blob.y, 585, tall)
+                deco = find_decoration(img, LH, [*words, (blob, "C", 0.3), *title], [(line, 4)])
+                self.assertEqual(any(b.x < 200 and b.y < 180 for b in deco.ornaments), not letter)
+
     def test_a_rubric_beside_an_ornament_stays_text(self):
         img, words = _page()
         cv2.ellipse(img, (450, 500), (150, 32), 0, 0, 360, 0, 6)

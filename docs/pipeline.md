@@ -418,8 +418,9 @@ than 10 lines; pages with fewer than 5 are skipped):
   with the cap's top, a line just above or below starting where the cap does, and no text to the left
   unless a vertical rule separates it. A fleuron touching the initial below it is cut off at the
   narrow waist between them.
-- **Ornaments**: the other blobs, except those inside a line of three or more words (large
-  handwritten letters) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
+- **Ornaments**: the other blobs, except those inside a line of three or more words and at most 3.6 times as tall as the
+  words beside them (handwriting, a primer's capitals; a frame's corner that was read as "C" is 4 to 6 times as tall as
+  the title beside it, and on 34 pages of the Missale it was lost to such a letter) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
   and wider than a letter.
 - **Pictures**: ornaments at least 4 line heights both ways with at most one well-read word in them, 2% of the page or
   more from its edges (on dev, pictures hold 0 or 1 such words, framed newspaper notices 16 to 90). A picture takes in the
