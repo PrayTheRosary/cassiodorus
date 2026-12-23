@@ -8,6 +8,7 @@ from __future__ import annotations
 import functools
 import logging
 import time
+import unicodedata
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ import numpy as np
 from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Baseline, Book, Box, Line, Page
+from .agreement import LIKE_SHAPE, NEAR, REACH, Agreement, agree, alone, columns, extent, fit, looks_like
 from .sharpen import sharpen, usual_blur
 
 log = logging.getLogger(__name__)
@@ -26,23 +28,21 @@ log = logging.getLogger(__name__)
 UPM = 1000
 XHEIGHT_EM = 0.46  # x-height per em of every font built here; stage 7 sizes text by this same ratio
 XHEIGHT_LETTERS = frozenset("acemnorsuvwxz")
+TALL, LOW = frozenset("bdfhkl"), frozenset("gpqy")  # letters with an ascender, and with a descender
 CANVAS_XH = 100  # canvas pixels per x-height
 CANVAS_EM = CANVAS_XH / XHEIGHT_EM
 CANVAS_ABOVE, CANVAS_BELOW = 1.05, 0.40  # canvas extent above and below the baseline, in em
 CANVAS_WIDTH = 1.7  # canvas width, in em
 MIN_XHEIGHT_SAMPLES = 3  # x-height letters a line needs for its own x-height
-PHASE_SCALE = 3  # prints are aligned by phase correlation on the canvas reduced this many times
-SHIFT_LIMIT = 0.15  # largest fine alignment shift, in x-heights
-SEARCH = 0.5  # x-heights either way a print's glyph is looked for in its cluster's mean
+REDUCED = 3  # prints are compared and aligned on the canvas reduced this many times
 TYPICAL_CUT = 0.3  # a cut this far from its label's usual width (as a share) is not used to seed the mean
-KEEP_SHARE = 0.75  # share of a cluster's prints kept after alignment (the best-fitting ones)
+KEEP_SHARE = 0.75  # share of the prints showing a letter's shape that are averaged (the best-fitting ones)
 CUT_MARGIN = 0.06
 LINE_MARGIN = 0.05  # x-heights beyond its line's box a print's ink is taken from
 POOL_PRINTS = 100_000  # prints from which worker processes, slow to start, beat threads
-THUMB = 4  # thumbnails for splitting clusters: canvas reduced this many times
-SPLIT_MIN = 3  # prints each shape needs before a cluster is split...
-SPLIT_SHARE = 0.1  # ...and this share of the cluster's prints...
-SPLIT_DISTANCE = 1.0  # ...and the two shapes' distance, against their spread
+KNOWN = 8  # prints that agree, for a letter's shape to be sure enough to know a misread print by
+DOUBTED = 60  # prints a letter has at most for them to be looked at that way
+AS_WELL = 0.01  # correlation another letter's shape may fit a print worse by, and still be what it shows
 MANY = 20  # prints a letter has at least for the scan's blur to be read from its mean
 ALT = ".alt"  # a shape key's suffix: the label's second shape (small capitals among capitals)
 
@@ -70,8 +70,9 @@ class _Print:
     centre: float = 0.0  # ink centroid inside the cut, in page pixel edges: the canvas's middle column
     shift: tuple[float, float] = (0.0, 0.0)  # alignment to its cluster's mean, in canvas pixels
     score: float = 0.0  # correlation with its cluster's mean once aligned
-    thumb: np.ndarray | None = None  # the aligned print, small, for splitting clusters
     group: int = 0  # 0: the shape the font takes for this label; 1: another shape under the same label
+    fits: bool = True  # it shows that shape, and is no other letter or mark under this label
+    gain: float = 1.0  # how dark it is against that shape: red ink looks paler than black
     averaged: bool = False  # one of the prints the cluster's shape was averaged from
     clipped: bool = False  # a letter inside a ligature
     glyphs: tuple = ()  # the book's Glyph records it prints (a ligature's: each of its letters')
@@ -197,70 +198,17 @@ def _centroid(gray: np.ndarray, p: _Print, levels: tuple[float, float]) -> float
     return x0 + (float((cols * (np.arange(cols.size) + 0.5)).sum()) / total if total > 0 else (x1 - x0) / 2)
 
 
-@functools.lru_cache(maxsize=4)
-@functools.cache
-def _window(shape: tuple[int, int]) -> np.ndarray:
-    return cv2.createHanningWindow(shape[::-1], cv2.CV_32F)
-
-
 @functools.cache
 def _reduced_size() -> tuple[int, int]:
-    """The canvas reduced about PHASE_SCALE times, to a size the Fourier transform is fast for."""
+    """The canvas reduced about REDUCED times. Prints are aligned on it, their noise and wear smoothed away: line ink
+    IoU was 0.02 to 0.03 better than with prints aligned at full resolution, in a tenth of the time."""
     width, height = _canvas_size()
-    return cv2.getOptimalDFTSize(width // PHASE_SCALE), cv2.getOptimalDFTSize(height // PHASE_SCALE)
+    return width // REDUCED, height // REDUCED
 
 
-def _half(img: np.ndarray) -> np.ndarray:
-    """The canvas reduced for phase correlation: aligning prints on it, their noise and wear smoothed
-    away, made line ink IoU 0.02 to 0.03 better than at full resolution, in a tenth of the time."""
-    return cv2.resize(img.astype(np.float32), _reduced_size(), interpolation=cv2.INTER_AREA)
-
-
-def _phase_shift(half_mean: np.ndarray, half_img: np.ndarray) -> tuple[float, float]:
-    """Canvas shift that moves a print onto a mean, both reduced: the mean by _half, the print drawn at that
-    size (on its full canvas and then reduced, 95% of prints come out within 0.5% of an x-height of the same
-    place, in 2.5 times the time). (OpenCV gives the print's offset from the mean: the opposite.)"""
-    (dx, dy), _ = cv2.phaseCorrelate(half_mean, half_img, _window(half_mean.shape))
-    (width, height), (w, h) = _canvas_size(), _reduced_size()
-    limit = SHIFT_LIMIT * CANVAS_XH
-    return float(np.clip(-dx * width / w, -limit, limit)), float(np.clip(-dy * height / h, -limit, limit))
-
-
-def _correlation(a: np.ndarray, b: np.ndarray) -> float:
-    a, b = a - a.mean(), b - b.mean()
-    d = float(np.sqrt((a * a).sum() * (b * b).sum()))
-    return float((a * b).sum()) / d if d > 0 else 0.0
-
-
-def _split(ps: list[_Print]) -> tuple[np.ndarray, np.ndarray] | None:
-    """Mark prints of a second shape under the same label (small capitals among capitals, a damaged
-    sort): 2-means on the aligned thumbnails, accepted when the two shapes lie further apart than
-    SPLIT_DISTANCE times their spread and the smaller holds SPLIT_SHARE of the prints. For a capital the font keeps the
-    shape seen more often in mixed-case words (a capital in running text, not in a small-caps heading);
-    for anything else, the more common shape. Returns the two shapes' thumbnails (the kept one first),
-    or None when the cluster is one shape."""
-    thumbs = [p for p in ps if p.thumb is not None]
-    if len(thumbs) < 2 * SPLIT_MIN:
-        return None
-    data = np.stack([p.thumb.ravel() for p in thumbs]).astype(np.float32)
-    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 50, 1e-3)
-    cv2.setRNGSeed(0)
-    _, labels, centres = cv2.kmeans(data, 2, None, criteria, 4, cv2.KMEANS_PP_CENTERS)
-    labels = labels.ravel()
-    sizes = np.bincount(labels, minlength=2)
-    if sizes.min() < max(SPLIT_MIN, SPLIT_SHARE * len(thumbs)):
-        return None
-    spread = np.mean([np.linalg.norm(data[k] - centres[labels[k]]) for k in range(len(thumbs))])
-    if np.linalg.norm(centres[0] - centres[1]) < SPLIT_DISTANCE * spread:
-        return None
-    if thumbs[0].label.isupper():  # capitals and small capitals: keep the capitals of running text
-        mixed = [np.mean([p.in_mixed_case for p, l in zip(thumbs, labels) if l == g]) for g in (0, 1)]
-        keep = int(np.argmax([mixed[g] + 1e-3 * sizes[g] for g in (0, 1)]))
-    else:  # anything else: the shape printed more often
-        keep = int(np.argmax(sizes))
-    for p, l in zip(thumbs, labels):
-        p.group = 0 if l == keep else 1
-    return centres[keep], centres[1 - keep]
+def _reduction() -> np.ndarray:
+    """Canvas pixels, across and down, per pixel of the reduced canvas."""
+    return np.array(_canvas_size()) / _reduced_size()
 
 
 def _by_label(everyone: dict[int, list[_Print]], prints: dict[str, list[_Print]]) -> dict[str, list[_Print]]:
@@ -281,35 +229,6 @@ def _typical_cuts(ps: list[_Print]) -> list[_Print]:
     usual = float(np.median(widths))
     typical = [p for p, w in zip(ps, widths) if abs(w - usual) <= TYPICAL_CUT * usual]
     return typical if len(typical) >= 3 else list(ps)
-
-
-def _canvas_span(ps: list[_Print]) -> tuple[int, int]:
-    """The canvas columns the prints' cuts cover, by median."""
-    width, _ = _canvas_size()
-    if not ps:
-        return width // 2 - CANVAS_XH // 4, width // 2 + CANVAS_XH // 4
-    lo = np.median([(p.x0 - p.centre) * CANVAS_XH / p.xh for p in ps]) + width / 2
-    hi = np.median([(p.x1 - p.centre) * CANVAS_XH / p.xh for p in ps]) + width / 2
-    return int(lo), int(np.ceil(hi))
-
-
-def _template(mean: np.ndarray, span: tuple[int, int]) -> tuple[np.ndarray, int]:
-    """The mean's glyph columns with a margin, and the first of them."""
-    margin = int(CUT_MARGIN * CANVAS_XH)
-    lo, hi = max(span[0] - margin, 0), min(span[1] + margin, mean.shape[1])
-    return mean[:, lo:hi].astype(np.float32), lo
-
-
-def _coarse_shift(template: np.ndarray, lo: int, img: np.ndarray) -> float:
-    """Horizontal canvas shift that puts the print's glyph where the mean has it: the mean's glyph
-    columns (_template) matched along the print within SEARCH x-heights."""
-    reach, hi = int(SEARCH * CANVAS_XH), lo + template.shape[1]
-    a, b = max(lo - reach, 0), min(hi + reach, img.shape[1])
-    if hi - lo < 2 or template.std() == 0:
-        return 0.0
-    scores = cv2.matchTemplate(img[:, a:b].astype(np.float32), template, cv2.TM_CCOEFF_NORMED).ravel()
-    found = a + int(np.argmax(scores))
-    return float(lo - found)  # moving the print by this brings its glyph onto the mean's
 
 
 PROGRESS_EVERY = 30.0  # seconds between progress lines of a long walk over the pages
@@ -371,10 +290,9 @@ class _Sheet:
 
 @dataclass
 class _Targets:
-    """What prints are aligned to: each label's mean reduced (_half), and its glyph columns (_template)."""
+    """What prints are aligned to: each label's shapes on the reduced canvas, each with the columns that count."""
 
-    halves: dict[str, np.ndarray]
-    templates: dict[str, tuple[np.ndarray, int]]
+    shapes: dict[str, list[tuple[np.ndarray, tuple[int, int]]]]
 
 
 def _sheet(image: str, prints: list[_Print], levels: dict[int, tuple[float, float]] | None = None,
@@ -400,19 +318,20 @@ def _centre_page(sheet: _Sheet) -> tuple[list[tuple[float, float]], list[float]]
     return levels, [_centroid(gray, p, levels[row[0]]) for row, p in zip(sheet.prints, sheet.unpack())]
 
 
-def _align_page(sheet: _Sheet, targets: _Targets) -> list[tuple[float, float]] | None:
-    """Each print's shift onto its label's mean. None without the image."""
+def _align_page(sheet: _Sheet, targets: _Targets) -> list[tuple[int, float, float]] | None:
+    """Which of its label's shapes each print shows, and its shift onto that. None without the image."""
     gray = cv2.imread(sheet.image, cv2.IMREAD_GRAYSCALE)
     if gray is None:
         return None
-    prints = sheet.unpack()
-    for row, p in zip(sheet.prints, prints):
-        levels = sheet.levels[row[0]]
-        if not row[5]:  # centred on a cut that took in a neighbour, or missed part of it
-            p.shift = (_coarse_shift(*targets.templates[p.label], _warp(gray, p, levels)), 0.0)
-        dx, dy = _phase_shift(targets.halves[p.label], _warp(gray, p, levels, _reduced_size()))
-        p.shift = (p.shift[0] + dx, dy)
-    return [p.shift for p in prints]
+    across, down = _reduction()
+    out = []
+    for row, p in zip(sheet.prints, sheet.unpack()):
+        small = _warp(gray, p, sheet.levels[row[0]], _reduced_size())
+        # a cut that is not of the usual width took in a neighbour, or missed part of the letter
+        found = [fit(small, shape, columns_, NEAR if row[5] else REACH) for shape, columns_ in targets.shapes[p.label]]
+        best = max(range(len(found)), key=lambda i: found[i][2])
+        out.append((best, found[best][0] * across, found[best][1] * down))
+    return out
 
 
 _targets: _Targets | None = None  # what an aligning process was started with
@@ -423,7 +342,7 @@ def _share_targets(targets: _Targets) -> None:
     _targets = targets
 
 
-def _align_job(sheet: _Sheet) -> list[tuple[float, float]] | None:
+def _align_job(sheet: _Sheet) -> list[tuple[int, float, float]] | None:
     return _align_page(sheet, _targets)
 
 
@@ -452,10 +371,82 @@ def _add(sums: dict[str, np.ndarray], counts: dict[str, int], part: tuple[dict, 
         counts[label] += part[1][label]
 
 
+def _cut_columns(ps: list[_Print]) -> np.ndarray:
+    """The columns of the reduced canvas that each print's cut covers, once the print is centred."""
+    half = _canvas_size()[0] / 2
+    return np.array([[(x - p.centre) * CANVAS_XH / p.xh + half for x in (p.x0, p.x1)] for p in ps]) / _reduction()[0]
+
+
+def _agree(ps: list[_Print], crops: np.ndarray, strange: np.ndarray | None = None, **more) -> Agreement:
+    """Sort out a label's prints, drawn on the reduced canvas: each gets its shape, its shift onto it and its score."""
+    across, down = _reduction()
+    typical = {id(p) for p in _typical_cuts(ps)}
+    # capitals and small capitals: the letter's own shape is the capital of running text
+    prefer = np.array([p.in_mixed_case for p in ps]) if ps[0].label.isupper() else None
+    found = agree(crops, _cut_columns(ps), np.array([id(p) in typical for p in ps]), prefer, strange, **more)
+    if len(ps[0].label) > 1:  # a ligature has no second shape in the font
+        del found.shapes[1:], found.spans[1:]
+    for p, group, shift, score, gain in zip(ps, found.group, found.shift, found.score, found.gain):
+        p.fits = 0 <= group < len(found.shapes)
+        p.group = int(group) if p.fits else 0
+        p.shift, p.score, p.gain = (float(shift[0] * across), float(shift[1] * down)), float(score), float(gain)
+    return found
+
+
+def _same_letter(a: str, b: str) -> bool:
+    """Whether two characters are one letter but for case and accents."""
+    return unicodedata.normalize("NFD", a)[0].lower() == unicodedata.normalize("NFD", b)[0].lower()
+
+
+def _heights(image: np.ndarray, across: tuple[int, int]) -> tuple[float, float]:
+    """How high above the baseline a print's ink, drawn on the reduced canvas, reaches and starts, in x-heights."""
+    top, bottom = extent(image, across)
+    base, down = _baseline_row(), _reduction()[1]
+    return (base - top * down) / CANVAS_XH, (base - bottom * down) / CANVAS_XH
+
+
+def _stands_wrong(label: str, top: float, foot: float, deep: bool) -> bool:
+    """Whether ink from `foot` to `top` (x-heights above the baseline) cannot be this letter: a capital as low as an x,
+    an h without its ascender, a mark that floats above the line. `deep`: the type is one whose h reaches below it."""
+    if label.isupper():
+        return top < 1.15 or foot > 0.2 or (foot < -0.2 and not deep and label not in "JQ")
+    if label in TALL:
+        return top < 1.2 or foot > 0.2
+    if label in XHEIGHT_LETTERS:
+        return not 0.75 < top < 1.25 or foot > 0.2 or (foot < -0.2 and not deep)
+    return label in LOW and foot > -0.12
+
+
+def _sort_out(prints: dict[str, list[_Print]], crops: dict[str, np.ndarray]) -> dict[str, Agreement]:
+    """Each label's shapes. Of a rare letter's few prints most may be other letters read wrongly, or marks, which agree
+    on nothing or, worse, on the wrong shape. The letters the book has many of tell which: prints that pass for one of
+    them, or do not stand as the letter must, are then left out."""
+    found = {label: _agree(ps, crops[label]) for label, ps in prints.items() if len(ps) >= KNOWN}
+    known = {label: (*alone(a.shapes[0], a.spans[0]), a.bar()) for label, a in found.items()
+             if a.members() >= KNOWN and len(label) == 1}
+    floor = float(np.percentile([bar for *_, bar in known.values()], 20)) if known else LIKE_SHAPE[0]
+    deep = "h" in known and _heights(*known["h"][:2])[1] < -0.15
+    for label, ps in prints.items():
+        if label in known or len(label) > 1 and label in found:
+            continue
+        found[label] = _agree(ps, crops[label], floor=floor)
+        if not 1 < len(ps) <= DOUBTED:
+            continue
+        others = [a for other, a in known.items() if not _same_letter(label, other)]
+        # prints that agree among themselves are misread ones only where they fit the other letter as well as each other
+        own = found[label].score if found[label].members() >= 3 else np.zeros(len(ps))
+        strange = np.array([_stands_wrong(label, *_heights(crop, columns(span, crop.shape[1])), deep)
+                            or looks_like(crop, span, others, least - AS_WELL)
+                            for crop, span, least in zip(crops[label], _cut_columns(ps), own)])
+        if strange.any() and not strange.all():
+            found[label] = _agree(ps, crops[label], strange, floor=floor)
+    return found
+
+
 def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
              every: list[_Print], workers: int = 1) -> dict[str, _Shape]:
-    """Each cluster's aligned mean on the canvas. Every print gets its centre; the sampled ones their
-    alignment, score and shape group."""
+    """Each cluster's aligned mean on the canvas. Every print gets its centre, alignment and shape; the sampled ones
+    their score."""
     width, height = _canvas_size()
     sampled: dict[int, list[_Print]] = defaultdict(list)
     for ps in prints.values():
@@ -470,14 +461,10 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
             seen.add(id(p))
             everyone[p.page].append(p)
     levels: dict[int, tuple[float, float]] = {}
-    sums = {label: np.zeros((height, width), np.float64) for label in prints}
-    counts = {label: 0 for label in prints}
-    reliable = {id(p) for ps in prints.values() for p in _typical_cuts(ps)}
-
     pages = [n for n in images if n in everyone]
     count = sum(map(len, everyone.values()))
 
-    # pass 1: every print's centre; the sampled ones whose cut is of the usual width averaged, centred
+    # pass 1: every print's centre
     results = _on_sheets(_centre_page, (_sheet(images[n], everyone[n]) for n in pages), count, workers)
     for n, result in zip(pages, _progress(results, len(pages), "averaging: centring prints")):
         if result is not None:
@@ -486,89 +473,67 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
             order = dict.fromkeys((id(p.line), id(p.base), p.xh) for p in everyone[n])
             levels.update(zip((line for line, _, _ in order), result[0]))
 
-    def seed(page: Page, gray: np.ndarray):
-        part_sums: dict[str, np.ndarray] = {}
-        part_counts: dict[str, int] = defaultdict(int)
+    # pass 2: the sampled prints drawn small, and sorted out label by label: which show the same shape, and where
+    small = _reduced_size()
+    crops = {label: np.zeros((len(ps), small[1], small[0]), np.uint8) for label, ps in prints.items()}
+    place = {id(p): (label, i) for label, ps in prints.items() for i, p in enumerate(ps)}
+
+    def draw(page: Page, gray: np.ndarray) -> bool:
         for p in sampled[page.index]:
-            if id(p) in reliable:
-                img = _warp(gray, p, levels[id(p.line)])
-                part_sums[p.label] = part_sums[p.label] + img if p.label in part_sums else img.astype(np.float64)
-                part_counts[p.label] += 1
-        return part_sums, part_counts
-
-    for _, part in _by_page(book, workspace, set(sampled), seed, workers, "averaging: summing first means"):
-        _add(sums, counts, part)
-    means = {label: sums[label] / max(counts[label], 1) for label in prints}
-    targets = _Targets({label: _half(mean) for label, mean in means.items()},
-                       {label: _template(means[label], _canvas_span([p for p in ps if id(p) in reliable]))
-                        for label, ps in prints.items()})
-    # pass 2: find each print with an unusual cut in its cluster's mean; align all finely (every print,
-    # sampled or not: the spacing measures every word from its letters' positions); score the sampled
-    small = (width // THUMB, height // THUMB)
-    is_sampled = {id(p) for ps in prints.values() for p in ps}
-    typical = {id(p) for ps in _by_label(everyone, prints).values() for p in _typical_cuts(ps)}
-
-    def aligned(n: int) -> list[_Print]:
-        return [p for p in everyone[n] if p.label in means and id(p.line) in levels]
-
-    def score(page: Page, gray: np.ndarray):
-        for p in sampled[page.index]:
-            img = _warp(gray, p, levels[id(p.line)])
-            p.score = _correlation(means[p.label], img)
-            p.thumb = cv2.resize(img, small, interpolation=cv2.INTER_AREA)
+            label, i = place[id(p)]
+            crops[label][i] = np.rint(_warp(gray, p, levels[id(p.line)], small) * 255)
         return True
 
-    sheets = (_sheet(images[n], aligned(n), levels, typical) for n in pages)
+    for _ in _by_page(book, workspace, set(sampled), draw, workers, "averaging: drawing prints"):
+        pass
+    found = _sort_out(prints, crops)
+    crops.clear()
+
+    # pass 3: every other print laid on its letter's shapes: the spacing measures each word from its letters' places
+    targets = _Targets({label: [(shape, columns(span, small[0])) for shape, span in zip(a.shapes, a.spans)]
+                        for label, a in found.items()})
+    typical = {id(p) for ps in _by_label(everyone, prints).values() for p in _typical_cuts(ps)}
+
+    def others(n: int) -> list[_Print]:
+        return [p for p in everyone[n] if p.label in found and id(p.line) in levels and id(p) not in place]
+
+    sheets = (_sheet(images[n], others(n), levels, typical) for n in pages)
     results = _on_sheets(_align_page, sheets, count, workers, targets)
     for n, result in zip(pages, _progress(results, len(pages), "averaging: aligning prints")):
-        for p, shift in zip(aligned(n), result or ()):
-            p.shift = shift
-    for _ in _by_page(book, workspace, set(sampled), score, workers, "averaging: scoring prints"):
-        pass
-    split = {label: c for label, ps in prints.items() if (c := _split(ps)) is not None}
-    unsampled: dict[int, list[_Print]] = defaultdict(list)  # prints of a split label not sampled: which shape?
-    for page, ps in everyone.items():
-        unsampled[page] = [p for p in ps if p.label in split and id(p) not in is_sampled]
-    # pass 3: average the font's shape from its best-fitting prints, and a second shape of a single
-    # character (small capitals) from all of its prints
+        for p, (group, dx, dy) in zip(others(n), result or ()):
+            p.group, p.shift = group, (dx, dy)
+
+    # pass 4: each shape averaged from the prints that fit it best
     cutoff = {}
     for label, ps in prints.items():
-        scores = sorted(p.score for p in ps if p.group == 0)
-        cutoff[label] = scores[int((1 - KEEP_SHARE) * len(scores))] if len(scores) >= 4 else -1.0
-    keys = [*prints, *(label + ALT for label in split if len(label) == 1)]
-    sums = {key: np.zeros((height, width), np.float64) for key in keys}
-    counts = {key: 0 for key in keys}
+        for key in {p.key for p in ps}:
+            scores = sorted(p.score for p in ps if p.fits and p.key == key)
+            cutoff[key] = scores[int((1 - KEEP_SHARE) * len(scores))] if len(scores) >= 4 else -1.0
+    sums = {key: np.zeros((height, width), np.float64) for key in cutoff}
+    counts = {key: 0 for key in cutoff}
 
     def average(page: Page, gray: np.ndarray):
         part_sums: dict[str, np.ndarray] = {}
         part_counts: dict[str, int] = defaultdict(int)
-        for p in unsampled[page.index]:
-            thumb = cv2.resize(_warp(gray, p, levels[id(p.line)]), small, interpolation=cv2.INTER_AREA).ravel()
-            ours, other = split[p.label]
-            p.group = int(np.linalg.norm(thumb - other) < np.linalg.norm(thumb - ours))
         for p in sampled[page.index]:
-            if p.key in counts and (p.group == 1 or p.score >= cutoff[p.label]):
+            if p.fits and p.score >= cutoff[p.key]:
                 img = _warp(gray, p, levels[id(p.line)])
                 part_sums[p.key] = part_sums[p.key] + img if p.key in part_sums else img.astype(np.float64)
                 part_counts[p.key] += 1
                 p.averaged = True
         return part_sums, part_counts
 
-    drawn = set(sampled) | {page for page, ps in unsampled.items() if ps}
-    for _, part in _by_page(book, workspace, drawn, average, workers, "averaging: summing prints"):
+    for _, part in _by_page(book, workspace, set(sampled), average, workers, "averaging: summing prints"):
         _add(sums, counts, part)
-    finals = {key: (sums[key] / counts[key]).astype(np.float32) for key in keys if counts[key]}
+    finals = {key: (sums[key] / counts[key]).astype(np.float32) for key in sums if counts[key]}
 
     # every letter has the scan's blur: taken out, its edge is at half its darkness (sharpen.py)
     often = [finals[key] for key in finals if len(key) == 1 and key.isalpha() and counts[key] >= MANY]
     blur = usual_blur(often or finals.values())
     shapes = {}
     clipped = {label: len(label) == 1 and any(p.clipped for p in ps) for label, ps in prints.items()}
-    for key in keys:
-        label = key[0] if _is_alt(key) else key
-        ps = prints[label]
-        if counts[key] < (SPLIT_MIN if _is_alt(key) else 1):
-            continue
+    for key in finals:
+        ps = prints[key[0] if _is_alt(key) else key]
         mine = [p for p in ps if p.averaged and p.key == key]
         cuts = [((p.x0 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0],
                  (p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0]) for p in mine]
@@ -577,9 +542,6 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
         shapes[key] = _Shape(key, sharpen(finals[key], blur), counts[key], cut, groups=groups,
                              clip=clipped.get(key, False))
     log.info("typography: %d shapes sharpened by %.1f canvas pixels", len(shapes), blur)
-    for p in every:
-        if p.label in shapes and p.thumb is None and p.label not in split:
-            p.group = 0  # not sampled: taken to be the label's common shape
     return shapes
 
 
