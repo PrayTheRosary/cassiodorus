@@ -79,6 +79,26 @@ class InkTest(unittest.TestCase):
                ["r", "b", "b", "b"]]
         self.assertEqual(_inks(book), one * 3)
 
+    def test_a_red_sign_is_no_letter_of_the_word_after_it(self):
+        initial, plain = [RED] + [BLACK] * 3, [BLACK] * 4
+        with tempfile.TemporaryDirectory() as folder:
+            workspace, page = _draw(Path(folder), [[initial, plain, plain]] * 4 + [[initial, initial, initial]] * 8)
+            words = [w for ln in page.regions[0].lines for w in ln.words]
+            for word, text in zip(words, ["CEtl", "Etl,", "etll", "PArl", "parl", "parl", "†Et.", "et", "et",
+                                          "Del,", "etll", "etll", "MDel"]):
+                word.text = text
+                for glyph, letter in zip(word.glyphs, text):
+                    glyph.text = letter
+            page.regions[0].lines[3].initial = "M"  # its first word, "Del", lacks a letter
+            book = find_inks(Book("b", "", "", pages=[page]), workspace)
+        lines = [[(w.text, w.ink) for w in ln.words] for ln in book.pages[0].regions[0].lines]
+        self.assertEqual(lines[0], [("C", "ink1"), ("Etl", None), ("Etl,", None), ("etll", None)])
+        self.assertEqual([text for text, _ in lines[1]], ["PArl", "parl", "parl"])  # a drop cap read as a letter
+        self.assertEqual(lines[2][:2], [("†", "ink1"), ("Et.", None)])
+        self.assertEqual((lines[3][0][0], lines[4][0][0]), ("Del,", "MDel"))
+        sign, word = book.pages[0].regions[0].lines[0].words[:2]
+        self.assertEqual((sign.box, word.box), (Box(60, 60, 20, 40), Box(80, 60, 60, 40)))
+
     def test_the_color_is_that_of_the_strokes_cores(self):
         plain, rubric = [BLACK] * 4, [RED] * 5
         book = self._find([[plain, rubric, plain]] * 6, blur=7)

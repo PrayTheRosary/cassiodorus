@@ -1086,6 +1086,10 @@ keeps its transparency and gets the page's colors.
   of thin red print on yellowed paper (a breviary of 1888) this marks 637 letters instead of 271; on 14 pages of
   two missals with strong reds, no letter changed.
 - A word may change ink once, where a letter does ("Deus" with a red D). More changes than that are noise.
+- A sign in another ink that was read into the word after it is a word of its own: in the Passions of a missal a red C, S
+  or † says who sings ("CRespóndit" is "C Respóndit"). It is one when what follows begins with a capital and the book
+  prints it elsewhere as a word; so "PAramenta", a drop cap read as a letter, stays whole. In the Missale 40 are parted,
+  33 of them rightly; the other seven are misread drop caps ("DRæsens" for "Præsens").
 - A gray scan, or a book in one ink, is written without colors.
 - Drop caps count as words of one letter, so a red initial is set in the same red as the rubrics.
 
