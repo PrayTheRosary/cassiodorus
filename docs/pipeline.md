@@ -713,6 +713,18 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    four times and potrace turns it into curves, which become CFF outlines in font units (1000 per em, x-height 460).
    At the canvas's own size potrace follows the pixels: it needed a corner threshold (`alphamax`) of 0.5, which left
    the outlines faceted; enlarged, its default of 1.0 keeps the serifs.
+   The letters are then made even among each other (`stages/typography/evening.py`; the rules are in
+   [fonts.md](fonts.md)). A letter of an upright font whose stems lean, by up to 3°, is set upright. Capitals, figures,
+   tall letters, short ones and those that hang below the line have a height each, told from where most of them end;
+   a flat end within 32 units of its height, or a round within 24, is moved onto it, and the letter between its ends is
+   stretched with it. Flat feet by the baseline stand on it, and rounds reach 5 to 22 units past the flat ends. Small
+   bumps in flat ends are pressed to a fifth. Which ends are flat is known for the Latin letters, and measured on the outline
+   for others: worn feet can look round. An accented lowercase letter gets the plain letter's body under its own accent.
+   On books printed and scanned by the simulator, the letters' ends lie half as far from the true font's as before (the
+   median: Old Standard 2.8 → 1.1 units, Theano Didot 2.7 → 1.0, a condensed face 2.2 → 0.6, italic 2.8 → 1.0). A face
+   whose own feet are uneven loses its unevenness: IM Fell, copied from prints of the 17th century, 2.4 → 6.1. Sixteen
+   published fonts pass nearly unchanged: their median letter moves by 0 to 5 units. Fraktur, which stands on points,
+   is left out until that is measured.
 4. **Space.** Every word gives one equation: its measured ink width equals the sum of its letters'
    ink widths plus their side bearings between them. Least squares (with a pull toward equal bearings
    on symmetric letters and toward a tenth of the x-height for rare ones) gives each letter's left

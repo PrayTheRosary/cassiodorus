@@ -7,7 +7,8 @@ For each glyph cluster (for now: one per letter label):
    dropped, and the rest averaged again. Averaging dozens of aligned prints cancels wear, ink spread and
    paper noise, and the sub-pixel offsets between them recover detail finer than one scan pixel.
 3. The mean is cut at half darkness, ink outside the glyph's own cut is removed (neighbours that often
-   stand beside it, "u" after "q"), and potrace traces the outline.
+   stand beside it, "u" after "q"), and potrace traces the outline. evening.py then stands the letters
+   upright, sets them on common levels and gives accented ones the plain letter's body (docs/fonts.md).
 4. Outlines are scaled so that x-height letters measure XHEIGHT_EM of the em, the ratio stage 7 assumes
    when it sizes text from the scan's x-height, so a rebuilt font and the placeholder are sized alike.
 5. Side bearings come from the scan: every gap between two neighbouring letters is the right bearing of
@@ -35,8 +36,9 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Baseline, Book, Font, TextStyle, ink_baseline
+from .evening import even_letters, share_bodies
 from .fontfile import _Spacing, _spacing, _write_font
-from .outlines import _glyph_bitmap, _trace
+from .outlines import _glyph_bitmap, _trace, _x_extent
 from .setting import set_origins
 from .shapes import _average, _line_xheights, _Print, _Shape
 
@@ -167,6 +169,20 @@ def _ligatures(book: Book, glyphs, style: TextStyle, workspace: Workspace, worke
     return frozenset(label for label, s in shapes.items() if _joined(s))
 
 
+def _broken_script(book: Book, style: TextStyle) -> bool:
+    """Whether most words of the style are in Fraktur."""
+    scripts = Counter(w.script or ln.script for p in book.pages for r in p.regions for ln in r.lines for w in ln.words
+                      if w.style_id in (None, style.id))
+    return 2 * scripts["Latf"] > scripts.total()
+
+
+def _even(shapes: dict[str, _Shape]) -> None:
+    """Make the traced letters of a font even among each other."""
+    for label, contours in share_bodies(even_letters({k: s.contours for k, s in shapes.items() if s.contours})).items():
+        shapes[label].contours = contours
+        shapes[label].x_min, shapes[label].x_max = _x_extent(contours)
+
+
 def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Workspace,
                family: str = "Cassiodorus", workers: int = 1) -> tuple[int, dict[str, _Shape], _Spacing]:
     """Build the style's font from the book's cut glyphs (a ShapeClusterer's glyphs()); returns the glyph
@@ -185,6 +201,8 @@ def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Work
     began = time.monotonic()
     for shape in shapes.values():
         _trace(shape)
+    if not _broken_script(book, style):  # Fraktur stands on points, and its levels are not measured yet
+        _even(shapes)
     spacing = _spacing(words, shapes)
     count = _write_font(path, family, style.id, shapes, spacing)
     set_origins(words, shapes, spacing)
