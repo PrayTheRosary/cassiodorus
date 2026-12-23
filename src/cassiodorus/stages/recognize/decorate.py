@@ -11,6 +11,8 @@ drop caps. Then, per page:
   word into the cap (the "F" of "Fratres" read as "P" over "Ratres:");
 - pictures become figure regions of their own, shown whole but for the words printed in them, which stay text;
 - straight rules are measured (rules.py), to be drawn as lines;
+- staves of music (shared/engines/staves.py), which were taken off the page before it was read, become regions of
+  their own (chant, or music), each a transparent image of its ink;
 - all the other decoration becomes one figure region, a transparent image of its ink.
 
 Then, over the book, the drop caps' letters are found (initials.py).
@@ -24,6 +26,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.engines.staves import Staff, find_staves, without_staves
 from cassiodorus.shared.engines.unread import confident, unread_areas
 from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType, Rule,
                                       enclosing)
@@ -34,6 +37,7 @@ from .initials import Cap, cap_picture
 from .ornaments import Decoration, find_decoration
 from .rules import printed_rules
 
+CHANT_LINES = 4  # lines of a staff of chant; other music has five
 MIN_LINES = 5  # pages with fewer lines read (plates, handwriting, blanks) are left alone
 DECORATION_INK = 0.6  # a word with this share of its ink in rules or ornaments is a misread of them
 IN_CAP = 0.5  # a word with this share of its box inside a drop cap is a misread of the cap...
@@ -290,15 +294,25 @@ def _read_cap(bilevel: np.ndarray, cap: Box, models: list[str]) -> list[str]:
     return [r for r in reads if r]
 
 
-def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
-                  models: tuple[str, ...] = ()) -> tuple[Page, list[Cap], int]:
+def _staff_regions(page: Page, staves: list[Staff], workspace: Workspace) -> list[Region]:
+    """An image of each staff of music, of its ink alone."""
+    regions = []
+    for n, staff in enumerate(staves):
+        mask = np.zeros((page.height, page.width), np.uint8)
+        b = staff.box
+        mask[b.y:b.bottom, b.x:b.right] = staff.ink * 255
+        found = ink_region(page, mask, workspace, f"staff{n}", "music")
+        if found is not None:
+            regions.append(replace(found[0], type=RegionType.CHANT if staff.lines <= CHANT_LINES else RegionType.MUSIC))
+    return regions
+
+
+def _without_decoration(page: Page, bilevel: np.ndarray, book_height: float, router, workspace: Workspace,
+                        models: tuple[str, ...]) -> tuple[Page, list[Cap], int]:
     """A page with its decoration out of the text and in a layer; its drop caps; how many words went."""
     lines = [ln for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines]
-    if len(lines) < MIN_LINES or not page.images.bilevel:
-        return page, [], 0
     line_height = page_line_height(page, book_height)
-    bilevel = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
-    if bilevel is None or line_height <= 0:
+    if len(lines) < MIN_LINES or line_height <= 0:
         return page, [], 0
     words = [(w.box, w.text, w.confidence) for ln in lines for w in ln.words]
     gray = cv2.imread(str(workspace.abs(page.images.gray)), cv2.IMREAD_GRAYSCALE) if page.images.gray else None
@@ -362,6 +376,19 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
         regions = [r for r in regions if BESIDE not in r.id or r.lines or _letters(ink & ~shown, r.box, line_height)]
         regions += [*pictures, *([layer[0]] if layer is not None else [])]
     return replace(page, regions=regions, rules=rules), caps, dropped
+
+
+def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
+                  models: tuple[str, ...] = ()) -> tuple[Page, list[Cap], int]:
+    """A page with its decoration out of the text and in a layer, and its staves of music in images; its drop caps; how
+    many words went."""
+    bilevel = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE) if page.images.bilevel else None
+    if bilevel is None:
+        return page, [], 0
+    staves = find_staves((bilevel < 128).view(np.uint8))
+    bilevel = without_staves(bilevel, staves, 255)
+    page, caps, dropped = _without_decoration(page, bilevel, book_height, router, workspace, models)
+    return replace(page, regions=[*page.regions, *_staff_regions(page, staves, workspace)]), caps, dropped
 
 
 def decoration_flags(caps: list[Cap], lettered: int, dropped: int, pages: int) -> list[Flag]:
