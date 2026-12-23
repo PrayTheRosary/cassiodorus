@@ -16,7 +16,8 @@ above or below the black ones of its line, and is paler than they are.
 
 A line that its font explains poorly is also set in the book's next larger and smaller sizes of type, and is of another
 size when that explains clearly more. The height of a few pale letters tells sizes apart that lie 2 pixels from each
-other no better than this: "8 Junii" in a table, "Ad annulum cordis." in red.
+other no better than this: "8 Junii" in a table, "Ad annulum cordis." in red. So is the size found of a line whose few
+letters told none.
 """
 
 from __future__ import annotations
@@ -357,10 +358,11 @@ class _Ladder:
                         for word in line.words:
                             heights[word.style_id or book.styles[0].id].append(line.x_height)
         self._faces = faces
+        self.heights = {style: statistics.median(found) for style, found in heights.items()}  # each style's x-height
         self._styles: dict[str, dict[str, float]] = defaultdict(dict)  # by kind: style -> its x-height
         for style in book.styles:
             if style.id in heights and style.kin:  # of the kinds that come in several sizes
-                self._styles[_base_and_size(style.id)[0]][style.id] = statistics.median(heights[style.id])
+                self._styles[_base_and_size(style.id)[0]][style.id] = self.heights[style.id]
 
     def others(self, row: _Row) -> Iterator[tuple[_Row, dict[str, str]]]:
         """The line in each of the other sizes that has all its letters, and which style takes the place of which."""
@@ -395,9 +397,11 @@ def _units(word: Word, usual: str, faces: _Faces) -> list[tuple[_Unit, Glyph]] |
     return out if all(faces.has(u.style, u.text) for u, _ in out) else None
 
 
-def _row(line: Line, usual: str, faces: _Faces) -> tuple[_Row, list[Glyph]] | None:
-    """The line's words that are set letter by letter, from left to right."""
-    if not line.x_height or line.x_height < MIN_XH:
+def _row(line: Line, usual: str, faces: _Faces, heights: dict[str, float]) -> tuple[_Row, list[Glyph]] | None:
+    """The line's words that are set letter by letter, from left to right. A line of no known x-height is taken to have
+    its style's of `heights`."""
+    xh = line.x_height or max((heights.get(w.style_id or usual, 0.0) for w in line.words), default=0.0)
+    if xh < MIN_XH:
         return None
     words = [(units, (w.box.x, w.box.right)) for w in line.words if (units := _units(w, usual, faces))]
     words.sort(key=lambda word: word[0][0][0].origin)
@@ -405,7 +409,7 @@ def _row(line: Line, usual: str, faces: _Faces) -> tuple[_Row, list[Glyph]] | No
         return None
     units = [pair for word, _ in words for pair in word]
     return (_Row(tuple(u for u, _ in units), tuple(box for _, box in words), (line.box.x, line.box.right),
-                 line.x_height, line.x_height), [g for _, g in units])
+                 xh, xh), [g for _, g in units])
 
 
 def _answers(jobs: Iterable[tuple[str, list[tuple[_Row, ...]]]], paths: dict[str, str], pages: int, workers: int
@@ -431,7 +435,7 @@ def place_letters(book: Book, fonts: list[Font], workspace: Workspace, workers: 
     def rows_of(page: Page) -> Iterator[tuple[Line, _Row, list[Glyph]]]:
         for region in page.regions:
             if region.type in TEXT_REGIONS and region.fallback_image is None:
-                yield from ((line, *found) for line in region.lines if (found := _row(line, usual, faces)))
+                yield from ((line, *found) for line in region.lines if (found := _row(line, usual, faces, ladder.heights)))
 
     jobs = ((str(workspace.abs(page.images.gray)), [(row, *(other for other, _ in ladder.others(row)))
                                                     for _, row, _ in rows_of(page)]) for page in book.pages)
@@ -443,6 +447,10 @@ def place_letters(book: Book, fonts: list[Font], workspace: Workspace, workers: 
                 continue
             size, placed = answer
             shares.append(placed.explained)
+            if not line.x_height:
+                if placed.explained < POOR:
+                    continue  # a type the book has no font of, or no type at all
+                line.x_height = row.xh
             if size:
                 other, instead = list(ladder.others(row))[size - 1]
                 line.x_height = other.xh

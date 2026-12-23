@@ -163,10 +163,19 @@ class PlaceLettersTest(unittest.TestCase):
                 self.assertEqual({w.style_id for w in line.words}, {style})
                 self.assertAlmostEqual(line.x_height, XHEIGHT * EM * printed, delta=0.5)
 
+    def test_a_line_of_no_known_size_gets_the_one_that_fits(self):
+        for printed, style in ((1.0, "s0"), (0.75, "s0-1")):
+            with self.subTest(printed=printed):
+                book, line = self._sized(printed, 1.0)
+                line.x_height = None
+                self._place(book)
+                self.assertEqual({w.style_id for w in line.words}, {style})
+                self.assertAlmostEqual(line.x_height, XHEIGHT * EM * printed, delta=0.5)
+
     def test_a_size_without_the_lines_letters_is_not_tried(self):
         book, line = self._sized(0.75, 1.0)
         ladder = placing._Ladder(book, placing._Faces({"s0": str(Path(self._folder.name) / "font.ttf")}))
-        row, _ = placing._row(line, "s0", placing._Faces({"s0": str(Path(self._folder.name) / "font.ttf")}))
+        row, _ = placing._row(line, "s0", placing._Faces({"s0": str(Path(self._folder.name) / "font.ttf")}), {})
         self.assertEqual(list(ladder.others(row)), [])
 
     def test_a_ligatures_later_letters_go_with_the_first(self):
