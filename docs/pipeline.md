@@ -418,6 +418,12 @@ than 10 lines; pages with fewer than 5 are skipped):
   with the cap's top, a line just above or below starting where the cap does, and no text to the left
   unless a vertical rule separates it. A fleuron touching the initial below it is cut off at the
   narrow waist between them.
+  A word beside or under an initial is sometimes read with a box that reaches over it ("cum" beside an S), and the
+  ink in a well-read word is no decoration, so the initial was lost. Such a word first gets the box of its own letters:
+  those right of a piece of ink at its start that is 1.8 line heights tall or more and stands with two fifths of its
+  width in the box, when they are enough for the word. That holds only where the piece then turns out to be a drop
+  cap. On every fourth page of the Missale: 12 more initials (1.8%), 25 words cut, none wrongly; on 108 dev and
+  training books one word.
 - **Ornaments**: the other blobs, except those inside a line of three or more words and at most 3.6 times as tall as the
   words beside them (handwriting, a primer's capitals; a frame's corner that was read as "C" is 4 to 6 times as tall as
   the title beside it, and on 34 pages of the Missale it was lost to such a letter) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,

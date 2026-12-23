@@ -278,6 +278,37 @@ class BesideTest(unittest.TestCase):
         self.assertEqual(self._regions(0.9), [])
 
 
+class SwallowedCapTest(unittest.TestCase):
+    """A word beside a drop cap whose box, as it was read, reaches over the cap."""
+
+    def _decorated(self, text: str, box: Box) -> tuple[list[Word], int]:
+        img, words = _page()
+        words = [(box, text, 0.95) if b == Box(190, 250, 110, 32) else (b, t, c) for b, t, c in words]
+        lines = [Line(f"l{y}", Box(100, y, 700, 32), [Word(t, b, c) for b, t, c in words if abs(b.bottom - y - 32) < 9])
+                 for y in (205, 250, 300)]
+        lines += [Line(f"k{k}", Box(100, 700 + 40 * k, 110, 32), [Word("verba", Box(100, 700 + 40 * k, 110, 32), 0.9)])
+                  for k in range(3)]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("gray.png", "bilevel.png"):
+                cv2.imwrite(str(Path(tmp) / name), img)
+            page = Page(0, 900, 1200, 300.0, PageImages("gray.png", "gray.png", "bilevel.png"),
+                        regions=[Region("text", RegionType.TEXT, Box(100, 200, 700, 620), lines=lines)])
+            got, caps, _ = decorate_page(page, LH, SimpleNamespace(read=lambda *_: None, candidates=lambda _: []),
+                                         Workspace(Path(tmp)))
+        return got.regions[0].lines[1].words, len(caps)
+
+    def test_the_word_ends_where_the_cap_does(self):
+        words, caps = self._decorated("verba", Box(98, 198, 202, 92))
+        self.assertEqual(caps, 1)
+        self.assertEqual((words[0].text, words[0].box), ("verba", Box(190, 254, 103, 27)))
+        self.assertEqual(words[1].box, Box(330, 250, 110, 32))
+
+    def test_a_large_letter_that_the_word_needs_is_its_own(self):
+        box = Box(98, 198, 202, 92)
+        words, caps = self._decorated("Deverbales", box)
+        self.assertEqual((words[0].box, caps), (box, 0))
+
+
 class MisreadCapTest(unittest.TestCase):
     def test_only_words_at_the_cap_are_misreads_of_it(self):
         cap = Box(100, 200, 80, 90)
