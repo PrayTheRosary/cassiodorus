@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -65,6 +66,16 @@ class ArchiveScanTest(unittest.TestCase):
             (corpus / "scans.csv").write_text("url,scan_url,leaves,reason\n")
             with self.assertRaises(ValueError):  # which leaf is which page is never guessed
                 find_books(corpus, "dev", listing="new.csv")
+
+
+class PageImageTest(unittest.TestCase):
+    def test_a_scan_that_is_one_image_is_its_own_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            book = Path(tmp)
+            (book / "scan.jpg").write_bytes(b"image")
+            (book / "meta.json").write_text(json.dumps({"scan_file": "scan.jpg"}))
+            found = _page_image(SimpleNamespace(scan=None, source="wikisource", directory=book), 1)
+            self.assertEqual(found, book / "scan.jpg")
 
 
 class CompareTest(unittest.TestCase):

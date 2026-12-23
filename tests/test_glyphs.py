@@ -185,6 +185,13 @@ class DiscreteGpuTest(unittest.TestCase):
     def test_cpu_work_is_left_alone(self):
         self.assertEqual(gpu.gpu_env("cpu", {"A": "1"}), ("cpu", {"A": "1"}))
 
+    def test_an_apple_chip_is_asked_for_its_own_graphics(self):
+        for system, machine, device in (("darwin", "arm64", "mps"), ("darwin", "x86_64", "cuda:0"),
+                                        ("linux", "aarch64", "cuda:0"), ("linux", "x86_64", "cuda:0")):
+            with mock.patch.object(gpu.sys, "platform", system), mock.patch.object(gpu.platform, "machine", lambda: machine):
+                self.assertEqual(gpu.best_device(), device)
+        self.assertEqual(gpu.gpu_env("mps", {"A": "1"}), ("mps", {"A": "1"}))
+
 
 class NeighbourSearchTest(unittest.TestCase):
     def setUp(self):
@@ -225,6 +232,7 @@ class MemoryGuardTest(unittest.TestCase):
         self.assertEqual(memguard.floor_bytes(64 * 2**30), int(6.4 * 2**30))
         self.assertEqual(memguard.floor_bytes(8 * 2**30), 2 * 2**30)
 
+    @unittest.skipUnless(Path("/proc").is_dir(), "the memory guard reads Linux's /proc")
     def test_descendants_include_grandchildren(self):
         child = subprocess.Popen(["sh", "-c", "sleep 30 & wait"])
         try:

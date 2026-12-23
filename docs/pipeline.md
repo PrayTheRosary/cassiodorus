@@ -374,8 +374,9 @@ the line. So, after the decoration is out of the text:
   holds, which runs next, reads their ink again or keeps it.
 
 Books in Vietnamese are left to Tesseract: fête makes four times its errors there (3.9% → 17.1%). It runs in Kraken's
-environment as one worker process (`shared/engines/fete.py`, `fete_worker.py`), on a discrete graphics card when there
-is one (3.4 s a page on a Radeon RX 6900 XT), else on the processor (8 to 9 s a page with 8 threads). Runs that need
+environment as one worker process (`shared/engines/fete.py`, `fete_worker.py`), on a discrete graphics card or an
+Apple chip's graphics when there is one (3.4 s a page on a Radeon RX 6900 XT; 9.0 s on an M5, where the processor takes
+31.8 s for the same ten dense pages and reads the same text), else on the processor (8 to 9 s a page with 8 threads). Runs that need
 the card at the same time wait for each other. A page's read is kept in `pages/NNNN/fete.json`, by the image, the lines
 and the model, so a run that was stopped goes on where it was. Not installed, it is skipped with a flag in the report; a page it fails on keeps
 Tesseract's text, with a flag too.
