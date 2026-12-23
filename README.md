@@ -11,7 +11,8 @@ it off), rebuilds the book's typefaces and holds doubtful words, set in those fo
 (`--set typography.fonts=0` turns both off, for quicker runs with the text in FreeSerif). Stage 3 takes printed
 decoration (frames, ornaments, drop caps) out of the text into an image layer and puts each drop cap's
 letter back into its word (`--set decoration=0` turns it off); drop caps that a book uses again and again
-become text in fonts of their own (`--set typography.initials=0` leaves them as images). Print that no word and no
+become text in fonts of their own (`--set typography.initials=0` leaves them as images). Tables are read entry by entry
+and set as LaTeX tables of their printed size (`--set recognize.tables=0` turns it off). Print that no word and no
 image holds is read again or kept as an image (`--set recognize.leftovers=0` turns it off), and the last stage checks
 that all of the scan's ink is in the finished book. The judge is still an empty slot (see
 "Open items").

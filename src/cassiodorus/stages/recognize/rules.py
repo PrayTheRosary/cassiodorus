@@ -5,7 +5,8 @@ run of ink across it. A plain rule's runs lie on a straight line and are equally
 are a double rule, which makes two. A stroke that is anything else (wavy, swelling towards its middle, a chain of small
 ornaments, a leaf's edge) is not measured and stays an image of its print.
 
-Breaks, where the scan or the type is worn, are mended by drawing the whole line.
+Short breaks, where the scan or the type is worn, are mended by drawing the whole line. A wide one parts two rules, such
+as those under two headings of a table with a third between them.
 
 A straight stroke may still be no rule: one inside a picture is part of the drawing, and an upright one beside the text
 that nothing answers is the shadow of the gutter or a leaf's edge. Both stay in the image too.
@@ -28,7 +29,9 @@ LEVEL = 0.75  # a rule whose ends are out of level by less than this many times 
 STROKES = 3  # most strokes side by side in one rule...
 PARTED = 0.3  # ...and the share of its length where they stand apart, for they run together where ink filled the gap
 MIN_STEPS = 20
-WORN = 1.0  # line heights of a break after which a worn rule may go on
+WORN = 1.0  # line heights of a break after which a worn rule may go on...
+GOES_ON = 0.4  # ...with a piece this long, which the strokes of letters are not
+BREAK = 1.5  # line heights of a break that parts two rules
 MEET = 1.0  # line heights between the end of a side of a frame and what it meets there
 LEAN = 0.012  # an upright stroke beside the text that leans by more than this is no rule: the page stands straight
 ANSWER = 0.6  # share of an upright rule's length beside which its counterpart on the text's other side runs
@@ -75,15 +78,17 @@ def _crossed_end(ink: np.ndarray, own: np.ndarray, end: int, step: int, start: f
 def _worn_end(ink: np.ndarray, end: int, step: int, start: float, slope: float, usual: float, near: float,
               gap: float) -> int:
     """How far the stroke goes on from its end, a column, in the direction of `step`, past breaks up to `gap` wide."""
-    last, found, x = end, 0, end + step
+    last, found, whole, x = end, 0, 0, end + step
     while 0 <= x < ink.shape[1] and abs(x - last) <= gap:
         row = start + slope * (x + 0.5)
         top, bottom = max(round(row - usual / 2 - near), 0), min(round(row + usual / 2 + near) + 1, ink.shape[0])
         here = np.flatnonzero(ink[top:bottom, x]) if bottom > top else []
         if len(here) and here[-1] - here[0] + 1 <= usual + max(EVEN[0] * usual, EVEN[1]):
-            found += 1
-            if found >= SOLID * abs(x - end):
+            found, whole = found + 1, whole + 1
+            if found >= SOLID * abs(x - end) and (whole >= GOES_ON / WORN * gap or last == x - step):
                 last = x
+        else:
+            whole = 0
         x += step
     return last
 
@@ -117,6 +122,29 @@ def _stroke(at: np.ndarray, first: np.ndarray, last: np.ndarray, line_height: fl
     return x0, y0, x1, y1, usual
 
 
+def _unbroken(stroke: tuple[float, float, float, float, float], ink: np.ndarray,
+              line_height: float) -> list[tuple[float, float, float, float, float]]:
+    """The stroke in parts, where wide breaks part it."""
+    x0, y0, x1, y1, thickness = stroke
+    at = np.arange(int(x0), int(x1))
+    rows = y0 + (y1 - y0) * (at + 0.5 - x0) / max(x1 - x0, 1.0)
+    reach = max(round(thickness / 2 + STRAIGHT[1]), 1)
+    shown = np.zeros(len(at), bool)
+    for d in range(-reach, reach + 1):
+        shown |= ink[np.clip(np.floor(rows + d).astype(int), 0, ink.shape[0] - 1), at]
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], shown, [False])).astype(np.int8)))
+    parts: list[list[int]] = []
+    for a, b in zip(edges[::2], edges[1::2]):
+        if parts and a - parts[-1][1] < BREAK * line_height:
+            parts[-1][1] = int(b)
+        else:
+            parts.append([int(a), int(b)])
+    if len(parts) < 2:
+        return [stroke]
+    slope = (y1 - y0) / max(x1 - x0, 1.0)
+    return [(x0 + a, y0 + slope * a, x0 + b, y0 + slope * b, thickness) for a, b in parts if b - a >= MIN_STEPS]
+
+
 def _level(ink: np.ndarray, own: np.ndarray, line_height: float,
            length: int) -> list[tuple[float, float, float, float, float]]:
     """The strokes of a level rule that was found this long; none when it is not a plain one."""
@@ -140,11 +168,11 @@ def _level(ink: np.ndarray, own: np.ndarray, line_height: float,
                 break
             found.append(stroke)
         else:
-            return found
+            return [part for stroke in found for part in _unbroken(stroke, ink > 0, line_height)]
     return []
 
 
-def _measured(ink: np.ndarray, own: np.ndarray, box: Box, line_height: float) -> list[Rule]:
+def measured(ink: np.ndarray, own: np.ndarray, box: Box, line_height: float) -> list[Rule]:
     """A long stroke as drawn lines, two for a double rule; none when it is not a plain straight one.
 
     ink: the page's ink (bool); own: the stroke's own pixels in `box`, as found (bool); box: where it is."""
@@ -198,7 +226,7 @@ def printed_rules(ink: np.ndarray, boxes: list[Box], own: list[np.ndarray], orna
 
     ink: the page's ink (bool); boxes, own: each stroke's place and its pixels there; ornaments: ornaments and pictures;
     lines: the lines of text."""
-    found = [_measured(ink, pixels, box, line_height) for pixels, box in zip(own, boxes)]
+    found = [measured(ink, pixels, box, line_height) for pixels, box in zip(own, boxes)]
     strokes = [r for rules in found for r in rules]
     out, taken = [], []
     for i, rules in enumerate(found):

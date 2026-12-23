@@ -290,8 +290,29 @@ def _join_numbers(regions: list[Region], column: list[Line]) -> list[Region]:
     return out
 
 
+def _text_regions(page: Page) -> list[Region]:
+    """The regions furniture may stand in: not tables, whose rows of figures look like it."""
+    return [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.table is None]
+
+
+def _table_rows(page: Page) -> list[Line]:
+    """The rows of the page's tables, each as one line: what stands above and below furniture."""
+    out = []
+    for region in page.regions:
+        if region.table is None or region.fallback_image is not None:
+            continue
+        lines = {ln.id: ln for ln in region.lines}
+        rows: dict[int, list[Line]] = {}
+        for cell in region.table.cells:
+            if cell.rows == 1:
+                rows.setdefault(cell.row, []).extend(lines[i] for i in cell.line_ids if i in lines)
+        out += [Line(f"{region.id}-row{n}", enclosing([ln.box for ln in row]), [w for ln in row for w in ln.words])
+                for n, row in rows.items() if row]
+    return out
+
+
 def _text_lines(page: Page) -> list[Line]:
-    return [ln for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None for ln in r.lines]
+    return [ln for r in _text_regions(page) for ln in r.lines] + _table_rows(page)
 
 
 def book_top(book: Book) -> float | None:
@@ -332,8 +353,10 @@ def mark_furniture(page: Page, top: float | None = None, capitals: bool = False,
     """The page with furniture lines moved into regions of their own, typed; and how many lines were moved.
     top: where the book's pages usually begin (`book_top`); capitals: the book's headers are in capitals; headers:
     the heights at which its pages have them (`_header_heights`)."""
-    text_regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None]
-    found = _furniture_lines([ln for r in text_regions for ln in r.lines], page.height, top, capitals, headers)
+    text_regions = _text_regions(page)
+    own = {ln.id for r in text_regions for ln in r.lines}
+    found = {i: kind for i, kind in _furniture_lines(_text_lines(page), page.height, top, capitals, headers).items()
+             if i in own}
     # line numbers only among the other lines: a header's page number is set off by a wide gap too
     text_regions, split = _split_line_numbers(text_regions, set(found))
     if split:
@@ -369,7 +392,9 @@ def mark_furniture(page: Page, top: float | None = None, capitals: bool = False,
         if kept:
             pieces.append((kept[0].box.y, replace(region, lines=kept, box=enclosing([ln.box for ln in kept]))))
         new_regions.extend(r for _, r in sorted(pieces, key=lambda p: p[0]))
-    middle = median(ln.box.y for ln in lines)  # furniture above the text block's middle opens the page
+    lines += _table_rows(page)
+    # furniture above the text block's middle opens the page
+    middle = median([ln.box.y for ln in lines] or [page.height / 2])
     ordered = sorted(new_regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
     top = sorted((r for r in ordered if r.type in FURNITURE and r.box.y < middle), key=lambda r: r.box.y)
     bottom = sorted((r for r in ordered if r.type in FURNITURE and r.box.y >= middle), key=lambda r: r.box.y)

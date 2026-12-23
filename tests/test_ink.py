@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -11,8 +12,8 @@ import numpy as np
 
 from cassiodorus.shared.core.config import BackendKind, get_profile
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import (Book, Box, Glyph, Initial, Line, Page, PageImages, Region, RegionType, Word,
-                                      book_from_dict, book_to_dict)
+from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Initial, Line, Page, PageImages, Region, RegionType,
+                                      Table, Word, book_from_dict, book_to_dict)
 from cassiodorus.shared.model.claims import crowded, page_pieces, text_words
 from cassiodorus.stages.emit.inkcheck import check_ink
 from cassiodorus.stages.recognize.leftovers import claim_leftovers
@@ -169,6 +170,19 @@ class LeftoversTest(unittest.TestCase):
         self.assertEqual(_texts(got), ["lorem ipsum dolor amet"] * 12)
         self.assertEqual(done.words, 5)
         self._all_held(drawn, got)
+
+    def test_an_entry_of_a_table_is_not_read_again(self):
+        drawn = _Page(self, [[("abcd", 100)], [("15", 120)]])
+        drawn.letters("1", 100, 1)  # the end of a rule
+        page, read = drawn.page(), {1: [_word("115", 100, 1)]}
+        found, _ = drawn.claim(Reader(read), page)
+        self.assertEqual(_texts(found), ["abcd", "115"])
+        table = replace(page.regions[0], type=RegionType.TABLE,
+                        table=Table([100, 900], [40, 100, 160], 0, [Cell(0, 0, ["l0"]), Cell(1, 0, ["l1"])]))
+        page = replace(page, regions=[table])
+        found, _ = drawn.claim(Reader(read), page)
+        self.assertEqual([line.text for line in found.regions[0].lines], ["abcd", "15"])
+        self._all_held(drawn, found)  # as an image
 
     def test_a_loop_that_broke_off_its_letter_belongs_to_the_word(self):
         drawn = _Page(self, ROWS)

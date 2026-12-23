@@ -16,7 +16,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines import fete
 from cassiodorus.shared.engines.worker import JsonWorker
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.recognize.second import read_again, second_reading, without_neighbours
+from cassiodorus.stages.recognize.second import read_again, second_reading, within_entry, without_neighbours
 
 ECHO = """import json, sys
 print(json.dumps({"ready": True}), flush=True)
@@ -118,6 +118,47 @@ class NeighbourTest(unittest.TestCase):
         self.assertEqual(self._kept("from 88 to 88", "from 88 to 88", right="88"), "from 88 to 88")
         self.assertEqual(self._kept("88", "8", right="88"), "88")
 
+    def test_words_parted_otherwise_are_the_same(self):
+        self.assertEqual(self._kept("1.—3. Monat. 4.—9.", "1. —3. Monat.", right="4. —9. Monat."), "1.—3. Monat.")
+        self.assertEqual(self._kept("1.—3. Monat. 4.—9. Monat.", "4. —9. Monat.", left="Alter: 1. —3. Monat."),
+                         "4.—9. Monat.")
+        self.assertEqual(self._kept("Leicester . . 14.25 „", "Leicester . .", right="14.25 83.3 u"), "Leicester . .")
+
+    def test_the_other_half_of_a_torn_line_goes_though_a_letter_differs(self):
+        self.assertEqual(self._kept("No to jedź już, jedź — rzekł, ażebyś mi tylko", "rzeki, ażebysš mi tylko",
+                                    left="No to jedź już, jedźr"), "— rzekł, ażebyś mi tylko")
+        self.assertEqual(self._kept("from 8 to 88", "from 8", right="87"), "from 8 to 88")
+
+    def test_words_that_only_the_neighbours_second_reading_nearly_has_stay(self):
+        text = "from the belly side. 1/2 nat. size. After Versluys and"
+        beside = [["size.", "After", "V.", "and"], ["1/1", "nat.", "size.", "After", "Versluys", "and"]]
+        self.assertEqual(without_neighbours(text, [1.0] * len(text), "from the belly side. 14".split(), [], beside)[0],
+                         text)
+
+    def test_an_entry_of_a_table_ends_where_its_print_does(self):
+        def kept(text: str, own: str) -> str:
+            return within_entry(text, [1.0] * len(text), own.split())[0]
+
+        self.assertEqual(kept("Mineralstoffe . . . 3.9", "Mineralstoffe . . ."), "Mineralstoffe . . .")
+        self.assertEqual(kept("In Futter + 16.8", "In Futter"), "In Futter")
+        self.assertEqual(kept("½ — ¾ Jahr, S. 85", "1, Jahr, S. 85"), "½ — ¾ Jahr, S. 85")
+        self.assertEqual(kept("Procent", "Procen"), "Procent")
+
+
+class SignTest(unittest.TestCase):
+    def test_signs_known_by_their_shape_stay(self):
+        line = _line(("+", 0), ("16.8", 40), (".", 200))
+        line.words[0].confidence = line.words[2].confidence = 1.0
+        self.assertEqual(_read(line, "† 16.9").text, "+ 16.9 .")
+
+    def test_a_number_behind_a_leader_stays(self):
+        self.assertEqual(_read(_line(("Agentien", 0), (".", 200), (".", 260), ("32", 320)), "Agentien . .").text,
+                         "Agentien . . 32")
+
+    def test_leaders_do_not_make_it_another_line(self):
+        self.assertEqual(_read(_line(("eographie", 0), ("..", 200)), "Geographie . . . . . . . . . .").text,
+                         "Geographie . . . . . . . . . .")
+
 
 class Reader:
     name, kind = "reader", BackendKind.LOCAL
@@ -159,6 +200,22 @@ class ReadAgainTest(unittest.TestCase):
         book, _ = read_again(Book("b", "", "", pages=[page]), reader, Workspace(Path("/nowhere")), 1)
         self.assertEqual([r.lines[0].text for r in book.pages[0].regions], ["Racen .", "88"])
 
+    def test_frakturs_hyphen(self):
+        for script, text in (("Latf", "Steppen-Racen"), ("Latn", "Steppen=Racen")):
+            line = Line("l0", Box(0, 100, 260, 30), [_word("Steppen-Racen", 0)])
+            page = Page(0, 500, 500, 300.0, PageImages("m.png"),
+                        regions=[Region("r", RegionType.TEXT, line.box, [line], 0, script=script)])
+            book, _ = read_again(Book("b", "", "", pages=[page]), Reader({"l0": "Steppen=Racen"}),
+                                 Workspace(Path("/nowhere")), 1)
+            self.assertEqual(book.pages[0].regions[0].lines[0].text, text)
+
+    def test_a_heading_printed_sideways_is_not_asked_for(self):
+        line = Line("l0", Box(0, 100, 30, 200), [_word("avail", 0)], turned=90)
+        page = Page(0, 500, 500, 300.0, PageImages("m.png"),
+                    regions=[Region("r", RegionType.TEXT, line.box, [line], 0, script="Latn")])
+        reader = Reader({})
+        read_again(Book("b", "", "", pages=[page]), reader, Workspace(Path("/nowhere")), 1)
+        self.assertEqual(reader.asked, [])
 
     def test_a_book_goes_on_when_the_reader_fails(self):
         pages = [Page(n, 500, 500, 300.0, PageImages("m.png"), regions=[

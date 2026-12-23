@@ -26,15 +26,20 @@ OWN_HEIGHT = 10  # with fewer lines than this, a page's line height is the book'
 FIT_OUTLIER = 2.0  # pixels off the first fit for a foot to be left out of the second
 
 
+def _line_heights(page: Page) -> list[int]:
+    """The heights of the page's lines, without a table's entries, of which some are a dash or a figure alone."""
+    return [ln.box.h for r in page.regions if r.type in TEXT_REGIONS and r.table is None for ln in r.lines]
+
+
 def book_line_height(book: Book) -> float:
     """The median height of the book's lines of text; 0 when it has none."""
-    heights = [ln.box.h for p in book.pages for r in p.regions if r.type in TEXT_REGIONS for ln in r.lines]
+    heights = [h for page in book.pages for h in _line_heights(page)]
     return float(statistics.median(heights)) if heights else 0.0
 
 
 def page_line_height(page: Page, book_height: float) -> float:
     """The median height of the page's lines of text, or the book's when it has few."""
-    heights = [ln.box.h for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines]
+    heights = _line_heights(page)
     return float(statistics.median(heights)) if len(heights) >= OWN_HEIGHT else book_height
 
 

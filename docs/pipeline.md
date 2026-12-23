@@ -37,7 +37,7 @@ source.pdf / .djvu / images
  styled, corrected text ──5 structure──▶ furniture marked ──6 assets──▶ crops
         │  7 emit
         ▼
- out/alto/*.xml   out/latex/book.tex   out/images/   out/fonts/   out/report/report.json
+ out/alto/*.xml   out/latex/book.tex   out/images/   out/fonts/   out/tables/*.csv   out/report/report.json
 ```
 
 ## The document model
@@ -65,7 +65,7 @@ DIR/
   stages/NN-name/book.json             the document model after stage NN (compact JSON)
   stages/NN-name/manifest.json         what the stage ran on
   run.log                              what every run did, with times and peak memory, and how it ended
-  out/alto, out/latex, out/images, out/fonts, out/report
+  out/alto, out/latex, out/images, out/fonts, out/tables, out/report
 ```
 
 The code under `src/cassiodorus/` is grouped by folder:
@@ -332,13 +332,14 @@ font well.
 
 **Second reading** (`recognize/second.py`, on by default when fête is installed; `--set second_reader=none` turns it
 off). [Fête](https://zenodo.org/records/24602222) is a transformer that sees the whole page and is asked for the lines
-Tesseract found, one after another, by their boxes. It makes 28% fewer errors than Tesseract on the dev books, but knows no letter's place,
-sometimes reads another line than it was asked for or goes on into the next one, and stops short of print far off in
+Tesseract found, one after another, by their boxes. It makes 28% fewer errors than Tesseract on the dev books,
+but knows no letter's place, sometimes reads another line than it was asked for or goes on into the next one, and stops short of print far off in
 the line. So, after the decoration is out of the text:
 
 - its text is taken when it has 0.7 of its letters in common with Tesseract's; else the line stays as it was;
-- words it adds at a line's end that are the words of the line beside it go: in a table of contents the page numbers
+- words it adds at a line's end that are the words of the lines beside it go: in a table of contents the page numbers
   are often lines of their own, and would stand there twice;
+- in Fraktur its "=" after a letter is the hyphen, which is printed as two strokes;
 - its letters are fitted to Tesseract's: the same letter keeps its box, letters read for others share theirs, and a
   letter Tesseract lost gets the free space beside its neighbours, or a share of theirs. Stage 4 cuts letters anew from
   the ink, so these places need only be near;
@@ -451,6 +452,37 @@ among them, got a letter (227 before). Still missing:
   only "illo");
 - a misread first word ("Nclina" for "Inclina", read as "Nelina");
 - chant staves, which are kept as ornaments.
+
+### Tables (`recognize/grid.py`, `recognize/tables.py`, on by default)
+
+Tesseract takes a table's rows for lines and its columns for spaces: figures alone in their column are lost, signs stand
+with the wrong number, a rule is a letter. So tables are found on the page, and each entry is read by itself.
+
+**Finding them.** A table shows itself in one of two ways. By its rules: two or more upright lines side by side that a
+level rule meets; stems of figures under each other look like a broken line, but show less ink along their length. By
+its numbers: three or more rows with two numbers or more, whose print leaves the same upright strips empty. In both, the
+entries of most columns must begin, end or have their middles in line, and few words may reach across. Its rows are its
+rows of print; what stands above is the head, with a first row that has a number but nothing in the first column ("2.5
+cm."). On 937 dev pages it finds 14 tables on 10 pages, in two books, and nothing that is none. The rules were made on
+these pages, so they do not confirm them: of the tables in 18 other books it finds one and misses at least six
+(docs/status.md).
+
+**Reading them.** Each piece of print goes to the entry it stands in. Dashes, plus signs, ditto marks and leaders' dots
+are known by their shape. Any other entry is cut out on white paper and read three or four times (as a line, as a word,
+by the Latin model, a single letter as such); what most readings say is taken. The few figures with another decimal
+mark than the rest of the table get the table's. The head is cut where its rules run, so a heading may stand over
+several columns, in several lines, or be printed sideways (then it is read turned). Then the second reading sees the
+entries as it does lines: signs known by their shape stay, and words beyond the entry's print go. The check for print
+that nothing holds, below, leaves entries alone: it read the end of a rule beside "15" as "115".
+
+Ten of the tables were copied by hand (437 entries beside the names in the first column). All of their numbers are read
+right. What is wrong is μ, 14 times, read as "u" or another letter, and a brace read as "D". Whole and in their row, by a
+measure that knows no columns, are 95% of the entries; without tables 88%, and before the second reading 71%.
+
+**In the document model** a table is a region with lines, and a `Table`: the edges of its columns and rows and, for each
+entry, its row, its column, how many it spans, and its lines. The rules stay the page's. Stage 5 leaves tables whole:
+their figures are no page or line numbers. ALTO has a `ComposedBlock` of type `table`, with a block for each entry named
+after its row and column. For LaTeX see stage 7. `--set recognize.tables=0` turns all of it off.
 
 ### Print that nothing holds (`recognize/leftovers.py`, on by default)
 
@@ -818,7 +850,7 @@ side keep layout's order, and so does a block across two columns: moving those s
 dev pages and four of the new books' changed, no book got worse (dev 3.453% → 3.447%, Marinetti 1.38% → 0.61%).
 Before that, lines that layout tore in two are made whole (`join_split_lines`): a block of one line that stands inside
 another block, level with exactly one of its lines, about as high, and at most two line heights beside it. Left alone,
-the piece is read before or after the whole column. A side note stands outside the column, a table's figures farther off.
+the piece is read before or after the whole column. A side note stands outside the column, a table's figures farther off. Nothing is joined across a printed upright rule.
 A block that another one of its column stands between is cut apart too: layout made one block of the first lines of a
 page of Krafft and a speck at its foot, and read it last.
 
@@ -916,6 +948,14 @@ script the book's languages use. Figures and image fallbacks are
   placed at their boxes, and rules are drawn as lines under them, in their ink. Each page's picture sits in a box of no height, so TeX never breaks a page
   itself and the PDF has exactly one page per scan. The `.tex` file is written but not compiled by
   the pipeline: compile it with `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX).
+- **Tables** (`stages/emit/tabular.py`) are LaTeX tables (`tabular`, with the `array` package) of the printed size:
+  every column has its measured width and every row its measured height, so an entry can be corrected, added or taken
+  out without moving the rest. In its cell an entry stands at its measured place, set like any line; a heading over
+  several columns is a `\multicolumn`, one printed sideways is turned. The rules that run along the table's rows and
+  columns are the table's, at their measured place, length and thickness and in their ink, and take no room; the page
+  draws the others. The commands for this (`\ceat`, `\cerow`, `\celevel`, column types `E` and `U`) are explained at the
+  top of the module and are in the preamble only of books with tables. The contents of each table are also written as
+  data (`stages/emit/data.py`): `out/tables/p0012-table0.csv` has a row for each row, as printed, without leaders.
 - **Quality report** (`stages/emit/report.py`): every flag raised along the way, per page and region.
 - **Ink check** (`stages/emit/inkcheck.py`): the last step. It gives every piece of the ink of the black-and-white page
   images to the finished book's words, to its image files (which it opens: an image that was never cut holds nothing),

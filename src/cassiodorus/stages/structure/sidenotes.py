@@ -34,7 +34,8 @@ def _side_notes(regions: list[Region]) -> list[Region]:
         level = top - gap <= r.box.y < bottom
         printed = [c for ln in r.lines for c in ln.text if not c.isspace()]
         letters = sum(c.isalpha() for c in printed)
-        if beside and level and r.box.w <= NARROW * widest and letters >= max(MIN_LETTERS, LETTERS * len(printed)):
+        if (r.table is None and beside and level and r.box.w <= NARROW * widest
+                and letters >= max(MIN_LETTERS, LETTERS * len(printed))):
             notes.append(r)
     chars = sum(len(ln.text) for r in regions for ln in r.lines)
     return notes if sum(len(ln.text) for r in notes for ln in r.lines) <= MAX_SHARE * chars else []

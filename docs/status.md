@@ -27,8 +27,10 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   5.838%, 2,381 words changed on the Missale. It runs whenever fonts are built. Next for it:
   a second round over the changed words ("hoec" → "hoe" → "hoc"), readings with two errors, more lost apostrophes, and
   whether fonts rebuilt from the corrected text are worth another pass.
-- **Baseline** (2026-12-22, run `fr-dev`): dev core without Pataky, 796 pages, everything on: 0.652% (8,869 errors);
-  with Pataky 0.675%. The scorer no longer counts leaders (dots up to a page number), which the transcriptions leave
+- **Baseline** (2026-12-22, run `tab2-dev`): dev core without Pataky, 796 pages, everything on: 0.644% (8,771 errors);
+  with Pataky 0.668%. Before tables, run `fr-dev`: 0.652% (8,869) and 0.675%; 16 pages got better and 3 worse. The 18 books
+  kept for confirmation: 4.843% → 4.812% (22,230 → 22,088, runs `fete-var` and `tab-var`; 11 pages better, 2 worse by 4
+  errors together). The scorer no longer counts leaders (dots up to a page number), which the transcriptions leave
   out; it changes 5 of 836 pages. By the scorer before it `fr-dev` has 0.667%. The runs named below were scored by that
   one; their `results.jsonl` still say so.
 - **Before the second reading** (run `lo-dev`): dev core without Pataky, everything else on: 0.941% (12,806 errors);
@@ -212,8 +214,8 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
 ## Plan: rules, dividers and tables (2026-12-22)
 
 Decided by the maintainer on 2026-12-22: tables are real LaTeX tables, sized to match the original book (measured column
-widths, row heights and rules). Proposed with it: rules as clean straight lines of their measured thickness, and
-the tables' contents as data (CSV, ALTO) last.
+widths, row heights and rules). Proposed with it, and built: rules as clean straight lines of their measured thickness,
+and the tables' contents as data (CSV, ALTO).
 
 Printed lines and tables should not end up as pictures. Today all rules, ornaments and drop caps of a page are one
 picture, and a block that nothing could read is another. Measured on 70 books (1,150 pages, runs `wc4-dev`, `wc4-var`):
@@ -236,13 +238,21 @@ In this order, each step of use without the next:
 2. **Rules as lines**: done on 2026-12-22 (`recognize/rules.py`): a page lists its rules (ends, thickness, ink). LaTeX
    draws them (`\Line` of pict2e, which takes any slope), ALTO names them `GraphicalElement`. The text of six books rich
    in rules did not change (138 pages, 3,440 errors before and after). Rules shorter than 12% of the page, such as the
-   pieces of a table's upright rules between two rows, are still images: the tables' grid needs them.
-3. **Dividers guide the reading**: nothing is joined across a vertical rule (stage 5 did once in 28 joins).
-4. **Tables**: rows and columns from the rules and from aligned words, each cell read by itself, the text in row
-   order, written as a LaTeX table of the measured sizes. Seen on finished pages: figures of several columns are read as
-   one word ("444"), one figure's height sets a whole row too large, and sideways headings (Drude, page 167) are read
-   but set level at the foot of the page.
-5. **Cells as data**, CSV and ALTO.
+   pieces of a table's upright rules between two rows, are found with the table they belong to.
+3. **Dividers guide the reading**: done on 2026-12-22. Stage 5 joins nothing across an upright rule. Outside tables only
+   one line of the dev books ran across one.
+4. **Tables**: done on 2026-12-22 (`recognize/grid.py`, `recognize/tables.py`, `emit/tabular.py`; pipeline.md, stages 3
+   and 7). On 937 dev pages 14 tables are found, all of them tables. In ten copied by hand every number is right; whole
+   and in their row are 95% of the entries, without tables 88%. LaTeX sets them as `tabular` of the measured sizes. Open:
+   - μ is read as "u", and now and then a brace as a letter; headings standing clear above a table without rules stay
+     lines of the page (Krafft, page 16);
+   - **most tables of other books are missed.** Only two dev books have tables, and the rules were made on them. In the 18
+     books kept for confirmation one table is found (Sarawak Gazette, page 16) and at least six plain ones are not: the
+     Gazette's pages 18 and 20, with faint rules or inside a column, and the lists of the Auckland handbook, page 71.
+     Nothing is taken for a table that is none. Next: tables from the train books, to widen the finder with;
+   - a table is not carried on from one page to the next, and one printed sideways on its page is not found.
+5. **Cells as data**: done on 2026-12-22. ALTO names every entry by its row and column, and `out/tables/` has a CSV file
+   for each table (`emit/data.py`).
 
 ## Findings on the open issues (2026-12-22)
 

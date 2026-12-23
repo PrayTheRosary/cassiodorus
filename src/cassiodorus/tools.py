@@ -188,6 +188,8 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       (typography/initials.py); 0: they stay in the page's decoration, as an image;
     decoration = 1|0 (default 1): stage 3 takes rules, frames, ornaments and drop caps out of the text
       into an image layer per page, and puts each drop cap's letter back (recognize/decorate.py);
+    recognize.tables = 1|0 (default 1): stage 3 reads tables entry by entry and the book gets them as tables
+      (recognize/tables.py); it needs recognize.decoration;
     recognize.leftovers = 1|0 (default 1): stage 3 looks for print that neither a word nor an image holds and reads
       it, or keeps it as an image (recognize/leftovers.py);
     resources: from open_resources(); without them there is no second reader.

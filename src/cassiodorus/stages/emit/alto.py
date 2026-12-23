@@ -6,7 +6,8 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 from cassiodorus import __version__
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Line, LineEnd, Page, Region, TextStyle, with_initial
+from cassiodorus.shared.model import (TEXT_REGIONS, Book, Box, Line, LineEnd, Page, Region, TextStyle, enclosing,
+                                      with_initial)
 from .runs import StyleRun, style_runs
 
 NS = "http://www.loc.gov/standards/alto/ns-v4#"
@@ -95,10 +96,30 @@ def _line(block: ET.Element, line: Line) -> None:
             _sub(el, "HYP", CONTENT="-")
 
 
+def _table(space: ET.Element, region: Region) -> None:
+    """A table as a block of blocks, one for each entry, named after its row and column (from 0, the head's rows
+    first)."""
+    table = _sub(space, "ComposedBlock", region.box, ID=region.id, TYPE="table")
+    left = {ln.id: ln for ln in region.lines}
+    for cell in region.table.cells:
+        lines = [left.pop(i) for i in cell.line_ids if i in left]
+        if lines:
+            turned = {"ROTATION": f"{lines[0].turned:g}"} if lines[0].turned else {}
+            block = _sub(table, "TextBlock", enclosing([ln.box for ln in lines]),
+                         ID=f"{region.id}-row{cell.row}-column{cell.column}", **turned)
+            for line in lines:
+                _line(block, line)
+    for line in left.values():
+        _line(_sub(table, "TextBlock", line.box, ID=f"{region.id}-{line.id}"), line)
+
+
 def _region(space: ET.Element, region: Region) -> None:
     if region.fallback_image is not None or region.type not in TEXT_REGIONS:
         kind = "fallback" if region.fallback_image is not None and region.type in TEXT_REGIONS else region.type.value
         _sub(space, "Illustration", region.box, ID=region.id, TYPE=kind, FILEID=region.fallback_image or "")
+        return
+    if region.table is not None:
+        _table(space, region)
         return
     block = _sub(space, "TextBlock", region.box, ID=region.id)
     for line in region.lines:

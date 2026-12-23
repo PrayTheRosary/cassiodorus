@@ -22,6 +22,7 @@ import functools
 import itertools
 import statistics
 import unicodedata
+from dataclasses import replace
 from pathlib import Path
 
 from fontTools.pens.boundsPen import BoundsPen
@@ -31,6 +32,7 @@ from cassiodorus.shared.model import (TEXT_REGIONS, Book, Direction, Glyph, Line
                                       alternate, ink_baseline)
 from cassiodorus.shared.text.scripts import POLYGLOSSIA, script_info
 from .runs import style_runs
+from .tabular import PREAMBLE, table_tex
 
 PLACEHOLDER_FONT = "FreeSerif"
 XHEIGHT_EM = 0.46  # FreeSerif: ink height of x-height letters per em (x 0.45, round letters 0.47)
@@ -386,18 +388,19 @@ def _placed_word_tex(word: Word, units: list[tuple[float, str, float | None, str
     return f"\\cetext{{{_actual_text(word.text + (' ' if space else ''))}}}{{{tex}}}"
 
 
-def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
-    """One \\put per line at its baseline; each word at its measured left edge, scaled to its measured width.
+def _set_line(page: Page, line: Line, size: float, font_cmds: dict[str, str],
+              styles: dict[str, TextStyle]) -> tuple[float, float, str] | None:
+    """A line's TeX, and where it begins: page x in bp and its baseline's page y in pixels. Each word stands at its
+    measured left edge, scaled to its measured width. None for a line without words.
 
     Words are placed left to right by position whatever the line's direction; a right-to-left word turns
     its own text direction."""
     dpi = page.dpi
     words = sorted((w for w in line.words if w.text), key=lambda w: w.box.x)
     if not words:
-        return ""
+        return None
     base = ink_baseline(line)
     base_y = base.y_at(line.box.x) if base else line.box.bottom
-    y = _bp(page.height - base_y, dpi)
     parts, x, cursor, past = [], None, words[0].box.x, 0.0
     stretch = _stretch(line, size, dpi, font_cmds)
     for n, word in enumerate(words):
@@ -437,8 +440,50 @@ def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles
     # the line's own font before its size: LuaLaTeX loads the font that is current at every new size, and
     # FreeSerif takes 10 MB each time (a book of 825 pages has 641 sizes)
     font = _run_font(words[0], style_runs(words[0])[0].style_id, font_cmds)
-    return (f"\\put({x:.2f},{y:.2f}){{{font}\\fontsize{{{size:.2f}bp}}{{{size * 1.2:.2f}bp}}\\selectfont "
-            f"{''.join(parts)}}}")
+    return x, base_y, f"{font}\\fontsize{{{size:.2f}bp}}{{{size * 1.2:.2f}bp}}\\selectfont {''.join(parts)}"
+
+
+def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
+    """One \\put per line at its baseline."""
+    placed = _set_line(page, line, size, font_cmds, styles)
+    if placed is None:
+        return ""
+    x, base_y, tex = placed
+    return f"\\put({x:.2f},{_bp(page.height - base_y, page.dpi):.2f}){{{tex}}}"
+
+
+def _set_turned(page: Page, line: Line, size: float, font_cmds: dict[str, str],
+                styles: dict[str, TextStyle]) -> tuple[float, float, str] | None:
+    """A line printed sideways, that reads upwards: its TeX, turned, with its lower left corner's place."""
+    words = [w for w in sorted(line.words, key=lambda w: -w.box.bottom) if w.text]
+    if not words:
+        return None
+    parts, at = [], line.box.bottom
+    for word in words:
+        if at - word.box.bottom > 0:
+            parts.append(f"\\kern{_bp(at - word.box.bottom, page.dpi):.2f}bp")
+        parts.append(f"\\cew{{{max(_bp(word.box.h, page.dpi), 0.5):.2f}bp}}{{{_word_tex(word, font_cmds, styles)}}}")
+        at = word.box.y
+    font = _run_font(words[0], style_runs(words[0])[0].style_id, font_cmds)
+    return _bp(line.box.x, page.dpi), line.box.bottom, (
+        f"{font}\\fontsize{{{size:.2f}bp}}{{{size * 1.2:.2f}bp}}\\selectfont "
+        f"\\rotatebox{{{line.turned}}}{{{''.join(parts)}}}")
+
+
+def _table(page: Page, region: Region, font_cmds: dict[str, str],
+           styles: dict[str, TextStyle]) -> tuple[str, list[int]]:
+    """A table, and which of the page's rules it draws."""
+    sizes = _line_sizes(replace(region, lines=[ln for ln in region.lines if not ln.turned]), page.dpi, font_cmds)
+
+    def set_line(line: Line) -> tuple[float, float, str] | None:
+        if line.turned:
+            usual = statistics.median(sizes.values()) if sizes else _bp(line.box.w, page.dpi)
+            placed = _set_turned(page, line, min(_bp(line.box.w, page.dpi), usual), font_cmds, styles)
+        else:
+            placed = _set_line(page, line, sizes[line.id], font_cmds, styles)
+        return placed and (placed[0] * page.dpi / 72.0, *placed[1:])
+
+    return table_tex(page, region, set_line)
 
 
 def _initial(page: Page, letter: Glyph, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
@@ -472,7 +517,10 @@ def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], r
            # a box of no height holds the page's picture: TeX's page builder never sees it overflow, so
            # one scanned page is exactly one output page
            f"\\vbox to 0pt{{\\hbox{{\\begin{{picture}}({w:.2f},{h:.2f})(0,0)"]
-    out += [_rule(page, rule) for rule in page.rules]
+    tables = {r.id: _table(page, r, font_cmds, styles) for r in page.regions
+              if r.table is not None and r.fallback_image is None}
+    in_tables = {n for _, drawn in tables.values() for n in drawn}
+    out += [_rule(page, rule) for n, rule in enumerate(page.rules) if n not in in_tables]
     initials: dict[str | None, list[str]] = {}
     for i in page.initials:
         if i.letter.style_id in font_cmds and i.letter.origin is not None and i.letter.baseline is not None:
@@ -480,6 +528,12 @@ def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], r
     for region in sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0)):
         if region.fallback_image is not None or region.type not in TEXT_REGIONS:
             out.append(_image(page, region, region.fallback_image, root))
+        elif region.id in tables:
+            out.append(tables[region.id][0])
+            held = {i for cell in region.table.cells for i in cell.line_ids}
+            rest = [ln for ln in region.lines if ln.id not in held]  # print found in the table later
+            sizes = _line_sizes(replace(region, lines=rest), page.dpi, font_cmds) if rest else {}
+            out += [tex for ln in rest if (tex := _line(page, ln, sizes[ln.id], font_cmds, styles))]
         else:
             sizes = _line_sizes(region, page.dpi, font_cmds)
             for line in region.lines:
@@ -503,6 +557,7 @@ def book_to_latex(book: Book, workspace_root: Path) -> str:
         "\\usepackage{fontspec}",
         "\\usepackage{graphicx}",
         *(["\\usepackage{pict2e}"] if any(page.rules for page in book.pages) else []),  # lines of any slope
+        *(PREAMBLE if any(r.table for page in book.pages for r in page.regions) else []),
         "\\usepackage{polyglossia}",
         *(["\\usepackage{color}"] if book.inks else []),
         *(f"\\definecolor{{{ink.id}}}{{RGB}}{{{','.join(map(str, ink.rgb))}}}" for ink in book.inks),

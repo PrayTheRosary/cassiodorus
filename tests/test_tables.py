@@ -1,0 +1,304 @@
+"""Tables: their rows and columns found, their entries read one by one, set in LaTeX at the printed size."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Ink, Line, Page, PageImages, Region, RegionType, Rule,
+                                      Table, Word, book_from_dict, book_to_dict)
+from cassiodorus.stages.emit.alto import NS, page_to_alto
+from cassiodorus.stages.emit.data import write_tables
+from cassiodorus.stages.emit.latex_page import book_to_latex
+from cassiodorus.stages.recognize.decorate import find_decoration
+from cassiodorus.stages.recognize.grid import _of_the_head, _rows, _with_dashes, find_tables, print_in
+from cassiodorus.stages.recognize.rules import printed_rules
+from cassiodorus.stages.recognize.tables import _parts, _with_dash, read_tables
+from cassiodorus.stages.structure.furniture import mark_furniture
+from cassiodorus.stages.structure.order import cut_apart, order_columns
+
+SIZE = 40.0
+XS = [100, 400, 540, 680, 820]  # the columns of the tables drawn here
+LABELS = ["Wasser", "Fett", "Kali", "Natron", "Summe"]
+
+
+def _write(image: np.ndarray, text: str, x: int, foot: int) -> Line:
+    """Text drawn on the page, and the line a reader would make of it."""
+    (w, h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 2)
+    cv2.putText(image, text, (x, foot), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 0, 2)
+    words, at = [], x
+    for word in text.split():
+        width = cv2.getTextSize(word + " ", cv2.FONT_HERSHEY_SIMPLEX, 1.0, 2)[0][0]
+        words.append(Word(word, Box(at, foot - h - 2, width - 16, h + 6), 0.9))
+        at += width
+    return Line(f"l{x}-{foot}", Box(x, foot - h - 2, w, h + 6), words)
+
+
+def _number(row: int, column: int) -> str:
+    return f"{row + 1}{column}.{row}"
+
+
+def _draw(ruled: bool, rows: int = 5, top: int = 300) -> tuple[np.ndarray, list[Line]]:
+    """A page with a table in the middle of it: a head and rows of numbers."""
+    image = np.full((1200, 1000), 255, np.uint8)
+    lines = [_write(image, "running text of the page", 100, 80 + 50 * n) for n in range(3)]
+    lines += [_write(image, "running text of the page", 100, 1000 + 50 * n) for n in range(3)]
+    for c, name in enumerate(("Ochse", "Kalb", "Schaf")):
+        lines.append(_write(image, name, XS[c + 1] + 20, top + 40))
+    for r in range(rows):
+        foot = top + 110 + 50 * r
+        lines.append(_write(image, LABELS[r], 110, foot))
+        lines += [_write(image, _number(r, c), XS[c] + 30, foot) for c in (1, 2, 3)]
+    if ruled:
+        bottom = top + 70 + 50 * rows
+        for y in (top, top + 60, bottom):
+            image[y:y + 4, XS[0]:XS[-1]] = 0
+        for x in XS[1:-1]:
+            image[top:bottom, x:x + 3] = 0
+    return image, lines
+
+
+def _rules(image: np.ndarray, lines: list[Line]) -> list[Rule]:
+    found = find_decoration(image, SIZE, [], [])
+    return printed_rules(image < 128, found.rules, found.strokes, [], [ln.box for ln in lines], SIZE)[0]
+
+
+class _Reader:
+    """Reads an entry by where it stands: what was drawn there."""
+
+    def __init__(self, lines: list[Line]) -> None:
+        self.lines, self.asked = lines, 0
+
+    def read_entry(self, image, x, y, block=False):
+        self.asked += 1
+        area = Box(x, y, image.shape[1], image.shape[0])
+        words = [w for ln in self.lines for w in ln.words if area.x <= w.box.x + w.box.w / 2 < area.right
+                 and area.y <= w.box.y + w.box.h / 2 < area.bottom]
+        words = [replace(w, glyphs=[Glyph(c, w.box, 0.9) for c in w.text]) for w in words]
+        return [[Line("", area, words)] if words else []]
+
+
+class GridTest(unittest.TestCase):
+    def test_a_ruled_table(self):
+        image, lines = _draw(ruled=True)
+        grid, = find_tables(image < 128, lines, [r.box for r in _rules(image, lines)], [], SIZE)
+        self.assertEqual((len(grid.columns), len(grid.rows), grid.ruled), (4, 5, True))
+        self.assertTrue(355 <= grid.head <= 370, grid.head)
+        for (a, b), (x0, x1) in zip(grid.columns, zip(XS, XS[1:])):
+            self.assertTrue(abs(a - x0) <= 5 and abs(b - x1) <= 5, grid.columns)
+
+    def test_a_table_without_rules(self):
+        image, lines = _draw(ruled=False)
+        grid, = find_tables(image < 128, lines, [], [], SIZE)
+        self.assertEqual((len(grid.columns), len(grid.rows), grid.ruled), (4, 5, False))
+        self.assertTrue(grid.box.y < 320 < grid.head < 390, grid)
+
+    def test_running_text_is_none(self):
+        image = np.full((1200, 1000), 255, np.uint8)
+        lines = [_write(image, "In the year 1812 there were 14 of them", 100, 80 + 50 * n) for n in range(20)]
+        self.assertEqual(find_tables(image < 128, lines, [], [], SIZE), [])
+
+    def test_prices_at_the_end_of_lines_are_none(self):
+        image, lines = np.full((1200, 1000), 255, np.uint8), []
+        rows = [("born in 1813 and", "7.5", "April", "1876"), ("Novellen 1863", "4.1", "", "4.5"),
+                ("Novellen 1864", "", "", "4.5"), ("Spanische 1865", "", "", "4.5"),
+                ("Gedichte 1863", "2.8", "Ebda", "6.5")]
+        for n, row in enumerate(rows):
+            lines += [_write(image, text, x, 300 + 50 * n) for text, x in zip(row, (100, 480, 620, 820)) if text]
+        self.assertEqual(find_tables(image < 128, lines, [], [], SIZE), [])  # one of the columns has two entries
+
+    def test_a_number_beside_a_brace_makes_no_row(self):
+        def print_(x: int, rows: list[float]) -> list[list[int]]:
+            return [[x, round(100 + 50 * r), 60, 24] for r in rows]
+
+        pieces = np.array(print_(100, list(range(6))) + print_(300, [0.5, 2.5, 4, 5]) + print_(500, list(range(6))))
+        self.assertEqual(len(_rows(pieces, [(80, 250), (250, 450), (450, 600)], SIZE)), 6)
+
+    def test_a_range_is_one_entry(self):
+        rows = [[(100, 60, 24), (300, 40, 24), (400, 24, 4), (440, 40, 24)] for _ in range(9)]
+        rows[2][2:2] = [(392, 10, 24)]  # the last figure of a long number, over the cut
+        pieces = np.array([[x, 100 + 50 * n + (24 - h) // 2, w, h] for n, row in enumerate(rows) for x, w, h in row])
+        self.assertEqual(_with_dashes([(80, 250), (250, 390), (390, 500)], pieces, SIZE), [(80, 250), (250, 500)])
+
+    def test_a_first_row_without_a_name_is_the_heads(self):
+        rows = [(100 + 50 * n, 124 + 50 * n) for n in range(6)]
+        pieces = np.array([[100, a, 60, 24] for a, _ in rows[1:]] + [[300, a, 60, 24] for a, _ in rows])
+        self.assertTrue(_of_the_head(rows, pieces, (80, 250), SIZE))
+        self.assertFalse(_of_the_head(rows, np.vstack((pieces, [[100, 100, 60, 24]])), (80, 250), SIZE))
+
+    def test_a_picture_of_a_table_is_none(self):
+        image, lines = _draw(ruled=True)
+        self.assertEqual(find_tables(image < 128, lines, [r.box for r in _rules(image, lines)],
+                                     [Box(50, 250, 850, 450)], SIZE), [])
+
+    def test_a_leaders_dots_are_told_from_full_stops(self):
+        ink = np.zeros((200, 600), bool)
+        ink[50:75, 20:40] = ink[69:75, 46:52] = True  # a letter and its full stop
+        ink[69:75, 120:126] = ink[69:75, 180:186] = True  # a leader, close above the letters of the next line
+        ink[85:110, 130:176] = True
+        _, pieces, entry, leader = print_in(ink, Box(0, 0, 600, 200), [], [], SIZE)
+        self.assertEqual(sorted(pieces[leader, 0].tolist()), [120, 180])
+        self.assertEqual(sorted(pieces[entry, 0].tolist()), [20, 46, 130])
+
+
+class ReadTest(unittest.TestCase):
+    def _read(self, ruled: bool, unsure: bool = False) -> tuple[Page, int]:
+        image, lines = _draw(ruled)
+        with tempfile.TemporaryDirectory() as tmp:
+            cv2.imwrite(f"{tmp}/page.png", image)
+            shown = [Region("r0", RegionType.TEXT, Box(100, 40, 750, 1100), [] if unsure else lines, 0, "Latin",
+                            fallback_image="" if unsure else None)]
+            page = Page(0, 1000, 1200, 300, PageImages("page.png", bilevel="page.png", gray="page.png"), regions=shown,
+                        rules=_rules(image, lines) if ruled else [])
+            return read_tables(page, SIZE, _Reader(lines), Path(tmp), lines if unsure else [])
+
+    def test_every_entry_is_in_its_place(self):
+        for ruled in (True, False):
+            page, count = self._read(ruled)
+            table, = (r for r in page.regions if r.table)
+            self.assertEqual((count, table.type, table.table.head), (1, RegionType.TABLE, 1))
+            text = {ln.id: ln.text for ln in table.lines}
+            cells = {(c.row, c.column): text[c.line_ids[0]] for c in table.table.cells}
+            for r in range(5):
+                self.assertEqual([cells[r + 1, c] for c in range(4)], [LABELS[r], *(_number(r, c) for c in (1, 2, 3))])
+            self.assertEqual([cells.get((0, c)) for c in range(4)], [None, "Ochse", "Kalb", "Schaf"])
+
+    def test_two_hyphens_are_a_dash(self):
+        glyphs = [Glyph(c, Box(10 * i, 0, 8, 20), 0.9) for i, c in enumerate("9--10")]
+        word = _with_dash(Word("9--10", Box(0, 0, 48, 20), 0.9, glyphs=glyphs))
+        self.assertEqual((word.text, word.glyphs[1].box), ("9—10", Box(10, 0, 18, 20)))
+
+    def test_the_text_around_stays_in_order(self):
+        page, _ = self._read(True)
+        ordered = sorted(page.regions, key=lambda r: r.reading_order)
+        self.assertEqual([len(r.lines) for r in ordered if r.table is None], [3, 3])
+        self.assertIsNotNone(ordered[1].table)
+
+    def test_a_table_kept_as_an_image_is_read(self):
+        page, count = self._read(True, unsure=True)
+        self.assertEqual((count, [r.table is not None for r in page.regions]), (1, [True]))
+
+    def test_a_head_is_cut_where_its_rules_run(self):
+        area = Box(0, 0, 400, 100)
+        parts = _parts(area, [Box(100, 0, 3, 100), Box(250, 50, 3, 50)], [Box(102, 49, 298, 3)], SIZE)
+        self.assertEqual(sorted((b.x, b.y, b.w, b.h) for b in parts),
+                         [(0, 0, 102, 100), (102, 0, 298, 50), (102, 50, 150, 50), (252, 50, 148, 50)])
+
+
+def _table_page() -> Page:
+    """Two columns and three rows, a heading over both, with rules."""
+    def line(name: str, text: str, x: int, foot: int, w: int = 60) -> Line:
+        return Line(name, Box(x, foot - 25, w, 25), [Word(text, Box(x, foot - 25, w, 25), 1.0)])
+
+    lines = [line("h", "Title", 300, 135), line("a", "one", 210, 185), line("b", "1.5", 420, 185),
+             line("c", "two", 210, 235), line("d", "2.5", 420, 235)]
+    cells = [Cell(0, 0, ["h"], 1, 2), Cell(1, 0, ["a"]), Cell(1, 1, ["b"]), Cell(2, 0, ["c"]), Cell(2, 1, ["d"])]
+    table = Region("t", RegionType.TABLE, Box(200, 100, 300, 150), lines, 0, "Latin",
+                   table=Table([200, 400, 500], [100, 150, 200, 250], 1, cells))
+    rules = [Rule(200, 100, 500, 100, 4), Rule(200, 150, 500, 150, 2), Rule(400, 150, 400, 250, 3),
+             Rule(100, 600, 700, 600, 3)]
+    return Page(0, 800, 1000, 100, PageImages(""), regions=[table], rules=rules)
+
+
+def _red_ruled() -> Book:
+    page = _table_page()
+    page = replace(page, rules=[replace(r, ink="red") for r in page.rules[:3]] + page.rules[3:])
+    return replace(_book(page), inks=[Ink("black", (0, 0, 0)), Ink("red", (192, 32, 32))])
+
+
+def _book(page: Page) -> Book:
+    return Book("t", "t", "", languages=["en"], pages=[page])
+
+
+class SetTest(unittest.TestCase):
+    def test_a_tabular_of_the_printed_size(self):
+        tex = book_to_latex(_book(_table_page()), Path("."))
+        self.assertIn(r"\begin{tabular}{@{}E{144.00bp}U{-1.08bp}{2.16bp}E{72.00bp}@{}}", tex)
+        self.assertIn(r"\multicolumn{2}{E{216.00bp}}", tex)
+        self.assertEqual(tex.split(r"\begin{document}")[1].count(r"\celevel{"), 2)
+        self.assertEqual(tex.count("\\Line("), 1)  # the rule elsewhere on the page is the page's
+
+    def test_colored_rules(self):
+        tex = book_to_latex(_red_ruled(), Path("."))
+        self.assertIn(r"V{\color{red}}{-1.08bp}{2.16bp}", tex)
+        self.assertEqual(tex.count(r"\celevelin{\color{red}}{0.00bp}{216.00bp}"), 2)
+
+    def test_books_without_tables_load_nothing_for_them(self):
+        page = _table_page()
+        page = replace(page, regions=[replace(page.regions[0], table=None)])
+        self.assertNotIn("newcolumntype", book_to_latex(_book(page), Path(".")))
+
+    @unittest.skipUnless(shutil.which("lualatex") and shutil.which("pdftoppm"), "lualatex or Poppler missing")
+    def test_the_rules_stand_where_they_were_printed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "t.tex").write_text(book_to_latex(_red_ruled(), Path(".")), encoding="utf-8")
+            run = subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error", "t.tex"], cwd=tmp,
+                                 capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout[-2000:])
+            subprocess.run(["pdftoppm", "-r", "200", "-singlefile", "t.pdf", "t"], cwd=tmp, check=True)
+            image = cv2.imread(f"{tmp}/t.ppm")
+        ink = image.min(axis=2) < 128
+        self.assertEqual(image[200, 700].tolist(), [32, 32, 192])  # blue, green, red
+        rows = np.flatnonzero(ink[:400, 420:980].mean(axis=1) > 0.95) / 2  # the page's pixels
+        self.assertTrue(abs(rows[rows < 120].mean() - 100) <= 1 and abs(rows[rows > 120].mean() - 150) <= 1, rows)
+        columns = np.flatnonzero(ink[310:490, 700:900].mean(axis=0) > 0.95) / 2 + 350
+        self.assertTrue(len(columns) and abs(columns.mean() - 400) <= 1, columns)
+
+    def test_print_found_in_a_table_later_is_set(self):
+        page = _table_page()
+        late = Line("late", Box(300, 210, 50, 25), [Word("late", Box(300, 210, 50, 25), 1.0)])
+        page.regions[0].lines.append(late)
+        self.assertIn("late", book_to_latex(_book(page), Path(".")))
+
+    def test_alto_has_a_block_for_each_entry(self):
+        root = page_to_alto(_book(_table_page()), _table_page()).getroot()
+        table, = root.iter(f"{{{NS}}}ComposedBlock")
+        self.assertEqual((table.get("TYPE"), len(table)), ("table", 5))
+        self.assertEqual(table[4].get("ID"), "t-row2-column1")
+
+    def test_the_contents_as_data(self):
+        page = _table_page()
+        page.regions[0].lines[1].words.append(Word(".", Box(280, 180, 4, 4), 1.0))  # a leader's dot
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "p0007-table0.csv").write_text("of an earlier run")
+            self.assertEqual(write_tables(_book(page), Path(tmp)), 1)
+            self.assertEqual([f.name for f in Path(tmp).iterdir()], ["t.csv"])
+            self.assertEqual(Path(tmp, "t.csv").read_text().split(), ["Title,", "one,1.5", "two,2.5"])
+
+    def test_the_layout_is_saved(self):
+        book = _book(_table_page())
+        self.assertEqual(book_from_dict(book_to_dict(book)), book)
+
+
+class StructureTest(unittest.TestCase):
+    def test_a_tables_figures_are_no_furniture(self):
+        page = _table_page()
+        lines = [replace(ln, box=Box(ln.box.x, ln.box.y - 90, ln.box.w, ln.box.h),
+                         words=[replace(w, text="12") for w in ln.words]) for ln in page.regions[0].lines]
+        page = replace(page, regions=[replace(page.regions[0], lines=lines)])
+        self.assertEqual(mark_furniture(page), (page, 0))
+        self.assertIs(cut_apart(page), page)
+        self.assertIs(order_columns(page)[0], page)
+
+    def test_a_page_number_over_a_table_alone(self):
+        page = _table_page()
+        number = Region("n", RegionType.TEXT, Box(380, 20, 40, 25),
+                        [Line("n0", Box(380, 20, 40, 25), [Word("17", Box(380, 20, 40, 25), 1.0)])], 0)
+        table = page.regions[0].table  # three rows and a fourth
+        rows = replace(table, rows=[*table.rows, 300], cells=[*table.cells, Cell(3, 0, ["e"])])
+        more = Line("e", Box(210, 260, 60, 25), [Word("three", Box(210, 260, 60, 25), 1.0)])
+        page = replace(page, regions=[number, replace(page.regions[0], reading_order=1, table=rows,
+                                                      lines=[*page.regions[0].lines, more])])
+        marked, found = mark_furniture(page)
+        self.assertEqual((found, [r.type for r in marked.regions]), (1, [RegionType.PAGE_NUMBER, RegionType.TABLE]))
+
+
+if __name__ == "__main__":
+    unittest.main()

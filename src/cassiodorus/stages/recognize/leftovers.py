@@ -427,6 +427,13 @@ def _reader(page: Page, router: Router, workspace: Workspace) -> ReadAlone | Non
     return None if reader is None else lambda image, box, name: reader.read_alone(page, image, box, name, workspace)
 
 
+def _entries(regions: list[Region]) -> set[str]:
+    """The lines of the entries in tables' bodies. Each was read with all of its print and nothing else (tables.py), so
+    what is left beside it, the end of a rule say, is no letter of it."""
+    return {i for r in regions if r.table is not None for c in r.table.cells if c.row >= r.table.head
+            for i in c.line_ids}
+
+
 def claim_leftovers(page: Page, book_height: float, router: Router, workspace: Workspace) -> tuple[Page, Leftovers]:
     """The page with all of its print in words or images, and what was done for that."""
     size = page_line_height(page, book_height)
@@ -445,6 +452,8 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
     if read is not None:
         texts = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.lines]
         rows = _stretches(pieces, free & dark, texts, over, size)
+        entries = _entries(texts)
+        rows = [r for r in rows if r.line is None or r.line.id not in entries]
         page, done, held = _read_rows(page, pieces, rows, gray, between, size, read)
         free[held] = False
         page, held = _with_wider_boxes(page, pieces, free & dark, size)

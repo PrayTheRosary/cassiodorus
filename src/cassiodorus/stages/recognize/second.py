@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import difflib
 import logging
+import re
 import unicodedata
 from dataclasses import dataclass, replace
 
@@ -31,6 +32,10 @@ ALIKE = 0.7  # share of letters the two readings have in common for the second t
 SCRIPTS = frozenset({"Latn", "Latf"})
 HYPHENS = str.maketrans({"\u2e17": "-", "\u00ac": "-"})  # Fraktur's double hyphen, and a mark for a broken word
 FAR = 2.0  # line heights of space that set a word apart from the rest of its line...
+SIGN = 1.0  # the confidence of signs known by their shape (tables.py), which the second reader does not overrule
+LONG, NEARLY = 8, 0.9  # two readings of this many letters are the same when they share this many of them
+SIGNS = "+†—–-="
+DOUBLE_HYPHEN = re.compile(r"(?<=[^\W\d_])=")  # what it makes of Fraktur's hyphen
 KEPT = 0.5  # ...and the confidence with which it was read, for it to stay when the second reader leaves it out
 TRIES = 3  # pages in a row that the second reader may fail on before it is asked no more
 ROOM = 0.25  # line heights of free space that a letter needs to stand in it
@@ -141,11 +146,43 @@ def _bare(word: str) -> str:
     return "".join(c for c in word.casefold() if c.isalnum())
 
 
-def _shared(words: list[str], own: list[str], beside: list[str]) -> int:
-    """How many of the last words are the first ones of the line beside, and not the line's own by its first reading."""
-    for n in range(min(len(words) - 1, len(beside)), 0, -1):
-        last = [_bare(w) for w in words[-n:]]
-        if any(last) and last == [_bare(w) for w in beside[:n]] and last != [_bare(w) for w in own[-n:]]:
+def within_entry(text: str, confidences: list[float], own: list[str]) -> tuple[str, list[float]]:
+    """The second reading of a table's entry without last words that go beyond the first one: that saw all of the
+    entry's print and nothing else, so they are another entry's."""
+    said = [w for w in map(_bare, own) if w]
+    while said and len(told := [w for w in map(_bare, text.split()) if w]) > len(said) and difflib.SequenceMatcher(
+            None, told[-1], said[-1], autojunk=False).ratio() < ALIKE:
+        text = text.rstrip().rsplit(None, 1)[0]
+    while (words := text.split()) and words[-1] in SIGNS and (not own or own[-1] not in SIGNS):
+        text = text.rstrip().rsplit(None, 1)[0] if len(words) > 1 else ""
+    return text, confidences[:len(text)]
+
+
+def _backwards(words: list[str]) -> list[str]:
+    return [w[::-1] for w in reversed(words)]
+
+
+def _same(a: str, b: str, nearly: bool) -> bool:
+    """Whether two readings say the same: letter for letter, or nearly, when that will do and they are long."""
+    if a == b or not nearly:
+        return a == b
+    long = min(len(a), len(b)) >= LONG and abs(len(a) - len(b)) <= 2
+    return long and difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= NEARLY
+
+
+def _shared(words: list[str], own: list[str], beside: list[str], nearly: bool) -> int:
+    """How many of the last words are the first ones of the line beside, and not the line's own by its first reading.
+    Words may be parted otherwise in the two readings, and signs and dots do not count; nearly: nor does a letter in
+    many."""
+    first, starts = "", set()
+    for w in beside:
+        first += _bare(w)
+        starts.add(first)
+    mine = "".join(map(_bare, own))
+    for n in range(len(words) - 1, 0, -1):
+        last = "".join(map(_bare, words[-n:]))
+        if last and _bare(words[-n]) and any(_same(last, s, nearly) for s in starts) and not _same(
+                last, mine[-len(last):], nearly):
             return n
     return 0
 
@@ -153,11 +190,13 @@ def _shared(words: list[str], own: list[str], beside: list[str]) -> int:
 def without_neighbours(text: str, confidences: list[float], own: list[str], left: list[list[str]],
                        right: list[list[str]]) -> tuple[str, list[float]]:
     """The second reading without the words of the lines on both sides that it went on to. left and right have the
-    readings of those lines, as words; own has the first reading of this one."""
-    after = max((_shared(text.split(), own, words) for words in right), default=0)
+    readings of those lines, as words, the first one first; own has the first reading of this one. The second reading
+    of a line beside may not be kept, so words that only nearly match it stay: better twice in the book than lost."""
+    after = max((_shared(text.split(), own, words, n == 0) for n, words in enumerate(right)), default=0)
     for _ in range(after):
         text = text.rstrip().rsplit(None, 1)[0]
-    before = max((_shared(text.split()[::-1], own[::-1], words[::-1]) for words in left), default=0)
+    before = max((_shared(*(_backwards(w) for w in (text.split(), own, words)), n == 0) for n, words in enumerate(left)),
+                 default=0)
     for _ in range(before):
         rest = text.lstrip().split(None, 1)[1]
         confidences = confidences[len(text) - len(rest):]
@@ -165,14 +204,14 @@ def without_neighbours(text: str, confidences: list[float], own: list[str], left
     return text, confidences[:len(text)]
 
 
-def _beside(line: Line, lines: list[Line]) -> tuple[Line | None, Line | None]:
-    """The nearest lines at the same height on the left and on the right."""
+def _beside(line: Line, lines: list[Line]) -> tuple[list[Line], list[Line]]:
+    """The lines at the same height on the left and on the right, from left to right."""
     level = [o for o in lines if o is not line and 2 * (min(o.box.bottom, line.box.bottom) - max(o.box.y, line.box.y))
              >= min(o.box.h, line.box.h)]
     middle = line.box.x + line.box.w / 2
     left = [o for o in level if o.box.right <= middle and o.box.right <= line.box.x + line.box.h]
     right = [o for o in level if o.box.x >= middle and o.box.x >= line.box.right - line.box.h]
-    return max(left, key=lambda o: o.box.right, default=None), min(right, key=lambda o: o.box.x, default=None)
+    return sorted(left, key=lambda o: o.box.x), sorted(right, key=lambda o: o.box.x)
 
 
 def _gather(word: list[_Letter], line: Line) -> None:
@@ -193,21 +232,36 @@ def _gather(word: list[_Letter], line: Line) -> None:
                 a.word = (before or after).word
 
 
+def _is_sign(word: Word) -> bool:
+    return word.confidence >= SIGN and len(word.text) == 1 and not word.text.isalnum()
+
+
 def _is_kept(line: Line, m: int) -> bool:
-    """Whether a word of the first reading that the second left out stays: print far off from the rest of its line,
-    such as the page's number beside a running title, which the second reader often stops short of."""
+    """Whether a word of the first reading that the second left out stays: a sign known by its shape, or print far off
+    from the rest of its line, such as the page's number beside a running title, which the second reader often stops
+    short of."""
     word = line.words[m]
-    gaps = [word.box.x - line.words[m - 1].box.right] if m else []
-    gaps += [line.words[m + 1].box.x - word.box.right] if m + 1 < len(line.words) else []
+    if _is_sign(word):
+        return True
+    before = [w for w in line.words[:m] if _bare(w.text)]  # a leader's dots do not count
+    after = [w for w in line.words[m + 1:] if _bare(w.text)]
+    gaps = [word.box.x - before[-1].box.right] if before else []
+    gaps += [after[0].box.x - word.box.right] if after else []
     return (bool(gaps) and min(gaps) >= FAR * line.box.h and word.confidence >= KEPT
             and any(c.isalnum() for c in word.text))
+
+
+def _without_signs(text: str) -> str:
+    """The words with a letter or figure in them; all when there is none."""
+    return " ".join(w for w in text.split() if any(c.isalnum() for c in w)) or text
 
 
 def second_reading(line: Line, text: str, confidences: list[float]) -> Line | None:
     """The line with the second reader's text in the first one's places; None when it reads as another line."""
     letters, sure = _clean(text, confidences)
     said, now = " ".join("".join(graphemes(w.text)) for w in line.words), "".join(letters)
-    if not letters or difflib.SequenceMatcher(None, said, now, autojunk=False).ratio() < ALIKE:
+    pairs = (said, now), (_without_signs(said), _without_signs(now))  # leaders are read with more or fewer dots
+    if not letters or max(difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() for a, b in pairs) < ALIKE:
         return None
     words: list[list[_Letter]] = [[]]
     for a in _fitted(line, letters, sure):
@@ -217,6 +271,8 @@ def second_reading(line: Line, text: str, confidences: list[float]) -> Line | No
             words.append([])
     for word in words:
         _gather(word, line)
+        if len(word) == 1 and _is_sign(line.words[word[0].word]):
+            word[0].text = line.words[word[0].word].text
     feeds: dict[int, set[int]] = {}  # word of the first reading -> the words that have its letters now
     for n, word in enumerate(words):
         for a in word:
@@ -240,20 +296,29 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace,
     line."""
     regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.lines
                and (r.script is None or r.script in SCRIPTS)]
-    lines = [ln for r in regions for ln in r.lines if ln.words]
+    lines = [ln for r in regions for ln in r.lines if ln.words and not ln.turned]
     if not lines:
         return page, 0, 0, 0
     raw = reader.read_lines(page, lines, languages, workspace, threads)
 
-    def words(line: Line | None) -> list[list[str]]:
-        """A line's words in both readings."""
-        return [] if line is None else [line.text.split()] + ([raw[line.id][0].split()] if line.id in raw else [])
+    fraktur = {ln.id for r in regions if r.script == "Latf" for ln in r.lines}
+    raw = {i: (DOUBLE_HYPHEN.sub("-", text) if i in fraktur else text, sure) for i, (text, sure) in raw.items()}
 
+    def words(row: list[Line], nearest: int) -> list[list[str]]:
+        """The words of the lines on one side, and those of the nearest alone in the second reading."""
+        if not row:
+            return []
+        return [[w for ln in row for w in ln.text.split()], raw.get(row[nearest].id, ("",))[0].split()]
+
+    entries = {ln.id for r in regions if r.table is not None for ln in r.lines}
     texts = {}
     for line in lines:
         if line.id in raw:
             left, right = _beside(line, lines)
-            texts[line.id] = without_neighbours(*raw[line.id], line.text.split(), words(left), words(right))
+            own = line.text.split()
+            texts[line.id] = without_neighbours(*raw[line.id], own, words(left, -1), words(right, 0))
+            if line.id in entries:
+                texts[line.id] = within_entry(*texts[line.id], own)
     changed = other = 0
     mine = {id(r) for r in regions}
     out: list[Region] = []

@@ -144,6 +144,16 @@ def read_hocr(image: Path, model: str, psm: int, tessdata: str = "") -> str:
     return _hocr_head() + body + _HOCR_TAIL
 
 
+def read_array(image: np.ndarray, model: str, psm: int, tessdata: str = "") -> str:
+    """Tesseract's hOCR of a grayscale image that is no file, such as an entry of a table; it is not kept."""
+    api = _api(model, tessdata)
+    api.SetPageSegMode(psm)
+    height, width = image.shape
+    api.SetImageBytes(np.ascontiguousarray(image).tobytes(), width, height, 1, width)
+    api.SetSourceResolution(300)
+    return _hocr_head() + api.GetHOCRText(0) + _HOCR_TAIL
+
+
 Read = tuple[str, Box | None]  # an image's hOCR and the area it shows inside a margin of paper; None: the whole page
 
 
@@ -418,6 +428,21 @@ class TesseractRecognizer:
         _write_alone(path, image)
         read = self.config.hocr(path, self.model, 7), area
         return [ln for _, _, lines in _parse(read, f"p{page.index:04d}-{name}") for ln in lines]
+
+    def read_entry(self, image: np.ndarray, x: int, y: int, block: bool = False) -> list[list[Line]]:
+        """What a table's entry says, from a gray image of it alone whose corner is at x, y on the page, read in several
+        ways, the usual one first. block: it may have several lines, and is read once."""
+        def read(model: str, psm: int) -> list[Line]:
+            hocr = read_array(image, model, psm, self.config.tessdata)
+            return [ln for _, _, lines in parse_hocr(hocr, "entry", x, y) for ln in lines]
+
+        if block:
+            return [read(self.model, 6)]
+        plain = SCRIPT_MODELS["Latn"]  # reads figures too, whatever the book's typeface
+        reads = [read(self.model, 7), read(self.model, 8)] + ([read(plain, 7)] if plain != self.model else [])
+        if sum(len(w.text) for ln in reads[0] for w in ln.words) <= 1:
+            reads += [read(model, 10) for model in dict.fromkeys((self.model, plain))]
+        return reads
 
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
         out = []

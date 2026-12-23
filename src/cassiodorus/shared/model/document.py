@@ -40,7 +40,7 @@ class RegionType(StrEnum):
 
 TEXT_REGIONS = frozenset({RegionType.TEXT, RegionType.HEADING, RegionType.FOOTNOTE, RegionType.MARGINALIA,
                           RegionType.RUNNING_HEADER, RegionType.PAGE_NUMBER, RegionType.CAPTION,
-                          RegionType.CATCHWORD, RegionType.SIGNATURE_MARK, RegionType.LINE_NUMBER})
+                          RegionType.CATCHWORD, RegionType.SIGNATURE_MARK, RegionType.LINE_NUMBER, RegionType.TABLE})
 # Page furniture: printed for the reader's navigation or the binder, not part of the running text.
 FURNITURE = frozenset({RegionType.RUNNING_HEADER, RegionType.PAGE_NUMBER, RegionType.CATCHWORD,
                        RegionType.SIGNATURE_MARK, RegionType.LINE_NUMBER})
@@ -124,6 +124,7 @@ class Line:
     # a drop cap printed beside the line: the first letter of its first word, which the line's words
     # leave out (the cap is in the page's decoration, and in Page.initials once its letter is known)
     initial: str = ""
+    turned: int = 0  # degrees it is printed turned by, against the clock: 90 for a heading that reads upwards
 
     @property
     def text(self) -> str:
@@ -163,6 +164,27 @@ class Notation:
 
 
 @dataclass
+class Cell:
+    """An entry of a table, in one column and row or over several. Its lines are the region's."""
+
+    row: int
+    column: int
+    line_ids: list[str] = field(default_factory=list)
+    rows: int = 1
+    columns: int = 1
+
+
+@dataclass
+class Table:
+    """How a table region is laid out. The rules between its cells are the page's."""
+
+    columns: list[float]  # page x of the edges of its columns, from the first one's left to the last one's right
+    rows: list[float]  # page y of the edges of its rows, from the first one's top to the last one's bottom
+    head: int = 0  # how many of the rows are its head
+    cells: list[Cell] = field(default_factory=list)  # those with print, row by row
+
+
+@dataclass
 class Region:
     id: str
     type: RegionType
@@ -171,6 +193,7 @@ class Region:
     reading_order: int | None = None
     script: str | None = None
     notation: Notation | None = None
+    table: Table | None = None  # of a table that was read cell by cell
     confidence: float | None = None
     # Set when no backend read the region well enough: the region is emitted as this crop of the scan.
     fallback_image: str | None = None
