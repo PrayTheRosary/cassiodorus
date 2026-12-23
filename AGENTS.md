@@ -7,7 +7,7 @@ in this repository, ours and our friends'.
 
 ## Code
 
-When writing Python code, ensure that functions are organized such that a function is always defined before used within another function. Secondarily, try to place public functions at the bottom of their module, with preference for the primary entry-point of a module being at the very bottom.
+When writing Python code, place module docstring and imports at the top, public entry points next, followed by helper functions. Smaller private utility functions should be placed at the bottom.
 
 When using external libraries, human approval is required. Propose the tool you'd like to use and, if available, alternatives with a cost-benefit comparison.
 
@@ -22,6 +22,17 @@ When using external libraries, human approval is required. Propose the tool you'
   `uv run python -m unittest discover -s tests`.
 - Update the documentation the change affects (README, docs/pipeline.md, docs/dependencies.md) in
   the same pull request.
+
+### Naming
+- Name modules for their domain role, never their library or generic bucket. Avoid duplicate basenames across packages.
+  - No: `opencv.py`, `alone.py`, `data.py`, `runs.py`, `grid.py`, two `initials.py` / `columns.py`
+  - Yes: `clean_pages.py`, `crop_assets.py`, `isolated_unread.py`, `table_grid.py`, `find_initials.py`, `initial_fonts.py`
+- Constants must say what they measure or gate (include units when relevant):
+  - No: `LEAST`, `LISTED`, `MANY`, `MIN_ROTATION`
+  - Yes: `MIN_REGION_CONFIDENCE`, `MAX_REPORTED_PIECES`, `MIN_SAMPLES_FOR_BLUR`, `MIN_ROTATION_DEG`
+- Functions use verb phrases (`extract_pages`, `score_line`); booleans use predicates (`is_`, `has_`, `can_`); classes/modules use domain nouns.
+- Short names (`x`, `y`, `w`, `h`, `i`, `dx`) are fine only for coordinates, math, or <5-line scopes. Anywhere else, spell it out (`line_idx`, `word_idx`, `page_box`, `glyph_ink`).
+- Never abbreviate a word to save 3 characters (`conf` → `confidence`, `rec` → `region_read`, `res` → `result`).
 
 ## Finding and claiming work
 
