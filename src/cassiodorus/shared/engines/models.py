@@ -9,7 +9,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from cassiodorus.shared.core.paths import MODELS as REPO_MODELS
+from cassiodorus.shared.core.paths import MODELS as REPO_MODELS, SYSTEM_TESSDATA
 from cassiodorus.shared.model import Decisions
 
 
@@ -53,7 +53,6 @@ def book_model(script: str, languages: tuple[str, ...], mode: str, fraktur: str 
 
 
 ALPHABETS = REPO_MODELS / "alphabets"
-SYSTEM_TESSDATA = Path("/usr/share/tesseract-ocr/5/tessdata")
 MISSING_LETTER_SHARE = 0.001  # a letter the book uses this often (of all letters read)...
 MISSING_LETTER_COUNT = 3  # ...and at least this many times...
 MISSING_LETTER_WORDS = 2  # ...in this many different words must be in every model the book is read with

@@ -15,12 +15,12 @@ import os
 import urllib.request
 from pathlib import Path
 
-from cassiodorus.shared.core.paths import MODELS
+from cassiodorus.shared.core.paths import MODELS, SYSTEM_TESSDATA as DEFAULT_TESSDATA
 
 log = logging.getLogger(__name__)
 MANIFEST = Path(__file__).with_name("manifest.json")
 USER_AGENT = "cassiodorus-fetch-models/0.1 (python-urllib)"
-SYSTEM_TESSDATA = Path(os.environ.get("TESSDATA_PREFIX", "/usr/share/tesseract-ocr/5/tessdata"))
+SYSTEM_TESSDATA = Path(os.environ.get("TESSDATA_PREFIX", DEFAULT_TESSDATA))
 
 
 def _sha256(path: Path) -> str:
