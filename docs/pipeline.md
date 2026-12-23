@@ -605,7 +605,11 @@ between them are sizes, and each has fonts of its own: `s0`, `s1` and `s2` for t
 for the next. A book whose scans differ in scale has one wide heap, and so one size. All lines of a size on a page get
 the same x-height (`Line.x_height`), where each had its own measure before, up to 4% off its neighbour's. A smudged or
 pale line that measures as another size than its block's is of the block's when its letters are as wide as those. A line
-of figures or two capitals is measured by them, each figure against its own height, since old-style figures differ. A
+of figures or two capitals is measured by them, each figure against its own height, since old-style figures differ. The
+reader often gives a small letter the box of an accented or tall one beside it, or of the whole word; such boxes do not
+count, and a line of few or uneven letters is of the size that most of them are about as high as. (The Missale's
+"spícias." measured 36 pixels for 24, just the height of the Canon's type, and was set 1.5 times too large, as were some
+40 lines in 200 pages.) A
 letter that a style has fewer than 8 prints of borrows some from the nearest size (`TextStyle.kin`).
 
 Headings in capitals are sorted into founts by the height and then the width of their capitals, against the same

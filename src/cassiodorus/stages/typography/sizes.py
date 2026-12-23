@@ -17,16 +17,19 @@ book whose scans differ in scale (Kafka, 1925: 25 to 31 pixels) has one wide hea
 from __future__ import annotations
 
 import statistics
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
 
 import numpy as np
 
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Line
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Glyph, Line, Word
 
 SMALL = frozenset("acemnorsuvwxzı")  # letters without ascender or descender
 TALL = frozenset("bdfhklABCDEFGHIKLMNOPRSTUVWXYZ")
 TALLER = 1.2  # times as high as the small letters they are at least
+REACHING = TALL | frozenset("gijpqtyſ")  # with those that have an accent: they make a word higher than its small letters
+WHOLE = 0.85  # share of such a word's height from which a small letter's box is the word's, not the letter's
 MIN_SMALL = 6  # small letters a line needs to be measured by them
 ALIKE = 0.12  # share of their median by which the heights of a line's small letters may differ...
 ALIKE_LEAST = 1.5  # ...and pixels, for small print
@@ -35,6 +38,7 @@ SPREAD = 0.012  # ...and how widely each line's measurement is spread for that
 VALLEY = 0.1  # between two sizes the letters are at most this share of the lower heap's
 MIN_LETTERS = 1500  # letters a size needs
 NEAR = 0.12  # share by which a few small letters may measure off a size to be of it
+FEW, FEWER = 3, 2  # letters that show a line to be of a larger size than its block, or a smaller
 OWN = 0.06  # share by which a heading may measure off its fount's height to be set at it
 DOUBTFUL = 0.25  # logarithm of a line's height over its block's size within which its letters' widths decide
 SAMPLED = 500  # prints of a letter in a size that tell its usual width
@@ -57,10 +61,27 @@ class TypeSize:
     letters: int
 
 
+def _own_boxes(word: Word) -> list[Glyph]:
+    """A word's letters without the small ones whose box is as high as the word, though it has higher letters, or as a
+    higher letter beside them: the reader gave them that box. (The Missale's "spícias" was measured so at 1.5 times its
+    height, just that of another of its sizes.)"""
+    glyphs = [g for g in word.glyphs if g.box.h > 0]
+    high = [g.text in REACHING or len(unicodedata.normalize("NFD", g.text)) > 1 for g in glyphs]
+    if not any(high):
+        return glyphs
+    whole = max(g.box.bottom for g in glyphs) - min(g.box.y for g in glyphs)
+    out = []
+    for i, g in enumerate(glyphs):
+        beside = [glyphs[k].box.h for k in (i - 1, i + 1) if 0 <= k < len(glyphs) and high[k] and glyphs[k].text != "t"]
+        if g.text not in SMALL or g.box.h < WHOLE * min([whole, *beside]):
+            out.append(g)
+    return out
+
+
 def _small_heights(line: Line) -> list[int]:
     """The heights of a line's small letters in page pixels; none when its tall letters are hardly taller: then the
     boxes are not the letters' but the line's."""
-    glyphs = [g for w in line.words for g in w.glyphs if g.box.h > 0]
+    glyphs = [g for w in line.words for g in _own_boxes(w)]
     small, tall = [g.box.h for g in glyphs if g.text in SMALL], [g.box.h for g in glyphs if g.text in TALL]
     return small if small and (not tall or statistics.median(tall) >= TALLER * statistics.median(small)) else []
 
@@ -180,10 +201,18 @@ def _by_tall_letters(line: Line, rises: dict[str, float]) -> float:
     return statistics.median(found) if found else 0.0
 
 
-def _near(height: float, block: int | None, sizes: list[TypeSize]) -> int | None:
-    """The size of a line of a few letters that measure this: its block's or the nearest, if it is about that."""
-    nearest = min(range(len(sizes)), key=lambda i: abs(height / sizes[i].height - 1), default=None)
-    return next((i for i in (block, nearest) if i is not None and abs(height / sizes[i].height - 1) <= NEAR), None)
+def _near(heights: list[float], block: int | None, sizes: list[TypeSize]) -> int | None:
+    """The size of a line whose few letters measure this: the one that most of them, and a third at least, are about as
+    high as; between equals its block's, then the nearest. Another than its block's takes FEW letters, a smaller one
+    FEWER: a letter's box can hold more than it, hardly less. (So their median does not tell.)"""
+    fit = [sum(abs(h / s.height - 1) <= NEAR for h in heights) for s in sizes]
+    middle = statistics.median(heights or [0.0])
+    best = max(range(len(sizes)), key=lambda i: (fit[i], i == block, -abs(middle / sizes[i].height - 1)), default=None)
+    if best is None:
+        return block
+    if block is not None and fit[best] < (FEWER if sizes[best].height < sizes[block].height else FEW):
+        return block
+    return best if 3 * fit[best] >= len(heights) else None
 
 
 def _settled(line: Line, own: int, block: int | None, sizes: list[TypeSize], widths: _Widths, height: float) -> int:
@@ -201,8 +230,8 @@ def _settled(line: Line, own: int, block: int | None, sizes: list[TypeSize], wid
 def set_sizes(book: Book) -> tuple[list[TypeSize], dict[int, int]]:
     """Finds the book's sizes and gives every line of small letters its x-height (Line.x_height), in place: its size's,
     in the scale of its page. Returns the sizes, the commonest first, and each such line's size by the line's id().
-    A line of a height the book hardly has keeps its own. One of a few small letters is of its block's size, or of the
-    nearest, when they measure about that, and so is one of figures or a few capitals; one whose letters' boxes tell
+    A line of a height the book hardly has keeps its own. One of a few small letters, or of uneven ones, is of the size
+    that most of them are about as high as, and so is one of figures or a few capitals; one whose letters' boxes tell
     nothing is of its block's, or its page's."""
     blocks = [(page.index, region.lines) for page in book.pages for region in page.regions
               if region.type in TEXT_REGIONS and region.fallback_image is None]
@@ -236,14 +265,14 @@ def set_sizes(book: Book) -> tuple[list[TypeSize], dict[int, int]]:
         block = _commonest([of[id(line)] for line in lines if id(line) in of], usual[page])
         for line in lines:
             if id(line) not in of:
-                if line.x_height or _is_heading(line):
+                if not line.x_height and _is_heading(line):
                     continue
                 few, size = _small_heights(line), block
                 if not any(g.text in SMALL for w in line.words for g in w.glyphs):
                     height = _by_tall_letters(line, rises)
-                    size, line.x_height = _near(height, block, sizes), height or None
+                    size, line.x_height = _near([height] * FEW if height else [], block, sizes), height or None
                 elif few:
-                    size = _near(statistics.median(few), block, sizes)
+                    size = _near(few, block, sizes)
                 if size is None:
                     continue
                 of[id(line)] = size

@@ -72,6 +72,26 @@ class SizesTest(unittest.TestCase):
         self.assertEqual((of[id(odd)], of[id(short)]), (1, 1))
         self.assertAlmostEqual(odd.x_height, 14.0, delta=0.3)
 
+    def boxed(self, text: str, height: float, as_high: dict[int, float], y: int = 5000) -> Line:
+        """A line some of whose letters have a box as high as another letter's."""
+        out = line(text, text, height, y, self.rng)
+        glyphs = [g for w in out.words for g in w.glyphs]
+        for i, h in {**{i: 1.4 for i, g in enumerate(glyphs) if g.text == "i"}, **as_high}.items():
+            glyphs[i].box = Box(glyphs[i].box.x, y - round(h * height), glyphs[i].box.w, round(h * height))
+        return out
+
+    def test_small_letters_with_the_box_of_a_higher_one_do_not_make_their_line_large(self):
+        """The Missale's text is 23.4 pixels high and the type of its Canon 36.7: as high as an accented letter."""
+        accented = self.boxed("sp\u00edcias.", 23.4, {1: 1.5, 2: 1.5, 3: 1.5, 5: 1.4, 6: 1.5, 7: 1.0})
+        whole = self.boxed("cumque", 23.4, {i: 1.6 for i in range(6)})
+        uneven = self.boxed("tuo, dona", 23.4, {0: 2.2, 1: 1.45, 4: 2.2, 6: 1.6})
+        small = self.boxed("Oratio.", 19.1, {1: 1.6})
+        one = book([[self.block("a", 23.4, 200), self.block("b", 36.7, 80), self.block("c", 19.1, 120)],
+                    [[*self.block("d", 23.4, 9), accented, whole, uneven, small]]])
+        sizes, of = set_sizes(one)
+        self.assertEqual([round(s.height) for s in sizes], [23, 19, 37])
+        self.assertEqual([of[id(ln)] for ln in (accented, whole, uneven, small)], [0, 0, 0, 1])
+
     def test_a_smudged_line_is_of_its_blocks_size_by_its_letters_widths(self):
         blocks = [self.block("a", 16.5, 90), self.block("b", 19.7, 90)]
         smudged, real = self.block("s", 16.5, 1)[0], self.block("r", 19.7, 1)[0]
