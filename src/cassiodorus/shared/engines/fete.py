@@ -2,10 +2,10 @@
 whole page and is asked for one line after another by their boxes. It reads far better than Tesseract in most
 languages, but gives no letter's place, so its text is fitted into Tesseract's boxes (stages/recognize/second.py).
 
-It runs in Kraken's environment (.venv-kraken, fete_worker.py), on a discrete graphics card when there is one, else on
-the processor. It reads each line by itself, whichever others it is asked for, so every line's text is kept in the
-page's work folder by its box: a run that was stopped goes on where it was, and after a change of layout only the lines
-that changed are read again.
+It runs in Kraken's environment (.venv-kraken, fete_worker.py), on a discrete graphics card or an Apple chip's
+graphics when there is one, else on the processor. It reads each line by itself, whichever others it is asked for, so
+every line's text is kept in the page's work folder by its box: a run that was stopped goes on where it was, and after a
+change of layout only the lines that changed are read again.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import IO
 
 from cassiodorus.shared.core.config import BackendKind
-from cassiodorus.shared.core.gpu import gpu_env, take_turn
+from cassiodorus.shared.core.gpu import best_device, gpu_env, take_turn
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Line, Page
 from .kraken_lines import KRAKEN, MODELS
@@ -46,7 +46,7 @@ class FetePool:
 
     def worker(self, device: str, threads: int) -> JsonWorker:
         if self._worker is None:
-            where, env = gpu_env("cuda:0" if device == "auto" else device, dict(os.environ))
+            where, env = gpu_env(best_device() if device == "auto" else device, dict(os.environ))
             log.info("fête: starting on %s", where if where != "cpu" else f"the processor, {threads} threads")
             if where != "cpu":
                 self._turn = take_turn()
@@ -67,7 +67,7 @@ class FetePool:
 
 @dataclass(frozen=True)
 class FeteReader:
-    device: str = "auto"  # auto: a discrete graphics card, else the processor; or cpu, cuda:0
+    device: str = "auto"  # auto: a graphics card or Apple chip, else the processor; or cpu, cuda:0, mps
     pool: FetePool | None = field(default=None, repr=False)
     kind = BackendKind.LOCAL
     name = "fete"

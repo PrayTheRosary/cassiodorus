@@ -1,15 +1,36 @@
 # The Cassiodorus pipeline
 
-Cassiodorus turns a scanned book (PDF, DjVu, or a folder of page images) into a page-for-page LuaLaTeX
-edition, ALTO XML, extracted images and rebuilt fonts, with no human in the loop. This page describes
-how a book moves through the pipeline, which tool does what at each stage, and what is finished.
-Licenses of every tool and model are in [dependencies.md](dependencies.md); commands, training and
-scoring are in the [README](../README.md).
+Cassiodorus turns a scanned book (PDF, DjVu, or a folder of page images) into a page-for-page LuaLaTeX edition, ALTO XML, extracted images and rebuilt fonts, with no human in the loop. This page describes how a book moves through the pipeline, which tool does what at each stage, and what is finished. Licenses of every tool and model are in [dependencies.md](dependencies.md); commands, training and scoring are in the [README](../README.md).
 
 Status, December 2026: every stage runs with real tools. Stage 3 reads every line twice, takes printed decoration
 out of the text and reads tables entry by entry; stage 4 corrects letters by glyph shape and rebuilds the book's
 typefaces. On the dev split the adjusted character error rate is 0.50% on Antiqua, 0.48% on Fraktur and 0.65% over all
 core books; on 18 newer and harder books kept to confirm changes it is 4.6% (runs `fin-dev` and `fin-var`, 2026-12-23).
+
+## Scope
+
+Cassiodorus's pipeline is meant to produce an identical version of the originally intended typeset of a book using LuaLaTeX.  Errors are introduced into scanned PDFs of books in two different places: the scanning process, and the original typesetting. While this pipeline intends to reverse all effects of scanning, certain changes may be made to the original typeset.
+
+1. Page color is always set to white, regardless of the original page color of a book.
+2. Wobbly lines, including red and black text misalignments (which are very common) are corrected.
+3. Very specific spacing of characters will be approximated to the extent that LaTeX text boxes can. I believe that LaTeX text boxes can meaningfully represent the breadth of typesetting decisions with regards to spacing, and beyond that do not consider any further subtleties (if they exist) to matter.
+4. Smudging and uneven inking are corrected.
+5. Subtle variations in text color are not guaranteed to be retained. For example, we cannot guarantee that gray and black text will be distinguished from each other.
+6. Printed rules (eg in tables, column dividers, borders) will be represented as even lines rather than as pictures.
+7. Dirt will be removed.
+8. Margin sizing and overall page sizing will be evened out.
+
+With respect to fidelity to the original books, we intend to guarantee:
+1. All used font faces will be faithfully reproduced - if a different font is used for a piece of text, that will be reproduced.
+2. Each line of text in the book will correspond 1-1 with a line of text in the output book - and each line will have the same text.
+3. Color (excluding subtle variations as mentioned above) will be matched.
+4. Overall positioning of letters on the page, as much as they can be while keeping chunks of text in single LaTeX text boxes.
+5. Textual mistakes made by the typesetters will be retained.
+6. Borders and ornamentation will not be removed.
+
+Further rules:
+1. For more 'restrained' initial letters, these will be kept as text. For more fancy initial letters, these may be rendered as images.
+2. Handwriting will be rendered as images since hand-writing is added after the fact to a book and is an artifact of a specific physical book rather than the intent of the typesetters.
 
 ## At a glance
 
@@ -228,8 +249,9 @@ estimate is 11% off at the median. A large folio cannot be told from its pixels:
    local mean and spread come from OpenCV box filters; scikit-image's version gave the same pixels
    but ran slower on several threads than on one.
 
-The master is kept untouched. Spreads (two pages in one image) are not split yet, a page is not
-dewarped beyond its lean and curl, and margins are left as they are on each scan.
+The master is kept untouched. Spreads (two pages in one image) are not split yet, and a page is not
+dewarped beyond its lean and curl. Margins and page sizes are still those of each scan; evening them out (see Scope) is
+to be built.
 
 ## Stage 2: Layout, and the book probe
 
@@ -373,8 +395,10 @@ the line. So, after the decoration is out of the text:
   holds, which runs next, reads their ink again or keeps it.
 
 Books in Vietnamese are left to Tesseract: fête makes four times its errors there (3.9% → 17.1%). It runs in Kraken's
-environment as one worker process (`shared/engines/fete.py`, `fete_worker.py`), on a discrete graphics card when there
-is one (3.4 s a page on a Radeon RX 6900 XT), else on the processor (8 to 9 s a page with 8 threads). Runs that need
+environment as one worker process (`shared/engines/fete.py`, `fete_worker.py`), on a discrete graphics card or an
+Apple chip's graphics when there is one (3.4 s a page on a Radeon RX 6900 XT; 9.0 s on an M5, where the processor takes
+31.8 s for the same ten dense pages and reads the same text), else on the processor (8 to 9 s a page with 8 threads).
+Runs that need
 the card at the same time wait for each other. Of the time on 31 pages of 70 lines, 2.2 s each, the page's image takes
 0.7 s, finding the lines in it 0.8 s and writing their text 0.6 s; asked for 32 lines at once instead of 128, writing
 takes 1.1 s, for the same text, and half precision is no faster on that card. Each line is read by itself, whichever

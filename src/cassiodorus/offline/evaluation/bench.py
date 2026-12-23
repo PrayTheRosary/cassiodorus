@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import zipfile
 from collections import defaultdict
@@ -193,6 +194,8 @@ def _page_image(book: BenchBook, n: int) -> Path:
         if not found:
             raise RuntimeError("no image for this page")
         return found[0]
+    if scan.suffix.lower() in (".jpg", ".jpeg", ".png", ".tif", ".tiff"):  # a one-page book: the scan is its page
+        return scan
     dest = book.directory / "pages" / f"{n:04d}"
     found = sorted(dest.glob("master.*")) if dest.exists() else []
     if found:
@@ -264,7 +267,8 @@ def _copy_base(base: Path, out: Path, first: int) -> None:
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    subprocess.run(["cp", "-a", "--reflink=auto", str(base / "src"), str(base / "work"), str(out)], check=True)
+    clone = "-c" if sys.platform == "darwin" else "--reflink=auto"  # macOS cp spells it differently
+    subprocess.run(["cp", "-a", clone, str(base / "src"), str(base / "work"), str(out)], check=True)
     for folder in (out / "work" / "stages").iterdir():
         if int(folder.name.split("-", 1)[0]) >= first:
             shutil.rmtree(folder)
