@@ -51,6 +51,9 @@ MIN_WORD_START_IN_CAP_SHARE = 0.2
 CAP_READING_HEIGHT_PX = 64  # a cap is read alone at this height in pixels, which Tesseract reads best
 MAX_CAP_FOOT_SHARE = 0.35  # share of a drop cap's width over which the next letter may stand
 MAX_FIRST_LINE_RISE_LINE_HEIGHTS = 0.4  # line heights above a cap that the middle of its first line may stand
+MIN_PICTURE_GAP_LINE_HEIGHTS = 4  # line heights between two words that a picture may stand between...
+MIN_PICTURE_GAP_INK_SHARE = 0.5  # ...with ink in at least this share of the gap's rows and of its columns
+BEFORE_PICTURE_ID_TAG = "-before"  # in the ids of lines, and their region, that end at a picture
 BESIDE_ID_TAG = "-beside"  # in the id of a region made of the letters beside decoration
 PAPER_BRIGHTNESS_PERCENTILE = 90  # percentile of a page's brightness that is its paper
 # share of the paper's brightness that what is around a printed word has at least...
@@ -153,6 +156,7 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
                 regions += _read_letters_beside(router, page, region, free_ink, line_height, workspace)
                 continue  # the layer shows the rest
         regions.append(region)
+    regions = _part_lines_across_pictures(regions, decoration.mask > 0, line_height)
     caps = []
     for cap in decoration.caps:
         first_row = _find_first_row(regions, cap, line_height)
@@ -301,6 +305,43 @@ def _drop_misread_words(line: Line, caps: list[Box], other_mask: np.ndarray, ink
         return line
     return replace(line, words=kept_words, box=find_enclosing_box([w.box for w in kept_words])
                    if kept_words else line.box)
+
+
+def _part_lines_across_pictures(regions: list[Region], decoration_ink: np.ndarray, line_height: float) -> list[Region]:
+    """The regions with each line that was read right across a picture ended at it: what stands before the picture is
+    a block of its own ("Introitus. Psal. 138." left of a large initial's engraving)."""
+    parted_regions, has_parted = [], False
+    for region in regions:
+        near_lines, far_lines = [], []
+        for line in region.lines if region.type in TEXT_REGIONS and region.table is None else ():
+            words = sorted(line.words, key=lambda w: w.box.x)
+            gap_idx = next((i for i, (word, next_word) in enumerate(zip(words, words[1:]), start=1)
+                            if _is_across_picture(line, word.box, next_word.box, decoration_ink, line_height)), 0)
+            if gap_idx:
+                near_words, words = words[:gap_idx], words[gap_idx:]
+                near_lines.append(replace(line, id=f"{line.id}{BEFORE_PICTURE_ID_TAG}", words=near_words,
+                                          box=find_enclosing_box([w.box for w in near_words])))
+                line = replace(line, words=words, box=find_enclosing_box([w.box for w in words]))
+            far_lines.append(line)
+        if near_lines:
+            has_parted = True
+            parted_regions.append(replace(region, id=f"{region.id}{BEFORE_PICTURE_ID_TAG}", lines=near_lines,
+                                          box=find_enclosing_box([ln.box for ln in near_lines])))
+            region = replace(region, lines=far_lines)
+        parted_regions.append(region)
+    if not has_parted:
+        return regions
+    parted_regions.sort(key=lambda r: (r.reading_order is None, r.reading_order or 0))
+    return [r if r.reading_order is None else replace(r, reading_order=n) for n, r in enumerate(parted_regions)]
+
+
+def _is_across_picture(line: Line, before: Box, after: Box, decoration_ink: np.ndarray, line_height: float) -> bool:
+    """Whether a picture fills the gap between two words of a line: a rule fills only few of its rows, a frame's edge
+    only few of its columns."""
+    if after.x - before.right < MIN_PICTURE_GAP_LINE_HEIGHTS * line_height:
+        return False
+    gap_ink = decoration_ink[line.box.y:line.box.bottom, before.right:after.x]
+    return min(gap_ink.any(axis=0).mean(), gap_ink.any(axis=1).mean()) >= MIN_PICTURE_GAP_INK_SHARE
 
 
 def _is_misread_cap(word, cap: Box) -> bool:

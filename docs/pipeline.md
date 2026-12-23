@@ -479,6 +479,9 @@ than 10 lines; pages with fewer than 5 are skipped):
   together) and not inside the frame is part of it when it lies between two lines of the frame or in strokes that run on
   beyond it. A folio number there has whole letters and stays. In the Missale that takes 844 words on 784 pages; the 128
   looked at, and all of three letters or more, are pieces of the frame. No word of the 52 dev books is touched.
+- **Lines read across a picture**: where a picture stands between two words of a line, 4 line heights or more apart,
+  the line ends at it, and what stands before it is a block of its own ("Introitus. Psal. 138." left of the engraved
+  initial of Easter Sunday).
 - **Signs before a word**: a single letter counts as no text, for a drop cap may be read as one; but one with a full
   stop, as tall as the text and right before a word ("V. Glória", as ℣ is read), is text and not a leaf of the vine
   beside it. On 110 pages of the Missale that brings back 9 of 565 such signs.

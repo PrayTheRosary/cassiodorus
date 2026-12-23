@@ -11,12 +11,13 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, prepend_initial
+from cassiodorus.shared.model import (Box, Line, Page, PageImages, Provenance, Region, RegionType, Word,
+                                      find_enclosing_box, prepend_initial)
 from cassiodorus.stages.assets.crop_assets import AssetCropper
 from cassiodorus.stages.first_read.page_decoration import (_build_layer, _build_picture_regions, _fill_broad_strokes,
                                                            _find_first_row, _find_letter_areas, _find_line_above,
-                                                           _find_shading, _is_misread_cap, _read_letters_beside,
-                                                           decorate_page)
+                                                           _find_shading, _is_misread_cap, _part_lines_across_pictures,
+                                                           _read_letters_beside, decorate_page)
 from cassiodorus.stages.first_read.ornaments import (Decoration, _find_frame_corners, _is_read_out_of_corner,
                                                      find_decoration, find_strokes)
 
@@ -412,6 +413,40 @@ class FrameCornerTest(unittest.TestCase):
             mask = find_decoration(image, LH, [*words, (corner_word, text, 0.96)], []).mask
             area = slice(corner_word.y, corner_word.bottom), slice(corner_word.x, corner_word.right)
             self.assertFalse(np.any((image[area] < 128) & (mask[area] == 0)), text)
+
+
+class LineAcrossPictureTest(unittest.TestCase):
+    def _part(self, picture: Box, last_word_x: int = 500) -> list[Region]:
+        def make_line(name: str, y: int, *words: tuple[str, int]) -> Line:
+            words = [Word(text, Box(x, y, 80, 32)) for text, x in words]
+            return Line(name, find_enclosing_box([w.box for w in words]), words)
+
+        ink = np.zeros((600, 800), bool)
+        ink[picture.y:picture.bottom, picture.x:picture.right] = True
+        block = Region("t", RegionType.TEXT, Box(100, 100, 600, 200), reading_order=1, lines=[
+            make_line("a", 100, ("Introitus.", 100), ("tecum", last_word_x), ("sum", last_word_x + 90)),
+            make_line("b", 150, ("Psal.", 100), ("alleluja", last_word_x)), make_line("c", 200, ("posuisti", 500))])
+        others = [Region("figure", RegionType.FIGURE, picture),
+                  Region("x", RegionType.TEXT, Box(0, 0, 9, 9), reading_order=0),
+                  Region("z", RegionType.TEXT, Box(0, 500, 9, 9), reading_order=2)]
+        return _part_lines_across_pictures([block, *others], ink, LH)
+
+    def test_what_stands_before_the_picture_is_a_block_of_its_own(self):
+        regions = self._part(Box(220, 80, 250, 300))
+        self.assertEqual([(r.id, r.reading_order) for r in regions],
+                         [("x", 0), ("t-before", 1), ("t", 2), ("z", 3), ("figure", None)])
+        self.assertEqual([ln.text for ln in regions[1].lines], ["Introitus.", "Psal."])
+        self.assertEqual(regions[1].box, Box(100, 100, 80, 82))
+        self.assertEqual([ln.text for ln in regions[2].lines], ["tecum sum", "alleluja", "posuisti"])
+        self.assertEqual([ln.box.x for ln in regions[2].lines], [500, 500, 500])
+        ids = [ln.id for r in regions for ln in r.lines]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_rules_edges_and_small_ornaments_part_nothing(self):
+        for name, picture, last_word_x in (("a rule", Box(180, 110, 320, 4), 500),
+                                           ("a frame", Box(300, 0, 6, 600), 500),
+                                           ("a small ornament", Box(185, 100, 60, 82), 250)):
+            self.assertEqual(len(self._part(picture, last_word_x)), 4, name)
 
 
 class SwallowedCapTest(unittest.TestCase):
