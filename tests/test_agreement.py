@@ -63,9 +63,15 @@ class AgreeTest(unittest.TestCase):
         self.assertEqual(len(found.shapes), 1)
         self.assertEqual(found.members(), 30)
 
-    def test_pale_prints_are_measured_against_dark_ones(self):
-        found = sorted_out([drawn("round", dark=1.0 if i % 2 else 0.6, seed=i) for i in range(10)])
-        self.assertAlmostEqual(np.median(found.gain[::2]) / np.median(found.gain[1::2]), 0.6, delta=0.05)
+    def test_ink_beside_the_cut_is_the_letters_own_where_all_prints_have_it(self):
+        prints = [drawn("round", seed=i) for i in range(12)]
+        for i, image in enumerate(prints):
+            image[60:64, 78:90] = 255  # an arm that reaches out of the cut in every print...
+            image[30:34, 84:90] = 255 * (i % 3 > 0)  # ...and a neighbour's in two of three
+        own = sorted_out(prints).own[0]
+        self.assertTrue(own[62, 86])
+        self.assertFalse(own[32, 87])
+        self.assertTrue(own[:, 50:75].all())
 
     def test_strange_prints_have_no_part_but_get_a_place(self):
         found = sorted_out([drawn("bar", seed=1), drawn("bar", seed=2), drawn("round", seed=3)],

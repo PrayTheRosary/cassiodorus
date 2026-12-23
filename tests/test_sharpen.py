@@ -5,7 +5,7 @@ import unittest
 import cv2
 import numpy as np
 
-from cassiodorus.stages.typography.sharpen import blur_of, sharpen, usual_blur
+from cassiodorus.stages.typography.sharpen import blur_of, own_ink, sharpen, usual_blur, usual_ink
 
 FINE = 8  # the letter is drawn this many times larger, then blurred and brought down like a scan
 
@@ -54,6 +54,22 @@ class SharpenTest(unittest.TestCase):
         means = [letter(1.6), letter(1.6, 10, 5), letter(3.0), np.zeros((9, 9), np.float32)]
         self.assertAlmostEqual(usual_blur(means), 1.6, delta=0.12)
         self.assertEqual(usual_blur([]), 0.0)
+
+    def test_solid_ink_is_measured_where_strokes_are_wide(self):
+        for dark in (0.6, 0.8, 0.95):  # red among black, uneven ink, a sharp scan
+            means = [dark * letter(1.6, stem) for stem in (12, 14, 16)]
+            self.assertAlmostEqual(usual_ink(means, 1.6), dark, delta=0.03 * dark)
+        self.assertEqual(usual_ink([letter(2.5, 2, 2)], 2.5), 1.0)  # nothing wide enough: as dark as the lines' ink
+        self.assertEqual(usual_ink([1.2 * letter(1.6)], 1.6), 1.0)  # never darker
+
+    def test_strokes_of_pale_ink_keep_their_width(self):
+        ink = sharpen(0.6 * letter(1.6), 1.6 / 0.6, 0.6)  # the slope of a pale edge is that of a wider blur
+        self.assertAlmostEqual(widths(ink)[0], 12, delta=0.6)
+        self.assertLessEqual(float(ink.max()), 1.0)
+
+    def test_a_letter_in_another_ink_is_cut_by_its_own(self):
+        self.assertAlmostEqual(own_ink(0.6 * letter(1.6), 1.6, 1.0), 0.6, delta=0.05)
+        self.assertEqual(own_ink(0.95 * letter(1.6), 1.6, 1.0), 1.0)  # as good as the same
 
 
 if __name__ == "__main__":

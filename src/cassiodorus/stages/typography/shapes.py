@@ -20,7 +20,7 @@ from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Baseline, Book, Box, Line, Page
 from .agreement import LIKE_SHAPE, NEAR, REACH, Agreement, agree, alone, columns, extent, fit, looks_like
-from .sharpen import sharpen, usual_blur
+from .sharpen import own_ink, sharpen, usual_blur, usual_ink
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +43,8 @@ POOL_PRINTS = 100_000  # prints from which worker processes, slow to start, beat
 KNOWN = 8  # prints that agree, for a letter's shape to be sure enough to know a misread print by
 DOUBTED = 60  # prints a letter has at most for them to be looked at that way
 AS_WELL = 0.01  # correlation another letter's shape may fit a print worse by, and still be what it shows
+AROUND = 50  # canvas pixels beside a letter's cut that are sharpened with it: as far as it may reach over
+TELLING = 30  # letters, the commonest, that the scan's blur and ink are measured on
 MANY = 20  # prints a letter has at least for the scan's blur to be read from its mean
 ALT = ".alt"  # a shape key's suffix: the label's second shape (small capitals among capitals)
 
@@ -72,7 +74,6 @@ class _Print:
     score: float = 0.0  # correlation with its cluster's mean once aligned
     group: int = 0  # 0: the shape the font takes for this label; 1: another shape under the same label
     fits: bool = True  # it shows that shape, and is no other letter or mark under this label
-    gain: float = 1.0  # how dark it is against that shape: red ink looks paler than black
     averaged: bool = False  # one of the prints the cluster's shape was averaged from
     clipped: bool = False  # a letter inside a ligature
     glyphs: tuple = ()  # the book's Glyph records it prints (a ligature's: each of its letters')
@@ -103,6 +104,7 @@ class _Shape:
     clip: bool = False  # averaged from letters cut out of ligatures: its ink ends at its cut
     margin: float = CUT_MARGIN  # x-heights beyond the cut that its pieces may stand in
     level: float = 0.5  # darkness the mean is cut at: half, once its blur is taken out
+    own: np.ndarray | None = None  # where ink can be the letter's own, and no neighbour's; None: anywhere
 
     def canvas_u(self, units: float) -> float:
         return units * CANVAS_EM / UPM + _canvas_size()[0] / 2
@@ -386,10 +388,10 @@ def _agree(ps: list[_Print], crops: np.ndarray, strange: np.ndarray | None = Non
     found = agree(crops, _cut_columns(ps), np.array([id(p) in typical for p in ps]), prefer, strange, **more)
     if len(ps[0].label) > 1:  # a ligature has no second shape in the font
         del found.shapes[1:], found.spans[1:]
-    for p, group, shift, score, gain in zip(ps, found.group, found.shift, found.score, found.gain):
+    for p, group, shift, score in zip(ps, found.group, found.shift, found.score):
         p.fits = 0 <= group < len(found.shapes)
         p.group = int(group) if p.fits else 0
-        p.shift, p.score, p.gain = (float(shift[0] * across), float(shift[1] * down)), float(score), float(gain)
+        p.shift, p.score = (float(shift[0] * across), float(shift[1] * down)), float(score)
     return found
 
 
@@ -527,21 +529,33 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
         _add(sums, counts, part)
     finals = {key: (sums[key] / counts[key]).astype(np.float32) for key in sums if counts[key]}
 
-    # every letter has the scan's blur: taken out, its edge is at half its darkness (sharpen.py)
-    often = [finals[key] for key in finals if len(key) == 1 and key.isalpha() and counts[key] >= MANY]
-    blur = usual_blur(often or finals.values())
-    shapes = {}
+    # where each letter's cut lies in its mean, and the part of the mean around it
     clipped = {label: len(label) == 1 and any(p.clipped for p in ps) for label, ps in prints.items()}
+    cuts, around = {}, {}
     for key in finals:
-        ps = prints[key[0] if _is_alt(key) else key]
-        mine = [p for p in ps if p.averaged and p.key == key]
-        cuts = [((p.x0 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0],
-                 (p.x1 - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0]) for p in mine]
-        cut = (float(np.median([c[0] for c in cuts])), float(np.median([c[1] for c in cuts])))
+        mine = [p for p in prints[key[0] if _is_alt(key) else key] if p.averaged and p.key == key]
+        ends = np.array([[(x - p.centre) * CANVAS_XH / p.xh + width / 2 + p.shift[0] for x in (p.x0, p.x1)]
+                         for p in mine])
+        cuts[key] = tuple(np.median(ends, axis=0).tolist())
+        around[key] = slice(max(int(cuts[key][0]) - AROUND, 0), max(int(cuts[key][1]) + AROUND, 1))
+
+    # every letter has the scan's blur: taken out, its edge is at half of solid ink's darkness (sharpen.py)
+    often = [key for key in sorted(finals, key=lambda key: -counts[key]) if len(key) == 1 and key.isalpha()]
+    often = [finals[key][:, around[key]] for key in often[:TELLING] if counts[key] >= MANY]
+    often = often or [finals[key][:, around[key]] for key in finals]
+    blur = usual_blur(often)
+    ink = usual_ink(often, blur)
+    shapes = {}
+    for key, mean in finals.items():
+        ps, part = prints[key[0] if _is_alt(key) else key], mean[:, around[key]]
+        letter = np.zeros_like(mean)
+        letter[:, around[key]] = sharpen(part, blur, own_ink(part, blur, ink))
+        own = found[key[0] if _is_alt(key) else key].own[int(_is_alt(key))].astype(np.float32)
+        own = cv2.resize(own, (width, height), interpolation=cv2.INTER_LINEAR) >= 0.5
         groups = (sum(p.group == 0 for p in ps), sum(p.group == 1 for p in ps))
-        shapes[key] = _Shape(key, sharpen(finals[key], blur), counts[key], cut, groups=groups,
-                             clip=clipped.get(key, False))
-    log.info("typography: %d shapes sharpened by %.1f canvas pixels", len(shapes), blur)
+        shapes[key] = _Shape(key, letter, counts[key], cuts[key], groups=groups, clip=clipped.get(key, False),
+                             own=own)
+    log.info("typography: %d shapes sharpened by %.1f canvas pixels, solid ink %.2f", len(shapes), blur, ink)
     return shapes
 
 

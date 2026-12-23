@@ -28,6 +28,9 @@ CROWD = 0.3  # share of the prints that a shape's first print is to be like
 FEWEST = 3  # prints a second shape is made from
 SECOND_SHARE = 0.08  # ...and the share of the letter's prints it has at least
 APART = 4.2  # two shapes stand this many times their prints' spread apart (an even spread cut in two: 3.5)
+TELL_APART = 5  # prints needed to tell a letter's own ink from its neighbours'...
+ALWAYS = 0.75  # ...which is where this share of them are dark
+RIM = 4  # pixels inside the cut into which a neighbour may reach
 SMALL = 8  # prints a shape is made of at most for each to be compared with the others alone
 GROUPS = 4  # shapes looked for under one label, of which the font takes two
 UNLIKE = 0.94  # correlation of two shapes at most for them to be two
@@ -50,7 +53,7 @@ class Agreement:
     group: np.ndarray  # by print: 0 or 1 for a shape, -1 for neither
     shift: np.ndarray  # by print: pixels right and down that bring it onto its shape (the nearest one)
     score: np.ndarray  # by print: its correlation with that shape there
-    gain: np.ndarray  # by print: how dark it is, against that shape
+    own: list[np.ndarray]  # by shape: where its ink may be: in its cut, and beside it where nearly all prints have ink
 
     def members(self) -> int:
         return int((self.group == 0).sum())
@@ -142,6 +145,22 @@ class _Letter:
         rows = [fit(self.crops[i], shape, across, NEAR if self.trusted[i] else REACH) for i in which]
         rows = np.array(rows).reshape(-1, 3)
         return rows[:, :2], rows[:, 2]
+
+    def own(self, members: np.ndarray, span: tuple[float, float], shift: np.ndarray) -> np.ndarray:
+        """Where the ink of the shape these prints show is its own. Beside its cut, and just inside, that is only where
+        nearly all of them are dark: the letters that stand there are others every time, but in heavy type their mean is
+        dark enough to be taken for ink. Few prints cannot tell."""
+        if len(members) < TELL_APART:
+            return np.ones(self.crops[0].shape, bool)
+        lo, hi = columns(span, self.crops[0].shape[1])
+        dark = np.zeros(self.crops[0].shape, np.float32)
+        for i in members:
+            moved = _moved(self.crops[i], shift[i])
+            dark += moved >= 0.5 * np.percentile(moved[:, lo:hi], 95)
+        mine = cv2.dilate((dark >= ALWAYS * len(members)).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        rim = min(RIM, (hi - lo) // 4)
+        mine[:, lo + rim:hi - rim] = True
+        return mine
 
     def gather(self, which: np.ndarray):
         """The shape most of the prints `which` agree on: (its prints, the shape, its span), with shifts and scores of
@@ -245,9 +264,5 @@ def agree(crops: np.ndarray, spans: np.ndarray, trusted: np.ndarray, prefer: np.
     nearest = np.where(group >= 0, group, np.argmax([f[4] for f in found], axis=0))
     shift = np.stack([f[3] for f in found])[nearest, everyone]
     score = np.stack([f[4] for f in found])[nearest, everyone]
-    gain = np.ones(n)
-    for i in everyone:
-        shape, (lo, hi) = found[nearest[i]][1], columns(found[nearest[i]][2], crops.shape[2])
-        mine = _moved(letter.crops[i], shift[i])[:, lo:hi]
-        gain[i] = float((mine * shape[:, lo:hi]).sum() / max(float(np.square(shape[:, lo:hi]).sum()), 1e-6))
-    return Agreement([f[1] for f in found], [f[2] for f in found], group, shift, score, gain)
+    return Agreement([f[1] for f in found], [f[2] for f in found], group, shift, score,
+                     [letter.own(f[0], f[2], shift) for f in found])
