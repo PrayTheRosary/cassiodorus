@@ -135,6 +135,12 @@ class ColorPageTest(unittest.TestCase):
         b, g, r = crop.reshape(-1, 3)[crop.reshape(-1, 3).sum(1).argmin()]
         self.assertTrue(r > 170 and g < 80, (r, g, b))
 
+    def test_a_speck_is_cropped_as_it_is(self):
+        ws, page = _draw(self.root, [[[RED] * 20]])
+        for size in ((2, 25), (25, 1)):  # a block the layout made of a speck beside the text
+            crop = OpenCvCropper().crop(page, (60, 60, *size), self.root / "c.png", ws, print_only=True)
+            self.assertEqual(cv2.imread(str(crop)).shape[1::-1], size)
+
     def test_a_dark_plate_to_the_edges_is_not_brightened(self):
         ws, page = _draw(self.root, [[[RED] * 20]])
         cv2.imwrite(str(ws.abs(page.images.master)), np.full((900, 1000, 3), (40, 60, 90), np.uint8))

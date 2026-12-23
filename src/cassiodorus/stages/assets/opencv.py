@@ -15,12 +15,15 @@ from .color import color_page
 
 PAPER_PERCENTILE = 90  # of a page's pixels, channel by channel: its paper
 PAPER_LEVEL = 150  # a page whose lightest parts are darker on average shows no paper: a plate to its edges
+SPECK = 4  # pixels: paper is measured at a quarter of the size, where less than this is nothing
 PAPER_WHITE = 250  # a gray page this light was made white by stage 1; a second time would lighten parts of its pictures
 
 
 def _whitened(image: np.ndarray) -> np.ndarray:
     """The page with its paper made white everywhere, whatever its stains and shadows, so that a picture cut from
-    it has no ground of its own on the finished page; as it is when it shows no paper."""
+    it has no ground of its own on the finished page; as it is when it shows no paper, or is a speck."""
+    if min(image.shape[:2]) < SPECK:
+        return image
     paper = np.percentile(image[::4, ::4], PAPER_PERCENTILE, axis=(0, 1))
     return flatten(image) if paper.mean() >= PAPER_LEVEL else image
 
