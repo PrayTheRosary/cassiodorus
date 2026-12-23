@@ -183,18 +183,36 @@ class OriginTest(unittest.TestCase):
         step = _advance(self.shapes, self.spacing, "n", "o") / UPM * self.em
         self.assertAlmostEqual(origins[1] - origins[0], step, delta=0.02)
 
-    def test_letter_aligned_onto_a_neighbour_is_set_by_advance(self):
-        right = self.word("nonon")
-        word = self.word("nonon", misplaced={2: 0.4})
-        set_origins([right, word], self.shapes, self.spacing)
-        for a, b in zip(right, word):
-            self.assertAlmostEqual(a.glyphs[0].origin, b.glyphs[0].origin, delta=0.05)
+    def assertPlaces(self, word: list[_Print], right: list[_Print], off: dict[int, float] | None = None) -> None:
+        """The letters of `word` stand where those of `right` do, some off by the given em."""
+        for i, (a, b) in enumerate(zip(word, right)):
+            self.assertAlmostEqual((a.glyphs[0].origin - b.glyphs[0].origin) / self.em, (off or {}).get(i, 0.0),
+                                   delta=0.005, msg=f"letter {i}")
 
-    def test_first_letter_far_from_the_rest(self):
+    def test_letters_aligned_onto_a_neighbour_are_set_by_advance(self):
         right = self.word("nonon")
-        word = self.word("nonon", misplaced={0: -0.5})
-        set_origins([right, word], self.shapes, self.spacing)
-        self.assertAlmostEqual(word[0].glyphs[0].origin, right[0].glyphs[0].origin, delta=0.05)
+        set_origins([right], self.shapes, self.spacing)
+        for misplaced in ({2: 0.4}, {2: -0.4}, {0: 0.4}, {4: -0.4}, {1: 0.3, 2: 0.3}):
+            word = self.word("nonon", misplaced)
+            set_origins([word], self.shapes, self.spacing)
+            self.assertPlaces(word, right)
+
+    def test_a_wide_gap_stays(self):
+        """As between the syllables of chant."""
+        for off in ({i: 0.5 for i in range(3, 6)}, {0: -0.5}, {5: 0.5}):
+            right, word = self.word("nonono"), self.word("nonono", off)
+            set_origins([right], self.shapes, self.spacing)
+            set_origins([word], self.shapes, self.spacing)
+            self.assertPlaces(word, right, off)
+
+    def test_letters_crowded_into_a_part_of_their_word_are_spread(self):
+        right = self.word("nonono")
+        set_origins([right], self.shapes, self.spacing)
+        steps = np.diff([p.glyphs[0].origin for p in right]) / self.em
+        word = self.word("nonono", {i: -0.95 * float(steps[:i].sum()) for i in range(6)})
+        set_origins([word], self.shapes, self.spacing)
+        got = np.diff([p.glyphs[0].origin for p in word]) / self.em
+        self.assertTrue(np.allclose(got, steps, atol=0.08), (got, steps))
 
     def test_letterspaced_word_keeps_its_origins(self):
         right = self.word("nononono")
@@ -204,19 +222,37 @@ class OriginTest(unittest.TestCase):
         for i, (a, b) in enumerate(zip(right, word)):
             self.assertAlmostEqual(b.glyphs[0].origin, a.glyphs[0].origin + 0.2 * i * self.em, delta=0.5)
 
-    def test_letters_of_a_word_stand_on_one_line(self):
-        rng = np.random.default_rng(1)
-        words = [self.word("nonon"), self.word("no"), self.word("nonononono")]
+    def lower(self, words: list[list[_Print]], off) -> list[list[float]]:
+        """The words set on one line, their letters printed off(word, letter, page x) x-heights below its baseline; how
+        far below it they are set."""
         for n, word in enumerate(words):
-            for p in word:
+            for i, p in enumerate(word):
                 p.line, p.x0 = words[0][0].line, 1000 * n
-                p.shift = (0.0, -2.0 + float(rng.normal(0, 0.8)))  # 2 canvas pixels below the line
-        words[0][2].shift = (0.0, 14.0)  # aligned onto something else
+                p.centre += 1000 * n
+                p.shift = (0.0, -off(n, i, p.centre) * CANVAS_XH)
         set_origins(words, self.shapes, self.spacing)
-        for word in words:
-            baselines = {p.glyphs[0].baseline for p in word}
-            self.assertEqual(len(baselines), 1)
-            self.assertAlmostEqual(baselines.pop(), 100 + 2, delta=0.6)
+        return [[(p.glyphs[0].baseline - p.line.box.bottom) / CANVAS_XH for p in word] for word in words]
+
+    def test_unevenly_set_letters_stay_and_one_far_off_its_word_is_brought_back(self):
+        rng = np.random.default_rng(1)
+        uneven = {(n, i): 0.03 + float(rng.normal(0, 0.012)) for n in range(3) for i in range(9)}
+        printed = {**uneven, (0, 2): 0.35}  # aligned onto something else
+        got = self.lower([self.word("nonon"), self.word("nonono"), self.word("nonononon")],
+                         lambda n, i, x: printed[n, i])
+        for n, word in enumerate(got):
+            for i, off in enumerate(word):
+                self.assertAlmostEqual(off, 0.03 if (n, i) == (0, 2) else uneven[n, i], delta=0.02)
+
+    def test_words_of_a_line_keep_their_own_heights_and_share_its_tilt(self):
+        """Red words were printed by themselves; a baseline drawn through them and the black ones is tilted."""
+        def printed(n: int, i: int, x: float) -> float:
+            return (0.15 if n == 1 else 0.0) - 0.3 * x / 3000
+
+        words = [self.word("nonononono"), self.word("nonono"), self.word("nonononono")]
+        got = self.lower(words, printed)
+        for n, word in enumerate(got):
+            for i, off in enumerate(word):
+                self.assertAlmostEqual(off, printed(n, i, words[n][i].centre), delta=0.01)
 
     def test_a_line_in_another_face_keeps_its_letters_places(self):
         """Its o are set much closer than the font's, so its letters do not stand where the font would have them."""
@@ -227,12 +263,11 @@ class OriginTest(unittest.TestCase):
         for i, (a, b) in enumerate(zip(right, word)):
             self.assertAlmostEqual((b.glyphs[0].origin - a.glyphs[0].origin) / self.em, off[i], delta=0.03)
 
-    def test_uneven_letters_are_evened_and_a_lone_one_stays(self):
+    def test_unevenly_spaced_letters_stay_and_so_does_a_lone_one(self):
         right, word = self.word("nonononono"), self.word("nonononono", misplaced={4: 0.01})
         set_origins([right], self.shapes, self.spacing)
         set_origins([word], self.shapes, self.spacing)
-        moved = word[4].glyphs[0].origin - right[4].glyphs[0].origin
-        self.assertTrue(0 < moved < 0.004 * self.em, moved)
+        self.assertPlaces(word, right, {4: 0.01})
         alone = self.word("o")
         set_origins([alone], self.shapes, self.spacing)
         self.assertAlmostEqual(alone[0].glyphs[0].origin, 100.0, delta=0.01)

@@ -693,12 +693,18 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    with its name, metrics (x-height, cap height), kerning and ligature features.
 7. **Place** (`stages/typography/setting.py`). Every print's glyph origin in the font is written to its `Glyph.origin`
    (a ligature's on its first letter), and the baseline it stands on to `Glyph.baseline`; stage 7 sets each letter there.
-   A letter's measured place is uncertain by about 0.012 x-heights and now and then wrong altogether (a thin l aligned
-   onto the stem of the i beside it), while type stands in a line. So letters are not simply set where they measure:
-   - up and down, a word is moved as a whole, by what its letters and its neighbours' agree on (12 letters or more);
-   - along the line, each letter is held to its neighbours by the font's advances, plus the word's own letterspacing,
-     and to its own print, which counts the less the farther it lies from where the other letters put it. In a line that
-     the font's advances do not fit, being printed in another face than most of its size, they count less.
+   Metal type stands unevenly, by about 0.02 x-heights up and down and along the line. Those differences are printed,
+   not mismeasured: the left and the right half of a letter, measured apart, agree on them, and so do its upper and its
+   lower. So a letter stands where it measured, unless it measured wrong (a thin l aligned onto the stem of the i beside
+   it), which makes a line dance:
+   - up and down, a letter that lies more than about 0.06 x-heights off the level of its word is brought back to it.
+     Words have heights of their own, red ones being printed by themselves, but share the tilt of their line;
+   - along the line, type does not overlap, but may stand wide, as between the syllables of chant. So the most letters
+     whose gaps are the font's or wider count as measured well, and the others are put between them by the font's
+     advances, plus the word's own letterspacing.
+
+   Holding every letter to its word's level and to the advances looked steadier on a poor scan, but cost clean books
+   0.03 to 0.09 of line ink IoU (Michelet 0.871 → 0.788).
 8. **Move to the ink** (`stages/typography/placing.py`, after the word check). A recognizer cuts pale or touching words
    in the wrong places, and a letter measured from a wrong cut stands wrongly: "Novembris." in pale red half a letter
    too far left. So each line is set once in the finished fonts and held against the page: every letter slides within
@@ -708,7 +714,8 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    being crowded into a part of it, is looked for in its whole box, spread evenly through it and with the font's own
    distances anywhere in it. Each word is compared at its own height and by its own darkness: red words were printed by
    themselves, a little above or below the black ones of their line, and are paler.
-   A line whose letters explain less than three quarters of its ink is also set in the book's other sizes of the same
+   No letter may move out of its word's box by more than 0.75 x-heights, where other print stands.
+   A line whose letters explain less than 85% of its ink is also set in the book's other sizes of the same
    type, and takes the one that explains at least 0.03 more: table entries and dates often measure a size too large.
    A line whose few letters told no size gets the one that explains three quarters of its ink ("V. Glória Patri.").
    Headings in capitals are tried in the same way in each of the book's founts that has their letters, as wide as they

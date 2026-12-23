@@ -92,6 +92,19 @@ class PlaceLettersTest(unittest.TestCase):
         self.assertEqual(moved, 1)
         self.assertPlaces(places, printed, 1.5)
 
+    def test_letters_stay_out_of_the_print_beside_their_word(self):
+        """Between two columns: the letters measured too far left stand nearer to the other column's than to theirs."""
+        wide = round(self.font.getlength("tu"))
+        book, printed = self._book([("tu", 300.0)], {(0, i): -0.7 * wide for i in range(2)})
+        with Image.open(Path(self._folder.name) / "gray.png") as image:
+            ImageDraw.Draw(image).text((300.0 - wide, FOOT), "tu", font=self.font, fill=0, anchor="ls")
+            image.save(Path(self._folder.name) / "gray.png")
+        word = book.pages[0].regions[0].lines[0].words[0]
+        word.box = Box(300, word.box.y, wide, word.box.h)
+        moved, places = self._place(book)
+        self.assertEqual(moved, 1)
+        self.assertPlaces(places, printed, 1.5)
+
     def test_a_word_without_print_stays(self):
         book, _ = self._book([("Deus", 60.0), ("noster", 300.0)], {})
         page = Image.open(Path(self._folder.name) / "gray.png")

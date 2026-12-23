@@ -42,7 +42,6 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Font, Glyph, Line, Page, Word, alternate
 from cassiodorus.shared.model.document import ALT_BASE
 from .faces import Faces, font_paths
-from .setting import _held
 from .shapes import XHEIGHT_EM
 from .styles import _base_and_size
 
@@ -57,13 +56,15 @@ REACH = 1.5  # x-heights from its measured place within which a letter is looked
 APART = 8.0  # cost, in letters' ink, of a step between two letters one x-height off the font's; it goes by the square
 WORDS_APART = 0.3  # the same between two words, whose distance only their boxes tell
 AWAY = 0.15, 0.5  # what it costs at most to leave the measured place, and the x-heights off where half is due
+BEYOND = 0.75  # x-heights beyond the ends of its word's box at which a letter may have ink
 NEAR = 0.1  # x-heights by which two places of a letter agree
 GAIN = 0.03  # share of a word's letters' ink that new places must explain beyond the old
 LOST = 0.6  # share of its letters' ink that a word in its right place explains; one that does not is looked for
 FOUND = 0.2  # share that a word found so must explain beyond the old
 FAR = 8  # x-heights from the middle of its box within which it is looked for
 SPREAD = 2.0  # x-heights that may lie between spread letters beyond the font's distances
-POOR = 0.75  # share of its ink that a line set in the right size explains
+POOR = 0.75  # share of its ink that a line of unknown size explains at least in the right one
+GOOD = 0.85  # share that a line explains at least which is set in the right size for sure; others are tried otherwise
 FINE = 0.95  # the same of a heading in the right fount: there are few, and many founts to try
 HEADING = 3  # capitals of a line without small letters that is one
 MEASURED = 5  # letters and figures of a heading that tell how wide it is printed...
@@ -288,15 +289,6 @@ def _composed(strip: np.ndarray, letters: list[tuple[np.ndarray, int]], places: 
     return float((2 * strip * line - line ** 2).sum())
 
 
-def _in_line(places: np.ndarray, steps: np.ndarray) -> np.ndarray:
-    """A word's letters held to each other by the font's distances and their common letterspacing."""
-    if len(places) < 2:
-        return places
-    inner = steps / XH
-    wider = float(np.median(np.diff(places) / XH - inner))
-    return _held(places[None] / XH, (inner + wider)[None], np.ones(1))[0] * XH
-
-
 def _search(strip: np.ndarray, letters: list[tuple[np.ndarray, int]], drops: np.ndarray, steps: np.ndarray,
             box: tuple[float, float]) -> tuple[float, np.ndarray]:
     """The best places of a word's letters in its box, given in columns, wherever they were measured; and what they
@@ -312,7 +304,7 @@ def _search(strip: np.ndarray, letters: list[tuple[np.ndarray, int]], drops: np.
         around = start + np.concatenate([[0.0], np.cumsum(apart)])
         gains, starts = _slide(strip, letters, drops, around, round(reach))
         best = _best_places(gains / unit, starts, apart, np.zeros(len(steps), bool))
-        places = _in_line(np.array([starts[i] + _peak(gains[i], int(k)) for i, k in enumerate(best)]), steps)
+        places = np.array([starts[i] + _peak(gains[i], int(k)) for i, k in enumerate(best)])
         found.append((_at(gains, starts, places), places))
     return max(found, key=lambda one: one[0])
 
@@ -356,6 +348,13 @@ def _place_once(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool) -> _Plac
     full = np.array([float((ink ** 2).sum()) for ink, _ in letters])
     usual = max(float(full.mean()), 1.0)
     gains, starts = _slide(strip, letters, drops, was, round(REACH * XH))
+    begins = [i for i, u in enumerate(row.units) if u.starts or not i] + [len(row.units)]
+    # the ends of each letter's word: beyond them stands other print
+    ends = np.repeat((np.array(row.boxes) - left) / scale, np.diff(begins), axis=0)
+    firsts = starts[:, None] + np.arange(gains.shape[1])[None, :] + np.array([first for _, first in letters])[:, None]
+    lasts = firsts + np.array([ink.shape[1] for ink, _ in letters])[:, None]
+    outside = (firsts < ends[:, :1] - BEYOND * XH) | (lasts > ends[:, 1:] + BEYOND * XH)
+    gains = np.where(outside, np.minimum(gains, 0), gains)
     pairs = list(zip(row.units, row.units[1:]))
     loose = np.array([b.starts for _, b in pairs], bool)
     font = np.array([0.0 if b.starts or a.style != b.style else faces.step(a.style, a.text, b.text) * XH * wide
@@ -367,15 +366,13 @@ def _place_once(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool) -> _Plac
     peaks = np.array([starts[i] + _peak(gains[i], int(k)) for i, k in enumerate(best)])
 
     out: list[float | None] = [None] * len(row.units)
-    begins = [i for i, u in enumerate(row.units) if u.starts or not i] + [len(row.units)]
     for (a, b), box in zip(pairwise(begins), row.boxes, strict=True):
         word = slice(a, b)
         ink, before, new = float(full[word].sum()), _at(gains[word], starts[word], was[word]), None
         if anew or np.abs(peaks[word] - was[word]).max() > NEAR * XH:
-            places = _in_line(peaks[word], steps[a:b - 1])
-            after = _at(gains[word], starts[word], places)
+            after = _at(gains[word], starts[word], peaks[word])
             if after - before > (0.0 if anew else GAIN * ink):
-                new, before = places, after
+                new, before = peaks[word], after
         if before < LOST * ink and b - a > 1 and (font[a:b - 1] > 0).all():
             after, places = _search(strip, letters[a:b], drops[word], font[a:b - 1],
                                     ((box[0] - left) / scale, (box[1] - left) / scale))
@@ -416,7 +413,7 @@ def _best_size(gray: np.ndarray, sizes: tuple[_Row, ...], faces: _Faces) -> tupl
     """The line in the size or fount of type that explains its ink best, and which of those that is; its own is the
     first."""
     own = _place(gray, sizes[0], faces)
-    if own is None or own.explained >= (FINE if _is_heading(sizes[0]) else POOR):
+    if own is None or own.explained >= (FINE if _is_heading(sizes[0]) else GOOD):
         return own and (0, own)
     others = [(placed.explained, n, placed) for n, row in enumerate(sizes[1:], 1)
               if (placed := _place(gray, row, faces, anew=True))]
