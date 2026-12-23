@@ -107,6 +107,11 @@ class SecondReadingTest(unittest.TestCase):
         self.assertEqual([w.text for w in got.words], ["Die", "Diener", "waren"])
         self.assertEqual([w.box for w in got.words], [Box(0, 100, 30, 30), Box(30, 100, 60, 30), Box(100, 100, 51, 30)])
 
+    def test_the_first_readers_word_is_kept_where_it_differs(self):
+        got = _read(_line(("eloaks", 0), ("ist", 100), ("DieDiener", 200), ("wa", 300), ("ren", 321)),
+                    "cloaks ist Die Diener waren")
+        self.assertEqual([w.first and w.first.text for w in got.words], ["eloaks", None, None, None, "wa ren"])
+
     def test_another_line_is_not_taken(self):
         self.assertIsNone(_read(_line(("Erstes", 0), ("Kapitel", 80)), "und so weiter bis zum Ende"))
         self.assertIsNone(_read(_line(("Erstes", 0)), ""))

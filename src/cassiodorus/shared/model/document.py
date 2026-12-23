@@ -101,6 +101,13 @@ class Glyph:
 
 
 @dataclass
+class Reading:
+    """What another reader read in a word's place."""
+    text: str
+    confidence: float
+
+
+@dataclass
 class Word:
     text: str
     box: Box
@@ -110,6 +117,8 @@ class Word:
     script: str | None = None  # ISO 15924, Latf for Fraktur; None = the line's script
     language: str | None = None  # BCP 47 ("ru", "la"); None = not known
     ink: str | None = None  # one of Book.inks; None = the ink most of the book is printed in
+    # the first reader's word, where the second reader's differs and took its place (stages/recognize/second.py)
+    first: Reading | None = None
 
 
 @dataclass

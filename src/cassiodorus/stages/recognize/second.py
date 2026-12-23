@@ -30,7 +30,7 @@ import cv2
 
 from cassiodorus.shared.core.pages import map_pages
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Flag, Glyph, Line, Page, Region, Word, enclosing
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Flag, Glyph, Line, Page, Reading, Region, Word, enclosing
 from cassiodorus.shared.model.measure import book_line_height, page_line_height
 from cassiodorus.shared.text.scripts import graphemes
 from .alone import is_unread, lines_to_ask, read_alone
@@ -327,10 +327,14 @@ def second_reading(line: Line, text: str, confidences: list[float], loose: Loose
         origins = [a.word for a in word]
         # words whose letters are all in this one: all of their print is its own
         boxes = [a.box for a in word] + [line.words[m].box for m in set(origins) if feeds[m] == {n}]
-        most = max(set(origins), key=origins.count)
-        out.append((most, replace(line.words[most], text="".join(a.text for a in word), box=enclosing(boxes),
+        most, text = max(set(origins), key=origins.count), "".join(a.text for a in word)
+        read = [line.words[m] for m in sorted(set(origins))]
+        first = Reading(" ".join(w.text for w in read), min(w.confidence for w in read))
+        out.append((most, replace(line.words[most], text=text, box=enclosing(boxes),
                                   glyphs=[Glyph(a.text, a.box, a.confidence) for a in word],
-                                  confidence=sum(a.confidence for a in word) / len(word))))
+                                  confidence=sum(a.confidence for a in word) / len(word),
+                                  first=first if first.text != text and all(feeds[m] == {n} for m in set(origins))
+                                  else None)))
     return replace(line, words=[w for _, w in sorted(out, key=lambda o: o[0])])
 
 

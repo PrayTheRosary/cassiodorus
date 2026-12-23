@@ -852,7 +852,8 @@ Once the fonts are built, the word check takes whole words:
    `cassiodorus bench --name NAME --split train --pages 8`, then `cassiodorus confusions NAME`.
 2. **Likely ones.** A reading is tried when the book prints it at least three times as often as the word that was read;
    being in a word list counts as one print. Words read with a confidence of 0.95 or more, single letters, and
-   the parts of a word split at a line's end are left alone, and so are numbers.
+   the parts of a word split at a line's end are left alone, and so are numbers. Where the second reader's word took
+   the place of another that Tesseract had read (`Word.first`), that one is tried too, whatever the confidence.
 3. **The scan decides.** The word's own ink is cut from the page: pieces that run in from the lines above and below,
    from the words beside it or from a rule are left out. Each reading is drawn in the font of the word's style at
    20 pixels per x-height, and its columns are matched with the scan's, a little stretch allowed. The word
@@ -860,6 +861,16 @@ Once the fonts are built, the word check takes whole words:
    prints it, but never when it is farther. A reading that only takes an accent away must be nearer by 20%: that is the
    direction in which old spellings ("cêra") would be modernized. The new letters take the place of the old ones by
    their widths.
+4. **Between the two readers.** Where they differ, fête is right seven times as often, so Tesseract's word returns only
+   for a reason that the two are known to give. It must have been read with a confidence of 0.7 or more. If the words
+   differ in accents alone, or in a figure read as a letter ("1." and "l."), its word must be nearer by 8%; if they
+   differ in other letters, it must stand in a word list where fête's does not ("cloaks" and
+   "eloaks"), and be at most 10% farther. Accents that only Tesseract saw return so, never those that only fête saw.
+
+On 28 training books (8 pages each) the readers differ on 1,090 words of which one is right: fête's 956 times,
+Tesseract's 134. The rule mends 48 of these and breaks 6, about the same on either half of the books; the error rate of
+13 books fell and none rose (all pages 2.707% → 2.692%). On dev, with a doubled letter beside initials gone too,
+0.657% → 0.649%: 21 books better, 4 worse, the most by 0.012 points.
 
 With the fonts built, against the same runs without the check (2026-12-22):
 

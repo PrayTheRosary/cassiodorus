@@ -10,6 +10,11 @@ Neither half is enough alone (15 dev books, 45,060 words): by its shape, nearly 
 to some other word, and going by counts breaks more words than it mends. The more confident the recognizer was, the
 clearer the font's answer has to be; near certainty is left alone, because a book prints rare words too.
 
+Where the two readers of stage 3 disagree, the second one's word stands (Word.first keeps the other): it is right seven
+times in eight. But it drops accents ("venc" for "venç"), takes a digit for a letter, and now and then makes a word that
+is none ("eloaks" for "cloaks"). So the first reader's word is held against the scan too, and takes its place when it
+tells one of these apart (prefers_first). On 28 training books that mended 48 of 1,090 such words and broke 6.
+
 Drawing is done by Pillow (FreeType), a page at a time; pages are shared among processes in large books.
 """
 
@@ -18,6 +23,7 @@ from __future__ import annotations
 import functools
 import logging
 import math
+import re
 import time
 import unicodedata
 from collections import Counter
@@ -32,7 +38,7 @@ from PIL import Image, ImageDraw
 from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.models import LANGUAGE_MODELS
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, Glyph, Line, Page, Word, enclosing
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, Glyph, Line, Page, Reading, Word, enclosing
 from cassiodorus.shared.text.lexicon import lexicon, words
 from .confusions import confusions
 from .faces import Faces, font_paths
@@ -44,6 +50,9 @@ SURE = 0.95  # confidence from which a word is left alone
 LEADS = ((0.9, 0.05), (SURE, 0.1))  # (confidence below, share by which another reading must come nearer)
 LEAD_LESS = 0.02  # ...less this for each e times as often, past LIKELIER, that the book prints it
 LEAD_ACCENT = 0.2  # the share for a reading that only takes an accent away: old spellings have more of them
+FIRST_SURE = 0.7  # confidence that the first reader's word needs to be asked about where the second's differs
+FIRST_NEARER = 0.08  # share by which it must come nearer when only accents or digits differ
+FIRST_FARTHER = 0.1  # share by which it may be farther when the word lists know it, and not the other
 COUNT_WEIGHT = 1 / 6  # among several nearer readings: what e times as many prints are worth, as a share of the distance
 XH = 20  # pixels per x-height at which words are compared
 ABOVE, BELOW = 2.4, 1.1  # x-heights above and below the baseline that are compared
@@ -54,6 +63,8 @@ SHIFT_COST = 0.4  # ...and the cost of each column skipped or doubled for it
 INKED = 0.4  # share of full ink from which a pixel belongs to a letter
 MIN_CONTRAST = 40  # gray levels between a line's paper and its ink
 MIN_XH = 8  # pixels: smaller print shows too little
+LISTED_LETTERS = 3  # letters of a word that a word list can vouch for
+STROKES = str.maketrans({c: base + "\u0335" for c, base in zip("ŁłØøĐđ", "LlOoDd")})  # accents that are no marks
 HYPHENS = ("-", "¬")  # a word that ends in one goes on in the next line
 POOL_PAGES = 60  # pages from which a book's pages are shared among processes
 
@@ -258,6 +269,38 @@ def choose(confidence: float, readings: tuple[str, ...], distances: list[float],
     return best[1] if best else None
 
 
+def _marks_apart(first: str, second: str) -> bool:
+    """Whether two readings differ in accents alone, of which the first has as many or more."""
+    (plain, marks), (other, other_marks) = (_accents(t.translate(STROKES)) for t in (first, second))
+    return first != second and plain == other and marks >= other_marks
+
+
+def _digits_apart(first: str, second: str) -> bool:
+    """Whether two readings differ in their letters and figures, some of which are figures."""
+    a, b = (re.sub(r"[\W_]", "", t).lower() for t in (first, second))
+    return a != b and any(c.isdigit() for c in a + b)
+
+
+def is_asked(first: Reading, word: Word) -> bool:
+    """Whether the first reader's word could stand in the place of the second's: a whole one it was sure of."""
+    a, b = (sum(map(str.isalnum, t)) for t in (first.text, word.text))
+    return first.confidence >= FIRST_SURE and abs(a - b) <= 1 and " " not in first.text and _spells(word)
+
+
+def prefers_first(first: str, second: str, distances: list[float], listed: Callable[[str], bool]) -> bool:
+    """Whether the first reader's word is the one printed, by how far each is from the scan (the second's first) and by
+    the word lists."""
+    if not all(map(math.isfinite, distances)) or distances[0] <= 0:
+        return False
+    nearer = (distances[0] - distances[1]) / distances[0]
+    if _marks_apart(first, second) or _digits_apart(first, second):
+        if nearer > FIRST_NEARER:
+            return True
+    (a, *more), (b, *others) = _spelled(first) or [""], _spelled(second) or [""]
+    return (not more and not others and len(a) >= LISTED_LETTERS and a != b and listed(a) and not listed(b)
+            and nearer > -FIRST_FARTHER)
+
+
 def _changed_span(before: str, after: str) -> tuple[int, int, int]:
     """Where two texts differ: (start, end in before, end in after)."""
     start = 0
@@ -269,11 +312,15 @@ def _changed_span(before: str, after: str) -> tuple[int, int, int]:
     return start, len(before) - end, len(after) - end
 
 
+def _spells(word: Word) -> bool:
+    return "".join(g.text for g in word.glyphs) == word.text and all(len(g.text) == 1 for g in word.glyphs)
+
+
 def set_word(word: Word, text: str, advance: Callable[[str], float], em: float) -> bool:
     """Gives the word another text. The letters that stay keep their glyphs; the new ones share the place of those
     they replace by their widths in the font (advance: a text's width in ems; em: pixels per em). False, and
     nothing changed, when the word's glyphs do not spell it."""
-    if "".join(g.text for g in word.glyphs) != word.text or any(len(g.text) != 1 for g in word.glyphs):
+    if not _spells(word):
         return False
     start, end, new_end = _changed_span(word.text, text)
     letters, old = text[start:new_end], word.glyphs[start:end]
@@ -363,27 +410,41 @@ class FontWordCheck:
             marks.update(c for c in line.words[at].text if c in "'’")
         readings: dict[str, Readings] = {}  # by script: the confusions differ
         xheights = _line_xheights(book)
-        doubts: dict[int, tuple[Page, list[tuple[Word, _Asked, list[tuple[int, float]]]]]] = {}
+        listed = _listed(book)
+        # each with what the book says of its other readings; None: it has one, the first reader's
+        doubts: dict[int, tuple[Page, list[tuple[Word, _Asked, list[tuple[int, float]] | None]]]] = {}
         for page, line, at, whole in _text_words(book):
             word, xh = line.words[at], xheights.get(id(line), 0)
             style, script = word.style_id or usual, word.script or line.script or "Latn"
-            if word.confidence >= SURE or not whole or xh < MIN_XH or not unicodedata.is_normalized("NFC", word.text):
+            baseline = _baseline(word.glyphs)
+            if xh < MIN_XH or baseline is None or not faces.has(style, word.text):
+                continue
+
+            def ask(*others: str) -> _Asked:
+                return _Asked(style, (word.text, *others), word.box, _sides(line, at, xh), (line.box.x, line.box.right),
+                              baseline, xh)
+
+            if word.first and is_asked(word.first, word) and faces.has(style, word.first.text):
+                doubts.setdefault(page.index, (page, []))[1].append((word, ask(word.first.text), None))
+            if word.confidence >= SURE or not whole or not unicodedata.is_normalized("NFC", word.text):
                 continue
             if script not in readings:
-                readings[script] = Readings(counts, _listed(book), confusions(script),
-                                            "’" if marks["’"] > marks["'"] else "'")
+                readings[script] = Readings(counts, listed, confusions(script), "’" if marks["’"] > marks["'"] else "'")
             others = [o for o in readings[script].of(word.text) if faces.has(style, o[0])]
-            baseline = _baseline(word.glyphs)
-            if others and baseline is not None and faces.has(style, word.text):
-                asked = _Asked(style, (word.text, *(o[0] for o in others)), word.box, _sides(line, at, xh),
-                               (line.box.x, line.box.right), baseline, xh)
-                doubts.setdefault(page.index, (page, []))[1].append((word, asked, [o[1:] for o in others]))
+            if others:
+                doubts.setdefault(page.index, (page, []))[1].append((word, ask(*(o[0] for o in others)),
+                                                                     [o[1:] for o in others]))
         jobs = ((str(workspace.abs(page.images.gray)), [asked for _, asked, _ in found])
                 for page, found in doubts.values())
         before = len(self.changes)
         for (page, found), answers in zip(doubts.values(), self._answers(jobs, paths, len(doubts))):
             for (word, asked, prints), distances in zip(found, answers):
-                best = choose(word.confidence, asked.readings, distances, prints) if distances else None
+                if distances is None or word.text != asked.readings[0]:  # the first reader's word stands there now
+                    continue
+                if prints is None:
+                    best = 0 if prefers_first(asked.readings[1], word.text, distances, listed) else None
+                else:
+                    best = choose(word.confidence, asked.readings, distances, prints)
                 if best is None:
                     continue
                 old, new = word.text, asked.readings[best + 1]
