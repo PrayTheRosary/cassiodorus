@@ -25,6 +25,7 @@ Then add our fine-tuned models as on Ubuntu; `fetch-models` finds the same folde
 uv run cassiodorus fetch-models
 ```
 
-Differences from the development machine: Homebrew installs Tesseract 5.5.5 (Ubuntu 24.04: 5.3.4), so
-scores are close to, not equal to, the ones in the README. The memory guard reads `/proc/meminfo`, so
+Differences from the development machine: Homebrew installs a newer Tesseract (5.5.6 in December 2026;
+these notes were tested with 5.5.5; Ubuntu 24.04 has 5.3.4), so scores are close to, not equal to, the
+ones in the README. The memory guard reads `/proc/meminfo`, so
 it does nothing on macOS: watch memory yourself on very large books.
