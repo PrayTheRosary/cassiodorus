@@ -14,7 +14,7 @@ import tempfile
 from functools import lru_cache
 from pathlib import Path
 
-from cassiodorus.shared.core.paths import MODELS as REPO_MODELS, SYSTEM_TESSDATA as TESSDATA
+from cassiodorus.shared.core.repository_paths import MODELS as REPO_MODELS, SYSTEM_TESSDATA as TESSDATA
 
 LEXICONS = REPO_MODELS / "lexicons"
 WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")

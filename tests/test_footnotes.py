@@ -2,7 +2,7 @@
 
 import unittest
 
-from cassiodorus.shared.engines.columns import Part
+from cassiodorus.shared.engines.ruled_columns import Part
 from cassiodorus.shared.engines.footnotes import footnotes_last
 from cassiodorus.shared.model import Box, Line, RegionType, Word, enclosing
 

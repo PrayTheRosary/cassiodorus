@@ -1,7 +1,7 @@
 """Footnotes under a column, moved behind the page's other columns.
 
 Print sets a footnote under the column that refers to it; the text goes on in the next column. A thin line with
-smaller type below it shows where footnotes may begin (columns.py), but newspapers have such lines between
+smaller type below it shows where footnotes may begin (ruled_columns.py), but newspapers have such lines between
 articles. A footnote also begins with its mark: only then do the blocks below the line move. One that goes on from the
 page before has none, but the page's own notes follow it, each with its raised mark at the beginning of a line."""
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 from cassiodorus.shared.model import Box, Line, RegionType, enclosing
-from .columns import Part
+from .ruled_columns import Part
 
 # A footnote mark: 1, 2), (3), *, **, †, a)
 MARK = re.compile(r"[(\[]?(\d{1,2}|[*†‡§¹²³⁴⁵⁶⁷⁸⁹]{1,3})[)\].]?|[(\[]?[a-z][)\]]")

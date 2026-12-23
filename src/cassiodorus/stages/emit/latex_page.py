@@ -1,8 +1,8 @@
-"""Page-for-page LuaLaTeX: every scanned page becomes one PDF page, of the book's usual size (margins.py).
+"""Page-for-page LuaLaTeX: every scanned page becomes one PDF page, of the book's usual size (page_margins.py).
 
 Text is set as LaTeX sets it: each column of lines is a box at its measured place, with the book's type size, leading
-and line breaks, and plain text in the rebuilt fonts (blocks.py, words.py, faces.py). Tables are LaTeX tables of the
-printed size (tabular.py). Figures and fallback regions are placed as images at their measured boxes, and printed rules
+and line breaks, and plain text in the rebuilt fonts (latex_blocks.py, latex_words.py, latex_fonts.py). Tables are LaTeX tables of the
+printed size (latex_tables.py). Figures and fallback regions are placed as images at their measured boxes, and printed rules
 are drawn as lines of their measured length and thickness.
 """
 
@@ -13,14 +13,14 @@ from dataclasses import replace
 from pathlib import Path
 
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Glyph, Line, Page, Region, Rule, TextStyle, alternate
-from cassiodorus.shared.text.scripts import POLYGLOSSIA
-from .blocks import MACROS, line_text, nominal_size, text_blocks, type_sizes
-from .faces import Faces
-from .margins import Sheet
-from .runs import style_runs
-from .tabular import PREAMBLE, table_tex
-from .words import (LANGUAGE_OPTIONS, PLACEHOLDER_FONT, FontCommands, bp, fallback_fonts, inked, language_options,
-                    languages, line_sizes, run_font, tex_escape, word_tex)
+from cassiodorus.shared.text.writing_systems import POLYGLOSSIA
+from .latex_blocks import MACROS, line_text, nominal_size, text_blocks, type_sizes
+from .latex_fonts import Faces
+from .page_margins import Sheet
+from .style_runs import style_runs
+from .latex_tables import PREAMBLE, table_tex
+from .latex_words import (LANGUAGE_OPTIONS, PLACEHOLDER_FONT, FontCommands, bp, fallback_fonts, inked, language_options,
+                          languages, line_sizes, run_font, tex_escape, word_tex)
 
 
 def _set_turned(page: Page, line: Line, size: float, font_cmds: FontCommands,
@@ -125,7 +125,7 @@ def _page(page: Page, sheet: Sheet, sizes: dict[tuple[int, str], float], font_cm
 def book_to_latex(book: Book, workspace_root: Path, fonts_dir: Path | None = None,
                   sheets: dict[int, Sheet] | None = None) -> str:
     """One LuaLaTeX document, one output page per scanned page. The fonts as it uses them are written to `fonts_dir`,
-    a folder beside it; without one it uses the rebuilt fonts as they are. `sheets` (margins.py) says how large each
+    a folder beside it; without one it uses the rebuilt fonts as they are. `sheets` (page_margins.py) says how large each
     page is, by its index, and how its print moves on it; without them pages are as they were scanned."""
     styles = {s.id: s for s in book.styles}
     font_cmds = FontCommands(book, workspace_root, Faces())

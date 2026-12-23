@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cassiodorus.offline.release.fetch import _download
+from cassiodorus.offline.release.fetch_models import _download
 
 
 class DownloadTest(unittest.TestCase):

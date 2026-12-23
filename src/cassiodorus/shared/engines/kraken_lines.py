@@ -2,7 +2,7 @@
 lines it is sent, so a page's lines can be read again without reloading the model (seconds).
 
 The worker (kraken_worker.py) runs in Kraken's own environment (.venv-kraken). Kept apart from
-kraken.py so that opening a run's resources does not import OpenCV.
+kraken_reader.py so that opening a run's resources does not import OpenCV.
 """
 
 from __future__ import annotations
@@ -13,9 +13,9 @@ import unicodedata
 from pathlib import Path
 
 from cassiodorus.shared.core.gpu import gpu_env
-from cassiodorus.shared.core.paths import MODELS as REPO_MODELS, ROOT
+from cassiodorus.shared.core.repository_paths import MODELS as REPO_MODELS, ROOT
 from cassiodorus.shared.model import Box, Glyph, Line, Word
-from .worker import JsonWorker
+from .helper_process import JsonWorker
 
 KRAKEN = ROOT / ".venv-kraken" / "bin" / "kraken"
 MODELS = REPO_MODELS / "kraken"
@@ -48,7 +48,7 @@ class KrakenLineReader:
 
 class KrakenPool:
     """The Kraken line readers of one run, one worker process per model and device, started on first use.
-    Opened and closed by tools.open_resources, so worker processes never outlive their run (each holds
+    Opened and closed by toolkit.open_resources, so worker processes never outlive their run (each holds
     GPU queues; too many hung the GPU)."""
 
     def __init__(self) -> None:

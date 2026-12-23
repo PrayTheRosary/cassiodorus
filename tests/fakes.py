@@ -7,10 +7,10 @@ from dataclasses import replace
 import socket
 from pathlib import Path
 
-from cassiodorus.shared.engines.base import RegionRead
-from cassiodorus.shared.core.config import BackendKind
+from cassiodorus.shared.engines.engine_interfaces import RegionRead
+from cassiodorus.shared.core.run_profiles import BackendKind
 from cassiodorus.shared.model import Baseline, Box, Glyph, Line, LineEnd, Page, Provenance, Region, RegionType, Word
-from cassiodorus.stages.ingest.sources import ExtractedPage
+from cassiodorus.stages.ingest.page_sources import ExtractedPage
 from cassiodorus.shared.core.workspace import Workspace
 
 
@@ -108,7 +108,7 @@ class FakeCropper:
 
     def crop(self, page: Page, box_xywh: tuple[int, int, int, int], dest: Path, workspace: Workspace,
              print_only: bool = False) -> Path:
-        shutil.copyfile(workspace.abs(page.images.master), dest)
+        shutil.copyfile(workspace.to_absolute(page.images.master), dest)
         return dest
 
     def clear(self, layer: Path, boxes: list[Box], dest: Path) -> Path | None:

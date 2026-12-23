@@ -4,9 +4,9 @@ Who calls whom in `src/cassiodorus`, as of cab7f71a44 (2026-12-22). It was drawn
 pruned to the calls that carry the work. Data classes and logging are left out.
 
 - **Solid arrows** are direct calls.
-- **Dotted arrows** go through a toolkit slot: the stage calls whatever `tools.default_toolkit` put in
+- **Dotted arrows** go through a toolkit slot: the stage calls whatever `toolkit.default_toolkit` put in
   `env.tools.<slot>`. The label names the slot, and the target is the default implementation.
-- Every stage function is wrapped by `shared.core.run.stage`, which does its caching and network guard (bottom
+- Every stage function is wrapped by `shared.core.stage_runner.stage`, which does its caching and network guard (bottom
   of the chart).
 
 ```mermaid
@@ -21,10 +21,10 @@ flowchart TD
   main --> cmdcmp["cli._cmd_compare"]:::entry
   main --> cmdlines["cli._cmd_lines"]:::entry
   main --> cmdtrain["cli._cmd_train_tess"]:::entry
-  main --> cmdconf["cli._cmd_confusions"]:::entry --> learn["offline.training.confusions.learn"]
-  main --> cmdfetch["cli._cmd_fetch_models"]:::entry --> fetch["offline.release.fetch.fetch_models"]
-  cmdrun --> toolkit["tools.default_toolkit"]
-  cmdrun --> resources["tools.open_resources"]
+  main --> cmdconf["cli._cmd_confusions"]:::entry --> learn["offline.training.count_confusions.learn"]
+  main --> cmdfetch["cli._cmd_fetch_models"]:::entry --> fetch["offline.release.fetch_models.fetch_models"]
+  cmdrun --> toolkit["toolkit.default_toolkit"]
+  cmdrun --> resources["toolkit.open_resources"]
   cmdrun --> runp
   cmdbench --> runbench["bench.run_bench"]
   runbench --> findbooks["bench.find_books"]
@@ -36,8 +36,8 @@ flowchart TD
   sample --> runp
   benchbook --> score["scoring.score_page"]
   cmdcmp --> compare["bench.compare_runs"]
-  cmdlines --> buildlines["offline.training.lines.build_lines"]
-  cmdtrain --> train["offline.training.tesseract_train.train"]
+  cmdlines --> buildlines["offline.training.training_lines.build_lines"]
+  cmdtrain --> train["offline.training.train_tesseract.train"]
 
   %% ---------- the pipeline ----------
   runp["pipeline.run_pipeline"]:::entry --> ws["workspace.create_workspace"]
@@ -60,7 +60,7 @@ flowchart TD
   run0 --> poppler[["pikepdf (in process) · pdfimages · pdftoppm · ddjvu · djvused"]]:::ext
 
   %% ---------- stage 1 ----------
-  s1 --> mappages["shared.core.pages.map_pages"]
+  s1 --> mappages["shared.core.page_workers.map_pages"]
   s1 --> soundres["resolution.sound_resolutions → estimate_dpi"]
   s1 -.->|"preprocessor"| process["OpenCvPreprocessor.process"]
   process --> clearing["clear_label / clear_bed / clear_facing_page / clear_edges"]
@@ -69,12 +69,12 @@ flowchart TD
   process --> lheight["letter_height"] & sauvola["sauvola"] & wchanged["_write_if_changed"]
 
   %% ---------- stage 2 ----------
-  s2 --> forbook["shared.engines.base.for_book"]
+  s2 --> forbook["shared.engines.engine_interfaces.for_book"]
   s2 --> mappages
   s2 -.->|"layout: probe"| lprobe["TesseractLayout.probe"] --> probebook["probe.probe_book"]
   probebook --> ptext["_probe_text / _probe_confidence"]
-  probebook --> identify["shared.text.language.identify"]
-  probebook --> tscript["shared.text.scripts.text_script"]
+  probebook --> identify["shared.text.language_identification.identify"]
+  probebook --> tscript["shared.text.writing_systems.text_script"]
   probebook --> bookmodel["book_model → pick_model"]
   probebook --> complete["complete_models → missing_letters, model_alphabet"]
   s2 -.->|"layout: analyze"| lanalyze["TesseractLayout.analyze"] --> pblocks["TesseractConfig.page_blocks"]
@@ -97,7 +97,7 @@ flowchart TD
   s3 --> decorate["_decorate → decorate.decorate_page"] --> ornaments["ornaments.find_decoration"] & rules["rules.printed_rules"]
   s3 --> letter["_letter → initials.letter_caps"]
   s3 --> again["_second_reading → second.read_again → _read_page"]
-  s3 --> claim["_claim → leftovers.claim_leftovers"] --> pieces["shared.model.claims.page_pieces"]
+  s3 --> claim["_claim → leftovers.claim_leftovers"] --> pieces["shared.model.ink_claims.page_pieces"]
   again -.->|"second_reader (fête, when installed)"| fete["FeteReader.read_lines"] --> fpool[["fête worker (GPU)"]]:::ext
   again --> merge2["second.second_reading"]
   again --> alone["alone.lines_to_ask / read_alone"]
@@ -120,7 +120,7 @@ flowchart TD
 
   %% ---------- stage 4 ----------
   s4 --> readers
-  s4 --> loop["stages.font_loop.loop.run_font_loop"]
+  s4 --> loop["stages.font_loop.loop_control.run_font_loop"]
   s4 --> inplace["_reread_in_place"] --> reread
   s4 -.->|"font_loop"| gparts["glyphs.glyph_parts"]
   loop -.->|"labeler"| assign["SlantStyles.assign"]
@@ -151,7 +151,7 @@ flowchart TD
 
   %% ---------- stage 7 ----------
   s7 --> latex["latex_page.book_to_latex"] --> lpage["_page"]
-  lpage --> lline["_line → _set_line"] --> wordtex["_placed_word_tex"] --> runs["stages.emit.runs.style_runs"]
+  lpage --> lline["_line → _set_line"] --> wordtex["_placed_word_tex"] --> runs["stages.emit.style_runs.style_runs"]
   lpage --> ltable["_table → tabular.table_tex"]
   lpage --> linit["_initial"] & lrule["_rule"] & limage["_image"]
   s7 --> alto["alto.page_to_alto"] --> aregion["_region → _line"] --> runs
@@ -160,7 +160,7 @@ flowchart TD
   s7 --> report["report.build_report"]
 
   %% ---------- the decorator around every stage ----------
-  deco["shared.core.run.stage (decorator)"]
+  deco["shared.core.stage_runner.stage (decorator)"]
   deco --> fp["fingerprint.stage_code"]
   deco --> guard["netguard.no_network"]
   deco --> dump["serialize.dump_book"]
@@ -169,10 +169,10 @@ flowchart TD
 ## Reading notes
 
 - **Order.** `run_pipeline` calls the eight stages one after another, each on the previous stage's
-  `BookRef`. `shared.core.run.stage` skips a stage whose cached output has the same key: profile, the stage's
+  `BookRef`. `shared.core.stage_runner.stage` skips a stage whose cached output has the same key: profile, the stage's
   code closure (`fingerprint.stage_code`), its tools with their setup and models (`identity`), and the
   settings it reads.
-- **Page workers.** Stages 1, 2 and 3 call their per-page work through `shared.core.pages.map_pages`, which
+- **Page workers.** Stages 1, 2 and 3 call their per-page work through `shared.core.page_workers.map_pages`, which
   runs `--workers` pages at once.
 - **Shared hOCR.** Tesseract output is cached beside each image. The probe (stage 2), layout analysis
   (stage 2) and recognition (stage 3) all reach `TesseractConfig.hocr`, so a page is read once per model

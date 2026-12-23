@@ -12,11 +12,11 @@ import os
 import sys
 from pathlib import Path
 
-from cassiodorus.shared.core.config import PROFILES, get_profile
-from cassiodorus.shared.core.memguard import guard_memory
-from cassiodorus.shared.core.settings import settings
+from cassiodorus.shared.core.run_profiles import PROFILES, get_profile
+from cassiodorus.shared.core.memory_guard import guard_memory
+from cassiodorus.shared.core.run_settings import settings
 from cassiodorus.pipeline import STAGES, run_pipeline
-from cassiodorus.tools import default_toolkit, open_resources
+from cassiodorus.toolkit import default_toolkit, open_resources
 
 
 log = logging.getLogger("cassiodorus.cli")
@@ -102,7 +102,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_bench(args: argparse.Namespace) -> int:
     _share_threads(args.workers)  # before numpy is imported
-    from cassiodorus.offline.evaluation.bench import run_bench  # imports the tool adapters; keep plain commands fast
+    from cassiodorus.offline.evaluation.benchmark import run_bench  # imports the tool adapters; keep plain commands fast
 
     if args.first and (not args.same_as or args.same_as == args.name):
         print("cassiodorus: bench --from needs --same-as RUN, another run to take the earlier stages from",
@@ -118,7 +118,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
 
 def _cmd_lines(args: argparse.Namespace) -> int:
     _share_threads(args.workers)  # before numpy is imported
-    from cassiodorus.offline.training.lines import build_lines
+    from cassiodorus.offline.training.training_lines import build_lines
 
     options = dict(kv.split("=", 1) for kv in args.set)
     strata = set(args.strata.split(",")) if args.strata else None
@@ -127,14 +127,14 @@ def _cmd_lines(args: argparse.Namespace) -> int:
 
 
 def _cmd_confusions(args: argparse.Namespace) -> int:
-    from cassiodorus.offline.training.confusions import learn
+    from cassiodorus.offline.training.count_confusions import learn
 
     print(learn(Path(args.runs) / args.run, Path(args.corpus), Path(args.out)))
     return 0
 
 
 def _cmd_train_tess(args: argparse.Namespace) -> int:
-    from cassiodorus.offline.training.tesseract_train import train
+    from cassiodorus.offline.training.train_tesseract import train
 
     model = train([Path(p) for p in args.lines.split(",")], Path(args.base), args.name, Path(args.models),
                   args.iterations, args.workers, args.learning_rate, args.typeface, args.max_cer, args.per_book,
@@ -144,14 +144,14 @@ def _cmd_train_tess(args: argparse.Namespace) -> int:
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
-    from cassiodorus.offline.evaluation.bench import compare_runs
+    from cassiodorus.offline.evaluation.benchmark import compare_runs
 
     print(compare_runs(Path(args.runs) / args.a, Path(args.runs) / args.b))
     return 0
 
 
 def _cmd_pack_models(args: argparse.Namespace) -> int:
-    from cassiodorus.offline.release.pack import pack_release
+    from cassiodorus.offline.release.pack_models import pack_release
 
     out = pack_release(args.tag, Path(args.out or f"dist/{args.tag}"))
     print(f"wrote {out} and the manifest (src/cassiodorus/offline/release/manifest.json); then:\n"
@@ -160,7 +160,7 @@ def _cmd_pack_models(args: argparse.Namespace) -> int:
 
 
 def _cmd_fetch_models(_args: argparse.Namespace) -> int:
-    from cassiodorus.offline.release.fetch import fetch_models
+    from cassiodorus.offline.release.fetch_models import fetch_models
 
     for line in fetch_models():
         print(line)
@@ -235,7 +235,7 @@ def _parser() -> argparse.ArgumentParser:
     conf = add("confusions", help="learn which letters are read for which others from a bench run of train books "
                                   "(the word check's table)")
     conf.add_argument("run", help="the run's name, scored with bench --split train")
-    conf.add_argument("--out", default="src/cassiodorus/stages/font_loop/confusions.py")
+    conf.add_argument("--out", default="src/cassiodorus/stages/font_loop/letter_confusions.py")
     conf.add_argument("--runs", default="runs/bench")
     conf.add_argument("--corpus", default="corpus")
     conf.set_defaults(func=_cmd_confusions)

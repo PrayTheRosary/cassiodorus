@@ -3,7 +3,7 @@
 A stage is skipped when its cached output was made from the same input (the previous stage's output)
 under the same key: profile, stage version, the code the stage can run, its tools and the settings it
 reads, so a change reruns the stages it could affect and no others. Under a profile without network
-access, every stage runs inside the network guard. Both are done by the @stage decorator (core/run.py).
+access, every stage runs inside the network guard. Both are done by the @stage decorator (core/stage_runner.py).
 """
 
 from __future__ import annotations
@@ -11,18 +11,18 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from cassiodorus.stages.assets.stage import crop_images
-from cassiodorus.shared.core.config import Profile
-from cassiodorus.shared.core.run import Run, RunEnv, StageOutcome
+from cassiodorus.stages.assets.assets_stage import crop_images
+from cassiodorus.shared.core.run_profiles import Profile
+from cassiodorus.shared.core.stage_runner import Run, RunEnv, StageOutcome
 from cassiodorus.shared.core.workspace import create_workspace
-from cassiodorus.stages.emit.stage import write_outputs
-from cassiodorus.stages.ingest.stage import extract_pages
-from cassiodorus.stages.layout.stage import find_regions
-from cassiodorus.stages.preprocess.stage import clean_pages
-from cassiodorus.stages.first_read.stage import read_text
-from cassiodorus.stages.structure.stage import mark_structure
-from cassiodorus.tools import Toolkit
-from cassiodorus.stages.font_loop.stage import rebuild_fonts
+from cassiodorus.stages.emit.emit_stage import write_outputs
+from cassiodorus.stages.ingest.ingest_stage import extract_pages
+from cassiodorus.stages.layout.layout_stage import find_regions
+from cassiodorus.stages.preprocess.preprocess_stage import clean_pages
+from cassiodorus.stages.first_read.first_read_stage import read_text
+from cassiodorus.stages.structure.structure_stage import mark_structure
+from cassiodorus.toolkit import Toolkit
+from cassiodorus.stages.font_loop.font_loop_stage import rebuild_fonts
 
 log = logging.getLogger(__name__)
 

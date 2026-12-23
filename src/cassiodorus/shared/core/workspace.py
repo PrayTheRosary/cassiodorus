@@ -101,7 +101,7 @@ class Workspace:
     def rel(self, path: Path) -> str:
         return str(path.relative_to(self.root))
 
-    def abs(self, rel: str) -> Path:
+    def to_absolute(self, rel: str) -> Path:
         return self.root / rel
 
     def read_manifest(self, number: int, name: str) -> StageManifest | None:

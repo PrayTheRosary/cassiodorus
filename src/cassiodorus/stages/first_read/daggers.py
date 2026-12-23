@@ -14,10 +14,10 @@ from dataclasses import dataclass, replace
 import cv2
 import numpy as np
 
-from cassiodorus.shared.core.pages import map_pages
+from cassiodorus.shared.core.page_workers import map_pages
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Line, Page, Word, enclosing
-from cassiodorus.shared.model.measure import book_line_height
+from cassiodorus.shared.model.line_measures import book_line_height
 
 log = logging.getLogger(__name__)
 DAGGER, PLUS = "†", "+"
@@ -99,7 +99,7 @@ def _is_unsure(word: Word) -> bool:
 
 def _pictures(page: Page, places: list[Box], workspace: Workspace, line_height: float) -> list[np.ndarray | None]:
     """What is printed at these places of the page."""
-    path = str(workspace.abs(page.images.gray)) if places and page.images.gray else None
+    path = str(workspace.to_absolute(page.images.gray)) if places and page.images.gray else None
     gray = cv2.imread(path, cv2.IMREAD_GRAYSCALE) if path else None
     return [None if gray is None else _picture(gray, box, line_height) for box in places]
 

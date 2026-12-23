@@ -19,8 +19,8 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Baseline, Book, ink_baseline
-from .marks import on_pages
-from .shapes import _line_xheights
+from .accent_marks import on_pages
+from .average_shapes import _line_xheights
 
 log = logging.getLogger(__name__)
 SIGNS = {"V": "℣", "R": "℟"}

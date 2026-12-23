@@ -1,13 +1,13 @@
 """The import rule: shared packages import only shared packages; a stage package imports shared packages
-and earlier stages' packages, never a later stage's, nor the wiring (tools.py, pipeline.py, cli.py);
+and earlier stages' packages, never a later stage's, nor the wiring (toolkit.py, pipeline.py, cli.py);
 the pipeline never imports the offline packages (benchmarks, training). The per-stage cache keys rely
-on it (shared/core/fingerprint.py)."""
+on it (shared/core/code_fingerprint.py)."""
 
 from __future__ import annotations
 
 import unittest
 
-from cassiodorus.shared.core.fingerprint import OFFLINE, PACKAGE, SHARED, STAGE_PACKAGES, imported_packages
+from cassiodorus.shared.core.code_fingerprint import OFFLINE, PACKAGE, SHARED, STAGE_PACKAGES, imported_packages
 
 
 class ImportRuleTest(unittest.TestCase):
@@ -34,7 +34,7 @@ class ImportRuleTest(unittest.TestCase):
     def test_pipeline_wiring_never_imports_offline_packages(self):
         import ast
 
-        for module in ("pipeline.py", "tools.py"):
+        for module in ("pipeline.py", "toolkit.py"):
             tree = ast.parse((PACKAGE / module).read_text())
             names = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
             self.assertFalse({m for m in names if "offline" in m.split(".")}, module)

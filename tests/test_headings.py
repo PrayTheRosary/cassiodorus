@@ -1,4 +1,4 @@
-"""Headings in capitals, set in a font made for the text (stages/emit/words.py, blocks.py)."""
+"""Headings in capitals, set in a font made for the text (stages/emit/latex_words.py, latex_blocks.py)."""
 
 import unittest
 from pathlib import Path
@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 from cassiodorus.shared.model import (Book, Box, Font, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
                                       Word)
-from cassiodorus.stages.emit import blocks, words
-from cassiodorus.stages.emit.faces import Faces
-from cassiodorus.stages.emit.words import XHEIGHT_EM, FontCommands, line_sizes, widened
+from cassiodorus.stages.emit import latex_blocks, latex_words
+from cassiodorus.stages.emit.latex_fonts import Faces
+from cassiodorus.stages.emit.latex_words import XHEIGHT_EM, FontCommands, line_sizes, widened
 
 CMDS = FontCommands(Book("b", "", "", styles=[TextStyle("s0", "f0")], fonts=[Font("f0", "", path="s0.otf")]),
                     Path("/fonts"), Faces())
@@ -51,8 +51,8 @@ def _set(name: str, text: str, size: float, wide: float = 1.0, pitch: float = 0.
     return Line(name, Box(100, 100, round(x) - 100, 70), parts)
 
 
-@patch.object(blocks, "metrics", lambda path: _Font())
-@patch.object(words, "metrics", lambda path: _Font())
+@patch.object(latex_blocks, "metrics", lambda path: _Font())
+@patch.object(latex_words, "metrics", lambda path: _Font())
 class HeadingTest(unittest.TestCase):
     def _sizes(self, *lines: Line) -> dict[str, float]:
         return line_sizes(Region("r", RegionType.TEXT, Box(0, 0, 900, 500), list(lines)), 72.0, CMDS)
@@ -79,10 +79,10 @@ class HeadingTest(unittest.TestCase):
 
     def test_a_line_in_narrow_letters_is_scaled(self):
         page = Page(0, 1000, 1000, 72.0, PageImages("m.png"))
-        left, _, tex = blocks.line_text(page, _set("a", "FERIA QUINTA", 100, 0.6), 100, CMDS, {})
+        left, _, tex = latex_blocks.line_text(page, _set("a", "FERIA QUINTA", 100, 0.6), 100, CMDS, {})
         self.assertIn("\\scalebox{0.600}[1]{FERIA QUINTA}", tex)
         self.assertAlmostEqual(left, 100 - 0.05 * 60, delta=0.1)
-        self.assertNotIn("scalebox", blocks.line_text(page, _set("a", "FERIA QUINTA", 100), 100, CMDS, {})[2])
+        self.assertNotIn("scalebox", latex_blocks.line_text(page, _set("a", "FERIA QUINTA", 100), 100, CMDS, {})[2])
 
 
 if __name__ == "__main__":
