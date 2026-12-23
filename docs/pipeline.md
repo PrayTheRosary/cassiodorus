@@ -563,11 +563,13 @@ ink columns sharpest. Roman and Fraktur words measure 0° (a few -2° to -10°: 
 ones 11° to 23°: on the English dev pages, 1,505 of 1,592 words measured 0° and every italic word 9°
 or more; on the French and Fraktur dev pages, 2 of 4,173 words measured 8° or more. Words of 8° or
 more are italic, and so is a short word (under 3 letters) between two italic words. A font's fit
-cannot tell italic from heavily inked roman; slant can. A word is bold when its strokes (twice the
-median distance to the paper along the ink's ridges) are 1.3 times the book's median for their
-x-height: on the Missale, body words measure 0.22 to 0.26 x-height, its bold headings 0.30 to 0.50.
-The Missale's 68 bold words, set in their own font, raised the IoU of the 46 lines holding them from
-0.56 to 0.66, the rest unchanged. Small capitals are not told apart yet; the line comparer
+cannot tell italic from heavily inked roman; slant can. A word is bold when its strokes (twice its ink over the length of its outline, as a
+share of the x-height) are 1.4 times as wide as is usual for its size of type and its page, if at least 20
+words and 0.2% of the book's are. Before 2026-12-23 the width was taken from the pixels' distance to the paper, which
+comes in steps, and against the book alone: in 9 of 34 dev books 8 to 21% of the words of plain text were "bold", and
+in the 1852 Missale 1,400 of 5,500 lines had single words in a heavier font. By the outline and the page it is at most
+0.4% in books without bold type, while the headings of those with it (Canada, the Catalan ordinances, the
+Marburg newspaper) stay bold. Small capitals are not told apart yet; the line comparer
 and re-reading by script are still stand-ins. Stage 7 falls back to FreeSerif Italic or Bold for a
 letter the style's font lacks.
 
@@ -694,8 +696,9 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
 4. **Space.** Every word gives one equation: its measured ink width equals the sum of its letters'
    ink widths plus their side bearings between them. Least squares (with a pull toward equal bearings
    on symmetric letters and toward a tenth of the x-height for rare ones) gives each letter's left
-   and right bearing; the median remainder per letter pair, where large and seen often enough,
-   becomes a kerning pair. The space is the median word gap less the bearings around it.
+   and right bearing. It is solved five times, words that lie far off the last solution counting for less: letters cut
+   in the wrong place had given one face a full stop wider than its own width. The median remainder per letter pair
+   becomes a kerning pair where it is large, though at most 0.3 x-heights, and its prints agree on it. The space is the median word gap less the bearings around it.
 5. **Ligatures.** Letter pairs often cast as one sort (fi, fl, ff, ffi, ffl; Fraktur ch, ck, tz and
    long-s pairs) are averaged first as pairs. A pair whose averaged glyph is one joined piece of ink
    becomes a ligature glyph, which the font's `liga` feature substitutes for its letters (so the text
@@ -703,7 +706,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    (German c, nearly always in ch or ck) is built from its prints inside ligatures, clipped to its cut,
    since the font needs it for the substitution to apply. On a 6-page Fraktur book the joined ch, ck
    and ſſ raised the line ink IoU from 0.486 to 0.499. (Fraktur ſt and tz are separate in that face.)
-6. **Write.** fontTools writes an OpenType CFF font to `stages/04-stages/typography/fonts/<style>-pass<n>.otf`
+6. **Write.** fontTools writes an OpenType CFF font to `stages/04-typography/fonts/<style>-pass<n>.otf`
    with its name, metrics (x-height, cap height), kerning and ligature features.
 7. **Place** (`stages/typography/setting.py`). Every print's glyph origin in the font is written to its `Glyph.origin`
    (a ligature's on its first letter), and the baseline it stands on to `Glyph.baseline`; stage 7 sets each letter there.
@@ -713,6 +716,16 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    - along the line, each letter is held to its neighbours by the font's advances, plus the word's own letterspacing,
      and to its own print, which counts the less the farther it lies from where the other letters put it. In a line that
      the font's advances do not fit, being printed in another face than most of its size, they count less.
+8. **Move to the ink** (`stages/typography/placing.py`, after the word check). A recognizer cuts pale or touching words
+   in the wrong places, and a letter measured from a wrong cut stands wrongly: "Novembris." in pale red half a letter
+   too far left. So each line is set once in the finished fonts and held against the page: every letter slides within
+   1.5 x-heights of its place to where it explains the most ink, all letters of the line together, in their order and at
+   nearly the font's distances. A word moves only if its letters then explain at least 3% more of their ink; all others
+   keep their measured places, which are finer.
+   A line whose letters explain less than three quarters of its ink is also set in the book's other sizes of the same
+   type, and takes the one that explains at least 0.03 more: table entries and dates often measure a size too large.
+   On 60 pages of the 1852 Missale 1,426 words moved, and the lines' ink IoU went from 0.714 to 0.720 (headings 0.569 →
+   0.590, large type 0.582 → 0.614), 365 lines gaining more than 0.03 and none losing as much. It takes 10 s there.
 
 On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes about 55 s
 with one page worker and 22 s with eight (`--workers`): the font builder's passes over the pages run in

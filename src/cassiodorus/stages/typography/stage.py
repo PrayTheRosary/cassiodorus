@@ -65,11 +65,12 @@ def rebuild_fonts(book: Book, env: RunEnv) -> Book:
     if parts.initials is not None and work.styles and any(page.initials for page in work.pages):
         placed = parts.initials(work, env.workspace)
         known = sum(len(page.initials) for page in work.pages)
-        loop_flags.append(Flag(-1, f"initials: {placed} of {known} drop caps of known letter set in fonts of their own"))
+        loop_flags.append(Flag(-1, f"initials: {placed} of {known} drop caps of known letter set in their own fonts"))
     out = env.workspace.stage_dir(4, "typography") / "loop.json"
     out.write_text(json.dumps({"stopped_because": report.stopped_because,
                                "passes": [asdict(p) for p in report.passes],
                                "corrections": getattr(parts.corrector, "changes", []),
-                               "words": getattr(parts.words, "changes", [])},
+                               "words": getattr(parts.words, "changes", []),
+                               "words_moved": report.words_moved},
                               indent=1, ensure_ascii=False))
     return with_flags(work, *loop_flags)

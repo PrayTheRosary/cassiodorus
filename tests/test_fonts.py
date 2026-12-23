@@ -323,12 +323,12 @@ class SpacingTest(unittest.TestCase):
         rows, rhs = np.zeros((500, 8)), list(gaps)
         rows[np.arange(500), 4 + first] = 1.0
         rows[np.arange(500), second] = 1.0
-        prior = 0.05 * 0.1 * fontfile.XHEIGHT_EM * fontfile.UPM
+        prior = fontfile.PRIOR ** 0.5 * 0.1 * fontfile.XHEIGHT_EM * fontfile.UPM
         for i, label in enumerate(self.labels):
             if label in fontfile.SYMMETRIC:
                 rows = np.vstack((rows, 3.0 * (np.eye(8)[i] - np.eye(8)[4 + i])))
                 rhs.append(0.0)
-        rows, rhs = np.vstack((rows, 0.05 * np.eye(8))), [*rhs, *[prior] * 8]
+        rows, rhs = np.vstack((rows, fontfile.PRIOR ** 0.5 * np.eye(8))), [*rhs, *[prior] * 8]
         plain = np.linalg.lstsq(rows, np.array(rhs), rcond=None)[0]
         np.testing.assert_allclose(np.concatenate(fontfile._bearings(first, second, gaps, self.labels)), plain, atol=1e-6)
 
@@ -338,6 +338,21 @@ class SpacingTest(unittest.TestCase):
         kerning = fontfile._pair_kerning(first, second, gaps - right[first] - left[second], self.labels)
         self.assertLess(kerning["v", "o"], -15)
         self.assertNotIn(("a", "b"), kerning)
+
+    def test_letters_cut_in_the_wrong_place_do_not_count(self):
+        first, second, gaps = self._gaps()
+        few = np.flatnonzero((first == 0) & (second == 1))
+        kept = np.setdiff1d(np.arange(500), few[5:])  # "ab" printed five times, always cut half a letter off
+        first, second, gaps = first[kept], second[kept], gaps[kept]
+        gaps[(first == 0) & (second == 1)] += 230.0
+        left, right = fontfile._settled_bearings(first, second, gaps, self.labels)
+        self.assertAlmostEqual(right[0] + left[2], 80.0, delta=6.0)  # "ao" as before
+        off = gaps - right[first] - left[second]
+        self.assertNotIn(("a", "b"), fontfile._pair_kerning(first, second, off, self.labels))
+        # a pair whose prints disagree is not kerned either
+        gaps[(first == 0) & (second == 1)] = 110.0 + 30.0 + np.array([-90.0, 90.0, -60.0, 60.0, 0.0])
+        off = gaps - right[first] - left[second]
+        self.assertNotIn(("a", "b"), fontfile._pair_kerning(first, second, off, self.labels))
 
     def test_no_letters_and_no_gaps(self):
         self.assertEqual(fontfile._spacing([], {}).lsb, {})

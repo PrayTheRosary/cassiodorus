@@ -16,7 +16,8 @@ Each pass:
 6. correct glyphs whose image disagrees with their label (e.g. a cluster member that matches 'e' better).
 
 After the last pass, the doubtful words are set in the finished fonts and held against the scan, each beside the
-other readings the book makes likely (WordChecker, wordcheck.py).
+other readings the book makes likely (WordChecker, wordcheck.py). Then every line is, and the letters of words that
+were cut in the wrong place move to their ink (placing.py).
 
 Stopping: a pass that changed a word's style or script is always followed by another. Otherwise the loop
 ends when nothing changed at all, or when the mean match improved by less than the profile's minimum
@@ -124,6 +125,7 @@ class TypographyParts:
     fonts_each_pass: bool = True  # whether a part reads the fonts of the pass before; if none does, they are
     # built once, after the last pass: a book's fonts take minutes
     words: WordChecker | None = None  # run once, on the last fonts
+    places: Callable[[Book, list[Font], Workspace], int] | None = None  # moves letters to their ink, in the last fonts
     initials: Callable[[Book, Workspace], int] | None = None  # sets the book's drop caps in fonts of their own
     programs: tuple[str, ...] = ()  # system programs the parts run
 
@@ -149,6 +151,7 @@ class LoopReport:
     passes: list[PassStats] = field(default_factory=list)
     stopped_because: str = ""
     words_changed: int = 0  # by the word check, after the last pass
+    words_moved: int = 0  # to where their ink is, after that
 
 
 def _text_lines(book: Book) -> list[tuple[Page, Line]]:
@@ -228,6 +231,8 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
         fonts = build(labels.styles, len(report.passes))
     if parts.words is not None:
         report.words_changed = parts.words.check(book, fonts, workspace)
+    if parts.places is not None:
+        report.words_moved = parts.places(book, fonts, workspace)
     log.info("typography: stopped after %d passes, %.1f s (%s)", len(report.passes), time.monotonic() - start,
              report.stopped_because)
     return report

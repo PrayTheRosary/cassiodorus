@@ -1,0 +1,154 @@
+"""Letters moved to their ink: each line set in the book's fonts and held against its print."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import (Book, Box, Font, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
+                                      Word, enclosing)
+from cassiodorus.stages.typography import placing
+
+EM = 60  # pixels
+XHEIGHT = -ImageFont.load_default(200).getbbox("x", anchor="ls")[1] / 200  # of the tests' font; rebuilt ones have 0.46
+FOOT = 100  # the baseline's row at the page's left edge
+
+
+def _font_file(folder: str) -> str:
+    """Pillow's own font as a file: the tests need one, whichever the machine has."""
+    path = Path(folder) / "font.ttf"
+    source = ImageFont.load_default(40).path
+    path.write_bytes(source.getvalue() if hasattr(source, "getvalue") else Path(source).read_bytes())
+    return str(path)
+
+
+class PlaceLettersTest(unittest.TestCase):
+    def setUp(self):
+        self._folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self._folder.cleanup)
+        self.font = ImageFont.truetype(_font_file(self._folder.name), EM)
+        patched = mock.patch.object(placing, "XHEIGHT_EM", XHEIGHT)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def _book(self, words: list[tuple[str, float]], off: dict[tuple[int, int], float], ink: int = 0,
+              slope: float = 0.0) -> tuple[Book, list[list[float]]]:
+        """A page with the words printed from the given x on, and the book as read, some letters (word, letter) so many
+        pixels off their print; with the places of the print."""
+        image = Image.new("L", (900, 200), 255)
+        draw = ImageDraw.Draw(image)
+        read, printed = [], []
+        for n, (text, x) in enumerate(words):
+            glyphs, places = [], []
+            for i, c in enumerate(text):
+                at = x + self.font.getlength(text[:i])
+                foot = FOOT + slope * at
+                draw.text((at, foot), c, font=self.font, fill=ink, anchor="ls")
+                origin = at + off.get((n, i), 0.0)
+                box = Box(round(origin), round(foot) - 40, max(round(self.font.getlength(c)), 1), 40)
+                glyphs.append(Glyph(c, box, origin=origin, baseline=foot))
+                places.append(at)
+            read.append(Word(text, enclosing([g.box for g in glyphs]), glyphs=glyphs))
+            printed.append(places)
+        image.save(Path(self._folder.name) / "gray.png")
+        line = Line("l", enclosing([w.box for w in read]), read, x_height=XHEIGHT * EM)
+        page = Page(0, 900, 200, 300, PageImages("", gray="gray.png"),
+                    regions=[Region("r", RegionType.TEXT, line.box, [line])])
+        return Book("b", "x.pdf", "0", pages=[page], styles=[TextStyle("s0", font_id="f")],
+                    fonts=[Font("f", "Test", path="font.ttf")]), printed
+
+    def _place(self, book: Book) -> tuple[int, list[list[float]]]:
+        moved = placing.place_letters(book, book.fonts, Workspace(Path(self._folder.name)))
+        return moved, [[g.origin for g in w.glyphs] for w in book.pages[0].regions[0].lines[0].words]
+
+    def assertPlaces(self, found: list[list[float]], printed: list[list[float]], delta: float):
+        for a, b in zip(found, printed, strict=True):
+            np.testing.assert_allclose(a, b, atol=delta)
+
+    def test_a_word_cut_too_far_left_moves_to_its_print(self):
+        words = [("Festa", 60.0), ("Novembris.", 260.0)]
+        off = {(1, i): -16.0 + i for i in range(10)}
+        book, printed = self._book(words, off, ink=130)  # in pale ink
+        moved, places = self._place(book)
+        self.assertEqual(moved, 1)
+        self.assertPlaces(places, printed, 1.5)
+
+    def test_letters_that_stand_on_their_print_stay_as_measured(self):
+        book, printed = self._book([("minum", 60.0), ("nostrum.", 300.0)], {(0, 1): 0.7, (1, 3): -1.1})
+        before = [[g.origin for g in w.glyphs] for w in book.pages[0].regions[0].lines[0].words]
+        self.assertEqual(self._place(book), (0, before))
+
+    def test_a_tilted_line(self):
+        book, printed = self._book([("mus", 60.0), ("audi", 260.0), ("nos.", 520.0)], {(0, i): 14.0 for i in range(3)},
+                                   slope=0.03)
+        moved, places = self._place(book)
+        self.assertEqual(moved, 1)
+        self.assertPlaces(places, printed, 1.5)
+
+    def test_a_word_without_print_stays(self):
+        book, _ = self._book([("Deus", 60.0), ("noster", 300.0)], {})
+        page = Image.open(Path(self._folder.name) / "gray.png")
+        page.paste(255, (290, 0, 900, 200))
+        page.save(Path(self._folder.name) / "gray.png")
+        before = [[g.origin for g in w.glyphs] for w in book.pages[0].regions[0].lines[0].words]
+        self.assertEqual(self._place(book), (0, before))
+
+    def _sized(self, printed: float, read: float) -> tuple[Book, Line]:
+        """A page with a line printed at one share of the type's size and measured as another, and lines that make the
+        book's two sizes known: 32 and 24 pixels, both in the one font."""
+        big, small = XHEIGHT * EM, XHEIGHT * EM * 0.75
+        book, _ = self._book([("Ad", 60.0), ("annulum", 200.0), ("cordis.", 520.0)], {})
+        line = book.pages[0].regions[0].lines[0]
+        font = ImageFont.truetype(str(Path(self._folder.name) / "font.ttf"), round(EM * printed))
+        image = Image.new("L", (900, 200), 255)
+        for word in line.words:
+            for i, g in enumerate(word.glyphs):
+                g.origin = word.box.x + font.getlength(word.text[:i])
+                ImageDraw.Draw(image).text((g.origin, FOOT), g.text, font=font, fill=0, anchor="ls")
+        image.save(Path(self._folder.name) / "gray.png")
+        line.x_height = {1.0: big, 0.75: small}[read]
+        others = [Line(f"l{n}", Box(0, 0, 9, 9), [Word("et", Box(0, 0, 9, 9), style_id=style)], x_height=height)
+                  for n, (style, height) in enumerate((("s0", big), ("s0-1", small)) * 3)]
+        book.pages.append(Page(1, 900, 200, 300, PageImages("", gray="gray.png"),
+                               regions=[Region("s", RegionType.TEXT, line.box, others)]))
+        for word in line.words:
+            word.style_id = {1.0: "s0", 0.75: "s0-1"}[read]
+        book.styles = [TextStyle("s0", font_id="f", kin=["s0-1"]), TextStyle("s0-1", font_id="f", kin=["s0"])]
+        return book, line
+
+    def test_a_line_measured_in_the_wrong_size_gets_its_own(self):
+        for printed, read, style in ((0.75, 1.0, "s0-1"), (1.0, 0.75, "s0"), (1.0, 1.0, "s0"), (0.75, 0.75, "s0-1")):
+            with self.subTest(printed=printed, read=read):
+                book, line = self._sized(printed, read)
+                self._place(book)
+                self.assertEqual({w.style_id for w in line.words}, {style})
+                self.assertAlmostEqual(line.x_height, XHEIGHT * EM * printed, delta=0.5)
+
+    def test_a_size_without_the_lines_letters_is_not_tried(self):
+        book, line = self._sized(0.75, 1.0)
+        ladder = placing._Ladder(book, placing._Faces({"s0": str(Path(self._folder.name) / "font.ttf")}))
+        row, _ = placing._row(line, "s0", placing._Faces({"s0": str(Path(self._folder.name) / "font.ttf")}))
+        self.assertEqual(list(ladder.others(row)), [])
+
+    def test_a_ligatures_later_letters_go_with_the_first(self):
+        book, _ = self._book([("fit", 60.0)], {})
+        word = book.pages[0].regions[0].lines[0].words[0]
+        word.glyphs[1].origin = word.glyphs[1].baseline = None
+        faces = placing._Faces({"s0": str(Path(self._folder.name) / "font.ttf")})
+        self.assertEqual([u.text for u, _ in placing._units(word, "s0", faces)], ["fi", "t"])
+        word.glyphs[0].origin = None
+        self.assertIsNone(placing._units(word, "s0", faces))
+
+    def test_nothing_to_do_without_fonts(self):
+        book, _ = self._book([("Deus", 60.0)], {})
+        self.assertEqual(placing.place_letters(book, [], Workspace(Path(self._folder.name))), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

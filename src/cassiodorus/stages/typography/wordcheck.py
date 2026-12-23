@@ -27,8 +27,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from fontTools.ttLib import TTFont
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
@@ -36,6 +35,7 @@ from cassiodorus.shared.engines.models import LANGUAGE_MODELS
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, Glyph, Line, Page, Word, enclosing
 from cassiodorus.shared.text.lexicon import lexicon, words
 from .confusions import confusions
+from .faces import Faces, font_paths
 from .shapes import XHEIGHT_EM, _line_xheights
 
 log = logging.getLogger(__name__)
@@ -71,34 +71,16 @@ class _Asked:
     xh: float
 
 
-class _Faces:
-    """The book's fonts, opened once per process."""
-
-    def __init__(self, paths: dict[str, str]) -> None:
-        self._paths = paths
-        self._letters: dict[str, frozenset[int]] = {}
-        self._fonts: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
-
-    def _font(self, style: str, size: int) -> ImageFont.FreeTypeFont:
-        if (style, size) not in self._fonts:
-            self._fonts[style, size] = ImageFont.truetype(self._paths[style], size)
-        return self._fonts[style, size]
-
-    def has(self, style: str, text: str) -> bool:
-        if style not in self._paths:
-            return False
-        if style not in self._letters:
-            with TTFont(self._paths[style]) as font:
-                self._letters[style] = frozenset(font.getBestCmap())
-        return all(ord(c) in self._letters[style] for c in text)
+class _Faces(Faces):
+    """The book's fonts, to draw words in."""
 
     def advance(self, style: str, text: str) -> float:
         """The width of the text in ems."""
-        return self._font(style, 200).getlength(text) / 200
+        return self.font(style, 200).getlength(text) / 200
 
     def draw(self, style: str, text: str, rows: int, baseline: int) -> np.ndarray:
         """The text's ink (0 to 1) at XH pixels per x-height, on so many rows, trimmed at the sides."""
-        font = self._font(style, round(XH / XHEIGHT_EM))
+        font = self.font(style, round(XH / XHEIGHT_EM))
         image = Image.new("L", (int(font.getlength(text)) + 2 * XH, rows), 0)
         ImageDraw.Draw(image).text((XH, baseline), text, font=font, fill=255, anchor="ls")
         return _trimmed(np.asarray(image, np.float32) / 255)
@@ -371,8 +353,7 @@ class FontWordCheck:
     def check(self, book: Book, fonts: list[Font], workspace: Workspace) -> int:
         """Changes the words another reading fits better; returns how many."""
         began = time.monotonic()
-        files = {f.id: str(workspace.abs(f.path)) for f in fonts if f.path}
-        paths = {s.id: files[s.font_id] for s in book.styles if s.font_id in files}
+        paths = font_paths(book, fonts, workspace)
         if not paths:
             return 0
         faces, usual = _Faces(paths), book.styles[0].id

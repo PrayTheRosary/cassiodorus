@@ -817,10 +817,12 @@ def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1, che
     """Stage 4 parts for one book run: shape clusters; the neighbour corrector when `correct`; when
     `fonts`, roman, italic and bold styles told from the words' pixels (typography/styles.py) and fonts
     traced from the clusters (typography/fonts.py), and, when `check`, doubtful words held against the scan
-    in them (typography/wordcheck.py); else one style and placeholder fonts. When `initials`, the drop caps get
-    fonts of their own (typography/initials.py). `workers` pages or batches of glyphs are worked on at once."""
+    in them (typography/wordcheck.py) and the letters moved to their ink (typography/placing.py); else one style
+    and placeholder fonts. When `initials`, the drop caps get fonts of their own (typography/initials.py). `workers`
+    pages or batches of glyphs are worked on at once."""
     from .fonts import TracedFonts
     from .initials import build_initials
+    from .placing import place_letters
     from .styles import SlantStyles
     from .wordcheck import FontWordCheck
 
@@ -830,5 +832,6 @@ def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1, che
                            ClusterFit(clusterer), NeighbourCorrector(clusterer) if correct else NoCorrections(),
                            fonts_each_pass=False,  # all of them go by the clusters
                            words=FontWordCheck(workers) if fonts and check else None,
+                           places=functools.partial(place_letters, workers=workers) if fonts else None,
                            initials=functools.partial(build_initials, workers=workers) if initials else None,
                            programs=("potrace",) if fonts or initials else ())

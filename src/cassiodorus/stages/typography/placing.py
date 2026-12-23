@@ -1,0 +1,389 @@
+"""Each line set in the book's finished fonts and held against its print, letter by letter.
+
+Where a letter stands is measured from its cut on the page, and a recognizer cuts faint, touching or smeared words in
+the wrong places: "Novembris" in pale red with its N half a letter too far left. So once the fonts are built, every
+letter is drawn in its font and slid along its line to where it explains the most ink, all letters of the line together:
+they keep their order and, within a word, nearly the font's distances. What a letter explains is the ink of the page
+less what differs from the letter, so that a letter over blank paper or over another letter's ink loses by it.
+
+A word moves only when its letters then explain clearly more of its ink than before; the measured places are finer than
+this comparison, and stay wherever the two agree.
+
+A line that its font explains poorly is also set in the book's next larger and smaller sizes of type, and is of another
+size when that explains clearly more. The height of a few pale letters tells sizes apart that lie 2 pixels from each
+other no better than this: "8 Junii" in a table, "Ad annulum cordis." in red.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import statistics
+import time
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, replace
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw
+
+from cassiodorus.shared.core.processes import in_order, process_pool
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Font, Glyph, Line, Page, Word, alternate
+from .faces import Faces, font_paths
+from .setting import _held
+from .shapes import XHEIGHT_EM
+from .styles import _base_and_size
+
+log = logging.getLogger(__name__)
+XH = 20  # pixels per x-height at which lines are compared
+ABOVE, BELOW = 2.2, 1.0  # x-heights above and below the baseline that are compared
+BAND = -1.6, 0.55  # x-heights from the baseline to the first and last row whose ink is the line's
+SMOOTH = 1.0  # blur, in pixels at XH, that forgives small differences of outline
+REACH = 1.5  # x-heights from its measured place within which a letter is looked for
+APART = 8.0  # cost, in letters' ink, of a step between two letters one x-height off the font's; it goes by the square
+WORDS_APART = 0.3  # the same between two words, whose distance only their boxes tell
+AWAY = 0.15, 0.5  # what it costs at most to leave the measured place, and the x-heights off where half is due
+NEAR = 0.1  # x-heights by which two places of a letter agree
+GAIN = 0.03  # share of a word's letters' ink that new places must explain beyond the old
+POOR = 0.75  # share of its ink that a line set in the right size explains
+SIZES = 1.5  # times larger or smaller than a line's size that others tried for it may be
+SAME = 0.03  # logarithm by which the heights of one size of type may differ
+OTHER = 0.03  # share of the line's ink that another size must explain beyond its own...
+LEAST = 0.3  # ...and at least altogether
+MIN_CONTRAST = 30  # gray levels between a line's paper and its ink
+MIN_XH = 8  # pixels: smaller print shows too little
+POOL_PAGES = 60  # pages from which a book's pages are shared among processes
+
+
+@dataclass(frozen=True)
+class _Unit:
+    """A letter, or a ligature's letters, set by itself."""
+
+    style: str
+    text: str
+    origin: float  # page x
+    baseline: float
+    starts: bool  # it begins a word
+
+
+@dataclass(frozen=True)
+class _Row:
+    """A line as a process that draws it needs it."""
+
+    units: tuple[_Unit, ...]
+    ends: tuple[int, int]  # page x of its box
+    xh: float
+    band: float  # x-height that the rows go by whose ink counts: the line's own, in whatever size it is tried
+
+
+@dataclass(frozen=True)
+class _Placed:
+    """A line held against its print."""
+
+    places: tuple[float | None, ...]  # page x of the letters that move; None: it stays
+    explained: float  # share of the line's ink
+
+
+class _Faces(Faces):
+    """The book's fonts, to draw single letters in."""
+
+    def __init__(self, paths: dict[str, str]) -> None:
+        super().__init__(paths)
+        self._drawn: dict[tuple[str, str], tuple[np.ndarray, int]] = {}
+        self._steps: dict[tuple[str, str, str], float] = {}
+
+    def letter(self, style: str, text: str) -> tuple[np.ndarray, int]:
+        """The letter's ink (0 to 1) at XH pixels per x-height on the rows compared, and its first column's place
+        from the origin."""
+        if (style, text) not in self._drawn:
+            font, rows = self.font(style, round(XH / XHEIGHT_EM)), round((ABOVE + BELOW) * XH)
+            image = Image.new("L", (int(font.getlength(text)) + 4 * XH, rows), 0)
+            ImageDraw.Draw(image).text((2 * XH, round(ABOVE * XH)), text, font=font, fill=255, anchor="ls")
+            ink = cv2.GaussianBlur(np.asarray(image, np.float32) / 255, (0, 0), SMOOTH)
+            held = np.flatnonzero(ink.max(axis=0) > 0.05)
+            a, b = (int(held[0]), int(held[-1]) + 1) if len(held) else (2 * XH, 2 * XH + 1)
+            self._drawn[style, text] = ink[:, a:b].copy(), a - 2 * XH
+        return self._drawn[style, text]
+
+    def step(self, style: str, text: str, after: str) -> float:
+        """x-heights from the letter's origin to that of the letter after it."""
+        if (style, text, after) not in self._steps:
+            font = self.font(style, 1000)
+            # two letters that this word prints apart are no ligature, whatever the font has
+            both = font.getlength(text + after, features=["-liga"]) - font.getlength(after)
+            self._steps[style, text, after] = both / 1000 / XHEIGHT_EM
+        return self._steps[style, text, after]
+
+
+def _strip(gray: np.ndarray, row: _Row) -> tuple[np.ndarray, float] | None:
+    """The line's ink (0 to 1) at XH pixels per x-height with its baseline level, and the page x of its first column;
+    None when the page shows too little of it."""
+    scale, margin = row.xh / XH, (REACH + 1) * row.xh
+    x = np.array([u.origin for u in row.units])
+    y = np.array([u.baseline for u in row.units])
+    slope = float(np.polyfit(x, y, 1)[0]) if np.ptp(x) > 4 * row.xh else 0.0
+    foot = float(np.median(y - slope * x))
+    left = min(row.ends[0], float(x.min())) - margin
+    width = round((max(row.ends[1], float(x.max())) + margin - left) / scale)
+    y0 = max(int(min(foot + slope * left, foot + slope * (left + width * scale)) - (ABOVE + 1) * row.xh), 0)
+    y1 = int(max(foot + slope * left, foot + slope * (left + width * scale)) + (BELOW + 1) * row.xh)
+    x0 = max(int(left) - 1, 0)
+    part = gray[y0:y1, x0:int(left + width * scale) + 2]
+    if min(part.shape) < 3:
+        return None
+    dark, paper = np.percentile(part[:, max(row.ends[0] - x0, 0):max(row.ends[1] - x0, 1)], (2, 80))
+    if paper - dark < MIN_CONTRAST:
+        return None
+    if scale > 1.5:
+        part = cv2.GaussianBlur(part, (0, 0), 0.4 * scale)
+    # page x and y (pixel edges) of each strip pixel's middle, on the rows that follow the baseline
+    to_page = np.array([[scale, 0, left + scale / 2 - 0.5 - x0],
+                        [slope * scale, scale, foot + slope * left - ABOVE * row.xh + scale / 2 - 0.5 - y0]],
+                       np.float32)
+    size = width, round((ABOVE + BELOW) * XH)
+    flat = cv2.warpAffine(part, to_page, size, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=float(paper))
+    ink = np.clip((float(paper) - flat.astype(np.float32)) / float(paper - dark), 0, 1)
+    return cv2.GaussianBlur(ink, (0, 0), SMOOTH), left
+
+
+def _explained(strip: np.ndarray, letter: np.ndarray, first: int, around: int, reach: int) -> np.ndarray:
+    """The ink a letter explains with its origin on each column from around - reach to around + reach: the page's ink
+    there less what differs from the letter. Columns beyond the strip are blank."""
+    a, b = around - reach + first, around + reach + first + letter.shape[1]
+    part = strip[:, max(a, 0):max(b, 0)]
+    if a < 0 or b > strip.shape[1]:
+        part = cv2.copyMakeBorder(part, 0, 0, max(-a, 0), b - max(a, 0) - part.shape[1], cv2.BORDER_CONSTANT, value=0)
+    return 2 * cv2.matchTemplate(part, letter, cv2.TM_CCORR)[0] - float((letter ** 2).sum())
+
+
+def _best_places(gains: np.ndarray, starts: np.ndarray, steps: np.ndarray, loose: np.ndarray) -> np.ndarray:
+    """The column of each letter, all together. gains: letters x columns, starts: the page column of each letter's
+    first; steps: the columns from each letter to the next; loose: whether that is a step between words."""
+    count, wide = gains.shape
+    at = np.arange(wide)
+    best, back = gains[0], np.zeros((count, wide), np.int32)
+    for i in range(1, count):
+        # columns: this letter's place; rows: the one's before it
+        off = (starts[i] + at[None, :] - starts[i - 1] - at[:, None] - steps[i - 1]) / XH
+        total = best[:, None] - (WORDS_APART if loose[i - 1] else APART) * off ** 2
+        back[i] = total.argmax(axis=0)
+        best = gains[i] + total[back[i], at]
+    out = np.zeros(count, np.int64)
+    out[-1] = int(best.argmax())
+    for i in range(count - 1, 0, -1):
+        out[i - 1] = back[i, out[i]]
+    return out
+
+
+def _peak(gains: np.ndarray, at: int) -> float:
+    """The place of the best column, between columns, where it is a peak of what the letter explains."""
+    if 0 < at < len(gains) - 1:
+        a, b, c = gains[at - 1:at + 2]
+        if b >= a and b >= c and a + c < 2 * b:
+            return at + 0.5 * float(a - c) / float(a - 2 * b + c)
+    return float(at)
+
+
+def _band_ink(strip: np.ndarray, left: float, row: _Row) -> float:
+    """The ink on the line's own rows, between the ends of its box, in the measure of _explained."""
+    scale = row.xh / XH
+    top, foot = (round(ABOVE * XH + rows * row.band / scale) for rows in BAND)
+    x0, x1 = (max(round((x - left) / scale), 0) for x in row.ends)
+    return max(float((strip[max(top, 0):foot, x0:x1] ** 2).sum()), 1.0)
+
+
+def _place(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool = False) -> _Placed | None:
+    """Where the line's letters stand best. When `anew`, their places were measured with other letters than these: they
+    move wherever that is better at all."""
+    found = _strip(gray, row)
+    if found is None:
+        return None
+    strip, left = found
+    scale, reach = row.xh / XH, round(REACH * XH)
+    was = np.array([(u.origin - left) / scale for u in row.units])
+    starts = np.round(was).astype(np.int64) - reach
+    letters = [faces.letter(u.style, u.text) for u in row.units]
+    full = np.array([float((ink ** 2).sum()) for ink, _ in letters])
+    usual = max(float(full.mean()), 1.0)
+    gains = np.array([_explained(strip, ink, first, s + reach, reach) for (ink, first), s in zip(letters, starts)])
+    gains /= usual
+    pairs = list(zip(row.units, row.units[1:]))
+    loose = np.array([b.starts for _, b in pairs], bool)
+    steps = np.array([place[1] - place[0] if b.starts or a.style != b.style
+                      else faces.step(a.style, a.text, b.text) * XH
+                      for (a, b), place in zip(pairs, zip(was, was[1:]))])
+    off = (starts[:, None] + np.arange(gains.shape[1])[None, :] - was[:, None]) / XH
+    price = AWAY[0] * off ** 2 / (off ** 2 + AWAY[1] ** 2)
+    best = _best_places(gains - price, starts, steps, loose)
+    peaks = np.array([starts[i] + _peak(gains[i], int(k)) for i, k in enumerate(best)])
+
+    def gained(places: np.ndarray, word: slice) -> float:
+        return sum(float(np.interp(places[i] - starts[i], np.arange(gains.shape[1]), gains[i]))
+                   for i in range(word.start, word.stop))
+
+    out: list[float | None] = [None] * len(row.units)
+    explained = 0.0
+    begins = [i for i, u in enumerate(row.units) if u.starts or not i] + [len(row.units)]
+    for a, b in zip(begins, begins[1:]):
+        word = slice(a, b)
+        before = gained(was, word)
+        if anew or np.abs(peaks[word] - was[word]).max() > NEAR * XH:
+            places = peaks[word] / XH
+            if b - a > 1:
+                inner = steps[a:b - 1] / XH
+                wider = float(np.median(np.diff(places) - inner))
+                places = _held(places[None], (inner + wider)[None], np.ones(1))[0]
+            new = was.copy()
+            new[word] = places * XH
+            after = gained(new, word)
+            if after - before > (0.0 if anew else GAIN * full[word].sum() / usual):
+                out[a:b] = [round(left + p * scale, 2) for p in new[word].tolist()]
+                before = after
+        explained += before
+    return _Placed(tuple(out), explained * usual / _band_ink(strip, left, row))
+
+
+def _best_size(gray: np.ndarray, sizes: tuple[_Row, ...], faces: _Faces) -> tuple[int, _Placed] | None:
+    """The line in the size of type that explains its ink best, and which of the sizes that is; its own is the first."""
+    own = _place(gray, sizes[0], faces)
+    if own is None or own.explained >= POOR:
+        return own and (0, own)
+    others = [(placed.explained, n, placed) for n, row in enumerate(sizes[1:], 1)
+              if (placed := _place(gray, row, faces, anew=True))]
+    explained, n, placed = max(others, default=(0.0, 0, own), key=lambda other: other[0])
+    return (n, placed) if explained >= max(own.explained + OTHER, LEAST) else (0, own)
+
+
+_faces: _Faces | None = None  # the fonts a drawing process was started with
+
+
+def _share_faces(paths: dict[str, str]) -> None:
+    global _faces
+    _faces = _Faces(paths)
+
+
+def _place_page(path: str, lines: list[tuple[_Row, ...]], faces: _Faces) -> list[tuple[int, _Placed] | None]:
+    gray = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+    return [None if gray is None else _best_size(gray, sizes, faces) for sizes in lines]
+
+
+def _place_job(job: tuple[str, list[tuple[_Row, ...]]]) -> list[tuple[int, _Placed] | None]:
+    return _place_page(*job, _faces)
+
+
+class _Ladder:
+    """The book's sizes of type: which style is a style's likeness in another size."""
+
+    def __init__(self, book: Book, faces: _Faces) -> None:
+        heights: dict[str, list[float]] = defaultdict(list)
+        for page in book.pages:
+            for region in page.regions:
+                for line in region.lines:
+                    if line.x_height:
+                        for word in line.words:
+                            heights[word.style_id or book.styles[0].id].append(line.x_height)
+        self._faces = faces
+        self._styles: dict[str, dict[str, float]] = defaultdict(dict)  # by kind: style -> its x-height
+        for style in book.styles:
+            if style.id in heights and style.kin:  # of the kinds that come in several sizes
+                self._styles[_base_and_size(style.id)[0]][style.id] = statistics.median(heights[style.id])
+
+    def others(self, row: _Row) -> Iterator[tuple[_Row, dict[str, str]]]:
+        """The line in each of the other sizes that has all its letters, and which style takes the place of which."""
+        kinds = {u.style: _base_and_size(u.style)[0] for u in row.units}
+        if not all(kind in self._styles for kind in kinds.values()):
+            return
+        for height in self._styles[min(kinds.values())].values():
+            if not SAME < abs(math.log(height / row.xh)) < math.log(SIZES):
+                continue
+            instead = {style: next((other for other, h in self._styles[kind].items()
+                                    if abs(math.log(h / height)) <= SAME), None) for style, kind in kinds.items()}
+            if all(instead.values()) and all(self._faces.has(instead[u.style], u.text) for u in row.units):
+                units = tuple(replace(u, style=instead[u.style]) for u in row.units)
+                yield replace(row, xh=height, units=units), instead
+
+
+def _units(word: Word, usual: str, faces: _Faces) -> list[tuple[_Unit, Glyph]] | None:
+    """The word's letters as they are set, each with the glyph that holds its place; None when one has none."""
+    out: list[tuple[_Unit, Glyph]] = []
+    for g in word.glyphs:
+        style = g.style_id or word.style_id or usual
+        if g.origin is None or g.baseline is None:
+            if not out:
+                return None
+            unit, held = out[-1]
+            out[-1] = _Unit(unit.style, unit.text + g.text, unit.origin, unit.baseline, unit.starts), held
+            continue
+        text = (g.variant and alternate(g.text)) or g.text
+        if not faces.has(style, text):
+            return None
+        out.append((_Unit(style, text, g.origin, g.baseline, not out), g))
+    return out if all(faces.has(u.style, u.text) for u, _ in out) else None
+
+
+def _row(line: Line, usual: str, faces: _Faces) -> tuple[_Row, list[Glyph]] | None:
+    """The line's words that are set letter by letter, from left to right."""
+    if not line.x_height or line.x_height < MIN_XH:
+        return None
+    words = [units for w in line.words if (units := _units(w, usual, faces))]
+    words.sort(key=lambda units: units[0][0].origin)
+    if not words:
+        return None
+    units = [pair for word in words for pair in word]
+    return (_Row(tuple(u for u, _ in units), (line.box.x, line.box.right), line.x_height, line.x_height),
+            [g for _, g in units])
+
+
+def _answers(jobs: Iterable[tuple[str, list[tuple[_Row, ...]]]], paths: dict[str, str], pages: int, workers: int
+             ) -> Iterator[list[tuple[int, _Placed] | None]]:
+    if workers > 1 and pages >= POOL_PAGES:
+        with process_pool(workers, _share_faces, paths) as pool:
+            yield from in_order(pool, _place_job, jobs, 2 * workers)
+    else:
+        faces = _Faces(paths)
+        yield from (_place_page(path, lines, faces) for path, lines in jobs)
+
+
+def place_letters(book: Book, fonts: list[Font], workspace: Workspace, workers: int = 1) -> int:
+    """Moves the letters whose word lies better elsewhere on its line, and sets lines that fit another size of type
+    better in that; returns how many words moved."""
+    began = time.monotonic()
+    paths = font_paths(book, fonts, workspace)
+    if not paths:
+        return 0
+    faces = _Faces(paths)
+    ladder, usual = _Ladder(book, faces), book.styles[0].id
+
+    def rows_of(page: Page) -> Iterator[tuple[Line, _Row, list[Glyph]]]:
+        for region in page.regions:
+            if region.type in TEXT_REGIONS and region.fallback_image is None:
+                yield from ((line, *found) for line in region.lines if (found := _row(line, usual, faces)))
+
+    jobs = ((str(workspace.abs(page.images.gray)), [(row, *(other for other, _ in ladder.others(row)))
+                                                    for _, row, _ in rows_of(page)]) for page in book.pages)
+    moved = resized = 0
+    shares: list[float] = []
+    for page, answers in zip(book.pages, _answers(jobs, paths, len(book.pages), workers)):
+        for (line, row, glyphs), answer in zip(list(rows_of(page)), answers, strict=True):
+            if answer is None:
+                continue
+            size, placed = answer
+            shares.append(placed.explained)
+            if size:
+                other, instead = list(ladder.others(row))[size - 1]
+                line.x_height = other.xh
+                for word in line.words:
+                    word.style_id = instead.get(word.style_id or usual, word.style_id)
+                    for g in word.glyphs:
+                        g.style_id = instead.get(g.style_id, g.style_id) if g.style_id else None
+                resized += 1
+            for unit, glyph, x in zip(row.units, glyphs, placed.places):
+                if x is not None:
+                    glyph.origin = x
+                    moved += unit.starts
+    log.info("placing: %d words moved and %d lines set in another size, of %d, which explain %.3f of their ink at the "
+             "median (%.1f s)", moved, resized, len(shares), statistics.median(shares) if shares else 0.0,
+             time.monotonic() - began)
+    return moved

@@ -17,6 +17,10 @@ from .shapes import ALT, UPM, XHEIGHT_EM, _is_alt, _Print, _Shape
 
 KERN_MIN = 12  # font units
 KERN_PAIRS = 4  # prints of a pair needed before it is kerned
+KERN_MOST = 0.3  # x-heights: letters that stand farther than this from the font's spacing were cut wrongly
+KERN_SURE = 3.0  # times its own uncertainty by which a pair's kerning must differ from none
+PRIOR = 1.0  # prints of a letter that a usual side bearing counts for
+DOUBT = 0.5, 0.2, 0.1, 0.1  # x-heights off the fit at which a gap counts a quarter, by round
 
 
 def _glyph_name(label: str) -> str:
@@ -47,36 +51,54 @@ def _edges(p: _Print, shapes: dict[str, _Shape]) -> tuple[float, float] | None:
     return p.page_x(s.canvas_u(s.x_min)), p.page_x(s.canvas_u(s.x_max))
 
 
-def _bearings(first: np.ndarray, second: np.ndarray, gaps: np.ndarray, labels: list[str]) -> tuple[np.ndarray, np.ndarray]:
+def _bearings(first: np.ndarray, second: np.ndarray, gaps: np.ndarray, labels: list[str],
+              weights: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Left and right side bearings by label: least squares over the gaps, each the right bearing of `first`
     plus the left bearing of `second`. Summed into a table of labels by labels: a book has millions of gaps."""
     n = len(labels)
     table, sums = np.zeros((2 * n, 2 * n)), np.zeros(2 * n)
-    together = np.bincount(first * n + second, minlength=n * n).reshape(n, n)
+    weights = np.ones(len(gaps)) if weights is None else weights
+    together = np.bincount(first * n + second, weights=weights, minlength=n * n).reshape(n, n)
     table[n:, :n], table[:n, n:] = together, together.T
     table[np.diag_indices(2 * n)] = np.concatenate((together.sum(0), together.sum(1)))
-    sums[:n] = np.bincount(second, weights=gaps, minlength=n)
-    sums[n:] = np.bincount(first, weights=gaps, minlength=n)
+    sums[:n] = np.bincount(second, weights=weights * gaps, minlength=n)
+    sums[n:] = np.bincount(first, weights=weights * gaps, minlength=n)
     # weak priors: symmetric letters have equal bearings; every bearing stays near a tenth of the x-height
     for i, label in enumerate(labels):
         if label[0] in SYMMETRIC and len(label) in (1, 1 + len(ALT)):
             table[np.ix_((i, n + i), (i, n + i))] += 9.0 * np.array([[1.0, -1.0], [-1.0, 1.0]])
-    table[np.diag_indices(2 * n)] += 0.05 ** 2
-    sums += 0.05 ** 2 * 0.1 * XHEIGHT_EM * UPM
+    table[np.diag_indices(2 * n)] += PRIOR
+    sums += PRIOR * 0.1 * XHEIGHT_EM * UPM
     solution = np.linalg.solve(table, sums)
     return solution[:n], solution[n:]
 
 
+def _settled_bearings(first: np.ndarray, second: np.ndarray, gaps: np.ndarray, labels: list[str]
+                      ) -> tuple[np.ndarray, np.ndarray]:
+    """The side bearings that most gaps agree on: letters cut in the wrong place leave gaps half a letter off, and a
+    few of those would spoil the bearings of a letter that is seldom printed."""
+    weights = None
+    for doubt in DOUBT:
+        left, right = _bearings(first, second, gaps, labels, weights)
+        off = (gaps - right[first] - left[second]) / (doubt * XHEIGHT_EM * UPM)
+        weights = 1.0 / (1.0 + off ** 2) ** 2
+    return _bearings(first, second, gaps, labels, weights)
+
+
 def _pair_kerning(first: np.ndarray, second: np.ndarray, off: np.ndarray, labels: list[str]
                   ) -> dict[tuple[str, str], float]:
-    """The median of what the bearings leave of each letter pair's gap, where it is large and seen often enough."""
+    """The median of what the bearings leave of each letter pair's gap, where it is large, but no larger than type is
+    kerned, and seen often and evenly enough."""
     codes = first * len(labels) + second
     order = np.argsort(codes, kind="stable")
     pairs, starts = np.unique(codes[order], return_index=True)
     kerning = {}
     for code, group in zip(pairs, np.split(off[order], starts[1:])):
         middle = float(np.median(group))
-        if len(group) >= KERN_PAIRS and abs(middle) >= KERN_MIN:
+        if len(group) < KERN_PAIRS or not KERN_MIN <= abs(middle) <= KERN_MOST * XHEIGHT_EM * UPM:
+            continue
+        spread = 1.48 * float(np.median(np.abs(group - middle)))
+        if abs(middle) >= KERN_SURE * 1.25 * spread / len(group) ** 0.5:
             kerning[labels[code // len(labels)], labels[code % len(labels)]] = round(middle)
     return kerning
 
@@ -99,7 +121,7 @@ def _spacing(words: list[list[_Print]], shapes: dict[str, _Shape]) -> _Spacing:
     if not labels:
         return _Spacing({}, {}, 0.25 * UPM, {})
     first, second, gaps = (np.array(column) for column in inside)
-    lsb, rsb = _bearings(first, second, gaps, labels)
+    lsb, rsb = _settled_bearings(first, second, gaps, labels)
     kerning = _pair_kerning(first, second, gaps - rsb[first] - lsb[second], labels)
     left, right, spaces = (np.array(column) for column in between)
     space = float(np.median(spaces - rsb[left] - lsb[right])) if len(spaces) else 0.25 * UPM
