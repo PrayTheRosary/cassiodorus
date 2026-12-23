@@ -42,6 +42,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Font, Glyph, Line, Page, Region, Word, alternate
 from cassiodorus.shared.model.document import ALT_BASE
 from .faces import Faces, font_paths
+from .loop import Placement
 from .shapes import XHEIGHT_EM
 from .styles import _base_and_size
 
@@ -78,6 +79,7 @@ SHORT = 8  # letters of a line that tell its size for sure
 AROUND = 12  # letters around a shorter one that tell which it is likely to have
 SHAPE = 0.1  # share of a letter's ink that its other shape must explain beyond its own...
 NUDGE = 0.4  # ...within so many x-heights of its place
+DOUBTED_LETTERS = 3  # letters of a word that is worth looking at when one of them is unlike its print
 MIN_CONTRAST = 30  # gray levels between a line's paper and its ink
 MIN_XH = 8  # pixels: smaller print shows too little
 POOL_PAGES = 60  # pages from which a book's pages are shared among processes
@@ -121,6 +123,7 @@ class _Placed:
     baselines: tuple[float | None, ...]  # page y of those of the letters whose word moves up or down
     texts: tuple[str, ...]  # what sets each letter: another than before when its other shape fits better
     explained: float  # share of the line's ink
+    unlike: tuple[int, ...] = ()  # the letters that stand on more paper than ink: something else is printed there
 
 
 class _Faces(Faces):
@@ -438,10 +441,12 @@ def _place_once(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool) -> _Plac
                            for ink, first in shapes[i])
             if others - own > SHAPE * max(full[i], float((shapes[i][1][0] ** 2).sum())):
                 texts[i] = u.other
+    unlike = tuple(i for i, u in enumerate(row.units) if u.text[0].isalnum() and max(
+        _explained(strip, ink, first, round(now[i]), 1, int(drops[i])).max() for ink, first in shapes[i]) < 0)
     baselines = tuple(round(u.baseline + (float(drop) - float(stood)) * scale, 2) if moves else None
                       for u, drop, stood, moves in zip(row.units, drops, stands, raised))
     ink = _band_ink(strip, left, row, (drops - unraised)[begins[:-1]].tolist())
-    return _Placed(tuple(out), baselines, tuple(texts), explained / ink)
+    return _Placed(tuple(out), baselines, tuple(texts), explained / ink, unlike)
 
 
 def _place(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool = False) -> _Placed | None:
@@ -610,13 +615,22 @@ def _answers(jobs: Iterable[tuple[str, list[tuple[_Row, ...]]]], paths: dict[str
         yield from (_place_page(path, lines, faces) for path, lines in jobs)
 
 
-def place_letters(book: Book, fonts: list[Font], workspace: Workspace, workers: int = 1) -> int:
+def _doubted(row: _Row, placed: _Placed) -> list[str]:
+    """The line's words of three letters or more that hold a letter unlike the print it stands on."""
+    begins = [i for i, u in enumerate(row.units) if u.starts or not i] + [len(row.units)]
+    found = ("".join(_plain(u.text) for u in row.units[a:b]) for a, b in pairwise(begins)
+             if any(a <= i < b for i in placed.unlike))
+    return [word for word in found if sum(map(str.isalnum, word)) >= DOUBTED_LETTERS]
+
+
+def place_letters(book: Book, fonts: list[Font], workspace: Workspace, workers: int = 1) -> Placement:
     """Moves the letters whose word lies better elsewhere on its line, and sets lines that fit another size of type
-    better in that; returns how many words moved."""
+    better in that."""
     began = time.monotonic()
+    done = Placement()
     paths = font_paths(book, fonts, workspace)
     if not paths:
-        return 0
+        return done
     faces = _Faces(paths)
     ladder, usual = _Ladder(book, faces), book.styles[0].id
 
@@ -630,7 +644,7 @@ def place_letters(book: Book, fonts: list[Font], workspace: Workspace, workers: 
 
     jobs = ((str(workspace.abs(page.images.gray)), [(row, *(other for other, _ in ladder.others(row)))
                                                     for _, row, _ in rows_of(page)]) for page in book.pages)
-    moved = raised = resized = 0
+    raised = resized = 0
     shares: list[float] = []
     for page, answers in zip(book.pages, _answers(jobs, paths, len(book.pages), workers)):
         for (line, row, glyphs), answer in zip(list(rows_of(page)), answers, strict=True):
@@ -638,6 +652,8 @@ def place_letters(book: Book, fonts: list[Font], workspace: Workspace, workers: 
                 continue
             size, placed = answer
             shares.append(placed.explained)
+            done.words += sum(u.starts for u in row.units)
+            done.doubted += ((page.index, line.id, word) for word in _doubted(row, placed))
             if not line.x_height:
                 if placed.explained < POOR:
                     continue  # a type the book has no font of, or no type at all
@@ -654,11 +670,12 @@ def place_letters(book: Book, fonts: list[Font], workspace: Workspace, workers: 
                 glyph.variant = int(text == alternate(glyph.text))
                 if x is not None:
                     glyph.origin = x
-                    moved += unit.starts
+                    done.moved += unit.starts
                 if y is not None:
                     glyph.baseline = y
                     raised += unit.starts
     log.info("placing: %d words moved along their line and %d up or down, and %d lines set in another size, of %d, "
-             "which explain %.3f of their ink at the median (%.1f s)", moved, raised, resized, len(shares),
-             statistics.median(shares) if shares else 0.0, time.monotonic() - began)
-    return moved
+             "which explain %.3f of their ink at the median; %d words stand on other print (%.1f s)", done.moved,
+             raised, resized, len(shares), statistics.median(shares) if shares else 0.0, len(done.doubted),
+             time.monotonic() - began)
+    return done

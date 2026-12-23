@@ -116,6 +116,16 @@ class WordChecker(Protocol):
 
 
 @dataclass
+class Placement:
+    """What became of the words when they were moved to their ink."""
+
+    words: int = 0
+    moved: int = 0
+    doubted: list[tuple[int, str, str]] = field(default_factory=list)  # page, line and text of the words with a letter
+    # that is unlike the print it stands on: misread, or set in the wrong place or type
+
+
+@dataclass
 class TypographyParts:
     labeler: BoundaryLabeler
     glyphs: GlyphClusterer
@@ -125,7 +135,8 @@ class TypographyParts:
     fonts_each_pass: bool = True  # whether a part reads the fonts of the pass before; if none does, they are
     # built once, after the last pass: a book's fonts take minutes
     words: WordChecker | None = None  # run once, on the last fonts
-    places: Callable[[Book, list[Font], Workspace], int] | None = None  # moves letters to their ink, in the last fonts
+    places: Callable[[Book, list[Font], Workspace], Placement] | None = None  # moves letters to their ink, in the last
+    # fonts
     initials: Callable[[Book, Workspace], int] | None = None  # sets the book's drop caps in fonts of their own
     programs: tuple[str, ...] = ()  # system programs the parts run
 
@@ -151,7 +162,7 @@ class LoopReport:
     passes: list[PassStats] = field(default_factory=list)
     stopped_because: str = ""
     words_changed: int = 0  # by the word check, after the last pass
-    words_moved: int = 0  # to where their ink is, after that
+    placement: Placement = field(default_factory=Placement)  # the move to their ink, after that
 
 
 def _text_lines(book: Book) -> list[tuple[Page, Line]]:
@@ -232,7 +243,7 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
     if parts.words is not None:
         report.words_changed = parts.words.check(book, fonts, workspace)
     if parts.places is not None:
-        report.words_moved = parts.places(book, fonts, workspace)
+        report.placement = parts.places(book, fonts, workspace)
     log.info("typography: stopped after %d passes, %.1f s (%s)", len(report.passes), time.monotonic() - start,
              report.stopped_because)
     return report

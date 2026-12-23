@@ -65,7 +65,8 @@ class PlaceLettersTest(unittest.TestCase):
                     fonts=[Font("f", "Test", path="font.ttf")]), printed
 
     def _place(self, book: Book) -> tuple[int, list[list[float]]]:
-        moved = placing.place_letters(book, book.fonts, Workspace(Path(self._folder.name)))
+        self.placement = placing.place_letters(book, book.fonts, Workspace(Path(self._folder.name)))
+        moved = self.placement.moved
         return moved, [[g.origin for g in w.glyphs] for w in book.pages[0].regions[0].lines[0].words]
 
     def assertPlaces(self, found: list[list[float]], printed: list[list[float]], delta: float):
@@ -104,6 +105,15 @@ class PlaceLettersTest(unittest.TestCase):
         moved, places = self._place(book)
         self.assertEqual(moved, 1)
         self.assertPlaces(places, printed, 1.5)
+
+    def test_a_word_with_a_letter_unlike_its_print_is_doubted(self):
+        book, printed = self._book([("tenant", 60.0), ("omittat", 260.0), ("Om", 560.0)], {})
+        image = Image.open(Path(self._folder.name) / "gray.png")
+        for word, letter in ((1, 1), (2, 0)):  # nothing is printed there; the second word is too short to go by
+            image.paste(255, (round(printed[word][letter]), 0, round(printed[word][letter + 1]), 200))
+        image.save(Path(self._folder.name) / "gray.png")
+        self._place(book)
+        self.assertEqual((self.placement.words, self.placement.doubted), (3, [(0, "l", "omittat")]))
 
     def test_a_word_without_print_stays(self):
         book, _ = self._book([("Deus", 60.0), ("noster", 300.0)], {})
@@ -274,7 +284,7 @@ class PlaceLettersTest(unittest.TestCase):
 
     def test_nothing_to_do_without_fonts(self):
         book, _ = self._book([("Deus", 60.0)], {})
-        self.assertEqual(placing.place_letters(book, [], Workspace(Path(self._folder.name))), 0)
+        self.assertEqual(placing.place_letters(book, [], Workspace(Path(self._folder.name))).moved, 0)
 
 
 if __name__ == "__main__":

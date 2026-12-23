@@ -739,6 +739,11 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    0.590, large type 0.582 → 0.614), 365 lines gaining more than 0.03 and none losing as much. Heights and the sizes of
    short lines came later: they set 655 words higher or lower, and 122 lines gained more than 0.03 while 2 lost as much
    (0.778 → 0.780). It takes 15 s there.
+   Last, the words of three letters or more with a letter that stands on more paper than ink are listed (`loop.json`,
+   `words_doubted`), and the report names the pages that have the most: the first to look at. On ten dev books 162 of
+   22,260 words were such, 16% of them misread where 1.4% of all are; the others were set in a wrong place. On the 60
+   pages they are 81 of 39,481 ("xwv", "Tais", "osténio"). A misread word whose letters look like the right ones ("lorga"
+   for "Iorga") is not found this way: the list holds 8% of all misread words.
 
 On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes about 55 s
 with one page worker and 22 s with eight (`--workers`): the font builder's passes over the pages run in
