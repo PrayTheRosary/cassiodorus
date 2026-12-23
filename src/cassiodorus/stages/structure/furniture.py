@@ -13,11 +13,13 @@ them. Numbers that do are put into the row they are printed on, which layout oft
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import replace
 from statistics import median
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import FURNITURE, TEXT_REGIONS, Book, Box, Line, Page, Region, RegionType, enclosing
+from .columns import join_columns
 from .order import cut_apart, join_split_lines, order_columns
 from .sidenotes import place_side_notes
 
@@ -403,6 +405,19 @@ def mark_furniture(page: Page, top: float | None = None, capitals: bool = False,
     return replace(page, regions=regions), len(found)
 
 
+def _word_test(book: Book) -> Callable[[str], bool]:
+    """Whether a word is one of the book's languages; their word lists are loaded when it is first asked."""
+    from cassiodorus.shared.engines.models import LANGUAGE_MODELS
+    from cassiodorus.shared.text.lexicon import known, lexicon
+
+    def is_known(word: str) -> bool:
+        found, count = known(word, [lexicon(LANGUAGE_MODELS[lang]) for lang in book.languages
+                                    if lang in LANGUAGE_MODELS])
+        return count > 0 and found == count
+
+    return is_known
+
+
 class FurnitureRules:
     """StructureAnalyzer: page furniture and side notes, for now."""
 
@@ -413,5 +428,6 @@ class FurnitureRules:
         headers, first = _header_heights(book, top, capitals)
         marked = (mark_furniture(page, top, capitals, headers if i > first else None)[0]
                   for i, page in enumerate(book.pages))
-        ordered = (order_columns(cut_apart(join_split_lines(page)[0]))[0] for page in marked)
+        is_known = _word_test(book)
+        ordered = (join_columns(order_columns(cut_apart(join_split_lines(page)[0]))[0], is_known)[0] for page in marked)
         return replace(book, pages=[place_side_notes(page)[0] for page in ordered])

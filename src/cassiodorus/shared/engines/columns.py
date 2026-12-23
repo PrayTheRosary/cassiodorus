@@ -21,7 +21,7 @@ COLUMN_HEIGHT = 0.25  # ...and the columns it parts
 RULE_WIDTH = 0.012  # share of the page's width a rule is at most as wide as...
 LEAN = 0.012  # ...and what its lean adds to that, as a share of its height
 BESIDE = 0.12  # share of the page's width looked at on each side of a rule for text
-TEXT_INK = 0.03, 0.35  # share of its area text covers: less is margin, more a shadow
+TEXT_INK = 0.03, 0.45  # share of its area text covers (0.37 in one bold newspaper): less is margin, more a shadow
 TEXT_LINES = 0.45  # how much the ink of its rows varies from line to gap, as a share of its mean (dev: beside
 # rules between columns 0.55 or more, beside the straight edge of a picture 0.28 or less)
 COLUMN_WIDTH = 0.2  # share of the page's width a column has at least; narrower ones are a table's

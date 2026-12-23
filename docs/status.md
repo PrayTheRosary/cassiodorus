@@ -128,6 +128,9 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    - footnotes that go on from the page before have no mark, and stay in their column (Dalgado, pages 140 and 221);
    - the Estonian index (pages 95 and 104), a blurred scan with narrow columns, loses more than with simpler rules;
    - columns with only white space between them, when Tesseract mixes them (*Diccionario Isleño*, page 74).
+   Columns that a figure cuts are read on as wholes when their text goes on (2026-12-22, `structure/columns.py`): four
+   training pages went from 11,584 errors to 781. A printed rule between columns is now seen beside bold print too:
+   three more pages of a newspaper (Allgemeine Zeitung 1860), 14,920 → 6,684 errors with the rest of the pipeline since.
 3. **Errors on dev by cause** (2026-12-22, `runs/bench/arch-stop`; script: `runs/experiments/triage/triage.py RUN OUT`).
    12 of the 850 core pages held 13% of the errors only because their transcription leaves out a table or a passage;
    they are no longer scored (pipeline.md, "Measuring"). Core CER 4.405% on 850 pages is 3.894% on the 838 left.

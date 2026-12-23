@@ -861,6 +861,15 @@ the piece is read before or after the whole column. A side note stands outside t
 A block that another one of its column stands between is cut apart too: layout made one block of the first lines of a
 page of Krafft and a speck at its foot, and read it last.
 
+**Columns that go on past a figure** (`stages/structure/columns.py`). Layout reads a page in columns by sections: where a
+figure or a heading cuts one column, first what stands above it in all columns, then what stands below. Often the text of
+each column just goes on below ("...eine der beiden Teile ein-", figure, "treten muß"). The text says which it is: each
+joint of two blocks is scored (a hyphen before the rest of a word that the word lists know +3, before another small
+letter +1, before a capital -2; a small letter after an unfinished sentence +1, after a full stop -1), and two sections
+are read as one, column by column, when that scores at least 2 higher. Tuned on training pages. Of 1,911 training pages
+it changes 6: four got better (11,584 → 781 errors: Röll, a Polish encyclopedia, a newspaper), none worse. It changes none
+of the 937 dev pages.
+
 Numbers under each other can also belong to the text: the page numbers of a table of contents, the figures of a table.
 Line numbers count lines, so they never stand on neighbouring rows, nor rise faster than the lines between them. A
 column of three or more numbers that mostly does either is text, and each number goes into the row it is printed on
