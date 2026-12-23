@@ -7,8 +7,9 @@ from collections import Counter
 from cassiodorus.shared.model import TEXT_REGIONS, Book
 
 
-def build_report(book: Book, ink: dict | None = None) -> dict:
-    """ink: the last check's account of the pages' ink (ink_check.py)."""
+def build_report(book: Book, ink: dict | None = None, corrections: dict | None = None) -> dict:
+    """ink: the last check's account of the pages' ink (ink_check.py); corrections: what was made even for the LaTeX
+    (correction_summary.py)."""
     regions = [(p.index, r) for p in book.pages for r in p.regions]
     return {
         "book": book.id,
@@ -20,6 +21,7 @@ def build_report(book: Book, ink: dict | None = None) -> dict:
         "text_area_read": round(_measure_text_area_share(book, is_fallback=False), 4),
         "text_area_fallback": round(_measure_text_area_share(book, is_fallback=True), 4),
         "ink": ink,
+        "corrections": corrections,
         "fonts": [{"id": f.id, "family": f.family, "glyphs": f.glyph_count, "pass": f.iteration} for f in book.fonts],
         "flags": [{"page": f.page, "region": f.region_id, "reason": f.reason} for f in book.flags],
     }

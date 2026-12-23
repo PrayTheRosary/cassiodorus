@@ -122,6 +122,21 @@ class BookTest(unittest.TestCase):
         self.assertEqual("".join(g.text for g in got[0].words[0].glyphs), "Reces")
         self.assertEqual(got[0].words[0].glyphs[0].box, Box(200, 0, 20, 30))  # its ink was the next letter's
 
+    def test_a_cap_read_into_its_word_is_known_without_other_prints(self):
+        rng = np.random.default_rng(3)
+        words = [Word(text, Box(200, 100 * i, 80, 30), glyphs=[Glyph(c, Box(200 + 20 * k, 100 * i, 20, 30))
+                                                               for k, c in enumerate(text)])
+                 for i, text in enumerate(("DEus", "Meus"))]
+        text = [Word(w, Box(300, 0, 50, 20)) for w in ["deus"] * 9 + ["meus"] * 9]
+        region = Region("r", RegionType.TEXT, Box(0, 0, 800, 900),
+                        lines=[*(Line(f"l{i}", word.box, [word]) for i, word in enumerate(words)),
+                               Line("t", Box(0, 800, 800, 40), text)])
+        book = Book("b", "b", "b", pages=[Page(7, 800, 900, 300.0, PageImages("", "", ""), regions=[region])])
+        caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", (), 2.2, make_cap_picture(_print(shape, rng)))
+                for i, shape in enumerate("DS")]
+        got = assign_cap_letters(book, caps, LEXICONS)[0].pages[0].regions[0].lines[:2]
+        self.assertEqual([(ln.initial, ln.words[0].text) for ln in got], [("D", "Eus"), ("", "Meus")])
+
 
 if __name__ == "__main__":
     unittest.main()

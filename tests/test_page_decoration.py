@@ -13,10 +13,11 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, prepend_initial
 from cassiodorus.stages.assets.crop_assets import AssetCropper
-from cassiodorus.stages.first_read.page_decoration import (_read_letters_beside, _fill_broad_strokes, _build_layer,
-                                                           _find_letter_areas, _is_misread_cap, _build_picture_regions,
-                                                   _find_shading, decorate_page)
-from cassiodorus.stages.first_read.ornaments import Decoration, find_decoration
+from cassiodorus.stages.first_read.page_decoration import (_build_layer, _build_picture_regions, _fill_broad_strokes,
+                                                           _find_first_row, _find_letter_areas, _find_shading,
+                                                           _is_misread_cap, _read_letters_beside, decorate_page)
+from cassiodorus.stages.first_read.ornaments import (Decoration, _find_frame_corners, _is_read_out_of_corner,
+                                                     find_decoration, find_strokes)
 
 LH = 40  # line height of the synthetic page
 
@@ -56,6 +57,58 @@ class DecorationTest(unittest.TestCase):
         self.assertFalse(deco.caps)
         self.assertFalse(deco.ornaments)
 
+    def test_a_cap_half_read_as_letters_of_its_word_is_a_cap(self):
+        img, words = _page()
+        words[0] = (Box(100, 200, 200, 48), "ÆMverba", 0.61)
+        self.assertEqual(find_decoration(img, LH, words, []).caps, [Box(100, 200, 76, 91)])
+
+    def test_letters_of_two_lines_that_touch_are_no_cap(self):
+        img, words = _page()
+        words[0], words[4] = (Box(100, 200, 200, 32), "verba", 0.95), (Box(100, 268, 200, 24), "verba", 0.95)
+        self.assertEqual(find_decoration(img, LH, words, []).caps, [])
+
+    def draw_vine(self, img: np.ndarray) -> None:
+        """A thin branch down the margin and over the cap, that touches nothing."""
+        places = np.array([(190, 165), (120, 180), (80, 160), (62, 300), (80, 450), (60, 600)])
+        cv2.polylines(img, [places], False, 0, 4)
+
+    def test_a_vine_around_a_cap_leaves_it_a_cap(self):
+        img, words = _page()
+        self.draw_vine(img)
+        deco = find_decoration(img, LH, words, [])
+        self.assertEqual(deco.caps, [Box(100, 200, 76, 91)])
+        self.assertEqual(len(deco.ornaments), 1)
+        self.assertGreater(np.count_nonzero(deco.mask[200:291, 100:176]), 3000)
+
+    def test_a_loop_of_a_vine_is_no_cap(self):
+        img, words = _page()
+        img[200:291, 100:176] = 255
+        cv2.ellipse(img, (137, 245), (36, 44), 0, 0, 360, 0, 3)
+        self.draw_vine(img)
+        self.assertEqual(find_decoration(img, LH, words, []).caps, [])
+
+    def test_the_corner_of_a_frame_with_no_words_beside_it_is_no_cap(self):
+        img, words = _page()
+        self.draw_vine(img)
+        far_words = [(Box(b.x + 90, b.y, b.w, b.h), text, confidence) if b.y < 300 else (b, text, confidence)
+                     for b, text, confidence in words]
+        self.assertEqual(find_decoration(img, LH, far_words, []).caps, [])
+
+    def test_a_cap_beside_a_close_column_without_a_rule(self):
+        img, words = _page()
+        rows_beside = [(Box(52, y, 40, 32), "verba", 0.95) for y in (110, 160, 205, 250, 300, 345)]
+        rows_under = [(Box(100, y, 110, 32), "verba", 0.95) for y in (110, 160, 345)]
+        words += [*rows_beside, *rows_under]
+        self.assertEqual(find_decoration(img, LH, words, []).caps, [Box(100, 200, 76, 91)])
+        words.append((Box(60, 390, 110, 32), "verba", 0.95))  # a word across: no space between columns
+        self.assertEqual(find_decoration(img, LH, words, []).caps, [])
+
+    def test_the_letter_over_a_caps_foot_begins_the_line_beside_it(self):
+        cap = Box(100, 200, 150, 90)
+        for x, found in ((205, (0, 0)), (180, None)):
+            line = Line("l", Box(x, 205, 400, 32), [Word("Unera", Box(x, 205, 110, 32), 0.9)])
+            region = Region("r", RegionType.TEXT, line.box, lines=[line])
+            self.assertEqual(_find_first_row([region], cap, LH), found)
 
     def test_an_ornament_read_as_a_word_is_still_shown_with_its_ends(self):
         img, words = _page()
@@ -279,6 +332,47 @@ class BesideTest(unittest.TestCase):
         self.free[:] = False
         self.free[100:104, 300:304] = True
         self.assertEqual(self._regions(0.9), [])
+
+
+class FrameCornerTest(unittest.TestCase):
+    """Words read out of the ornament at a frame's corner: here two lines a side and an arc around their ends."""
+
+    def is_read_out_of_corner(self, word: Box, letter: Box | None = None, line_gap: int = 20) -> bool:
+        """Whether a word is, with a whole `letter` drawn in it, on a page with the frame's lines `line_gap` apart."""
+        image = np.full((1200, 900), 255, np.uint8)
+        for inset in (100, 100 + line_gap):
+            cv2.rectangle(image, (inset, inset), (900 - inset, 1200 - inset), 0, 3)
+        cv2.ellipse(image, (800, 1100), (45, 45), 0, -80, 170, 0, 3)
+        if letter is not None:
+            cv2.rectangle(image, (letter.x, letter.y), (letter.right, letter.bottom), 0, -1)
+        ink = np.where(image < 128, 255, 0).astype(np.uint8)
+        rule_mask, rules, _ = find_strokes(ink, LH)
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(cv2.bitwise_and(ink, cv2.bitwise_not(rule_mask)))
+        corners = _find_frame_corners(rules, ink.shape, LH)
+        return _is_read_out_of_corner(word, corners, LH, ink, labels, stats)
+
+    def test_strokes_that_run_on_are_no_word(self):
+        self.assertTrue(self.is_read_out_of_corner(Box(815, 1050, 35, 40)))
+
+    def test_whole_letters_outside_the_frame_are_a_word(self):
+        self.assertFalse(self.is_read_out_of_corner(Box(815, 90, 30, 34), Box(818, 92, 22, 28)))
+
+    def test_a_dot_between_the_lines_of_a_frame_is_no_word(self):
+        self.assertTrue(self.is_read_out_of_corner(Box(785, 1085, 10, 10), Box(787, 1087, 5, 5)))
+        self.assertFalse(self.is_read_out_of_corner(Box(745, 115, 40, 34), Box(750, 118, 22, 28), 70))  # a line of text
+
+    def test_a_word_inside_the_frame_is_text(self):
+        self.assertFalse(self.is_read_out_of_corner(Box(735, 1035, 40, 34)))
+
+    def test_its_ink_is_decoration(self):
+        image, words = _page()
+        cv2.rectangle(image, (62, 62), (838, 1138), 0, 3)
+        cv2.ellipse(image, (850, 1160), (36, 36), 0, -65, 0, 0, 3)  # it is smaller than an ornament
+        cv2.circle(image, (849, 1148), 3, 0, -1)
+        for corner_word, text in ((Box(866, 1124, 22, 24), "IN"), (Box(844, 1143, 11, 11), "oo")):
+            mask = find_decoration(image, LH, [*words, (corner_word, text, 0.96)], []).mask
+            area = slice(corner_word.y, corner_word.bottom), slice(corner_word.x, corner_word.right)
+            self.assertFalse(np.any((image[area] < 128) & (mask[area] == 0)), text)
 
 
 class SwallowedCapTest(unittest.TestCase):

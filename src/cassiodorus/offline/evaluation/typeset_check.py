@@ -11,7 +11,6 @@ a font that is too fat scores better than the right one. `weight` is our ink ove
 
 from __future__ import annotations
 
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +19,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Page
+from cassiodorus.stages.emit.finished_pages import draw_pdf_page, find_ink_place, read_page_moves, typeset_book
 from cassiodorus.stages.font_loop.average_shapes import _measure_paper_and_ink
 
 MIN_WORD_CHARS = 2  # letters of a word that is scored
@@ -42,13 +42,14 @@ class TypesetScore:
 
 def score_typeset(book: Book, work: Path) -> TypesetScore:
     """Compile the run's LaTeX (stage 7 must have run) and score its words against the scan."""
-    pdf = _compile_pdf(work / "out" / "latex")
+    pdf, moves = typeset_book(work / "out" / "latex"), read_page_moves(work)
     scores = []
     with tempfile.TemporaryDirectory() as image_dir:
         for number, page in enumerate(book.pages, 1):
             scan = cv2.imread(str(work / page.images.bilevel), cv2.IMREAD_GRAYSCALE)
             gray = cv2.imread(str(work / page.images.gray), cv2.IMREAD_GRAYSCALE)
-            scores += _score_page_words(page, scan, gray, _render_page(pdf, page, number, Path(image_dir)))
+            drawn = draw_pdf_page(pdf, number, page.dpi, Path(image_dir))
+            scores += _score_page_words(page, scan, gray, drawn, moves.get(page.index, (0.0, 0.0)))
     found_scores = np.array([s for s in scores if s[0] >= MIN_FOUND_IOU])
     if not len(found_scores):
         return TypesetScore(len(scores), lost=float(bool(scores)))
@@ -68,44 +69,18 @@ def score_word(scan: np.ndarray, gray: np.ndarray, ours: np.ndarray, box: Box, i
     top, left = box.y - reach_y, box.x - reach_x
     part = ours[max(top, 0):min(box.bottom + reach_y, h), max(left, 0):min(box.right + reach_x, w)] < 128
     surroundings[max(-top, 0):max(-top, 0) + part.shape[0], max(-left, 0):max(-left, 0) + part.shape[1]] = part
-    iou, right, down = find_word_place(printed, surroundings)
+    iou, right, down = find_ink_place(printed, surroundings, MAX_DISTANCE_PENALTY_IOU)
     laid_ink = surroundings[reach_y + down:reach_y + down + box.h, reach_x + right:reach_x + right + box.w]
     gray_ink = gray[rows, columns] < ink_threshold
     return iou, _measure_overlap(gray_ink, laid_ink), float(laid_ink.sum() / max(gray_ink.sum(), 1)), right, down
 
 
-def find_word_place(printed: np.ndarray, ours: np.ndarray) -> tuple[float, int, int]:
-    """Where a word's ink fits best on a larger part of our page with its place in the middle: IoU, and how many pixels
-    to the right and down from there."""
-    h, w = printed.shape
-    ours = ours.astype(np.float32)
-    shared = cv2.matchTemplate(ours, printed.astype(np.float32), cv2.TM_CCORR)
-    our_ink = cv2.boxFilter(ours, -1, (w, h), normalize=False, anchor=(0, 0), borderType=cv2.BORDER_CONSTANT)
-    iou = shared / np.maximum(our_ink[:shared.shape[0], :shared.shape[1]] + printed.sum() - shared, 1)
-    down, right = (np.arange(n) - n // 2 for n in iou.shape)
-    distance = np.maximum(np.abs(right)[None] / max(right[-1], 1), np.abs(down)[:, None] / max(down[-1], 1))
-    y, x = np.unravel_index(np.argmax(iou - MAX_DISTANCE_PENALTY_IOU * distance), iou.shape)
-    return float(iou[y, x]), int(right[x]), int(down[y])
-
-
-def _compile_pdf(latex_dir: Path) -> Path:
-    """book.pdf, made anew from book.tex (twice: the first run writes what the second reads)."""
-    pdf = latex_dir / "book.pdf"
-    pdf.unlink(missing_ok=True)
-    for _ in range(2):
-        result = subprocess.run(["lualatex", "-interaction=nonstopmode", "book.tex"], cwd=latex_dir,
-                                capture_output=True)
-    if not pdf.exists():
-        raise RuntimeError(f"LuaLaTeX made no PDF (exit {result.returncode}); see {latex_dir / 'book.log'}")
-    return pdf
-
-
-def _score_page_words(book_page: Page, scan: np.ndarray, gray: np.ndarray, ours: np.ndarray) -> list[tuple[float, ...]]:
-    """The words' scores, their places in points."""
+def _score_page_words(book_page: Page, scan: np.ndarray, gray: np.ndarray, ours: np.ndarray,
+                      moved_pt: tuple[float, float]) -> list[tuple[float, ...]]:
+    """The words' scores, their places in points. moved_pt: how far right and down the page's print moved as a whole."""
     points_per_pixel, (h, w), scores = 72 / book_page.dpi, scan.shape, []
-    our_page = np.full((h, w), 255, np.uint8)
-    part = ours[:h, :w]
-    our_page[:part.shape[0], :part.shape[1]] = part
+    back = np.float32([[1, 0, -round(moved_pt[0] / points_per_pixel)], [0, 1, -round(moved_pt[1] / points_per_pixel)]])
+    our_page = cv2.warpAffine(ours, back, (w, h), flags=cv2.INTER_NEAREST, borderValue=255)
     reach = round(SEARCH_REACH_PT[0] / points_per_pixel), round(SEARCH_REACH_PT[1] / points_per_pixel)
     for region in book_page.regions:
         if region.type not in TEXT_REGIONS or region.fallback_image is not None:
@@ -126,10 +101,3 @@ def _measure_overlap(a: np.ndarray, b: np.ndarray) -> float:
     """The ink that both have over the ink that either has."""
     return float((a & b).sum() / max((a | b).sum(), 1))
 
-
-def _render_page(pdf: Path, page: Page, number: int, folder: Path) -> np.ndarray:
-    # pdftocairo, not pdftoppm: pdftoppm draws text 1 px higher than placed
-    image_base = folder / f"p{number}"
-    subprocess.run(["pdftocairo", "-f", str(number), "-l", str(number), "-r", str(page.dpi), "-gray", "-png",
-                    "-singlefile", str(pdf), str(image_base)], check=True, capture_output=True)
-    return cv2.imread(f"{image_base}.png", cv2.IMREAD_GRAYSCALE)

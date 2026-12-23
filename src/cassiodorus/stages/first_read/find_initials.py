@@ -200,6 +200,8 @@ def _choose_letters(caps: list[Cap], words_beside: list[str], counts: Counter,
                     lexicons: list[frozenset[str]]) -> tuple[list[str], dict[int, str]]:
     """Each cap's letter: its design's, or where that is not clear, the one its own word and reads give. Also the names
     of the designs of known letter, by cap."""
+    read_caps, words_beside = zip(*map(_part_read_cap, words_beside))
+    hints_by_cap = [(*cap.hints, letter) if letter else cap.hints for cap, letter in zip(caps, read_caps)]
     first_words = [m.group() if (m := LEADING_LETTERS.search(word)) else "" for word in words_beside]
     # most printers set the letter after an initial as a has_capital_next: a small one there is of another line, or
     # misread
@@ -208,14 +210,22 @@ def _choose_letters(caps: list[Cap], words_beside: list[str], counts: Counter,
     for design_idx, design in enumerate(find_designs([c.picture for c in caps], [c.height for c in caps])):
         words = [first_words[i] for i in design.members if first_words[i]
                  and (first_words[i][0].isupper() or not has_capital_next)]
-        hints = Counter(h for i in design.members for h in caps[i].hints if h in CAPITAL_LETTERS)
+        hints = Counter(h for i in design.members for h in hints_by_cap[i] if h in CAPITAL_LETTERS)
         letter = choose_design_letter(words, hints, len(design.members), counts, lexicons)
         for cap_idx in design.members:
-            letters[cap_idx] = (choose_cap_letter(words_beside[cap_idx], caps[cap_idx].hints, counts, lexicons)
+            letters[cap_idx] = (choose_cap_letter(words_beside[cap_idx], hints_by_cap[cap_idx], counts, lexicons)
                                 if letter is None else letter)
             if letter and len(design.members) >= MIN_PRINTS_FOR_FONT:
                 design_names[cap_idx] = f"initial{design_idx}"
     return letters, design_names
+
+
+def _part_read_cap(word: str) -> tuple[str, str]:
+    """The drop cap that a reader read into the word beside it, and the rest of the word: ("M", "Unera") for "MUnera".
+    The first letter after a drop cap is a capital, so two capitals and a small letter are no word's own."""
+    if word[:1] in CAPITAL_LETTERS and word[1:2].isupper() and word[2:3].islower():
+        return word[0], word[1:]
+    return "", word
 
 
 def _join_designs(found_designs: list[Design]) -> list[Design]:

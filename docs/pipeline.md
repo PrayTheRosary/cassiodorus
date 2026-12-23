@@ -298,14 +298,17 @@ lines, baselines and text in one pass. This is done around it:
   staff is kept as a picture in a region of its own: chant (4 lines or fewer) or music. On the 60 test pages of the
   Missale, lines that run across the rule between the columns fell from 91 to 5. On 1,150 pages of
   the 70 dev and check books it finds none.
-- **Columns with a printed rule between them are read one by one** (`shared/engines/ruled_columns.py`). Tesseract often reads
-  straight across the rule, so that every line mixes two columns. A long thin vertical stroke with lines of
-  text on both sides divides the page: what stands above it, the columns, what stands below. The rule is followed
+- **Columns with a printed rule between them are read one by one** (`shared/engines/ruled_columns.py`). Tesseract
+  often reads straight across the rule, so that every line mixes two columns. A long thin vertical stroke with lines
+  of text on both sides divides the page: what stands above it, the columns, what stands below. The rule is followed
   over its worn parts until a line of print or a printed line crosses it, and the cut bends with it, since letters
-  stand close by. A printed line across all columns ends them too: under it a newspaper's serial story
-  starts again at the left. Rules close together, or one beside a picture or at a frame, divide nothing, so tables
-  stay whole, also inside a column. Columns with only white space between them are left to Tesseract: a gutter cannot
-  be told from chance by its width alone.
+  stand close by. A title over the columns can be spaced so wide that the cut would pass between two of its letters,
+  and was read in halves ("ORDO", "MINN" for "ORDO MISSÆ."). So the rule also ends where two letters 1.8 times as tall
+  as the columns' tall ones stand level and near each other across its line, with no rule printed between them (titles
+  on 12 of 825 pages of the Missale; none on 937 dev pages). A printed line across all columns ends them too: under it
+  a newspaper's serial story starts again at the left. Rules close together, or one beside a picture or at a frame,
+  divide nothing, so tables stay whole, also inside a column. Columns with only white space between them are left to
+  Tesseract: a gutter cannot be told from chance by its width alone.
 - **Footnotes under a column go behind the other columns** (`shared/engines/footnotes.py`), as the text runs on in the
   next one. A line with smaller type below it is not enough: newspapers have such lines between articles (52 of 113
   lines across columns on dev). The print below must also begin with a footnote mark, a figure, a star or a short raised word.
@@ -441,7 +444,8 @@ than 10 lines; pages with fewer than 5 are skipped):
 - **Drop caps**: blobs of a letter's proportions, 1.7 to 9 line heights tall, with two or more rows
   of ink just right of them (found from the ink, since the first word is often lost), the first level
   with the cap's top, a line just above or below starting where the cap does, and no text to the left
-  unless a vertical rule separates it. A fleuron touching the initial below it is cut off at the
+  unless a vertical rule separates it, or a strip of paper that no word crosses in the six lines above and below.
+  A fleuron touching the initial below it is cut off at the
   narrow waist between them.
   A word beside or under an initial is sometimes read with a box that reaches over it ("cum" beside an S), and the
   ink in a well-read word is no decoration, so the initial was lost. Such a word first gets the box of its own letters:
@@ -449,10 +453,22 @@ than 10 lines; pages with fewer than 5 are skipped):
   width in the box, when they are enough for the word. That holds only where the piece then turns out to be a drop
   cap. On every fourth page of the Missale: 12 more initials (1.8%), 25 words cut, none wrongly; on 108 dev and
   training books one word.
+  Tesseract may also read a cap's upper half as letters ("ÆMWBláta" for "Bláta"): a piece with half to four fifths of its
+  ink in words is a cap if it stands like one, unless well-read words hold it in two lines (letters that touch). And a
+  vine or a frame's corner may reach around a cap, so that the two seemed one ornament: if the whole is no cap, each of its
+  pieces is asked, and one that fills a fifth of its box with ink and has a word beside it is one. (A vine's loops fill 16%
+  at most, the Missale's caps 26% at least; beside a corner there is no word.) On 784 pages of the Missale these rules
+  took 145 more pieces for caps, 132 of them rightly, and lost none of the 3,851 found before; ten of the others are parts
+  of large ornaments and stay in the image, in three a letter touches another line's.
 - **Ornaments**: the other blobs, except those inside a line of three or more words and at most 3.6 times as tall as the
   words beside them (handwriting, a primer's capitals; a frame's corner that was read as "C" is 4 to 6 times as tall as
   the title beside it, and on 34 pages of the Missale it was lost to such a letter) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
   and wider than a letter.
+- **Frame corners**: the rings and strokes where the lines of a frame around the page meet read as "N", "Z", "IIN" or "C".
+  A word at such a corner (within 1.5 line heights of where an upright and a level line longer than half the page end
+  together) and not inside the frame is part of it when it lies between two lines of the frame or in strokes that run on
+  beyond it. A folio number there has whole letters and stays. In the Missale that takes 844 words on 784 pages; the 128
+  looked at, and all of three letters or more, are pieces of the frame. No word of the 52 dev books is touched.
 - **Pictures**: ornaments at least 4 line heights both ways with at most one well-read word in them, 2% of the page or
   more from its edges (on dev, pictures hold 0 or 1 such words, framed newspaper notices 16 to 90). A picture takes in the
   dots, lines and frame within a line height of it, up to the next line of text. A drop cap inside one is part of it.
@@ -499,6 +515,8 @@ of the caps as one capital, in the page and alone (psm 10, scaled to 64 pixels, 
 model), count as well; alone they decide only when they name the same letter for two of three prints. "No letter" is an
 answer too: an ornament that stands where an initial does has whole words beside it. Where a design's letter is not
 clear, each of its caps gets the letter that its own word and reads give, if that scores at least 3 and twice the next.
+A reader may have read the cap into the word ("MUnera"). Two capitals and a small letter are no word's own, so the first
+counts as a read of the cap and the rest ("Unera") as the word beside it.
 The letter is stored as the line's `initial`: the line's text, ALTO and the benchmark read the whole word, while the
 LaTeX sets the words as printed beside the cap. The prints of a design with a letter and at least three of them are
 kept with the page (`Page.initials`), for stage 4 to make a font of.
@@ -509,7 +527,8 @@ among them, got a letter (227 before). Still missing:
 
 - a second capital touching the cap ("IN illo": the N goes into the cap's image, and the text keeps
   only "illo");
-- a misread first word ("Nclina" for "Inclina", read as "Nelina").
+- a misread first word ("Nclina" for "Inclina", read as "Nelina");
+- a cap beside a staff of chant with a single line of text under it, since a cap needs two rows beside it.
 
 ### Tables (`first_read/table_grid.py`, `first_read/table_reading.py`, on by default)
 
@@ -1070,6 +1089,10 @@ keeps its transparency and gets the page's colors.
   of thin red print on yellowed paper (a breviary of 1888) this marks 637 letters instead of 271; on 14 pages of
   two missals with strong reds, no letter changed.
 - A word may change ink once, where a letter does ("Deus" with a red D). More changes than that are noise.
+- A sign in another ink that was read into the word after it is a word of its own: in the Passions of a missal a red C, S
+  or † says who sings ("CRespóndit" is "C Respóndit"). It is one when what follows begins with a capital and the book
+  prints it elsewhere as a word; so "PAramenta", a drop cap read as a letter, stays whole. In the Missale 40 are parted,
+  33 of them rightly; the other seven are misread drop caps ("DRæsens" for "Præsens").
 - A gray scan, or a book in one ink, is written without colors.
 - Drop caps count as words of one letter, so a red initial is set in the same red as the rubrics.
 
@@ -1091,10 +1114,14 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   **Blocks of text** (`stages/emit/latex_blocks.py`). A column of lines is one box (`\cebox`) with its measured place and width,
   its type size and its leading. In it stands plain text with the book's line breaks (`\cebr`), and TeX justifies the
   lines. How a line stands between the edges that several of the column's lines share says what it is: justified, the last
-  of a paragraph, indented (`\ceindent`), beside a drop cap or a picture (`\cehang`, `\cedrop`), centered, set right. A
-  step to the next line more than 1.3 times the leading begins a paragraph, and `\vskip` makes up what the leading does
-  not. A gap after a sentence is a double space where the printer made it one (`\cegap`: it stretches with the line's
-  other spaces), one three times as wide as the others an `\hfill`; in lines that are not justified, words stand as far
+  of a paragraph, indented (`\ceindent`), beside a drop cap or a picture (`\cehang`, `\cedrop`), centered, set right. Lines
+  that begin and end at the same places beside a picture are a justified block, not lines set right; a line centered beside
+  one is centered in the room that is left. Each size of type in a column has its own leading. A line more than a fifth of
+  the leading off its place begins a paragraph, unless the next line is back in place and it was only measured a little
+  off; `\vskip` makes up what the leading does not. A title over two columns has a box of its own, as wide as it is: in the
+  first column's box it was squeezed to half its width. A gap after a sentence is a double space where the printer made it one (`\cegap`: it stretches with the line's
+  other spaces), one three times as wide as the others an `\hfill`
+  ("Introitus.     Ps. 33."); in lines that are not justified, words stand as far
   apart as in the book (verse is often set wide), and clearly wider gaps are kept (`\hspace`), so that the syllables of a
   chant stand under their notes. Words printed with their letters apart have a wider face of their font,
   capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. A line that would not
@@ -1146,7 +1173,7 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
 
   Figures and image fallbacks are placed at their boxes, and rules are drawn as lines under them, in their ink. Each
   page's picture sits in a box of no height, so TeX never breaks a page itself and the PDF has exactly one page per
-  scan. The `.tex` file is written but not compiled by the pipeline: compile it with `lualatex book.tex` (not
+  scan. The `.tex` file is written but not compiled by the pipeline: `cassiodorus typeset WORKDIR` does that, or `lualatex book.tex` (not
   `luatex`, which is plain TeX without LaTeX).
 - **Tables** (`stages/emit/latex_tables.py`) are LaTeX tables (`tabular`, with the `array` package) of the printed size:
   every column has its measured width and every row its measured height, so an entry can be corrected, added or taken
@@ -1175,8 +1202,9 @@ together there become two again, pieces of a worn rule are joined, those within 
 corners are closed, the two halves of a double rule end together, and thicknesses that lie close together are made one.
 Of the Missale's 19,201 rules 10,667 were off level by more than 0.25 pt, by 5 pt at most, and none is now; the usual
 thickness goes from 0.62 to 0.32 pt; and ends of double rules lie more than half a point apart in 13% instead of 72%.
-It takes 15 s for 825 pages. ALTO and the check of the ink keep the scan's places. Still to come: a list of the corrections in the
-report, and a check of the finished PDF.
+It takes 15 s for 825 pages. ALTO and the check of the ink keep the scan's places. The report's `corrections` section
+(`stages/emit/correction_summary.py`) lists the rules that were farthest out of level and the pages that moved farthest, the
+largest first, so that a wrong correction shows.
 
 **Edges and lines of text** (`stages/emit/latex_blocks.py`). A column's leading is the middle of many pairs of lines far from each
 other, and its place is fitted to all its lines, not to the first alone. Columns above each other whose edges differ by less
@@ -1192,6 +1220,13 @@ things that took no part in the vote, the usual distance from the middle falls f
 text (62 book sides of the dev books), from 1.8 to 0.5 pt at the running header (37), and in the Missale from 2.9 to 0.3 pt
 at the outer rules of the frame. The Missale's frames are not all equally high (540 to 552 pt), so their heads line up and
 their feet do not.
+
+**Finished pages** (`stages/emit/finished_pages.py`, `cassiodorus typeset WORKDIR`). The ink check asks whether the book model
+holds all ink; it cannot see what LaTeX makes of that. `cassiodorus typeset` makes `book.pdf` and lays every page on its scan,
+the scan moved as the page was for its margins. What has no counterpart within 2.4 pt is *displaced* when the same print stands
+up to 14 pt aside or 9 pt above or below, else *missing* from the page or *added* to it; dirt and pieces smaller than half a
+letter of a heading do not count. `out/report/finished-pages.json` lists the pages by kind, the worst first, with boxes in
+points. It takes about a minute for 825 pages, after LuaLaTeX's six. The exit code is 3 when print is missing.
 
 ## Measuring
 

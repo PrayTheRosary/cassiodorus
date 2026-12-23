@@ -49,6 +49,7 @@ MIN_LETTER_HEIGHT_LINE_HEIGHTS = 0.3  # line heights: pieces of ink lower than t
 # ...and so is one that starts inside it with this share (the cap and the word beside it)
 MIN_WORD_START_IN_CAP_SHARE = 0.2
 CAP_READING_HEIGHT_PX = 64  # a cap is read alone at this height in pixels, which Tesseract reads best
+MAX_CAP_FOOT_SHARE = 0.35  # share of a drop cap's width over which the next letter may stand
 BESIDE_ID_TAG = "-beside"  # in the id of a region made of the letters beside decoration
 PAPER_BRIGHTNESS_PERCENTILE = 90  # percentile of a page's brightness that is its paper
 # share of the paper's brightness that what is around a printed word has at least...
@@ -347,7 +348,9 @@ def _find_first_row(regions: list[Region], cap: Box, line_height: float) -> tupl
             if not (cap.y <= center_y <= cap.y + max(1.2 * line_height, 0.35 * cap.h)):  # an ornate cap stands taller
                 continue
             first_box = line.words[0].box  # lost words between the cap and it are read again
-            if not (cap.right - 0.5 * line_height <= first_box.x <= cap.right + 8 * line_height):
+            # a U or N stands over the foot of an M
+            min_x = cap.right - max(0.5 * line_height, MAX_CAP_FOOT_SHARE * cap.w)
+            if not min_x <= first_box.x <= cap.right + 8 * line_height:
                 continue
             if highest is None or center_y < highest[0]:
                 highest = (center_y, region_idx, line_idx)

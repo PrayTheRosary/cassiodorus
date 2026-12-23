@@ -19,9 +19,11 @@ of the box. No letter, word or line has a place of its own.
 
 from __future__ import annotations
 
+import itertools
 import statistics
 import unicodedata
 from collections import Counter
+from collections.abc import Container
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -53,15 +55,17 @@ MAX_OFF_GRID_LEADINGS = 0.12  # leadings by which a line may miss its place in i
 SHARED_EDGE_TOLERANCE_EM = 0.2  # em by which two columns may miss a common edge by chance
 MIN_EDGE_LINES_SHARE = 0.1  # ...and the share of a column's lines, two at least, that show where it is
 MAX_FULL_LINE_GAP_EM = 0.6  # em from the right edge within which a line is full
+MIN_LINES_BESIDE = 3  # lines of a column beside another that a title may run over
 # share of their distance from the edge by which lines beside a drop cap or a picture differ at most
 MAX_HANG_DIFFERENCE_SHARE = 0.3
 MIN_INSET_EM = 0.8  # em from an edge from which a line keeps clear of it
+MIN_OFF_CENTER_DIFFERENCE_EM = 1.0  # em that a line's distances from both edges differ to be centered elsewhere
 MIN_SET_RIGHT_INDENT_SHARE = 0.45  # share of the width from which on a line that ends at the right edge is set right
 MIN_LINE_STEP_FONT_SIZES, MAX_LINE_STEP_FONT_SIZES = 0.5, 2.6  # font sizes from a line to the next of its column
 SCALED_LINE_SLACK_PT = 0.1  # bp less than its room for a scaled line
 MAX_OUTSIDE_COLUMN_EM = 3.0  # em by which a line may stand out of its column's edges
-# times the leading, or less than its share, from line to line where a new paragraph begins
-MAX_UNEVEN_LEADING_RATIO = 1.3
+# leadings by which a paragraph's line may stand off its place, and by which one alone may be measured off
+MAX_DRIFT_LEADINGS, MAX_ODD_LINE_DRIFT_LEADINGS = 0.2, 0.3
 MIN_PARAGRAPH_SHIFT_EM = 0.1  # em by which a paragraph stands off its box's leading to be moved
 # em between columns that stand close, and the lines of them that a book needs to have
 MAX_CLOSE_COLUMN_GAP_EM, MIN_CLOSE_COLUMN_LINES = 1.0, 20
@@ -70,6 +74,7 @@ CLOSE_COLUMN_SAMPLE_PAGES = 100  # pages looked at for them
 NOMINAL_SIZE_MARGIN_RATIO, MIN_NOMINAL_SIZE_SHARE = 1.03, 0.5
 # em, and times the line's usual one, from which on a gap between words is wide...
 MIN_WIDE_GAP_EM, MIN_WIDE_GAP_RATIO = 1.2, 3.0
+MIN_WIDE_GAP_BESIDE_ONE_EM = 0.8  # ...where the line has only one other gap
 MIN_LINES_FOR_WORD_SPACE = 4  # lines not justified that a column needs to tell how far their words stand apart
 # em more than the usual space from which on words are parted in a line that is not justified
 MIN_PARTED_EXTRA_SPACE_EM = 0.25
@@ -115,7 +120,7 @@ def build_text_blocks(page: Page, regions: list[Region], sizes: dict[tuple[int, 
                       styles: dict[str, TextStyle]) -> list[str]:
     """The regions' text as boxes on the page, in reading order."""
     return [_build_column_tex(page, column, drop_caps, font_commands, styles)
-            for column in _build_page_columns(page, regions, sizes, font_commands, styles)]
+            for column in _build_page_columns(page, regions, sizes, drop_caps, font_commands, styles)]
 
 
 def measure_type_sizes(book: Book, font_commands: FontCommands,
@@ -172,14 +177,14 @@ def choose_nominal_size(book: Book, sizes: dict[tuple[int, str], float], font_co
     for page in book.pages[::max(len(book.pages) // CLOSE_COLUMN_SAMPLE_PAGES, 1)]:
         regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.type not in FURNITURE_REGIONS
                    and r.table is None and r.fallback_image is None]
-        columns = [c for c in _build_page_columns(page, regions, sizes, font_commands, styles) if len(c.rows) > 2]
+        columns = [c for c in _build_page_columns(page, regions, sizes, (), font_commands, styles) if len(c.rows) > 2]
         for column in columns:
             top, bottom = column.rows[0].y, column.rows[-1].y
             gaps_beside = [c.left - column.right for c in columns if c.left > (column.left + column.right) / 2
                            and c.rows[0].y < bottom and c.rows[-1].y > top]
             if gaps_beside:
                 gaps += [min(gaps_beside) / column.size] * len(column.rows)
-                leadings += [column.leading / column.size] * len(column.rows)
+                leadings += [column.leadings[column.size] / column.size] * len(column.rows)
     if len(gaps) < MIN_CLOSE_COLUMN_LINES or statistics.median(gaps) >= MAX_CLOSE_COLUMN_GAP_EM:
         return 1.0
     return min(max(NOMINAL_SIZE_MARGIN_RATIO * statistics.median(leadings) / MAX_LINE_DISTANCE_FONT_SIZES,
@@ -199,6 +204,8 @@ class _Row:
     letters: float | None = None  # bp that its letters are wide in their fonts; None when some are not rebuilt
     spacing: float = 0.0  # em by which its letters stand apart
     wide: float = 1.0  # times as wide as their font has them
+    first_word_right: float = 0.0
+    first_word_letters: float | None = None  # bp that those of its first word are wide
 
 
 @dataclass
@@ -206,7 +213,8 @@ class _Paragraph:
     kind: str  # "text", "center" or "right"
     rows: list[_Row]
     indent: float = 0.0  # bp, of its first line
-    hang_width: float = 0.0  # bp that its first `hung_line_count` lines keep clear at their left
+    # bp that its first `hung_line_count` lines keep clear at their left, or at their right when below 0
+    hang_width: float = 0.0
     hung_line_count: int = 0
     full: bool = False  # whether its last line is
 
@@ -217,7 +225,7 @@ class _Column:
     left: float = 0.0
     right: float = 0.0
     size: float = 0.0
-    leading: float = 0.0  # bp from line to line
+    leadings: dict[float, float] = field(default_factory=dict)  # bp from line to line, by the size of the type
     space: float = WORD_SPACE_EM  # em between words in lines that are not justified
     paragraphs: list[_Paragraph] = field(default_factory=list)
 
@@ -226,13 +234,13 @@ def _build_column_tex(page: Page, column: _Column, drop_caps: dict[str, tuple[fl
                       font_commands: FontCommands, styles: dict[str, TextStyle]) -> str:
     """The \\put of a column's box. drop_caps: the drop caps by the line they stand beside: page x and baseline (bp),
     and the letter; those that are set with it are taken out."""
-    width, size, leading = column.right - column.left, column.size, column.leading
+    width, size = column.right - column.left, column.size
     font_counts = Counter(find_run_font(w, split_style_runs(w)[0].style_id, font_commands) for r in column.rows
                           for w in r.words)
     base_command, parts, last_baseline = font_counts.most_common(1)[0][0], [], 0.0  # the baseline of the last line set
     for paragraph in column.paragraphs:
         rows = paragraph.rows
-        row_leading = leading if rows[0].size == size else _measure_leading(rows, leading * rows[0].size / size)
+        row_leading = column.leadings[rows[0].size]
         shift = rows[0].y - last_baseline - row_leading
         if not parts:
             last_baseline = rows[0].y - row_leading
@@ -250,11 +258,11 @@ def _build_column_tex(page: Page, column: _Column, drop_caps: dict[str, tuple[fl
         text = "\\cebr\n".join(row_texts)
         if rows[0].size != size:
             text = f"\\cesize{{{rows[0].size:.2f}}}{{{row_leading:.2f}}}{text}"
+        prefix = (f"\\cehang{{{paragraph.hang_width:.1f}}}{{{paragraph.hung_line_count}}}"
+                  if paragraph.hung_line_count else "")
         if paragraph.kind != "text":
-            text = f"{{{'\\centering' if paragraph.kind == 'center' else '\\raggedleft'} {text}\\par}}"
+            text = f"{{{'\\centering' if paragraph.kind == 'center' else '\\raggedleft'}{prefix} {text}\\par}}"
         else:
-            prefix = (f"\\cehang{{{paragraph.hang_width:.1f}}}{{{paragraph.hung_line_count}}}"
-                      if paragraph.hung_line_count else "")
             if drop_cap := drop_caps.pop(rows[0].line.id, None):
                 x, y, letter = drop_cap
                 prefix += f"\\cedrop{{{x - column.left - paragraph.hang_width:.1f}}}{{{y - rows[0].y:.1f}}}{{{letter}}}"
@@ -268,7 +276,7 @@ def _build_column_tex(page: Page, column: _Column, drop_caps: dict[str, tuple[fl
     # the font before its size: LuaLaTeX loads the font that is current at every new size, and FreeSerif takes 10 MB
     space_command = f"\\cespace{{{column.space:.2f}}}" if column.space != WORD_SPACE_EM else ""
     return (f"\\put({column.left:.2f},{page_height - column.rows[0].y:.2f}){{{base_command}{space_command}"
-            f"\\cebox{{{width:.1f}}}{{{size:.2f}}}{{{leading:.2f}}}{{%\n" + "\n".join(parts) + "}}")
+            f"\\cebox{{{width:.1f}}}{{{size:.2f}}}{{{column.leadings[size]:.2f}}}{{%\n" + "\n".join(parts) + "}}")
 
 
 def _even_type_sizes(sizes: np.ndarray) -> np.ndarray:
@@ -339,7 +347,10 @@ def _choose_gaps(row: _Row, dpi: float, is_filled: bool, word_space: float, font
         return [" "] * len(gaps)
     usual_gap = (max(float(np.quantile(gaps, 0.25)), MIN_USUAL_GAP_EM * row.size)
                  if len(gaps) > 2 else WORD_SPACE_EM * row.size)
-    wide_gaps = [g > max(MIN_WIDE_GAP_EM * row.size, MIN_WIDE_GAP_RATIO * usual_gap) for g in gaps]
+    min_wide_gap = max(MIN_WIDE_GAP_EM * row.size, MIN_WIDE_GAP_RATIO * usual_gap)
+    if len(gaps) == 2:  # the narrower one tells how much justification widened them
+        min_wide_gap = max(MIN_WIDE_GAP_BESIDE_ONE_EM * row.size, MIN_WIDE_GAP_RATIO * min(gaps))
+    wide_gaps = [g > min_wide_gap for g in gaps]
     if is_filled and all(wide_gaps):  # few words in a justified line
         return [" "] * len(gaps)
     spaces = ["\\cegap " if len(gaps) > 2 and gap > MIN_SENTENCE_GAP_RATIO * usual_gap
@@ -383,16 +394,17 @@ def _split_word(word: Word, row: _Row, base_command: str, font_commands: FontCom
 
 
 def _build_page_columns(page: Page, regions: list[Region], sizes: dict[tuple[int, str], float],
-                        font_commands: FontCommands, styles: dict[str, TextStyle]) -> list[_Column]:
+                        drop_caps: Container[str], font_commands: FontCommands,
+                        styles: dict[str, TextStyle]) -> list[_Column]:
     rows = [(row, region.type in FURNITURE_REGIONS) for region in regions for line in region.lines
             if (row := _build_row(page, line, sizes[page.index, line.id], font_commands, styles))]
-    columns = _group_columns(rows)
+    columns = _part_spanning_lines(_group_columns(rows))
     for column in columns:
         _measure_column(column)
         _even_line_steps(column)
     _share_edges(columns)
     for column in columns:
-        column.paragraphs = _split_paragraphs(column)
+        column.paragraphs = _split_paragraphs(column, drop_caps)
         column.space = _measure_word_space(column)
     return columns
 
@@ -410,7 +422,8 @@ def _build_row(page: Page, line: Line, size: float, font_commands: FontCommands,
     first_box = words[0].box
     # its box may hold dirt or part of a picture
     left = first_box.x if first_origin is None or first_origin > first_box.right else first_origin
-    row = _Row(line, words, to_points(left, dpi), to_points(words[-1].box.right, dpi), to_points(y, dpi), size)
+    row = _Row(line, words, to_points(left, dpi), to_points(words[-1].box.right, dpi), to_points(y, dpi), size,
+               first_word_right=to_points(first_box.right, dpi))
     row.wide = measure_width_ratio(line, size, dpi, font_commands)
     if row.wide == 1.0:
         steps = [s for w in words if not _find_own_size(w, styles)
@@ -424,7 +437,8 @@ def _build_row(page: Page, line: Line, size: float, font_commands: FontCommands,
     if all(font_paths):
         texts = ["".join(map(_choose_character, w.glyphs)) if w.glyphs else w.text for w in words]
         ems = [load_metrics(path).advance(text) + row.spacing * len(text) for path, text in zip(font_paths, texts)]
-        row.letters = row.wide * sum(em * (_find_own_size(w, styles) or size) for em, w in zip(ems, words))
+        word_letters = [row.wide * em * (_find_own_size(w, styles) or size) for em, w in zip(ems, words)]
+        row.letters, row.first_word_letters = sum(word_letters), word_letters[0]
     return row
 
 
@@ -467,14 +481,44 @@ def _group_columns(rows: list[tuple[_Row, bool]]) -> list[_Column]:
     return [column for column, _ in columns]
 
 
+def _part_spanning_lines(columns: list[_Column]) -> list[_Column]:
+    """Parts the lines that run over the column beside theirs, as a title over both does, from what follows them in one
+    column: its box would be too narrow for them."""
+    edges = [_find_edges(column.rows) for column in columns]
+    parted_columns = []
+    for column in columns:
+        rows, spanning_count = column.rows, 0
+        beside = [(other.rows[0].y, *other_edges) for other, other_edges in zip(columns, edges)
+                  if other is not column and len(other.rows) >= MIN_LINES_BESIDE and other.rows[0].y < rows[-1].y]
+        for row_idx, row in enumerate(rows[:-1] if beside else []):
+            rest_left, rest_right = _find_edges(rows[row_idx + 1:])
+            em = rows[-1].size
+            if any(top > row.y and row.left < right - em and row.right > left + em
+                   and (rest_right < left + em or rest_left > right - em) for top, left, right in beside):
+                spanning_count = row_idx + 1
+        if spanning_count:
+            parted_columns.append(_Column(rows[:spanning_count]))
+        parted_columns.append(_Column(rows[spanning_count:]))
+    return parted_columns
+
+
 def _measure_column(column: _Column) -> None:
-    """The column's edges, type size and leading."""
+    """The column's edges, type size and leadings."""
     rows = column.rows
     column.size = em = Counter(r.size for r in rows).most_common(1)[0][0]
-    column.left, column.right = _find_edge([r.left for r in rows], -1, em), _find_edge([r.right for r in rows], 1, em)
-    if len(rows) < 3 or column.right - column.left < 2 * em:
-        column.left, column.right = min(r.left for r in rows), max(r.right for r in rows)
-    column.leading = _measure_leading(rows, 1.2 * em)
+    column.left, column.right = _find_edges(rows)
+    stretches = [list(stretch) for _, stretch in itertools.groupby(rows, key=lambda r: r.size)]
+    leadings = {size: _measure_leading([s for s in stretches if s[0].size == size]) for size in {r.size for r in rows}}
+    main_leading = leadings[em] or 1.2 * em
+    column.leadings = {size: round(leading or main_leading * size / em, 2) for size, leading in leadings.items()}
+
+
+def _find_edges(rows: list[_Row]) -> tuple[float, float]:
+    em = Counter(r.size for r in rows).most_common(1)[0][0]
+    left, right = _find_edge([r.left for r in rows], -1, em), _find_edge([r.right for r in rows], 1, em)
+    if len(rows) < 3 or right - left < 2 * em:
+        return min(r.left for r in rows), max(r.right for r in rows)
+    return left, right
 
 
 def _find_edge(places: list[float], outward: int, em: float) -> float:
@@ -489,25 +533,27 @@ def _find_edge(places: list[float], outward: int, em: float) -> float:
     return statistics.median(max((n for x, n in agreed_places if furthest - x < EDGE_TOLERANCE_EM * em), key=len))
 
 
-def _measure_leading(rows: list[_Row], single_line_leading: float) -> float:
-    """How far the lines stand apart; `single_line_leading` for a single line. Taken between lines far from each other,
+def _measure_leading(stretches: list[list[_Row]]) -> float | None:
+    """How far lines that follow each other stand apart; None where none do. Taken between lines far from each other,
     and the middle of many pairs, for the first and last line alone may each be measured a little off."""
-    steps = [below.y - above.y for above, below in zip(rows, rows[1:])]
+    steps = [below.y - above.y for stretch in stretches for above, below in zip(stretch, stretch[1:])]
     if not steps:
-        return round(single_line_leading, 2)
+        return None
     usual_step = statistics.median(steps)
-    slopes = [(b.y - a.y) / half_length for run in _group_by_leading(rows, usual_step) if (half_length := len(run) // 2)
-              for a, b in zip(run, run[half_length:])]
-    return round(statistics.median(slopes or [usual_step]), 2)
+    slopes = [(b.y - a.y) / half_length for stretch in stretches for run in _group_by_leading(stretch, usual_step)
+              if (half_length := len(run) // 2) for a, b in zip(run, run[half_length:])]
+    return statistics.median(slopes or [usual_step])
 
 
 def _even_line_steps(column: _Column) -> None:
-    """Sets lines that follow each other at the column's leading exactly so far apart, as a whole where they were: the
+    """Sets lines that follow each other at their type's leading exactly so far apart, as a whole where they were: the
     first one's measure alone would place the box."""
-    for run in _group_by_leading(column.rows, column.leading):
-        first_baseline = statistics.median(row.y - n * column.leading for n, row in enumerate(run))
-        for row_idx, row in enumerate(run):
-            row.y = first_baseline + row_idx * column.leading
+    for size, stretch in itertools.groupby(column.rows, key=lambda r: r.size):
+        leading = column.leadings[size]
+        for run in _group_by_leading(list(stretch), leading):
+            first_baseline = statistics.median(row.y - n * leading for n, row in enumerate(run))
+            for row_idx, row in enumerate(run):
+                row.y = first_baseline + row_idx * leading
 
 
 def _group_by_leading(rows: list[_Row], leading: float) -> list[list[_Row]]:
@@ -534,7 +580,8 @@ def _share_edges(columns: list[_Column]) -> None:
             aligned_columns.append(column)
 
 
-def _split_paragraphs(column: _Column) -> list[_Paragraph]:
+def _split_paragraphs(column: _Column, drop_caps: Container[str]) -> list[_Paragraph]:
+    """The column's lines as paragraphs; `drop_caps`: ids of the lines that begin beside one."""
     paragraphs, rows, em, row_idx = [], column.rows, column.size, 0
     from_left = [(r.left - column.left) / em for r in rows]
     from_right = [(column.right - r.right) / em for r in rows]
@@ -542,31 +589,39 @@ def _split_paragraphs(column: _Column) -> list[_Paragraph]:
         left_gap, right_gap = from_left[row_idx], from_right[row_idx]
         if (len(rows) == 1 or (left_gap > MIN_INSET_EM and right_gap > MIN_INSET_EM
                                and abs(left_gap - right_gap) < max((left_gap + right_gap) / 4, 1.0))):
-            paragraphs.append(_Paragraph("center", [rows[row_idx]]))
+            is_off_center = abs(left_gap - right_gap) > MIN_OFF_CENTER_DIFFERENCE_EM  # as beside a picture
+            paragraphs.append(_Paragraph("center", [rows[row_idx]], hung_line_count=int(is_off_center),
+                                         hang_width=(left_gap - right_gap) * em if is_off_center else 0.0))
             row_idx += 1
             continue
-        if (right_gap < MAX_FULL_LINE_GAP_EM
+        # lines that begin and end at the same places are a block, as beside a picture; the upper one may be indented
+        is_in_block = any(0 <= n and n + 1 < len(rows) and max(from_right[n:n + 2]) < MAX_FULL_LINE_GAP_EM
+                          and -EDGE_TOLERANCE_EM < from_left[n] - from_left[n + 1] < 2 * MIN_INSET_EM
+                          for n in (row_idx - 1, row_idx))
+        if (right_gap < MAX_FULL_LINE_GAP_EM and not is_in_block
             and left_gap > MIN_SET_RIGHT_INDENT_SHARE * (column.right - column.left) / em):
             paragraphs.append(_Paragraph("right", [rows[row_idx]]))
             row_idx += 1
             continue
         hung = row_idx
-        while (hung < len(rows) and from_left[hung] > MIN_INSET_EM and (from_right[hung] < MAX_FULL_LINE_GAP_EM
-                                                                        or hung > row_idx)):
+        # a line that begins left of those beside a drop cap or a picture stands above it
+        stands_above = (row_idx + 1 < len(rows) and from_left[row_idx + 1] - left_gap > MAX_FULL_LINE_GAP_EM
+                        and rows[row_idx].line.id not in drop_caps)
+        while (not stands_above and hung < len(rows) and from_left[hung] > MIN_INSET_EM
+               and (from_right[hung] < MAX_FULL_LINE_GAP_EM or hung > row_idx)):
             gap_above = from_left[hung - 1]
             if (hung - row_idx > 1 and abs(from_left[hung] - gap_above) >= max(MAX_FULL_LINE_GAP_EM,
                                                                                MAX_HANG_DIFFERENCE_SHARE * gap_above)):
                 break
             hung += 1
-        end_idx, leadings = row_idx, (column.leading, column.leading * rows[row_idx].size / em)
+        end_idx = row_idx
         while (
             end_idx + 1 < len(rows)
             and from_right[end_idx] < MAX_FULL_LINE_GAP_EM
             and rows[end_idx + 1].size == rows[end_idx].size
-            and min(leadings) / MAX_UNEVEN_LEADING_RATIO
-            < rows[end_idx + 1].y - rows[end_idx].y
-            < MAX_UNEVEN_LEADING_RATIO * max(leadings)
-            and (-MIN_INSET_EM < from_left[end_idx + 1] < EDGE_TOLERANCE_EM or end_idx + 1 < hung)
+            and _is_on_grid(rows, row_idx, end_idx + 1, column.leadings[rows[row_idx].size])
+            and (-MIN_INSET_EM < from_left[end_idx + 1] < EDGE_TOLERANCE_EM
+                 or end_idx + 1 < hung and not _is_indented(from_left[end_idx:end_idx + 3]))
         ):
             end_idx += 1
         paragraph_rows, hung = rows[row_idx:end_idx + 1], min(hung, end_idx + 1) - row_idx
@@ -574,12 +629,36 @@ def _split_paragraphs(column: _Column) -> list[_Paragraph]:
         indent = paragraph_rows[0].left - column.left - hang_width
         aligned_count = sum(abs(x - from_left[row_idx]) < EDGE_TOLERANCE_EM for x in from_left)
         if ((not -MAX_FULL_LINE_GAP_EM < indent / em < 2 * MIN_INSET_EM)
-            if hung > 1 else indent < EDGE_TOLERANCE_EM * em and aligned_count < 2):
+            if hung > 1 else indent < EDGE_TOLERANCE_EM * em and aligned_count < 2
+            and not _begins_outside(paragraph_rows[0], -indent)):
             indent = 0.0  # where a letter was measured, not where the line begins
         paragraphs.append(_Paragraph("text", paragraph_rows, indent, hang_width, hung if hung > 1 else 0,
                                      from_right[end_idx] < MAX_FULL_LINE_GAP_EM))
         row_idx = end_idx + 1
     return paragraphs
+
+
+def _is_on_grid(rows: list[_Row], first_idx: int, row_idx: int, leading: float) -> bool:
+    """Whether a line stands where the leading puts it in the paragraph that begins with `first_idx`. A line measured
+    off its place does when the next one is back in its own: small steps would else add up."""
+    drifts = [abs(rows[n].y - rows[first_idx].y - (n - first_idx) * leading) / leading
+              for n in range(row_idx, min(row_idx + 2, len(rows)))]
+    return drifts[0] < MAX_DRIFT_LEADINGS or (len(drifts) > 1 and drifts[0] < MAX_ODD_LINE_DRIFT_LEADINGS
+                                              and drifts[1] < MAX_DRIFT_LEADINGS)
+
+
+def _is_indented(from_left: list[float]) -> bool:
+    """Whether the second of three lines beside a picture (em from the edge) begins a paragraph: set in between two."""
+    return (len(from_left) == 3 and abs(from_left[2] - from_left[0]) < EDGE_TOLERANCE_EM
+            and from_left[1] - max(from_left[0], from_left[2]) > MAX_FULL_LINE_GAP_EM)
+
+
+def _begins_outside(row: _Row, distance: float) -> bool:
+    """Whether a line is printed so far (bp) left of its column, and not dirt taken for part of its first word: that
+    would be too wide for its letters."""
+    if row.first_word_letters is None or distance < MAX_FULL_LINE_GAP_EM * row.size:
+        return False
+    return row.first_word_letters > row.first_word_right - row.left - distance / 2
 
 
 def _measure_word_space(column: _Column) -> float:

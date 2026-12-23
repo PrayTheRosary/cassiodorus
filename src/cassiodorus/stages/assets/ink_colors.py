@@ -10,20 +10,24 @@ Those letters show which inks the book has; the rest of an ink can be paler. In 
 paper the thin red letters lie 15 to 40 from the black ones, which stay within 10 of their page's own black. So a
 letter is in an ink from halfway between its page's black and that ink.
 
-A word may change ink once, where a letter does ("Deus" with a red D): more changes than that are noise.
+A word may change ink once, where a letter does ("Deus" with a red D): more changes than that are noise. But a sign in
+another ink that touches the word after it, as a missal's red C before what the chronicler sings, is a word of its own:
+"CRespóndit" is "C Respóndit". The book tells it from a drop cap that was read as a letter ("PAramenta"): "Respóndit"
+is a word that it prints elsewhere.
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
 
 from cassiodorus.shared.core.page_workers import map_pages
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Glyph, Ink, Line, Page, Rule, Word
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Glyph, Ink, Line, Page, Rule, Word, find_enclosing_box
 from .page_color import load_color_page, scale_to_white
 
 log = logging.getLogger(__name__)
@@ -36,6 +40,8 @@ MIN_LETTERS_PER_INK = 20  # letters an ink needs in the whole book, and a page t
 MIN_PAPER_PIXELS = 50  # pixels of paper a line needs to measure its paper by
 RULE_PAPER_MARGIN_PX = 4  # pixels of paper around a rule to measure it by
 CORE_WEIGHT_POWER = 4  # power of a pixel's weight by which it counts for the color
+SIGNS = "†‡✠*§¶"  # besides capitals, that are printed before a word in another ink
+MARKS_AROUND_WORDS = " .,;:!?()[]\"'«»„“”‘’—–-" + SIGNS
 INK_CHANGE_COST_SHARE = 0.05  # share of a word's ink that a change of ink within it must explain
 
 
@@ -56,9 +62,14 @@ def find_inks(book: Book, workspace: Workspace, workers: int = 1) -> Book:
             word.glyphs[0].ink = word.ink
         for rule, word in zip(page.rules, page.words[len(page.words) - len(page.rules):]):
             rule.ink = word.ink
+    lines = [line for page in book.pages for region in page.regions if region.type in TEXT_REGIONS
+             for line in region.lines]
+    word_counts = Counter(word.text.strip(MARKS_AROUND_WORDS).lower() for line in lines
+                          for word in line.words[bool(line.initial):])  # one beside a drop cap lacks its first letter
+    parted_count = sum(_part_signs_from_words(line, word_counts) for line in lines)
     book.inks = [Ink(ink_ids[0], (0, 0, 0)), *(Ink(i, ink.rgb) for i, ink in zip(ink_ids[1:], inks))]
-    log.info("inks: %s; %d words not in the usual ink", ", ".join(f"{i.id} #%02x%02x%02x" % i.rgb for i in book.inks),
-             colored_count)
+    log.info("inks: %s; %d words not in the usual ink, %d signs parted from the words after them",
+             ", ".join(f"{i.id} #%02x%02x%02x" % i.rgb for i in book.inks), colored_count, parted_count)
     return book
 
 
@@ -192,6 +203,37 @@ def _color_words(letters: _PageLetters, usual_ab: np.ndarray, inks: list[_OtherI
             glyph.ink = ink_ids[glyph_ink] if glyph_ink != main_ink else None
         colored_count += 1
     return colored_count
+
+
+def _part_signs_from_words(line: Line, word_counts: Counter) -> int:
+    """Parts signs in another ink from the words they were read into (in place); how many."""
+    words = []
+    for word in line.words:
+        if not _begins_with_sign(word, word_counts):
+            words.append(word)
+            continue
+        sign, *letters = word.glyphs
+        for text, glyphs, ink in ((sign.text, [sign], sign.ink or word.ink),
+                                  (word.text[len(sign.text):], letters, letters[0].ink or word.ink)):
+            words.append(replace(word, text=text, box=find_enclosing_box([g.box for g in glyphs]), ink=ink, first=None,
+                                 glyphs=[replace(g, ink=None) for g in glyphs]))
+    parted_count = len(words) - len(line.words)
+    line.words = words
+    return parted_count
+
+
+def _begins_with_sign(word: Word, word_counts: Counter) -> bool:
+    """Whether a word is a sign and a word in another ink: a capital or a mark, then a capital and small letters that
+    the book prints as a word, more often than the whole."""
+    if (len(word.glyphs) < 3 or word.glyphs[0].ink == word.glyphs[1].ink
+            or "".join(g.text for g in word.glyphs) != word.text):
+        return False
+    sign, capital, *letters = word.glyphs
+    if not ((sign.text.isupper() or sign.text in SIGNS) and capital.text.isupper()
+            and any(g.text.islower() for g in letters)):
+        return False
+    whole = word.text.strip(MARKS_AROUND_WORDS).lower()
+    return word_counts[whole[len(sign.text):] if sign.text.isupper() else whole] >= max(word_counts[whole], 1)
 
 
 def _assign_letter_inks(lab_ab: np.ndarray, usual_ab: np.ndarray, inks: list[_OtherInk]) -> np.ndarray:

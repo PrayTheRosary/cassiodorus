@@ -49,9 +49,11 @@ models (`catmus-ce1.mlmodel`, `frk-ce1.mlmodel`) did worse as second readers tha
 uv run cassiodorus run SOURCE --work WORKDIR [--profile local] [--from N] [--to N] [--workers N] [-v|-vv]
     # SOURCE: a PDF, a DjVu file, or a folder of page images
     # --workers: pages read at once (default: usable CPUs less two); -v: progress; -vv: every tool call
-    # then: cd WORKDIR/out/latex && lualatex book.tex   (lualatex, not luatex)
     # exit code 1: a stage could not run; 3: the book is made, but ink of the scan is missing from it (see
     #   "ink" in out/report/report.json)
+uv run cassiodorus typeset WORKDIR [--workers N]
+    # makes WORKDIR/out/latex/book.pdf with LuaLaTeX and holds its pages against the scan: what is missing, added or
+    #   out of its place is listed in out/report/finished-pages.json; exit code 3 when print is missing
 uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--books N] [--pages 12] [--set KEY=VALUE]
     # scores the pipeline on gold pages of downloaded corpus books; results in runs/bench/RUN/
     # --same-as RUN: exactly RUN's books, to compare variants while downloads continue

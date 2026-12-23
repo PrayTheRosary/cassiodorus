@@ -31,16 +31,26 @@ MIN_BLOB_WIDTH_LINE_HEIGHTS = 4.0
 MAX_MERGE_GAP_LINE_HEIGHTS = 0.0  # blobs closer than this many line heights are one piece of decoration
 MAX_CAP_HEIGHT_LINE_HEIGHTS = 9.0  # a drop cap is at most this many line heights tall...
 MIN_MAX_CAP_ASPECT_RATIO = (0.35, 2.6)  # ...with a width/height ratio in this range
+# line heights above and below a drop cap in which the space between two columns shows, and the lines of each
+# that show it
+GUTTER_REACH_LINE_HEIGHTS, MIN_GUTTER_LINES = 6.0, 3
+# share of its box that a drop cap fills with ink; a vine's loops 0.16 at most (the Missale's drop caps: 0.26 at least)
+MIN_CAP_INK_SHARE = 0.2
 MIN_ORNAMENT_SIDE_LINE_HEIGHTS = 0.8  # an ornament is at least this many line heights on its longer side
 # a large letter in a line is at most this many times as tall as the words beside it (a primer's capitals: 3.2; the
 # corners of a page's frame: 4 to 6)
 MAX_LARGE_LETTER_HEIGHT_RATIO = 3.6
 # a blob thinner than this many line heights is a rule's ragged edge, not an ornament
 MIN_BLOB_THICKNESS_LINE_HEIGHTS = 0.25
-MIN_TEXT_INK_SHARE = 0.5  # a blob with this share of its ink inside well-read words is text
+MIN_TEXT_INK_SHARE = 0.5  # a blob with this share of its ink inside well-read words is text...
+MIN_WHOLE_LETTER_INK_SHARE = 0.8  # ...even if it looks like a drop cap, with this one
 MIN_MISREAD_INK_SHARE = 0.6  # a word with this share of its ink in decoration was read out of it
 # what lies inside an ornament larger than this share of the page's width and height is the page
 MIN_PAGE_FRAME_SHARE = 0.5
+MAX_FRAME_CORNER_LINE_HEIGHTS = 1.5  # line heights around the point where two of its lines meet that its corner takes
+MAX_FRAME_LINE_GAP_LINE_HEIGHTS = 1.2  # line heights between two of its lines at one side; more has room for text
+MAX_LETTER_OVERHANG_LINE_HEIGHTS = 0.15  # line heights that a letter's ink may reach over the box of its word
+MIN_WHOLE_WORD_INK_SHARE = 0.5  # share of a word's ink in letters that end with it, or it is part of a larger thing
 # a broken-off end of an ornament is this many line heights wide (no letter is)...
 MIN_BROKEN_END_WIDTH_LINE_HEIGHTS, MIN_BROKEN_END_HEIGHT_LINE_HEIGHTS = 1.2, 0.5
 MAX_BROKEN_END_GAP_LINE_HEIGHTS = 0.3  # ...tall, and this near
@@ -77,9 +87,12 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
     ink = np.where(bilevel < 128, 255, 0).astype(np.uint8)
     rule_mask, rules, strokes = find_strokes(ink, line_height)
     other_ink = cv2.bitwise_and(ink, cv2.bitwise_not(rule_mask))
-    text_mask = _mask_text(ink.shape, words, line_height)
     piece_count, labels, stats, _ = cv2.connectedComponentsWithStats(other_ink, connectivity=8)
-    large_boxes, large_pieces = [], []
+    corners = _find_frame_corners(rules, ink.shape, line_height)
+    corner_boxes = {b for b, _, _ in words if _is_read_out_of_corner(b, corners, line_height, ink, labels, stats)}
+    words = [word for word in words if word[0] not in corner_boxes]
+    text_mask = _mask_text(ink.shape, words, line_height)
+    large_boxes, large_pieces, caps = [], [], []
     for piece_idx in range(1, piece_count):
         x, y, w, h, area = stats[piece_idx]
         if not (h >= MIN_BLOB_HEIGHT_LINE_HEIGHTS * line_height or (w >= MIN_BLOB_WIDTH_LINE_HEIGHTS * line_height
@@ -90,16 +103,33 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
         if x == 0 or y == 0 or x + w == ink.shape[1] or y + h == ink.shape[0]:
             continue  # it runs off the scan: the table under the book, the gutter's shadow
         own_pixels = labels[y:y + h, x:x + w] == piece_idx
-        if np.count_nonzero(text_mask[y:y + h, x:x + w][own_pixels]) >= MIN_TEXT_INK_SHARE * area:
+        box = _to_box(x, y, w, h)
+        text_ink_share = np.count_nonzero(text_mask[y:y + h, x:x + w][own_pixels]) / area
+        if text_ink_share >= MIN_TEXT_INK_SHARE:
+            # Tesseract may read a drop cap's upper half as letters of the first word ("ÆMWBláta" for "Bláta")
+            if (text_ink_share < MIN_WHOLE_LETTER_INK_SHARE and not _is_read_in_two_lines(box, words)
+                    and _is_cap(box, line_height, words, other_ink, rule_mask)):
+                caps.append(box)
+                large_pieces.append(piece_idx)
             continue
-        large_boxes.append(_to_box(x, y, w, h))
+        large_boxes.append(box)
         large_pieces.append(piece_idx)
     blobs = _merge_boxes(large_boxes, MAX_MERGE_GAP_LINE_HEIGHTS * line_height)
-    caps, ornaments = [], []
+    ornaments = []
     for blob in blobs:
         if max(blob.w, blob.h) < MIN_ORNAMENT_SIDE_LINE_HEIGHTS * line_height:
             continue
         ornament_above, cap = _split_cap(blob, line_height, words, other_ink, rule_mask)
+        pieces = [b for b in large_boxes if _measure_overlap_area(b, blob) == b.w * b.h]
+        if cap is None and len(pieces) > 1:  # a vine or the corner of a frame reaches around a drop cap
+            pieces_that_are_caps = [b for b in pieces if _is_cap(b, line_height, words, other_ink, rule_mask)
+                                    and np.count_nonzero(other_ink[b.y:b.bottom, b.x:b.right])
+                                    >= MIN_CAP_INK_SHARE * b.w * b.h and _has_word_beside(b, words, line_height)]
+            if pieces_that_are_caps:
+                caps += pieces_that_are_caps
+                ornaments += _merge_boxes([b for b in pieces if b not in pieces_that_are_caps],
+                                          MAX_MERGE_GAP_LINE_HEIGHTS * line_height)
+                continue
         if cap is None and any(n >= 3 and _measure_overlap_area(b, blob) >= 0.6 * blob.w * blob.h for b, n in lines) \
                 and _is_large_letter(blob, words):
             continue
@@ -111,6 +141,8 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
             ornaments.append(blob)
     shown = np.zeros(piece_count, bool)
     shown[[i for i in large_pieces if any(_is_inside(stats[i], b) for b in caps + ornaments)]] = True
+    shown[[i for box in corner_boxes for i in np.unique(labels[box.y:box.bottom, box.x:box.right])
+           if i and not _is_in_text(stats[i], text_mask)]] = True
     own_pixels = shown[labels]
     # rubrics are often read with less confidence; but so is an ornament, as a word that would hide it
     real_words = [(b, t, c) for b, t, c in words
@@ -227,7 +259,33 @@ def _is_cap(blob: Box, line_height: float, words: list[tuple[Box, str, float]], 
                      and b.bottom > blob.y + 0.3 * line_height
                      and b.right <= blob.x and blob.x - b.right <= line_height and c >= 0.6
                      and sum(ch.isalpha() for ch in t) >= 2 and not _has_rule_on_left(blob, b.right, rule_mask)]
-    return not boxes_on_left
+    return not boxes_on_left or (_is_at_gutter(blob, words, line_height) and not _is_read_in_two_lines(blob, words))
+
+
+def _is_at_gutter(blob: Box, words: list[tuple[Box, str, float]], line_height: float) -> bool:
+    """Whether the paper just left of a blob parts two columns that stand close: in the lines above and below, words end
+    before it and begin after it, and none lies across."""
+    x, reach = blob.x - 0.1 * line_height, GUTTER_REACH_LINE_HEIGHTS * line_height
+    near_boxes = [b for b, text, _ in words if any(map(str.isalpha, text))
+                  and blob.y - reach <= b.y + b.h / 2 <= blob.bottom + reach]
+    return (not any(b.x + 0.2 * line_height < x < b.right - 0.2 * line_height for b in near_boxes)
+            and sum(x - 1.5 * line_height <= b.right <= x + 0.2 * line_height for b in near_boxes) >= MIN_GUTTER_LINES
+            and sum(x - 0.2 * line_height <= b.x <= x + 0.5 * line_height for b in near_boxes) >= MIN_GUTTER_LINES)
+
+
+def _is_read_in_two_lines(blob: Box, words: list[tuple[Box, str, float]]) -> bool:
+    """Whether words read well hold a blob's left half in its upper and in its lower part: letters of two lines that
+    touch."""
+    held_middles = [b.y + b.h / 2 < blob.y + blob.h / 2 for b, text, confidence in words
+                    if confidence >= 0.6 and any(map(str.isalpha, text)) and b.x < blob.x + blob.w / 4
+                    and b.right > blob.x + blob.w / 2 and blob.y <= b.y + b.h / 2 <= blob.bottom]
+    return len(set(held_middles)) == 2
+
+
+def _has_word_beside(blob: Box, words: list[tuple[Box, str, float]], line_height: float) -> bool:
+    return any(sum(map(str.isalpha, text)) >= 2 and blob.y - 0.2 * line_height <= b.y + b.h / 2 <= blob.bottom
+               and blob.x - 0.5 * line_height <= b.x <= blob.right + 1.5 * line_height
+               and b.right > blob.right + 0.5 * line_height for b, text, _ in words)
 
 
 def _find_rows_beside(blob: Box, line_height: float, ink: np.ndarray) -> list[tuple[int, int]]:
@@ -315,6 +373,57 @@ def _is_picture(ornament: Box, shape: tuple[int, int], words: list[tuple[Box, st
         or ornament.bottom > (1 - MIN_PICTURE_MARGIN_SHARE) * height):
         return False
     return _count_well_read_words(words, ornament) <= MAX_PICTURE_WORDS
+
+
+@dataclass(frozen=True)
+class _FrameCorner:
+    """Where an upright and a level line of the frame around a page end together."""
+
+    x: float
+    y: float
+    outward_x: int  # 1 at the frame's right side, -1 at its left
+    outward_y: int  # 1 at its foot, -1 at its head
+
+
+def _find_frame_corners(rules: list[Box], shape: tuple[int, int], line_height: float) -> list[_FrameCorner]:
+    """The corners of the frame around the page, one for each pair of its lines: it may have several lines a side."""
+    height, width = shape
+    max_gap = MAX_FRAME_CORNER_LINE_HEIGHTS * line_height
+    uprights = [r for r in rules if r.h > MIN_PAGE_FRAME_SHARE * height]
+    levels = [r for r in rules if r.w > MIN_PAGE_FRAME_SHARE * width]
+    return [_FrameCorner(upright.x + upright.w / 2, level.y + level.h / 2, outward_x, outward_y)
+            for upright in uprights for level in levels
+            for outward_x, level_end in ((-1, level.x), (1, level.right))
+            for outward_y, upright_end in ((-1, upright.y), (1, upright.bottom))
+            if abs(level_end - upright.x) <= max_gap and abs(upright_end - level.y) <= max_gap]
+
+
+def _is_read_out_of_corner(word: Box, corners: list[_FrameCorner], line_height: float, ink: np.ndarray,
+                           labels: np.ndarray, stats: np.ndarray) -> bool:
+    """A word was read out of the ornament at a corner of the frame: it is small, at the corner, not inside the frame,
+    where the page's text is, and between two lines of the frame or in strokes that run on beyond it. (A folio number
+    may stand at the corner too, but its letters are whole.)"""
+    x, y = word.x + word.w / 2, word.y + word.h / 2
+    max_distance = MAX_FRAME_CORNER_LINE_HEIGHTS * line_height
+    if max(word.w, word.h) > 2 * max_distance:
+        return False
+    corners_inward, corners_outward = [], []  # of the word
+    for corner in corners:
+        if abs(x - corner.x) <= max_distance and abs(y - corner.y) <= max_distance:
+            is_outside = (x - corner.x) * corner.outward_x > 0 or (y - corner.y) * corner.outward_y > 0
+            (corners_inward if is_outside else corners_outward).append(corner)
+    if not corners_inward:
+        return False
+    max_line_gap = MAX_FRAME_LINE_GAP_LINE_HEIGHTS * line_height
+    if any(abs(a.x - b.x) <= max_line_gap and abs(a.y - b.y) <= max_line_gap
+           for a in corners_inward for b in corners_outward):
+        return True
+    margin = round(MAX_LETTER_OVERHANG_LINE_HEIGHTS * line_height)
+    reach = Box(word.x - margin, word.y - margin, word.w + 2 * margin, word.h + 2 * margin)
+    word_labels = labels[word.y:word.bottom, word.x:word.right]
+    whole_ink = sum(np.count_nonzero(word_labels == piece_idx) for piece_idx in np.unique(word_labels)
+                    if piece_idx and _is_inside(stats[piece_idx], reach))
+    return whole_ink < MIN_WHOLE_WORD_INK_SHARE * np.count_nonzero(ink[word.y:word.bottom, word.x:word.right])
 
 
 def _is_frame_corner(ornament: Box, rules: list[Box], shape: tuple[int, int], line_height: float) -> bool:

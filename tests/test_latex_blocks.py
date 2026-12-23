@@ -152,6 +152,79 @@ class BlocksTest(unittest.TestCase):
             boxes = self.tex(*lines).split("\\put(")[1:]
             self.assertEqual([box[:3] for box in boxes if "nono" in box], ["130"])
 
+    def test_a_title_over_both_columns_has_its_own_width(self):
+        title = line("t", "annos dominorum mensi annos", 45, 40, 188)
+        left = [self.full(n) for n in range(1, 8)]
+        beside = [line(f"r{n}", "annos mensi", 130, 40 + 12 * n, 190) for n in range(1, 8)]
+        for lines in ([title, *left, *beside], [*beside, title, *left]):
+            tex = self.tex(*lines)
+            self.assertNotIn("\\cefit", tex)
+            self.assertIn((45, 40, 188), [tuple(map(round, box)) for box in self.boxes(tex)])
+        alone = self.boxes(self.tex(title, *left))  # no column beside: a long line of the same one
+        self.assertEqual(len(alone), 1)
+
+    def test_a_line_above_a_drop_cap_keeps_its_place(self):
+        letter = Glyph("d", Box(200, 450, 200, 190), origin=200.0, baseline=640.0, style_id="initials0")
+        above = self.full(1, "annos matrum mensi", 31)
+        tex = self.tex(self.full(0), above, self.full(2, "nnos matrum mens", 45), self.full(3, "nnos matrum mens", 45),
+                       self.full(4), initials=(Initial(letter, "l2"),))
+        self.assertRegex(tex, r"\\ceindent\{1[01]\.\d\}annos matrum mensi\\cefull\n\\cehang\{2[45]\.\d\}\{2\}\\cedrop")
+
+    def test_a_drop_caps_line_read_too_far_left_keeps_its_room(self):
+        letter = Glyph("d", Box(200, 330, 200, 190), origin=200.0, baseline=520.0, style_id="initials0")
+        tex = self.tex(self.full(0, "annos matrum mens", 36), self.full(1, "nnos matrum mens", 45), self.full(2),
+                       initials=(Initial(letter, "l0"),))
+        self.assertRegex(tex, r"%\n\\cehang\{2[45]\.\d\}\{2\}\\cedrop")
+
+    def test_a_block_beside_a_picture_is_justified_not_set_right(self):
+        beside = [line(f"b{n}", "annos rex", 70, 40 + 12 * n, 120) for n in range(1, 5)]
+        tex = self.tex(self.full(0), *beside, self.full(5), self.full(6))
+        self.assertNotIn("raggedleft", tex)
+        self.assertRegex(tex, r"\\cehang\{(49|50)\.\d\}\{4\}annos rex\\cebr\n(annos rex\\cebr\n){3}annos dominorum")
+
+    def test_a_paragraph_may_begin_beside_a_picture(self):
+        beside = [line(f"b{n}", "annos rex", x, 40 + 12 * n, 120) for n, x in ((1, 65), (2, 65), (3, 74), (4, 65))]
+        tex = self.tex(self.full(0), *beside, self.full(5), self.full(6))
+        self.assertRegex(tex, r"\\cehang\{4[45]\.\d\}\{2\}annos rex\\cebr\nannos rex\\cefull\n"
+                              r"\\cehang\{4[45]\.\d\}\{2\}\\ceindent\{(8\.9|9\.\d)\}annos rex\\cebr\nannos rex\\cebr")
+
+    def test_a_line_centered_beside_a_picture_stays_there(self):
+        tex = self.tex(self.full(0), self.full(1), line("l2", "mensi", 64, 64), self.full(3))
+        self.assertRegex(tex, r"\{\\centering\\cehang\{1[2-5]\.\d\}\{1\} mensi\\par\}")
+        tex = self.tex(self.full(0), self.full(1), line("l2", "mensi", 50, 64), self.full(3))
+        self.assertRegex(tex, r"\{\\centering\\cehang\{-1[2-6]\.\d\}\{1\} mensi\\par\}")
+
+    def test_a_line_printed_outside_its_column_stays_there(self):
+        rest = [self.full(n) for n in range(1, 6)]
+        wide = line("l0", "annos dominorum mensi ann", 0.5, 40, 120)
+        self.assertRegex(self.tex(wide, *rest), r"%\n\\ceindent\{-(19|20)\.\d\}annos")
+
+    def test_small_steps_between_paragraphs_do_not_add_up(self):
+        rows = [line(f"l{n}", "annos dominorum mensi", 20, 40 + 12 * n + 3 * (n > 1) + 3 * (n > 3), 120)
+                for n in range(6)]
+        self.assertEqual(self.tex(*rows).count("\\vskip3.0bp"), 2)
+
+    def test_a_line_measured_off_its_place_is_put_right(self):
+        rows = [line(f"l{n}", "annos dominorum mensi", 20, 40 + 12 * n + 3 * (n == 3), 120) for n in range(7)]
+        self.assertNotIn("vskip", self.tex(*rows))
+
+    def test_each_type_has_its_own_leading(self):
+        small = [line(f"s{n}", "annos dominorum mensi annos dom", 20, 40 + 9 * n, 120) for n in range(4)]
+        for row in small:
+            row.x_height = small[0].x_height * 0.7
+        rows = [*small, *(line(f"l{n}", "annos dominorum mensi", 20, 85 + 12 * n, 120) for n in range(5))]
+        tex = self.tex(*rows)
+        self.assertRegex(tex, r"\\cebox\{[\d.]+\}\{[\d.]+\}\{12\.\d+\}")
+        self.assertRegex(tex, r"\\cesize\{[\d.]+\}\{9\.0\d\}")
+        self.assertEqual(tex.count("vskip"), 1)
+
+    def test_a_reference_at_the_end_of_a_line_with_few_words(self):
+        first, last = line("a", "annos", 20, 52), line("b", "rex", 102.5, 52)
+        middle = line("c", "dominorum", 47, 52)
+        parted = Line("l1", Box(200, first.box.y, 1000, 46), [first.words[0], middle.words[0], last.words[0]],
+                      x_height=first.x_height)
+        self.assertIn("\\hfill", self.tex(self.full(0), parted, self.full(2)))
+
     def test_a_double_space_after_a_sentence(self):
         printed = self.full(1, "annos ro. mensi matr")  # its letters are 85 points wide
         word = printed.words[1]
