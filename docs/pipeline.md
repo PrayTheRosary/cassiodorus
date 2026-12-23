@@ -534,7 +534,10 @@ ornamented initials, corner flowers and tailpieces that decoration had missed.
 
 After the pages are read and their decoration is known, `shared/model/claims.py` therefore gives every connected piece
 of ink to a word whose box covers half of it, to an image, or to the specks (under 0.03 square line heights and shorter
-than a line). `claim_leftovers` deals with what is left, and with words that are stretched over far more letters than
+than a line). A piece too tall for a letter that words cover in part is two letters of neighbouring rows that touch, and
+theirs, if no more than 0.7 square line heights of it are bare: on every sixth page of the Missale of 1852 there were 78
+such pieces, with 0.5 at most, and two initials and ornaments with 1 and more. (Until 2026-12-23 those counted as the
+words' too, and were lost: neither shown nor reported.) `claim_leftovers` deals with what is left, and with words that are stretched over far more letters than
 they say:
 
 1. Pieces of a letter's size are gathered into stretches of a row. Each is cut out, cleared of other rows' ink and read
@@ -548,7 +551,9 @@ they say:
    replaced word held and the new one does not goes to the word beside it, if that says as much; it was lost before on
    five pages of the Missale (the "J" of "Januarii.").
 4. Other ink between the text's sides, or beside decoration, is kept as an image of itself, `pNNNN-leftover`, laid over
-   the page like the decoration: rules, marks, letters that cannot be read.
+   the page like the decoration: rules, marks, letters that cannot be read. When an initial touches a letter beside it
+   (the N of "IN"), that letter is left out of the image, since its word sets it: the bridge between them, a serif, is
+   thin, and the letter stands on its line.
 5. Ink over a twentieth of the page or more is a picture wherever it stands. Without a word on it, it becomes a figure
    region cut from the scan; on a leaf without any words, a plate or the cover, that is the whole page, so that the thin
    frame around an engraving and the engraver's name are shown too. Pictures are otherwise only looked for on pages

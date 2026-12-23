@@ -113,6 +113,15 @@ class BlocksTest(unittest.TestCase):
                      x_height=parts[0].x_height)
         self.assertRegex(self.tex(self.full(0), self.full(1), chant), r"te cti\\hspace\{1[12]\.\dbp\}o ne cu\\par")
 
+    def test_a_title_over_both_columns_does_not_make_the_first_as_wide(self):
+        left = [self.full(n) for n in range(12)]
+        left[0] = line("l0", "annos dominorum mensi annos", 45, 40, 188)
+        beside = [line(f"r{n}", "annos mensi", 130, 40 + 12 * n, 190) for n in range(1, 12)]
+        last = line("r12", "nono", 135, 40 + 12 * 12)
+        for lines in ([*left, *beside, last], [*beside, *left, last]):
+            boxes = self.tex(*lines).split("\\put(")[1:]
+            self.assertEqual([box[:3] for box in boxes if "nono" in box], ["130"])
+
     def test_a_double_space_after_a_sentence(self):
         printed = self.full(1, "annos ro. mensi matr")  # its letters are 85 points wide
         word = printed.words[1]

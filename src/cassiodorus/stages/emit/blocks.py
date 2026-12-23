@@ -242,6 +242,13 @@ def _edge(places: list[float], outer: int, em: float) -> float:
     return statistics.median(max((n for x, n in agreed if furthest - x < EDGE * em), key=len))
 
 
+def _reach(rows: list[_Row]) -> tuple[float, float]:
+    """How far a column's lines reach to either side, but for a tenth of them: a title over both columns, which begins
+    the first, or a line cut wrongly would make it as wide as the page, and it would take the other's lines."""
+    odd = len(rows) // 10
+    return sorted(r.left for r in rows)[odd], sorted(r.right for r in rows)[-1 - odd]
+
+
 def _columns(rows: list[tuple[_Row, bool]]) -> list[_Column]:
     """The lines (each with whether it is the page's furniture) as columns, in the order they are read."""
     columns: list[tuple[_Column, bool]] = []
@@ -249,7 +256,7 @@ def _columns(rows: list[tuple[_Row, bool]]) -> list[_Column]:
         best, most = None, 0.0
         for column, of_page in columns[-4:]:
             above = column.rows[-1]
-            left, right = min(r.left for r in column.rows), max(r.right for r in column.rows)
+            left, right = _reach(column.rows)
             large, em = max(row.size, above.size), column.rows[0].size
             if furniture or of_page or not STEP_LEAST * large < row.y - above.y < STEP_MOST * large:
                 continue

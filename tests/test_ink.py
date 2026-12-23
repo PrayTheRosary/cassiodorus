@@ -124,6 +124,14 @@ class PiecesTest(unittest.TestCase):
         cv2.imwrite(str(drawn.ws.root / "frame.png"), shown)
         self.assertFalse(page_pieces(page, drawn.ws.root, 40).free(40).any())
 
+    def test_a_large_piece_that_words_touch_is_not_theirs(self):
+        drawn = _Page(self, ROWS)
+        y = 50 + 4 * ROW
+        drawn.image[y - 5:y + 95, 268:310] = 30  # a drop cap, a quarter of it under the boxes of two words
+        pieces = page_pieces(drawn.page(), drawn.ws.root, 40.0)
+        cap = pieces.labels[y, 270]
+        self.assertTrue(pieces.partly[cap] and pieces.free(40.0)[cap])
+
     def test_an_image_still_to_be_cut_counts_until_the_book_is_finished(self):
         drawn = _Page(self, ROWS)
         page = drawn.page()
@@ -234,6 +242,19 @@ class LeftoversTest(unittest.TestCase):
         for n in (4, 5):
             self.assertEqual(got.regions[0].lines[n].words[1].box, _word("ipsum", 300, n).box)
         self.assertEqual((done.images, done.words), (0, 0))
+        self._all_held(drawn, got)
+
+    def test_an_initial_that_touches_a_word_is_kept_without_its_letter(self):
+        drawn = _Page(self, ROWS)
+        y = 50 + 4 * ROW
+        drawn.image[y - 5:y + 95, 212:290] = 30  # a drop cap of two rows, up against the first word of each
+        drawn.image[y + 10:y + 14, 290:300] = 30  # and touching one
+        got, done = drawn.claim(Reader())
+        layer = got.regions[-1]
+        shown = cv2.imread(str(drawn.ws.root / layer.fallback_image), cv2.IMREAD_UNCHANGED)[..., 3] > 0
+        self.assertEqual((layer.id, done.images, layer.box.x, layer.box.y), ("p0000-leftover", 1, 212, y - 5))
+        self.assertTrue(shown[:100, :78].all())
+        self.assertFalse(shown[:, 300 - layer.box.x:].any())  # the word's own letter
         self._all_held(drawn, got)
 
     def test_what_cannot_be_read_is_kept_as_an_image_with_rules_between_the_texts_sides(self):

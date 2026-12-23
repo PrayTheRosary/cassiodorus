@@ -48,6 +48,9 @@ CONTEXT = 1.0  # line heights to both sides within which words are read along wi
 OUTSIDE = 2.0  # line heights beside a region within which a stretch still belongs to its line
 ONE_LETTER = 1.3  # line heights that a letter is tall at most
 ONE_ROW = 1.6  # line heights that a row is tall at most; a taller box took in two rows, which cannot be read as one
+BRIDGE = 0.16  # line heights that the place is thick at most where a letter touches what is no text...
+LETTER_LEAST = 0.4, 0.15  # ...those that the letter is tall and wide at least...
+IN_WORD, OFF_LINE = 0.8, 0.12  # ...the share of it that lies in its word's box, and how far it stands off the line
 SIDES, MARGIN = 0.4, 0.25  # line heights around a stretch that is read alone
 SURE, SURE_LETTER = 0.75, 0.9  # confidence that several letters, or one alone, are read with to become text...
 LIKELY, LIKELY_LETTERS = 0.5, 4  # confidence that is enough for this many letters when as many pieces are printed
@@ -496,6 +499,59 @@ def _entries(regions: list[Region]) -> set[str]:
             for i in c.line_ids}
 
 
+def _around(box: Box, size: float) -> tuple[slice, slice]:
+    """The part of the page two line heights around a box."""
+    reach = round(2 * size)
+    return slice(max(box.y - reach, 0), box.bottom + reach), slice(max(box.x - reach, 0), box.right + reach)
+
+
+def _touching_letter(ink: np.ndarray, box: Box, foot: float, size: float) -> np.ndarray:
+    """What of the ink around a word's box is a letter in it that touches something larger beside it, as a mask of the
+    page's part `_around`. Thin bridges are broken, and what they held goes with the part it is nearest to. A letter
+    stands where the others of its line do, at `foot`; an ornament's part that reaches into the box does not."""
+    y, x = (s.start for s in _around(box, size))
+    around = ink[_around(box, size)].astype(np.uint8)
+    inside = np.s_[max(box.y, 0) - y:box.bottom - y, max(box.x, 0) - x:box.right - x]
+    k = 2 * round(BRIDGE * size / 2) + 1  # they are serifs: thin up and down, and as long as you like
+    opened = cv2.morphologyEx(around, cv2.MORPH_OPEN, np.ones((k, 1), np.uint8))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
+    low, wide = LETTER_LEAST
+    parts = (stats[:, 3] >= low * size) & (stats[:, 2] >= wide * size)
+    parts[0] = False
+    if not parts.any():
+        return np.zeros_like(around, bool)
+    within = np.bincount(labels[inside].ravel(), minlength=count) >= IN_WORD * stats[:, 4]
+    stands = np.abs(stats[:, 1] + stats[:, 3] + y - foot) <= OFF_LINE * size
+    letters = parts & within & stands & (stats[:, 3] <= ONE_LETTER * size)
+    seeds = np.where(parts[labels], 0, 1).astype(np.uint8)
+    _, nearest = cv2.distanceTransformWithLabels(seeds, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    part_of = np.zeros(int(nearest.max()) + 1, int)
+    part_of[nearest[seeds == 0]] = labels[seeds == 0]
+    return letters[part_of[nearest]] & (around > 0)
+
+
+def _shown(pieces: Pieces, kept: np.ndarray, page: Page, size: float) -> np.ndarray:
+    """The ink of the kept pieces, as a mask, without the letters of words that touch them: those are set as text, and
+    would be printed twice (the N of "IN" beside a drop cap)."""
+    ink = kept[pieces.labels]
+    x, y = pieces.centres[letters := pieces.letters(size)].T
+    feet = pieces.stats[letters, 1] + pieces.stats[letters, 3]
+    set_as_text = {id(w) for w in text_words(page)}
+    for line in (line for region in page.regions for line in region.lines):
+        touched = [w.box for w in line.words if id(w) in set_as_text
+                   and ink[max(w.box.y, 0):w.box.bottom, max(w.box.x, 0):w.box.right].any()]
+        if not touched:
+            continue
+        of_line = np.zeros(len(feet), bool)
+        for box in (w.box for w in line.words):
+            of_line |= (x >= box.x) & (x < box.right) & (y >= box.y) & (y < box.bottom)
+        if of_line.any():
+            foot = float(np.median(feet[of_line]))
+            for box in touched:
+                ink[_around(box, size)] &= ~_touching_letter(ink, box, foot, size)
+    return np.where(ink, 255, 0).astype(np.uint8)
+
+
 def claim_leftovers(page: Page, book_height: float, router: Router, workspace: Workspace) -> tuple[Page, Leftovers]:
     """The page with all of its print in words or images, and what was done for that."""
     size = page_line_height(page, book_height)
@@ -541,7 +597,7 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
         if not words:
             break
     if kept.any():
-        shown = ink_region(page, np.where(kept[pieces.labels], 255, 0).astype(np.uint8), workspace, "leftover",
+        shown = ink_region(page, _shown(pieces, kept, page, size), workspace, "leftover",
                            "print that could not be read, rules and marks")
         if shown is None:
             kept[:] = False
