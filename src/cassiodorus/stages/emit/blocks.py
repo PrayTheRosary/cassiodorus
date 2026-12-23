@@ -59,6 +59,7 @@ CLOSE_PAGES = 100  # pages looked at for them
 JOINED, SMALLEST = 1.03, 0.5  # how much larger than needed the fonts' nominal size is, and its least share of the true
 WIDE_GAP, WIDER = 1.2, 3.0  # em, and times the line's usual one, from which on a gap between words is wide...
 LOOSE_LINES = 4  # lines not justified that a column needs to tell how far their words stand apart
+PARTED = 0.25  # em more than the usual space from which on words are parted in a line that is not justified
 SENTENCE_ENDS = ".:;!?\"')»«”“’—–-"
 AFTER_SENTENCE, LEAST_GAP = 1.6, 0.2  # ...and from which on it is a double space after a sentence; em of a usual one
 
@@ -89,7 +90,7 @@ MACROS = [
     # \cefit{width}{text}: a line scaled to its width where it does not fit with narrow word spaces; with its usual ones
     # where that is much, as in a font that is not the book's
     "\\newcommand\\cefit[2]{\\leavevmode{\\skip0=\\spaceskip\\spaceskip=\\dimexpr\\skip0-\\glueshrink\\skip0\\relax"
-    "\\setbox0\\hbox{#2}\\ifdim.9\\wd0>#1bp\\setbox0\\hbox{\\spaceskip=\\skip0 #2}\\fi"
+    "\\setbox0\\hbox{#2}\\ifdim.97\\wd0>#1bp\\setbox0\\hbox{\\spaceskip=\\skip0 #2}\\fi"
     "\\ifdim\\wd0>#1bp\\ifdim\\ht0>0pt\\resizebox{#1bp}{\\height}{\\box0}\\else\\hbox to#1bp{\\box0\\hss}\\fi"
     "\\else\\hbox to#1bp{\\spaceskip=1\\spaceskip plus1fil\\relax#2}\\fi}}",
 ]
@@ -353,11 +354,19 @@ def _word_parts(word: Word, row: _Row, base: str, font_cmds: FontCommands, style
     return [(key, ink, tex_escape(text) if private else set_text(text, cmd, font_cmds)) for key, ink, text in parts]
 
 
-def _gaps(row: _Row, dpi: float, filled: bool) -> list[str]:
+def _gaps(row: _Row, dpi: float, filled: bool, space: float, font_cmds: FontCommands) -> list[str]:
     """What stands between the row's words: a space, or a wide gap."""
     gaps = [bp(b.box.x - a.box.right, dpi) for a, b in zip(row.words, row.words[1:])]
     if not gaps:
         return []
+    if not filled and row.letters is not None:  # syllables under the notes of a chant stand where their notes do
+        fonts = [metrics(word_fonts(w, font_cmds)[0]) for w in row.words]
+        beside = [(a.right(v.text) + b.left(w.text)) * row.size * row.wide
+                  for a, b, v, w in zip(fonts, fonts[1:], row.words, row.words[1:])]
+        wide = [gap - paper for gap, paper in zip(gaps, beside)]
+        if any(gap > (space + PARTED) * row.size for gap in wide):
+            return [f"\\hspace{{{gap / row.wide:.1f}bp}}" if gap > (space + PARTED) * row.size else " " for gap in wide]
+        return [" "] * len(gaps)
     usual = max(float(np.quantile(gaps, 0.25)), LEAST_GAP * row.size) if len(gaps) > 2 else SPACE * row.size
     wide = [g > max(WIDE_GAP * row.size, WIDER * usual) for g in gaps]
     if filled and all(wide):  # few words in a justified line
@@ -381,7 +390,7 @@ def _row_tex(row: _Row, room: float, filled: bool, space: float, base: str, font
             out += inked(ink, run_tex(key, text, Direction.LTR) if key else text)
         text = ""
 
-    gaps = _gaps(row, dpi, filled)
+    gaps = _gaps(row, dpi, filled, space, font_cmds)
     spaces = len(gaps) + sum(gap.startswith("\\cegap") for gap in gaps)
     for word, gap in zip(row.words, ["", *gaps]):
         for n, (key, ink, piece) in enumerate(_word_parts(word, row, base, font_cmds, styles, dpi)):

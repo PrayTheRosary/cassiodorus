@@ -104,6 +104,15 @@ class BlocksTest(unittest.TestCase):
         few = parted(1, line("a", "annos", 20, 52), line("b", "rex", 62.5, 52), line("c", "mensi", 95, 52))
         self.assertIn("annos rex mensi\\cebr", self.tex(self.full(0), few, self.full(2)))  # justified
 
+    def test_syllables_stand_under_their_notes(self):
+        parts, x = [], 20.0
+        for text, gap in (("te", 4), ("cti", 12), ("o", 3), ("ne", 3), ("cu", 0)):
+            parts.append(line("p", text, x, 64))
+            x += 5 * len(text) + gap
+        chant = Line("l2", Box(200, parts[0].box.y, parts[-1].box.right - 200, 46), [p.words[0] for p in parts],
+                     x_height=parts[0].x_height)
+        self.assertRegex(self.tex(self.full(0), self.full(1), chant), r"te cti\\hspace\{1[12]\.\dbp\}o ne cu\\par")
+
     def test_a_double_space_after_a_sentence(self):
         printed = self.full(1, "annos ro. mensi matr")  # its letters are 85 points wide
         word = printed.words[1]

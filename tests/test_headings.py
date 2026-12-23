@@ -29,6 +29,8 @@ class _Font:
     def left(self, text: str) -> float:
         return 0.05
 
+    right = left
+
     def advance(self, text: str) -> float:
         return 0.7 * len(text)
 

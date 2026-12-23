@@ -1050,7 +1050,8 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   step to the next line more than 1.3 times the leading begins a paragraph, and `\vskip` makes up what the leading does
   not. A gap after a sentence is a double space where the printer made it one (`\cegap`: it stretches with the line's
   other spaces), one three times as wide as the others an `\hfill`; in lines that are not justified, words stand as far
-  apart as in the book (verse is often set wide). Words printed with their letters apart have a wider face of their font,
+  apart as in the book (verse is often set wide), and clearly wider gaps are kept (`\hspace`), so that the syllables of a
+  chant stand under their notes. Words printed with their letters apart have a wider face of their font,
   capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. A line that would not
   fit even with narrow spaces is scaled to its width (`\cefit`), as is all text in a font that was not rebuilt.
 
