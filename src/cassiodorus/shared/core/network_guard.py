@@ -7,22 +7,22 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 
-class NetworkBlocked(RuntimeError):
+class NetworkBlockedError(RuntimeError):
     pass
 
 
-def _refuse(*_args, **_kwargs):
-    raise NetworkBlocked("network access attempted under a local-only profile")
-
-
 @contextmanager
-def no_network() -> Iterator[None]:
-    saved = (socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo)
-    socket.socket.connect = _refuse
-    socket.socket.connect_ex = _refuse
-    socket.create_connection = _refuse
-    socket.getaddrinfo = _refuse
+def block_network() -> Iterator[None]:
+    socket_functions = (socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo)
+    socket.socket.connect = _refuse_connection
+    socket.socket.connect_ex = _refuse_connection
+    socket.create_connection = _refuse_connection
+    socket.getaddrinfo = _refuse_connection
     try:
         yield
     finally:
-        socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo = saved
+        socket.socket.connect, socket.socket.connect_ex, socket.create_connection, socket.getaddrinfo = socket_functions
+
+
+def _refuse_connection(*_args, **_kwargs):
+    raise NetworkBlockedError("network access attempted under a local-only profile")

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SECTIONS: dict[str, tuple[str, ...]] = {
+KEYS_BY_SECTION: dict[str, tuple[str, ...]] = {
     "preprocess": ("dpi", "target_letter", "min_rotation", "flatten_spread"),
     "tesseract": ("image", "models", "fraktur", "latin", "frk", "tessdata"),
     "first_read": ("engine", "second_reader", "decoration", "tables", "leftovers"),
@@ -17,7 +17,7 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     "fete": ("device",),
     "font_loop": ("glyphs", "fonts", "check", "initials"),
 }
-FLAT = {
+FULL_NAME_BY_FLAT_NAME = {
     "target_letter": "preprocess.target_letter", "min_rotation": "preprocess.min_rotation",
     "flatten_spread": "preprocess.flatten_spread",
     "tesseract_image": "tesseract.image", "tesseract_models": "tesseract.models",
@@ -27,17 +27,7 @@ FLAT = {
     "kraken_device": "kraken.device", "kraken_latn": "kraken.latn", "kraken_latf": "kraken.latf",
     "glyphs": "font_loop.glyphs",
 }
-RENAMED = {"recognize": "first_read", "typography": "font_loop"}
-
-
-def _full_name(name: str) -> str:
-    full = FLAT.get(name, name)
-    section, _, key = full.partition(".")
-    section = RENAMED.get(section, section)
-    if key not in SECTIONS.get(section, ()):
-        known = ", ".join(f"{s}.{k}" for s, keys in SECTIONS.items() for k in keys)
-        raise ValueError(f"unknown setting {name!r}; known: {known}")
-    return f"{section}.{key}"
+SECTION_BY_OLD_NAME = {"recognize": "first_read", "typography": "font_loop"}
 
 
 @dataclass(frozen=True)
@@ -47,17 +37,27 @@ class Settings:
     values: tuple[tuple[str, str], ...] = ()
 
     def get(self, name: str, default: str | None = None) -> str | None:
-        return dict(self.values).get(_full_name(name), default)
+        return dict(self.values).get(_to_full_name(name), default)
 
     def describe(self, sections: tuple[str, ...]) -> str:
         """The values of these sections, for a stage's cache key."""
         return ",".join(f"{k}={v}" for k, v in self.values if k.partition(".")[0] in sections)
 
-    def as_dict(self) -> dict[str, str]:
+    def to_dict(self) -> dict[str, str]:
         return dict(self.values)
 
 
-def settings(options: dict[str, str]) -> Settings:
+def parse_settings(options: dict[str, str]) -> Settings:
     """Settings from `--set` options in either naming; unknown names are refused."""
-    full = {_full_name(k): v for k, v in options.items()}
+    full = {_to_full_name(k): v for k, v in options.items()}
     return Settings(tuple(sorted(full.items())))
+
+
+def _to_full_name(name: str) -> str:
+    full_name = FULL_NAME_BY_FLAT_NAME.get(name, name)
+    section, _, key = full_name.partition(".")
+    section = SECTION_BY_OLD_NAME.get(section, section)
+    if key not in KEYS_BY_SECTION.get(section, ()):
+        known = ", ".join(f"{s}.{k}" for s, keys in KEYS_BY_SECTION.items() for k in keys)
+        raise ValueError(f"unknown setting {name!r}; known: {known}")
+    return f"{section}.{key}"

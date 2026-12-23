@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.font_loop.type_sizes import find_sizes, set_capitals, set_sizes, small_height
+from cassiodorus.stages.font_loop.type_sizes import find_sizes, set_capitals, set_sizes, measure_small_height
 
 RISE = 1.5  # a capital's height in x-heights
 
@@ -65,7 +65,7 @@ class SizesTest(unittest.TestCase):
         for word in odd.words:
             for g in word.glyphs:
                 g.box = Box(g.box.x, 60, g.box.w, 48)
-        self.assertEqual(small_height(odd), (0.0, 0))
+        self.assertEqual(measure_small_height(odd), (0.0, 0))
         short = line("short", "tui.", 14.0, 200, self.rng)
         one = book([[self.block("a", 23.6, 200), [*self.block("b", 14.0, 120), odd, short]]])
         _, of = set_sizes(one)

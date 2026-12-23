@@ -5,7 +5,7 @@ import unittest
 import cv2
 import numpy as np
 
-from cassiodorus.stages.font_loop.print_agreement import agree, alone, fit, looks_like
+from cassiodorus.stages.font_loop.print_agreement import find_agreement, isolate_cut, fit_print, is_like_other_letter
 
 SIZE = 106, 125  # rows, columns: the reduced canvas
 CUT = 45.0, 80.0
@@ -29,13 +29,13 @@ def drawn(kind: str, dx: float = 0.0, dy: float = 0.0, dark: float = 1.0, seed: 
 
 def sorted_out(prints: list[np.ndarray], **more):
     n = len(prints)
-    return agree(np.stack(prints), np.tile(CUT, (n, 1)), np.ones(n, bool), **more)
+    return find_agreement(np.stack(prints), np.tile(CUT, (n, 1)), np.ones(n, bool), **more)
 
 
 class FitTest(unittest.TestCase):
     def test_finds_the_shift_to_a_fraction_of_a_pixel(self):
         shape = drawn("round").astype(np.float32)
-        dx, dy, score = fit(drawn("round", 2.4, -1.7, seed=1).astype(np.float32), shape, (44, 81), 5)
+        dx, dy, score = fit_print(drawn("round", 2.4, -1.7, seed=1).astype(np.float32), shape, (44, 81), 5)
         self.assertAlmostEqual(dx, -2.4, delta=0.15)
         self.assertAlmostEqual(dy, 1.7, delta=0.15)
         self.assertGreater(score, 0.95)
@@ -71,7 +71,7 @@ class AgreeTest(unittest.TestCase):
         for i, image in enumerate(prints):
             image[60:64, 78:90] = 255  # an arm that reaches out of the cut in every print...
             image[30:34, 84:90] = 255 * (i % 3 > 0)  # ...and a neighbour's in two of three
-        own = sorted_out(prints).own[0]
+        own = sorted_out(prints).own_area[0]
         self.assertTrue(own[62, 86])
         self.assertFalse(own[32, 87])
         self.assertTrue(own[:, 50:75].all())
@@ -84,8 +84,8 @@ class AgreeTest(unittest.TestCase):
             if before:
                 image[30:34, 36:42] = 255
         beside = [(before, "s") for before in after]
-        self.assertTrue(sorted_out(prints).own[0][32, 38])
-        own = sorted_out(prints, beside=beside).own[0]
+        self.assertTrue(sorted_out(prints).own_area[0][32, 38])
+        own = sorted_out(prints, beside=beside).own_area[0]
         self.assertTrue(own[62, 38])
         self.assertFalse(own[32, 38])
 
@@ -101,9 +101,9 @@ class AgreeTest(unittest.TestCase):
 
 class LooksLikeTest(unittest.TestCase):
     def test_a_stem_inside_a_wide_letter_is_no_l(self):
-        bar = alone(drawn("bar").astype(np.float32) / 255, (56.0, 69.0))
-        self.assertTrue(looks_like(drawn("bar", seed=5), (56.0, 69.0), [(*bar, 0.85)]))
-        self.assertFalse(looks_like(drawn("square", seed=5), CUT, [(*bar, 0.85)]))
+        bar = isolate_cut(drawn("bar").astype(np.float32) / 255, (56.0, 69.0))
+        self.assertTrue(is_like_other_letter(drawn("bar", seed=5), (56.0, 69.0), [(*bar, 0.85)]))
+        self.assertFalse(is_like_other_letter(drawn("square", seed=5), CUT, [(*bar, 0.85)]))
 
 
 if __name__ == "__main__":

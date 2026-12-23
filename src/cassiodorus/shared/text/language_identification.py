@@ -38,37 +38,21 @@ FUNCTION_WORDS: dict[str, frozenset[str]] = {lang: frozenset(words.split()) for 
     "he": "של את על לא הוא כי אשר עם זה גם אל כל היה או אם בין לו מן",
 }.items()}
 
-_TOKEN = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?", re.UNICODE)
-_OLD_FORMS = str.maketrans({"ſ": "s", "ş": "ș", "ţ": "ț", "Ş": "Ș", "Ţ": "Ț"})
+_TOKEN_PATTERN = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?", re.UNICODE)
+_OLD_LETTER_FORMS = str.maketrans({"ſ": "s", "ş": "ș", "ţ": "ț", "Ş": "Ș", "Ţ": "Ț"})
 
 
-def _plain_greek(word: str) -> str:
-    """Polytonic and monotonic Greek compared without accents and breathings."""
-    if not any("\u0370" <= c <= "\u03ff" or "\u1f00" <= c <= "\u1fff" for c in word):
-        return word
-    stripped = "".join(c for c in unicodedata.normalize("NFD", word) if not unicodedata.combining(c))
-    return unicodedata.normalize("NFC", stripped)
+_LANGUAGES_PER_WORD = Counter(w for fw in FUNCTION_WORDS.values() for w in fw)  # how many languages list each word
 
 
-def tokens(text: str) -> list[str]:
-    text = unicodedata.normalize("NFC", text).translate(_OLD_FORMS)
-    return [_plain_greek(t.lower()) for t in _TOKEN.findall(text)]
+_LANGUAGE_FAMILIES = ({"es", "ca", "pt", "it", "fr", "la"}, {"da", "sv"}, {"ru", "uk"}, {"cs", "pl"}, {"de", "nl"})
 
 
-_SHARED = Counter(w for fw in FUNCTION_WORDS.values() for w in fw)  # how many languages list each word
-
-
-def function_word_rates(text: str) -> dict[str, float]:
-    """Language -> share of the text's words that are its function words, each weighted 1/(languages listing it).
-
-    The weighting keeps words common to many languages ("de", "a", "in") from deciding between relatives.
-    """
-    words = tokens(text)
-    if not words:
-        return {lang: 0.0 for lang in FUNCTION_WORDS}
-    counts = Counter(words)
-    return {lang: sum(n / _SHARED[w] for w, n in counts.items() if w in fw) / len(words)
-            for lang, fw in FUNCTION_WORDS.items()}
+MIN_SECOND_LANGUAGE_SHARE = 0.6  # a second language counts when its rate is at least this share of the first's
+MIN_FUNCTION_WORD_RATE = 0.05  # below this the text is not read as any listed language...
+# ...unless MIN_DISTINCT_LETTER_SHARE of its letters are ones only that language uses
+DISTINCT_LETTERS = {"vi": frozenset("ơưđạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ")}
+MIN_DISTINCT_LETTER_SHARE = 0.03
 
 
 @dataclass(frozen=True)
@@ -78,38 +62,55 @@ class LanguageGuess:
     words: int
 
 
-_FAMILIES = ({"es", "ca", "pt", "it", "fr", "la"}, {"da", "sv"}, {"ru", "uk"}, {"cs", "pl"}, {"de", "nl"})
+def identify_language(text: str) -> LanguageGuess:
+    rates = measure_function_word_rates(text)
+    ranked = sorted(rates.items(), key=lambda kv: kv[1], reverse=True)
+    top_language, top_rate = ranked[0]
+    word_count = len(split_into_tokens(text))
+    if top_rate < MIN_FUNCTION_WORD_RATE:
+        # verse and lists have few function words; some languages show in their letters anyway
+        by_letters = _identify_by_letters(text)
+        return LanguageGuess((by_letters,) if by_letters else (), top_rate, word_count)
+    second_languages = [lang for lang, r in ranked[1:2] if r >= MIN_SECOND_LANGUAGE_SHARE * top_rate
+                        and not _is_related(lang, top_language)]
+    return LanguageGuess((top_language, *second_languages), top_rate, word_count)
 
 
-def _related(a: str, b: str) -> bool:
-    """Close relatives share many function words; one of them scoring high does not mean the text mixes them."""
-    return any(a in f and b in f for f in _FAMILIES)
+def measure_function_word_rates(text: str) -> dict[str, float]:
+    """Language -> share of the text's words that are its function words, each weighted 1/(languages listing it).
+
+    The weighting keeps words common to many languages ("de", "a", "in") from deciding between relatives.
+    """
+    words = split_into_tokens(text)
+    if not words:
+        return {lang: 0.0 for lang in FUNCTION_WORDS}
+    counts = Counter(words)
+    return {lang: sum(n / _LANGUAGES_PER_WORD[w] for w, n in counts.items() if w in fw) / len(words)
+            for lang, fw in FUNCTION_WORDS.items()}
 
 
-SECOND_LANGUAGE = 0.6  # a second language counts when its rate is at least this share of the first's
-MIN_RATE = 0.05  # below this the text is not read as any listed language...
-# ...unless DISTINCT_SHARE of its letters are ones only that language uses
-DISTINCT_LETTERS = {"vi": frozenset("ơưđạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ")}
-DISTINCT_SHARE = 0.03
+def split_into_tokens(text: str) -> list[str]:
+    text = unicodedata.normalize("NFC", text).translate(_OLD_LETTER_FORMS)
+    return [_strip_greek_accents(t.lower()) for t in _TOKEN_PATTERN.findall(text)]
 
 
-def _by_letters(text: str) -> str | None:
+def _identify_by_letters(text: str) -> str | None:
     """A language that letters found nowhere else give away (DISTINCT_LETTERS), or None."""
     letters = [c for c in text.lower() if c.isalpha()]
-    for lang, distinct in DISTINCT_LETTERS.items():
-        if letters and sum(c in distinct for c in letters) >= DISTINCT_SHARE * len(letters):
-            return lang
+    for language, distinct in DISTINCT_LETTERS.items():
+        if letters and sum(c in distinct for c in letters) >= MIN_DISTINCT_LETTER_SHARE * len(letters):
+            return language
     return None
 
 
-def identify(text: str) -> LanguageGuess:
-    rates = function_word_rates(text)
-    ranked = sorted(rates.items(), key=lambda kv: kv[1], reverse=True)
-    top_lang, top = ranked[0]
-    n = len(tokens(text))
-    if top < MIN_RATE:
-        # verse and lists have few function words; some languages show in their letters anyway
-        by_letters = _by_letters(text)
-        return LanguageGuess((by_letters,) if by_letters else (), top, n)
-    second = [lang for lang, r in ranked[1:2] if r >= SECOND_LANGUAGE * top and not _related(lang, top_lang)]
-    return LanguageGuess((top_lang, *second), top, n)
+def _strip_greek_accents(word: str) -> str:
+    """Polytonic and monotonic Greek compared without accents and breathings."""
+    if not any("\u0370" <= c <= "\u03ff" or "\u1f00" <= c <= "\u1fff" for c in word):
+        return word
+    stripped = "".join(c for c in unicodedata.normalize("NFD", word) if not unicodedata.combining(c))
+    return unicodedata.normalize("NFC", stripped)
+
+
+def _is_related(a: str, b: str) -> bool:
+    """Close relatives share many function words; one of them scoring high does not mean the text mixes them."""
+    return any(a in f and b in f for f in _LANGUAGE_FAMILIES)

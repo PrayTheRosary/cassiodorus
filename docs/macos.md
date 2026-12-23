@@ -10,7 +10,7 @@ uv sync        # builds tesserocr against Homebrew's libtesseract
 
 Homebrew keeps Tesseract's script models (`Latin`, `Fraktur`, ...) in `share/tessdata/script/`, while
 the code asks for them by bare name, as Ubuntu's packages install them. Make one flat folder of links
-in `models/tessdata_flat`; `shared/core/repository_paths.py` (`SYSTEM_TESSDATA`) uses it when Ubuntu's folder is
+in `models/tessdata_flat`; `shared/core/repository_paths.py` (`SYSTEM_TESSDATA_FOLDER`) uses it when Ubuntu's folder is
 not there:
 
 ```

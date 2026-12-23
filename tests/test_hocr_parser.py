@@ -1,6 +1,6 @@
 import unittest
 
-from cassiodorus.shared.engines.hocr_parser import parse_hocr, within
+from cassiodorus.shared.engines.hocr_parser import parse_hocr, clip_blocks
 from cassiodorus.shared.model import Box, Glyph, Line, RegionType, Word
 
 
@@ -15,7 +15,7 @@ class WithinTest(unittest.TestCase):
         words = [_word("|", 92, 10), _word("Wort", 96, 80), _word("Ende", 340, 64)]
         blocks = [(Box(92, 20, 312, 30), RegionType.TEXT, [Line("l", Box(92, 20, 312, 30), words, None)]),
                   (Box(90, 60, 9, 30), RegionType.TEXT, [Line("m", Box(90, 60, 9, 30), [_word("i", 90, 9)], None)])]
-        (box, _, lines), = within(blocks, Box(100, 0, 300, 200))
+        (box, _, lines), = clip_blocks(blocks, Box(100, 0, 300, 200))
         self.assertEqual(box, Box(100, 20, 300, 30))
         self.assertEqual([w.text for w in lines[0].words], ["Wort", "Ende"])
         for b in [lines[0].box] + [x.box for w in lines[0].words for x in (w, *w.glyphs)]:

@@ -8,7 +8,7 @@ import numpy as np
 
 from cassiodorus.shared.model import Box, Line, Word
 from cassiodorus.stages.first_read.unread_ink import LooseInk
-from cassiodorus.stages.first_read.misread_lines import reread
+from cassiodorus.stages.first_read.misread_lines import reread_line
 
 LH = 40.0  # line heights; a usual letter is 16 pixels wide
 
@@ -31,7 +31,7 @@ def _line(*words: tuple[str, int, int, float]) -> Line:
 class MisreadTest(unittest.TestCase):
     def read(self, line: Line, text: str, ink: np.ndarray, others: tuple[str, ...] = (), confidence: float = 0.98):
         loose = LooseInk(ink, [w.box for w in line.words])
-        return reread(line, text, [confidence] * len(text), others, loose, LH)
+        return reread_line(line, text, [confidence] * len(text), others, loose, LH)
 
     def test_a_garbled_line_gets_the_second_reading_on_its_ink(self):
         ink = _printed(("Festa", 100), ("Januarum", 200))

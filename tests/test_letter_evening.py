@@ -3,9 +3,20 @@
 import math
 import unittest
 
-from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, TextStyle, Word, alternate
-from cassiodorus.stages.font_loop.letter_evening import even_letters, share_bodies
-from cassiodorus.stages.font_loop.font_builder import _broken_script
+from cassiodorus.shared.model import (
+    Book,
+    Box,
+    Line,
+    Page,
+    PageImages,
+    Region,
+    RegionType,
+    TextStyle,
+    Word,
+    to_alternate_character,
+)
+from cassiodorus.stages.font_loop.letter_evening import even_out_letters, share_bodies
+from cassiodorus.stages.font_loop.font_builder import _is_mostly_fraktur
 
 CAPITAL, SHORT, TALL, FIGURE = 700, 450, 730, 660
 K = 0.5523  # a quarter circle's control points
@@ -50,12 +61,12 @@ def good_type() -> dict[str, list]:
 class EvenTest(unittest.TestCase):
     def test_good_type_stays_as_it_is(self):
         letters = good_type()
-        self.assertLess(farthest(letters, even_letters(letters)), 0.5)
+        self.assertLess(farthest(letters, even_out_letters(letters)), 0.5)
 
     def test_feet_stand_on_the_baseline_and_tops_are_one_height(self):
         letters = good_type() | {"H": serifed(14, CAPITAL + 9), "I": serifed(-11, CAPITAL - 12),
                                  "n": serifed(9, SHORT + 8)}
-        even = even_letters(letters)
+        even = even_out_letters(letters)
         for k, top in (("H", CAPITAL), ("I", CAPITAL), ("n", SHORT)):
             self.assertAlmostEqual(ends(even[k])[0], 0, delta=0.5)
             self.assertAlmostEqual(ends(even[k])[1], top, delta=0.5)
@@ -64,24 +75,24 @@ class EvenTest(unittest.TestCase):
         top = serifed(0, CAPITAL)[0][2:]
         lumps = [("L", (x, 10 if n % 2 else -10)) for n, x in enumerate(range(-120, 121, 30))]
         lumpy = [("M", (-150, 0)), *lumps, ("L", (150, 0)), *top]
-        foot = ends(even_letters(good_type() | {"H": [lumpy]})["H"])[0]
+        foot = ends(even_out_letters(good_type() | {"H": [lumpy]})["H"])[0]
         self.assertGreater(foot, -9)  # not set down as far as a round, whose place is 14 below
 
     def test_a_second_shape_and_an_accented_letter_stand_with_the_others(self):
         accented = serifed(12, SHORT) + [[("M", (0, 520)), ("L", (60, 600)), ("L", (20, 520))]]
-        even = even_letters(good_type() | {alternate("H"): serifed(13, CAPITAL), "í": accented,
-                                           "fi": serifed(-10, TALL)})
-        for k in (alternate("H"), "í", "fi"):
+        even = even_out_letters(good_type() | {to_alternate_character("H"): serifed(13, CAPITAL), "í": accented,
+                                               "fi": serifed(-10, TALL)})
+        for k in (to_alternate_character("H"), "í", "fi"):
             self.assertAlmostEqual(ends(even[k])[0], 0, delta=0.5)
 
     def test_rounds_reach_past_the_feet_even_if_the_books_stop_short(self):
-        even = even_letters(good_type() | {c: ring(6, CAPITAL - 5) for c in "CGOS"})
+        even = even_out_letters(good_type() | {c: ring(6, CAPITAL - 5) for c in "CGOS"})
         low, high = ends(even["O"])
         self.assertTrue(-22 <= low <= -5 and CAPITAL + 5 <= high <= CAPITAL + 22, (low, high))
 
     def test_a_letter_that_leans_is_set_upright(self):
         letters = good_type() | {"H": serifed(0, CAPITAL, lean=1.5)}
-        stem = [p for c in even_letters(letters)["H"][0] for p in c[1:]][3:5]
+        stem = [p for c in even_out_letters(letters)["H"][0] for p in c[1:]][3:5]
         self.assertAlmostEqual(stem[0][0], stem[1][0], delta=1.5)
 
     def test_an_italic_keeps_its_slant(self):
@@ -89,17 +100,17 @@ class EvenTest(unittest.TestCase):
         letters = {k: [[(c[0], *((x + slant * y, y) for x, y in c[1:])) for c in contour] for contour in v]
                    for k, v in good_type().items()}
         letters["H"] = serifed(0, CAPITAL, lean=2)  # nearly upright, unlike the others: that is no fault in an italic
-        self.assertLess(farthest(letters, even_letters(letters), 0), 0.5)
+        self.assertLess(farthest(letters, even_out_letters(letters), 0), 0.5)
 
     def test_a_letter_far_off_and_a_stop_keep_their_places(self):
         letters = good_type() | {"T": serifed(80, CAPITAL), ".": ring(20, 120, 100)}
-        even = even_letters(letters)
+        even = even_out_letters(letters)
         self.assertAlmostEqual(ends(even["T"])[0], 80, delta=0.5)
         self.assertEqual(ends(even["."]), (20, 120))
 
     def test_nothing_to_make_even(self):
-        self.assertEqual(even_letters({}), {})
-        self.assertEqual(even_letters({"a": []}), {"a": []})
+        self.assertEqual(even_out_letters({}), {})
+        self.assertEqual(even_out_letters({"a": []}), {"a": []})
 
 
 class AccentTest(unittest.TestCase):
@@ -135,9 +146,9 @@ class FrakturTest(unittest.TestCase):
             line = Line("l", box, [Word("x", box, script=s, style_id="s0") for s in scripts])
             page = Page(0, 100, 100, 300, PageImages("m", "c"), regions=[Region("r", RegionType.TEXT, box, [line])])
             return Book("b", "b.pdf", "0", pages=[page])
-        self.assertTrue(_broken_script(book(["Latf", "Latf", None]), TextStyle("s0")))
-        self.assertFalse(_broken_script(book(["Latf", None, None]), TextStyle("s0")))
-        self.assertFalse(_broken_script(book(["Latf"]), TextStyle("s1")))
+        self.assertTrue(_is_mostly_fraktur(book(["Latf", "Latf", None]), TextStyle("s0")))
+        self.assertFalse(_is_mostly_fraktur(book(["Latf", None, None]), TextStyle("s0")))
+        self.assertFalse(_is_mostly_fraktur(book(["Latf"]), TextStyle("s1")))
 
 
 if __name__ == "__main__":

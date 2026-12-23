@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 
 from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.first_read.doubtful_blocks import is_text, settle
+from cassiodorus.stages.first_read.doubtful_blocks import is_text, settle_doubtful_blocks
 
 BOX = Box(0, 0, 100, 20)
 
@@ -38,7 +38,7 @@ class DoubtfulTest(unittest.TestCase):
         book = Book("t", "t.pdf", "", pages=[page])
         doubtful = {"a": _region("Dominica post Pentecosten", 0.5, "a"),
                     "b": _region("Dvmjnjca pqst Pcntccqstcn", 0.5, "b")}
-        got, kept = settle(book, doubtful, [])
+        got, kept = settle_doubtful_blocks(book, doubtful, [])
         self.assertEqual(kept, {"a"})
         self.assertEqual([bool(r.fallback_reason) for r in got.pages[0].regions], [False, False, True])
 

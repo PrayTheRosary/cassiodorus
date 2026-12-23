@@ -14,42 +14,42 @@ import tempfile
 from functools import lru_cache
 from pathlib import Path
 
-from cassiodorus.shared.core.repository_paths import MODELS as REPO_MODELS, SYSTEM_TESSDATA as TESSDATA
+from cassiodorus.shared.core.repository_paths import MODELS_FOLDER as REPO_MODELS, SYSTEM_TESSDATA_FOLDER as TESSDATA
 
-LEXICONS = REPO_MODELS / "lexicons"
-WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
-HISTORIC = str.maketrans({"ſ": "s", "ꝛ": "r"})  # printed forms the modern lists spell otherwise
+LEXICONS_DIR = REPO_MODELS / "lexicons"
+WORD_PATTERN = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
+HISTORIC_LETTER_FORMS = str.maketrans({"ſ": "s", "ꝛ": "r"})  # printed forms the modern lists spell otherwise
 
 
-def _extract(code: str, dest: Path) -> None:
-    model = TESSDATA / f"{code}.traineddata"
-    with tempfile.TemporaryDirectory() as tmp:
-        prefix = Path(tmp) / f"{code}."
-        subprocess.run(["combine_tessdata", "-u", str(model), str(prefix)], capture_output=True, check=True)
-        out = Path(tmp) / "words.txt"
-        subprocess.run(["dawg2wordlist", f"{prefix}lstm-unicharset", f"{prefix}lstm-word-dawg", str(out)],
-                       capture_output=True, check=True)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(out.read_text())
+def count_known_words(text: str, lexicons: list[frozenset[str]]) -> tuple[int, int]:
+    """(words found in any of the lexicons, words) for a piece of text."""
+    found = split_into_words(text)
+    return sum(1 for w in found if any(w in lex for lex in lexicons)), len(found)
+
+
+def split_into_words(text: str) -> list[str]:
+    """Words of two or more letters, lower-cased, historic letter forms modernised."""
+    return [w for w in WORD_PATTERN.findall(text.translate(HISTORIC_LETTER_FORMS).lower()) if len(w) >= 2]
 
 
 @lru_cache(maxsize=None)
-def lexicon(code: str) -> frozenset[str]:
+def load_lexicon(code: str) -> frozenset[str]:
     """Words of one Tesseract language model (e.g. "deu"), lower-cased; empty if the model is missing."""
-    path = LEXICONS / f"{code}.txt"
+    path = LEXICONS_DIR / f"{code}.txt"
     if not path.exists():
         if not (TESSDATA / f"{code}.traineddata").exists():
             return frozenset()
-        _extract(code, path)
+        _extract_lexicon(code, path)
     return frozenset(w.lower() for w in path.read_text().split())
 
 
-def words(text: str) -> list[str]:
-    """Words of two or more letters, lower-cased, historic letter forms modernised."""
-    return [w for w in WORD.findall(text.translate(HISTORIC).lower()) if len(w) >= 2]
-
-
-def known(text: str, lexicons: list[frozenset[str]]) -> tuple[int, int]:
-    """(words found in any of the lexicons, words) for a piece of text."""
-    found = words(text)
-    return sum(1 for w in found if any(w in lex for lex in lexicons)), len(found)
+def _extract_lexicon(code: str, lexicon_path: Path) -> None:
+    model_path = TESSDATA / f"{code}.traineddata"
+    with tempfile.TemporaryDirectory() as temp_dir:
+        prefix = Path(temp_dir) / f"{code}."
+        subprocess.run(["combine_tessdata", "-u", str(model_path), str(prefix)], capture_output=True, check=True)
+        words_path = Path(temp_dir) / "words.txt"
+        subprocess.run(["dawg2wordlist", f"{prefix}lstm-unicharset", f"{prefix}lstm-word-dawg", str(words_path)],
+                       capture_output=True, check=True)
+        lexicon_path.parent.mkdir(parents=True, exist_ok=True)
+        lexicon_path.write_text(words_path.read_text())

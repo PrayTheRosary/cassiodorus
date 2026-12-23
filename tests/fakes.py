@@ -33,7 +33,7 @@ class FakeExtractor:
     def extract(self, pdf: Path, workspace: Workspace) -> list[ExtractedPage]:
         out = []
         for i in range(self.pages):
-            p = workspace.page_dir(i) / "master.png"
+            p = workspace.make_page_folder(i) / "master.png"
             p.write_bytes(b"not really an image")
             out.append(ExtractedPage(p, 2400, 3600, 400.0))
         return out
@@ -42,7 +42,7 @@ class FakeExtractor:
 class FakeLayout:
     name, kind = "fake-layout", BackendKind.LOCAL
 
-    def available(self) -> bool:
+    def is_available(self) -> bool:
         return True
 
     def analyze(self, page: Page, workspace: Workspace) -> list[Region]:
@@ -67,7 +67,7 @@ class FakeRecognizer:
         self.calls = 0
         self.reread_calls: list[tuple[str, list[str]]] = []
 
-    def available(self) -> bool:
+    def is_available(self) -> bool:
         return True
 
     def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead:

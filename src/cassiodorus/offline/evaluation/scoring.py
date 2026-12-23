@@ -4,7 +4,7 @@ Two scores per page:
 - strict: NFC code points, whitespace collapsed. Every difference from the transcription counts.
 - adjusted: both sides first pass through `adjust`, which removes differences that are transcription
   conventions rather than reading errors (see ADJUSTMENTS), and small capitals written as capitals on
-  one side and in mixed case on the other count as the same (`small_caps`). This is the score
+  one side and in mixed case on the other count as the same (`match_small_caps`). This is the score
   "perfect" is measured on.
 
 Pure Python. Edit distance uses the bit-parallel algorithm of Myers (1999), with Python integers as
@@ -17,40 +17,6 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
-
-
-def levenshtein(a: Sequence, b: Sequence) -> int:
-    """Edit distance (insert, delete, substitute; each costs 1) between two sequences of hashables."""
-    if len(a) < len(b):
-        a, b = b, a
-    m = len(b)
-    if m == 0:
-        return len(a)
-    peq: dict = {}
-    for i, y in enumerate(b):
-        peq[y] = peq.get(y, 0) | (1 << i)
-    mask = (1 << m) - 1
-    high = 1 << (m - 1)
-    pv, mv, score = mask, 0, m
-    for x in a:
-        eq = peq.get(x, 0)
-        xv = eq | mv
-        xh = (((eq & pv) + pv) ^ pv) | eq
-        ph = mv | (~(xh | pv) & mask)
-        mh = pv & xh
-        if ph & high:
-            score += 1
-        elif mh & high:
-            score -= 1
-        ph = ((ph << 1) | 1) & mask
-        mh = (mh << 1) & mask
-        pv = mh | (~(xv | ph) & mask)
-        mv = ph & xv
-    return score
-
-
-def _strict(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFC", text).split())
 
 
 # Transcription conventions that differ between gold sources and are not reading errors.
@@ -85,26 +51,10 @@ ADJUSTMENTS: list[tuple[str, re.Pattern, str]] = [
     ("any run of whitespace", re.compile(r"\s+"), " "),
 ]
 
-_LIGATURES = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"})
+_LIGATURE_SPELLINGS = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"})
 
 
-def adjust(text: str) -> str:
-    """Remove transcription-convention differences (see ADJUSTMENTS); keep spelling, case and letters."""
-    text = unicodedata.normalize("NFC", text).translate(_LIGATURES)
-    for _what, pattern, replacement in ADJUSTMENTS:
-        text = pattern.sub(replacement, text)
-    return unicodedata.normalize("NFC", text).strip()
-
-
-def cer(reference: str, hypothesis: str) -> float:
-    """Strict character error rate over NFC code points, whitespace collapsed."""
-    ref, hyp = _strict(reference), _strict(hypothesis)
-    return levenshtein(ref, hyp) / max(len(ref), 1)
-
-
-def wer(reference: str, hypothesis: str) -> float:
-    ref, hyp = _strict(reference).split(), _strict(hypothesis).split()
-    return levenshtein(ref, hyp) / max(len(ref), 1)
+_WORD_PATTERN = re.compile(r"[^\W\d_]{2,}")
 
 
 @dataclass
@@ -133,30 +83,83 @@ class PageScore:
         return self.errors == 0
 
 
-_WORD = re.compile(r"[^\W\d_]{2,}")
+def sum_scores(scores: list[PageScore]) -> PageScore:
+    return PageScore(*(sum(getattr(s, f) for s in scores) for f in
+                       ("chars", "errors", "strict_chars", "strict_errors", "words", "word_errors")))
 
 
-def small_caps(reference: str, hypothesis: str) -> tuple[str, str]:
-    """Words in capitals on one side and in mixed case on the other, with the same letters, are taken
-    as small capitals transcribed two ways (KNOWLES / Knowles): both sides get the mixed-case form.
-    A word is matched against the other side's words anywhere on the page."""
-    def forms(text: str) -> dict[str, str]:
-        return {w.casefold(): w for w in _WORD.findall(text) if not w.isupper()}
+def compute_cer(reference: str, hypothesis: str) -> float:
+    """Strict character error rate over NFC code points, whitespace collapsed."""
+    strict_reference, strict_hypothesis = _normalize_strict(reference), _normalize_strict(hypothesis)
+    return measure_edit_distance(strict_reference, strict_hypothesis) / max(len(strict_reference), 1)
 
-    def recase(text: str, other: dict[str, str]) -> str:
-        return _WORD.sub(lambda m: other.get(m.group().casefold(), m.group()) if m.group().isupper() else m.group(),
-                         text)
 
-    return recase(reference, forms(hypothesis)), recase(hypothesis, forms(reference))
+def compute_wer(reference: str, hypothesis: str) -> float:
+    reference_words, hypothesis_words = _normalize_strict(reference).split(), _normalize_strict(hypothesis).split()
+    return measure_edit_distance(reference_words, hypothesis_words) / max(len(reference_words), 1)
 
 
 def score_page(reference: str, hypothesis: str) -> PageScore:
-    ref_s, hyp_s = _strict(reference), _strict(hypothesis)
-    ref_a, hyp_a = (adjust(t) for t in small_caps(reference, hypothesis))
-    return PageScore(len(ref_a), levenshtein(ref_a, hyp_a), len(ref_s), levenshtein(ref_s, hyp_s),
-                     len(ref_a.split()), levenshtein(ref_a.split(), hyp_a.split()))
+    strict_reference, strict_hypothesis = _normalize_strict(reference), _normalize_strict(hypothesis)
+    adjusted_reference, adjusted_hypothesis = (adjust(t) for t in match_small_caps(reference, hypothesis))
+    return PageScore(len(adjusted_reference), measure_edit_distance(adjusted_reference, adjusted_hypothesis),
+                     len(strict_reference), measure_edit_distance(strict_reference, strict_hypothesis),
+                     len(adjusted_reference.split()), measure_edit_distance(adjusted_reference.split(),
+                                                                            adjusted_hypothesis.split()))
 
 
-def total(scores: list[PageScore]) -> PageScore:
-    return PageScore(*(sum(getattr(s, f) for s in scores) for f in
-                       ("chars", "errors", "strict_chars", "strict_errors", "words", "word_errors")))
+def adjust(text: str) -> str:
+    """Remove transcription-convention differences (see ADJUSTMENTS); keep spelling, case and letters."""
+    text = unicodedata.normalize("NFC", text).translate(_LIGATURE_SPELLINGS)
+    for _what, pattern, replacement in ADJUSTMENTS:
+        text = pattern.sub(replacement, text)
+    return unicodedata.normalize("NFC", text).strip()
+
+
+def match_small_caps(reference: str, hypothesis: str) -> tuple[str, str]:
+    """Words in capitals on one side and in mixed case on the other, with the same letters, are taken
+    as small capitals transcribed two ways (KNOWLES / Knowles): both sides get the mixed-case form.
+    A word is matched against the other side's words anywhere on the page."""
+    def collect_mixed_case(text: str) -> dict[str, str]:
+        return {w.casefold(): w for w in _WORD_PATTERN.findall(text) if not w.isupper()}
+
+    def recase(text: str, mixed_case_words: dict[str, str]) -> str:
+        return _WORD_PATTERN.sub(lambda m: mixed_case_words.get(m.group().casefold(), m.group())
+                                 if m.group().isupper() else m.group(),
+                                 text)
+
+    return recase(reference, collect_mixed_case(hypothesis)), recase(hypothesis, collect_mixed_case(reference))
+
+
+def measure_edit_distance(a: Sequence, b: Sequence) -> int:
+    """Edit distance (insert, delete, substitute; each costs 1) between two sequences of hashables."""
+    if len(a) < len(b):
+        a, b = b, a
+    m = len(b)
+    if m == 0:
+        return len(a)
+    peq: dict = {}
+    for i, y in enumerate(b):
+        peq[y] = peq.get(y, 0) | (1 << i)
+    mask = (1 << m) - 1
+    high = 1 << (m - 1)
+    pv, mv, score = mask, 0, m
+    for x in a:
+        eq = peq.get(x, 0)
+        xv = eq | mv
+        xh = (((eq & pv) + pv) ^ pv) | eq
+        ph = mv | (~(xh | pv) & mask)
+        mh = pv & xh
+        if ph & high:
+            score += 1
+        elif mh & high:
+            score -= 1
+        ph = ((ph << 1) | 1) & mask
+        mh = (mh << 1) & mask
+        pv = mh | (~(xv | ph) & mask)
+        mv = ph & xv
+    return score
+
+
+def _normalize_strict(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", text).split())

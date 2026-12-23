@@ -22,15 +22,15 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-CAT = HERE / "catalog"
-OUT = HERE / "milestone1.csv"
+CORPUS_DIR = Path(__file__).resolve().parent
+CATALOG_DIR = CORPUS_DIR / "catalog"
+BOOK_LIST_FILE = CORPUS_DIR / "milestone1.csv"
 
-MIN_PAGES, MAX_PAGES = 16, 1200
-MAX_PAGES_DICT = 3000  # dictionaries and encyclopedia volumes run long
+MIN_BOOK_PAGES, MAX_BOOK_PAGES = 16, 1200
+MAX_DICTIONARY_PAGES = 3000  # dictionaries and encyclopedia volumes run long
 
 # (stratum, role, quota). Quotas are upper bounds: small sources contribute what they have.
-QUOTAS = {
+STRATUM_QUOTAS = {
     # core: Latin script, Antiqua
     "en": ("core", 40), "fr": ("core", 25), "it": ("core", 20), "es": ("core", 20), "pt": ("core", 15),
     "ca": ("core", 10), "pl": ("core", 20), "cs": ("core", 12), "sv": ("core", 10), "da": ("core", 10),
@@ -45,153 +45,166 @@ QUOTAS = {
     "math": ("design-check", 8), "chant": ("design-check", 3), "music": ("design-check", 20),
 }
 
-MATH = re.compile(r"mathemat|mathémat|matemat|математ|geometr|géométr|algebr|algèbre|calcul|arithm|"
-                  r"mechanic|mécanique|mechanik|physic|physique|physik", re.I)
+MATH_KEYWORDS_PATTERN = re.compile(r"mathemat|mathémat|matemat|математ|geometr|géométr|algebr|algèbre|calcul|arithm|"
+                                   r"mechanic|mécanique|mechanik|physic|physique|physik", re.I)
 
-DICT = re.compile(r"dictionar|dictionnaire|dizionario|diccionario|dicionário|diccionari|wörterbuch|worterbuch|"
-                  r"lexikon|lexicon|lexique|glossar|vocabular|encyclop|enzyklop|enciclop|encyklop|"
-                  r"słownik|slownik|slovník|szótár|ordbog|ordbok|woordenboek|dicționar|dictionar|từ điển|"
-                  r"konversations|conversations-lexikon", re.I)
+DICTIONARY_KEYWORDS_PATTERN = re.compile(
+    r"dictionar|dictionnaire|dizionario|diccionario|dicionário|diccionari|wörterbuch|worterbuch|"
+    r"lexikon|lexicon|lexique|glossar|vocabular|encyclop|enzyklop|enciclop|encyklop|"
+    r"słownik|slownik|slovník|szótár|ordbog|ordbok|woordenboek|dicționar|dictionar|từ điển|"
+    r"konversations|conversations-lexikon",
+    re.I,
+)
 
-FIELDS = ["role", "stratum", "split", "source", "tier", "year", "language", "script", "typeface", "title",
-          "author", "pages", "bytes", "format", "url", "scan_url", "notes"]
-
-
-def h(s: str) -> int:
-    return int(hashlib.sha256(s.encode()).hexdigest()[:12], 16)
-
-
-def work_key(r: dict) -> str:
-    """Same work across volumes/editions: author + start of title. Keeps a series in one split."""
-    title = re.sub(r"[^\w]+", " ", r["title"].lower()).strip()
-    return f"{r['source']}|{r['author'].lower()[:20]}|{title[:30]}"
+BOOK_LIST_COLUMNS = ["role", "stratum", "split", "source", "tier", "year", "language", "script", "typeface", "title",
+                     "author", "pages", "bytes", "format", "url", "scan_url", "notes"]
 
 
-def split_of(key: str) -> str:
-    x = h("split:" + key) % 100
-    return "test" if x < 15 else "dev" if x < 30 else "train"
+def main() -> None:
+    pools = collect_candidates()
+    rows = []
+    for stratum, (role, quota) in STRATUM_QUOTAS.items():
+        chosen = pick_books(pools.get(stratum, []), quota, stratum)
+        for row in chosen:
+            rows.append(dict(row, role=role, stratum=stratum, split=assign_split(build_work_key(row))))
+        print(f"{stratum:14} {role:12} {len(chosen):3}/{quota:<3} from {len(pools.get(stratum, [])):5} candidates "
+              f"({Counter(r['tier'] for r in chosen)})", file=sys.stderr)
+    with BOOK_LIST_FILE.open("w", newline="") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=BOOK_LIST_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+    total_bytes = sum(int(r["bytes"]) for r in rows if r["bytes"].isdigit())
+    print(f"{len(rows)} books -> {BOOK_LIST_FILE}; known scan size {total_bytes / 1e9:.1f} GB; "
+          f"splits {Counter(r['split'] for r in rows)}", file=sys.stderr)
 
 
-def read(name: str) -> list[dict]:
-    p = CAT / name
-    return list(csv.DictReader(p.open())) if p.exists() else []
-
-
-def pages_ok(n: str, max_pages: int = MAX_PAGES) -> bool:
-    try:
-        return MIN_PAGES <= int(n) <= max_pages
-    except ValueError:
-        return True  # unknown page count: keep
-
-
-def candidates() -> dict[str, list[dict]]:
+def collect_candidates() -> dict[str, list[dict]]:
     pools: dict[str, list[dict]] = defaultdict(list)
-    better_scan = {r["url"]: r["scan_url"] for r in csv.DictReader((HERE / "scans.csv").open())}
+    better_scan_urls = {r["url"]: r["scan_url"] for r in csv.DictReader((CORPUS_DIR / "scans.csv").open())}
 
-    for path in sorted(CAT.glob("wikisource-*.csv")):
-        for r in csv.DictReader(path.open()):
-            is_dict = (r["script"] == "Latn" and bool(DICT.search(r["title"] + " " + r["categories"]))
-                       and (not r["pages"].isdigit() or int(r["pages"]) >= 100))
-            if not pages_ok(r["pages"], MAX_PAGES_DICT if is_dict else MAX_PAGES):
+    for path in sorted(CATALOG_DIR.glob("wikisource-*.csv")):
+        for entry in csv.DictReader(path.open()):
+            is_dictionary = (entry["script"] == "Latn"
+                             and bool(DICTIONARY_KEYWORDS_PATTERN.search(entry["title"] + " " + entry["categories"]))
+                             and (not entry["pages"].isdigit() or int(entry["pages"]) >= 100))
+            if not has_allowed_page_count(entry["pages"], MAX_DICTIONARY_PAGES if is_dictionary else MAX_BOOK_PAGES):
                 continue
-            wiki = r["wiki"]
-            fmt = "djvu" if "djvu" in r["mime"] else "pdf" if "pdf" in r["mime"] else r["mime"]
+            wiki = entry["wiki"]
+            scan_format = "djvu" if "djvu" in entry["mime"] else "pdf" if "pdf" in entry["mime"] else entry["mime"]
             notes = []
-            if wiki == "ro" and int(r["year"]) <= 1862:
+            if wiki == "ro" and int(entry["year"]) <= 1862:
                 notes.append("may use the Romanian transitional alphabet (mixed Cyrillic/Latin)")
-            if fmt == "djvu":
+            if scan_format == "djvu":
                 notes.append("DjVu scan: convert to PDF; JB2 compression may merge look-alike glyphs")
-            row = {"source": "wikisource", "tier": r["tier"], "year": r["year"], "language": wiki,
-                   "script": r["script"], "typeface": "", "title": r["title"], "author": r["author"],
-                   "pages": r["pages"], "bytes": r["bytes"], "format": fmt, "url": r["url"],
-                   "scan_url": r["scan_url"], "notes": "; ".join(notes)}
-            if is_dict:
+            row = {"source": "wikisource", "tier": entry["tier"], "year": entry["year"], "language": wiki,
+                   "script": entry["script"], "typeface": "", "title": entry["title"], "author": entry["author"],
+                   "pages": entry["pages"], "bytes": entry["bytes"], "format": scan_format, "url": entry["url"],
+                   "scan_url": entry["scan_url"], "notes": "; ".join(notes)}
+            if is_dictionary:
                 pools["dictionaries"].append(row)
                 continue
-            if MATH.search(r["title"] + " " + r["categories"]):
+            if MATH_KEYWORDS_PATTERN.search(entry["title"] + " " + entry["categories"]):
                 pools["math"].append(dict(row, notes=(row["notes"] + "; " if row["notes"] else "") + "math keyword match: verify it contains formulas"))
                 continue
             stratum = "de-wikisource" if wiki == "de" else wiki
             pools[stratum].append(row)
 
-    for r in read("dta.csv"):
-        is_dict = bool(DICT.search(r["title"])) and int(r["images"] or 0) >= 100
-        if r["typeface"].startswith("Handschrift") or not pages_ok(r["images"], MAX_PAGES_DICT if is_dict else MAX_PAGES):
+    for entry in read_catalog("dta.csv"):
+        is_dictionary = bool(DICTIONARY_KEYWORDS_PATTERN.search(entry["title"])) and int(entry["images"] or 0) >= 100
+        if (entry["typeface"].startswith("Handschrift") or not has_allowed_page_count(entry["images"],
+                                                                                      MAX_DICTIONARY_PAGES
+                                                                                      if is_dictionary
+                                                                                      else MAX_BOOK_PAGES)):
             continue
-        stratum = "dictionaries" if is_dict else "de-fraktur" if r["typeface"].startswith("Fraktur") else "de-antiqua" if r["typeface"].startswith("Antiqua") else None
+        stratum = ("dictionaries" if is_dictionary else "de-fraktur"
+                   if entry["typeface"].startswith("Fraktur") else "de-antiqua"
+                   if entry["typeface"].startswith("Antiqua") else None)
         if stratum is None:
             continue
-        pools[stratum].append({"source": "dta", "tier": "gold", "year": r["year"], "language": "de", "script": "Latn",
-                               "typeface": r["typeface"], "title": r["title"], "author": r["author"],
-                               "pages": r["images"], "bytes": "", "format": "page images", "url": r["url"],
-                               "scan_url": better_scan.get(r["url"], ""),
-                               "notes": f"{r['transcription']}; {r['genre'] or 'genre n/a'}"})
+        pools[stratum].append({"source": "dta", "tier": "gold", "year": entry["year"], "language": "de",
+                               "script": "Latn", "typeface": entry["typeface"], "title": entry["title"],
+                               "author": entry["author"], "pages": entry["images"], "bytes": "",
+                               "format": "page images", "url": entry["url"],
+                               "scan_url": better_scan_urls.get(entry["url"], ""),
+                               "notes": f"{entry['transcription']}; {entry['genre'] or 'genre n/a'}"})
 
-    for r in read("heocr.csv"):
-        stratum = "he-talmud" if r["id"] == "vilna-romm-talmud" else "he-pointed" if r["pointed"] else "he"
-        notes = r["notes"] + (f"; vowel points: {r['pointed']}" if r["pointed"] else "")
-        pools[stratum].append({"source": "heocr", "tier": r["tier"], "year": r["year"], "language": "he", "script": "Hebr",
-                               "typeface": "", "title": r["title"], "author": r["author"], "pages": r["pages"],
-                               "bytes": "", "format": "pdf", "url": r["url"], "scan_url": r["scan_url"], "notes": notes})
+    for entry in read_catalog("heocr.csv"):
+        stratum = "he-talmud" if entry["id"] == "vilna-romm-talmud" else "he-pointed" if entry["pointed"] else "he"
+        notes = entry["notes"] + (f"; vowel points: {entry['pointed']}" if entry["pointed"] else "")
+        pools[stratum].append({"source": "heocr", "tier": entry["tier"], "year": entry["year"], "language": "he",
+                               "script": "Hebr", "typeface": "", "title": entry["title"], "author": entry["author"],
+                               "pages": entry["pages"], "bytes": "", "format": "pdf", "url": entry["url"],
+                               "scan_url": entry["scan_url"], "notes": notes})
 
-    for r in read("gregobase.csv"):
-        pools["chant"].append({"source": "gregobase", "tier": "gold", "year": r["year"], "language": "la",
-                               "script": "Latn", "typeface": "", "title": r["title"], "author": r["editor"],
-                               "pages": "", "bytes": "", "format": "scan to locate", "url": r["url"],
-                               "scan_url": "", "notes": f"{r['chants_transcribed']} chants transcribed in GABC"})
+    for entry in read_catalog("gregobase.csv"):
+        pools["chant"].append({"source": "gregobase", "tier": "gold", "year": entry["year"], "language": "la",
+                               "script": "Latn", "typeface": "", "title": entry["title"], "author": entry["editor"],
+                               "pages": "", "bytes": "", "format": "scan to locate", "url": entry["url"],
+                               "scan_url": "", "notes": f"{entry['chants_transcribed']} chants transcribed in GABC"})
 
-    for r in read("openscore-lieder.csv"):
-        title = r["path"].replace("_", " ").replace("/", " / ")
-        pools["music"].append({"source": "openscore-lieder", "tier": "gold", "year": "", "language": r["language"].lower(),
-                               "script": "Latn", "typeface": "", "title": title, "author": r["path"].split("/")[0].replace("_", " "),
-                               "pages": "", "bytes": "", "format": "IMSLP scan", "url": r["imslp"],
+    for entry in read_catalog("openscore-lieder.csv"):
+        title = entry["path"].replace("_", " ").replace("/", " / ")
+        pools["music"].append({"source": "openscore-lieder", "tier": "gold", "year": "",
+                               "language": entry["language"].lower(),
+                               "script": "Latn", "typeface": "", "title": title,
+                               "author": entry["path"].split("/")[0].replace("_", " "),
+                               "pages": "", "bytes": "", "format": "IMSLP scan", "url": entry["imslp"],
                                "scan_url": "", "notes": "MusicXML/MuseScore transcription"})
     return pools
 
 
-def pick(pool: list[dict], quota: int, stratum: str) -> list[dict]:
+def has_allowed_page_count(page_count: str, max_pages: int = MAX_BOOK_PAGES) -> bool:
+    try:
+        return MIN_BOOK_PAGES <= int(page_count) <= max_pages
+    except ValueError:
+        return True  # unknown page count: keep
+
+
+def read_catalog(name: str) -> list[dict]:
+    path = CATALOG_DIR / name
+    return list(csv.DictReader(path.open())) if path.exists() else []
+
+
+def pick_books(pool: list[dict], quota: int, stratum: str) -> list[dict]:
     """Gold before gold-B; within a tier, rotate across decades; ties broken by a stable hash."""
-    out: list[dict] = []
+    picked: list[dict] = []
     for tier in ("gold", "gold-B"):
         rows = [r for r in pool if r["tier"] == tier]
         if stratum == "chant":  # biggest transcription sets first
             rows.sort(key=lambda r: -int(r["notes"].split()[0]))
-            out += rows
+            picked += rows
             continue
         by_decade: dict[str, list[dict]] = defaultdict(list)  # dictionaries rotate by language instead
-        for r in sorted(rows, key=lambda r: h(stratum + r["url"])):
-            key = r["language"] if stratum == "dictionaries" else (r["year"] or "????")[:3]
-            by_decade[key].append(r)
-        seen = {work_key(r) for r in out}
-        while any(by_decade.values()) and len(out) < quota:
-            for d in sorted(by_decade):
-                while by_decade[d] and len(out) < quota:
-                    r = by_decade[d].pop(0)
-                    if work_key(r) not in seen:  # one volume per work
-                        seen.add(work_key(r))
-                        out.append(r)
+        for row in sorted(rows, key=lambda r: hash_text(stratum + r["url"])):
+            key = row["language"] if stratum == "dictionaries" else (row["year"] or "????")[:3]
+            by_decade[key].append(row)
+        seen_works = {build_work_key(r) for r in picked}
+        while any(by_decade.values()) and len(picked) < quota:
+            for decade in sorted(by_decade):
+                while by_decade[decade] and len(picked) < quota:
+                    row = by_decade[decade].pop(0)
+                    if build_work_key(row) not in seen_works:  # one volume per work
+                        seen_works.add(build_work_key(row))
+                        picked.append(row)
                         break
-        if len(out) >= quota:
+        if len(picked) >= quota:
             break
-    return out[:quota]
+    return picked[:quota]
 
 
-def main() -> None:
-    pools = candidates()
-    rows = []
-    for stratum, (role, quota) in QUOTAS.items():
-        chosen = pick(pools.get(stratum, []), quota, stratum)
-        for r in chosen:
-            rows.append(dict(r, role=role, stratum=stratum, split=split_of(work_key(r))))
-        print(f"{stratum:14} {role:12} {len(chosen):3}/{quota:<3} from {len(pools.get(stratum, [])):5} candidates "
-              f"({Counter(r['tier'] for r in chosen)})", file=sys.stderr)
-    with OUT.open("w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS)
-        w.writeheader()
-        w.writerows(rows)
-    gb = sum(int(r["bytes"]) for r in rows if r["bytes"].isdigit())
-    print(f"{len(rows)} books -> {OUT}; known scan size {gb / 1e9:.1f} GB; "
-          f"splits {Counter(r['split'] for r in rows)}", file=sys.stderr)
+def build_work_key(row: dict) -> str:
+    """Same work across volumes/editions: author + start of title. Keeps a series in one split."""
+    title = re.sub(r"[^\w]+", " ", row["title"].lower()).strip()
+    return f"{row['source']}|{row['author'].lower()[:20]}|{title[:30]}"
+
+
+def assign_split(key: str) -> str:
+    bucket = hash_text("split:" + key) % 100
+    return "test" if bucket < 15 else "dev" if bucket < 30 else "train"
+
+
+def hash_text(s: str) -> int:
+    return int(hashlib.sha256(s.encode()).hexdigest()[:12], 16)
 
 
 if __name__ == "__main__":

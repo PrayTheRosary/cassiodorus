@@ -9,7 +9,7 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Page, PageImages, Rule
-from cassiodorus.stages.emit.rule_corrections import corrected
+from cassiodorus.stages.emit.rule_corrections import correct_rules
 
 DPI, WIDTH, HEIGHT = 360, 1200, 900  # five pixels in a point
 
@@ -31,7 +31,7 @@ class RuleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             cv2.imwrite(f"{folder}/0.png", cv2.resize(image, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA))
             book = Book("b", "b.pdf", "", pages=[page(found)])
-            out = corrected(book, Workspace(Path(folder)))
+            out = correct_rules(book, Workspace(Path(folder)))
         self.assertIs(book.pages[0].rules, found, "the book itself keeps what the scan shows")
         return sorted(out.pages[0].rules, key=lambda r: (r.upright, r.y0, r.x0))
 
@@ -86,7 +86,7 @@ class RuleTest(unittest.TestCase):
 
     def test_a_book_without_rules_is_left_alone(self):
         book = Book("b", "b.pdf", "", pages=[page([])])
-        self.assertIs(corrected(book, Workspace(Path("."))), book)
+        self.assertIs(correct_rules(book, Workspace(Path("."))), book)
 
 
 if __name__ == "__main__":

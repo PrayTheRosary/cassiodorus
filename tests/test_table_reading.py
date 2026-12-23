@@ -13,16 +13,18 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Ink, Line, Page, PageImages, Region, RegionType, Rule,
-                                      Table, Word, book_from_dict, book_to_dict)
-from cassiodorus.stages.emit.alto_xml import NS, page_to_alto
+                                      Table, Word, build_book_from_dict, convert_book_to_dict)
+from cassiodorus.stages.emit.alto_xml import ALTO_NAMESPACE, convert_page_to_alto
 from cassiodorus.stages.emit.table_csv import write_tables
-from cassiodorus.stages.emit.latex_page import book_to_latex
+from cassiodorus.stages.emit.latex_page import convert_book_to_latex
 from cassiodorus.stages.first_read.page_decoration import find_decoration
-from cassiodorus.stages.first_read.table_grid import (Grid, _are_aligned, _are_figures, _number_rows, _of_the_head, _rows,
-                                               _with_dashes, _without_crossed, _without_frame, _without_sparse,
-                                               find_tables, print_in, without_letters)
-from cassiodorus.stages.first_read.rule_measurement import printed_rules
-from cassiodorus.stages.first_read.table_reading import _parts, _short_rules, _with_dash, read_tables
+from cassiodorus.stages.first_read.table_grid import (Grid, _are_aligned, _check_figure_columns, _find_number_row_runs,
+                                                      _is_first_row_in_head, _find_rows,
+                                               _join_dash_columns, _join_crossed_columns, _drop_frame_sides,
+                                                      _join_sparse_columns,
+                                               find_tables, extract_print, drop_letter_stems)
+from cassiodorus.stages.first_read.rule_measurement import find_printed_rules
+from cassiodorus.stages.first_read.table_reading import _split_head, _find_short_rules, _merge_hyphens, read_tables
 from cassiodorus.stages.structure.page_furniture import mark_furniture
 from cassiodorus.stages.structure.reading_order import cut_apart, order_columns
 
@@ -69,7 +71,7 @@ def _draw(ruled: bool, rows: int = 5, top: int = 300) -> tuple[np.ndarray, list[
 
 def _rules(image: np.ndarray, lines: list[Line]) -> list[Rule]:
     found = find_decoration(image, SIZE, [], [])
-    return printed_rules(image < 128, found.rules, found.strokes, [], [ln.box for ln in lines], SIZE)[0]
+    return find_printed_rules(image < 128, found.rules, found.strokes, [], [ln.box for ln in lines], SIZE)[0]
 
 
 class _Reader:
@@ -91,7 +93,7 @@ class GridTest(unittest.TestCase):
     def test_a_ruled_table(self):
         image, lines = _draw(ruled=True)
         grid, = find_tables(image < 128, lines, [r.box for r in _rules(image, lines)], [], SIZE)
-        self.assertEqual((len(grid.columns), len(grid.rows), grid.ruled), (4, 5, True))
+        self.assertEqual((len(grid.columns), len(grid.rows), grid.is_ruled), (4, 5, True))
         self.assertTrue(355 <= grid.head <= 370, grid.head)
         for (a, b), (x0, x1) in zip(grid.columns, zip(XS, XS[1:])):
             self.assertTrue(abs(a - x0) <= 5 and abs(b - x1) <= 5, grid.columns)
@@ -99,7 +101,7 @@ class GridTest(unittest.TestCase):
     def test_a_table_without_rules(self):
         image, lines = _draw(ruled=False)
         grid, = find_tables(image < 128, lines, [], [], SIZE)
-        self.assertEqual((len(grid.columns), len(grid.rows), grid.ruled), (4, 5, False))
+        self.assertEqual((len(grid.columns), len(grid.rows), grid.is_ruled), (4, 5, False))
         self.assertTrue(grid.box.y < 320 < grid.head < 390, grid)
 
     def test_running_text_is_none(self):
@@ -121,19 +123,19 @@ class GridTest(unittest.TestCase):
             return [[x, round(100 + 50 * r), 60, 24] for r in rows]
 
         pieces = np.array(print_(100, list(range(6))) + print_(300, [0.5, 2.5, 4, 5]) + print_(500, list(range(6))))
-        self.assertEqual(len(_rows(pieces, [(80, 250), (250, 450), (450, 600)], SIZE)), 6)
+        self.assertEqual(len(_find_rows(pieces, [(80, 250), (250, 450), (450, 600)], SIZE)), 6)
 
     def test_a_range_is_one_entry(self):
         rows = [[(100, 60, 24), (300, 40, 24), (400, 24, 4), (440, 40, 24)] for _ in range(9)]
         rows[2][2:2] = [(392, 10, 24)]  # the last figure of a long number, over the cut
         pieces = np.array([[x, 100 + 50 * n + (24 - h) // 2, w, h] for n, row in enumerate(rows) for x, w, h in row])
-        self.assertEqual(_with_dashes([(80, 250), (250, 390), (390, 500)], pieces, SIZE), [(80, 250), (250, 500)])
+        self.assertEqual(_join_dash_columns([(80, 250), (250, 390), (390, 500)], pieces, SIZE), [(80, 250), (250, 500)])
 
     def test_a_first_row_without_a_name_is_the_heads(self):
         rows = [(100 + 50 * n, 124 + 50 * n) for n in range(6)]
         pieces = np.array([[100, a, 60, 24] for a, _ in rows[1:]] + [[300, a, 60, 24] for a, _ in rows])
-        self.assertTrue(_of_the_head(rows, pieces, (80, 250), SIZE))
-        self.assertFalse(_of_the_head(rows, np.vstack((pieces, [[100, 100, 60, 24]])), (80, 250), SIZE))
+        self.assertTrue(_is_first_row_in_head(rows, pieces, (80, 250), SIZE))
+        self.assertFalse(_is_first_row_in_head(rows, np.vstack((pieces, [[100, 100, 60, 24]])), (80, 250), SIZE))
 
     def _find(self, rows: list[tuple[str, ...]], xs: tuple[int, ...], pitch: int = 50) -> list[tuple[int, int]]:
         """Columns and rows of the tables found where these entries stand; "" leaves a place empty."""
@@ -168,7 +170,7 @@ class GridTest(unittest.TestCase):
         rows = [[_write(image, f"{n + 1}.", 100, 300 + 50 * n), _write(image, name, 150, 300 + 50 * n),
                  _write(image, str(107 + n), 800, 300 + 50 * n)]
                 for n, name in enumerate(("Hereford", "Devonrace", "Sussexrace", "Shorthorn"))]
-        self.assertEqual(_number_rows([ln for row in rows for ln in row], SIZE), [])
+        self.assertEqual(_find_number_row_runs([ln for row in rows for ln in row], SIZE), [])
 
     def test_notes_whose_words_stand_under_each_other_are_none(self):
         rows = [("Kaufbuch", "21", "1777", "176"), ("Kaufbuch", "22", "1787", "161"), ("Kaufbuch", "23", "1793", "288"),
@@ -195,13 +197,13 @@ class GridTest(unittest.TestCase):
         for last, found in (("1549", True), ("Mm.", False)):
             run = [[Line("l", Box(0, 0, 9, 9), [Word(t, Box(x, 100 + 50 * n, 60, 24), 0.9) for t, x in (
                 ("Keppel", 10), ("Dayaken", 110), (last, 210))])] for n in range(3)]
-            self.assertEqual(_are_figures(run, columns), (False, found))
+            self.assertEqual(_check_figure_columns(run, columns), (False, found))
 
     def test_columns_that_words_run_through_are_one(self):
         lines = [Line(f"l{n}", Box(0, 0, 9, 9), [Word("Abteil", Box(60, 100 + 50 * n, 80, 24), 0.9)]) for n in range(2)]
         columns = [(0, 40), (40, 100), (100, 300)]
-        self.assertEqual(_without_crossed(columns, lines, SIZE), [(0, 40), (40, 300)])
-        self.assertEqual(_without_crossed(columns, lines[:1], SIZE), columns)  # one entry may be long
+        self.assertEqual(_join_crossed_columns(columns, lines, SIZE), [(0, 40), (40, 300)])
+        self.assertEqual(_join_crossed_columns(columns, lines[:1], SIZE), columns)  # one entry may be long
 
     def test_a_few_words_beside_a_column_belong_to_it(self):
         def pieces(x: int) -> np.ndarray:
@@ -209,16 +211,16 @@ class GridTest(unittest.TestCase):
             return np.array(full + [(x, 100, 40, 24, 500)])
 
         columns = [(0, 60), (60, 350), (350, 500)]
-        self.assertEqual(_without_sparse(columns, pieces(60), SIZE), [(0, 350), (350, 500)])
-        self.assertEqual(_without_sparse(columns, pieces(320), SIZE), [(0, 60), (60, 500)])
-        self.assertEqual(_without_sparse(columns, pieces(200), SIZE), columns)  # a remark of its own
+        self.assertEqual(_join_sparse_columns(columns, pieces(60), SIZE), [(0, 350), (350, 500)])
+        self.assertEqual(_join_sparse_columns(columns, pieces(320), SIZE), [(0, 60), (60, 500)])
+        self.assertEqual(_join_sparse_columns(columns, pieces(200), SIZE), columns)  # a remark of its own
 
     def test_a_head_with_a_speck_read_as_a_number_is_no_row(self):
         image = np.full((1200, 1000), 255, np.uint8)
         head = [_write(image, t, x, 300) for t, x in (("Pabst", 100), ("Hartmann", 350), ("9", 560), ("Dollond", 700))]
         rows = [[_write(image, t, x, 350 + 50 * n) for t, x in (("Prima", 100), ("8.5", 400), ("9.5", 700))]
                 for n in range(4)]
-        run, = _number_rows(head + [ln for row in rows for ln in row], SIZE)
+        run, = _find_number_row_runs(head + [ln for row in rows for ln in row], SIZE)
         self.assertEqual(run, rows)
 
     def test_ditto_marks_stand_where_they_like(self):
@@ -247,18 +249,19 @@ class GridTest(unittest.TestCase):
         image, lines = _draw(True)
         sides = [Box(20, 40, 4, 1130), Box(970, 40, 4, 1130)]
         inner = [Box(x, 300, 3, 320) for x in XS[1:-1]]
-        self.assertEqual(_without_frame(sides + inner, lines), inner)
-        self.assertEqual(_without_frame([replace(s, h=300) for s in sides], lines), [replace(s, h=300) for s in sides])
+        self.assertEqual(_drop_frame_sides(sides + inner, lines), inner)
+        self.assertEqual(_drop_frame_sides([replace(s, h=300) for s in sides], lines),
+                         [replace(s, h=300) for s in sides])
         for b in sides:
             image[b.y:b.bottom, b.x:b.right] = 0
         grids = find_tables(image < 128, lines, [r.box for r in _rules(image, lines)], [], SIZE)
-        self.assertEqual([(g.ruled, len(g.columns), len(g.rows)) for g in grids], [(True, 4, 5)])
+        self.assertEqual([(g.is_ruled, len(g.columns), len(g.rows)) for g in grids], [(True, 4, 5)])
 
     def test_the_stems_of_letters_are_no_rules(self):
         lines = [Line(f"l{n}", Box(100, 100 + 40 * n, 90, 40), [Word("Maji", Box(100, 100 + 40 * n, 90, 40), 0.9)])
                  for n in range(3)]
         stem, rule, level = Box(150, 100, 3, 120), Box(200, 100, 3, 120), Box(100, 110, 90, 3)
-        self.assertEqual(without_letters([stem, rule, level], lines), [rule, level])
+        self.assertEqual(drop_letter_stems([stem, rule, level], lines), [rule, level])
 
     def test_two_tables_under_one_rule(self):
         image = np.full((1000, 1400), 255, np.uint8)
@@ -273,7 +276,7 @@ class GridTest(unittest.TestCase):
         image[146:150, 100:1300] = image[800:804, 100:1300] = 0
         image[150:800, 690:700] = 0
         grids = find_tables(image < 128, lines, [r.box for r in _rules(image, lines)], [], SIZE)
-        self.assertEqual([(g.ruled, len(g.rows)) for g in grids], [(True, 12)] * 2)
+        self.assertEqual([(g.is_ruled, len(g.rows)) for g in grids], [(True, 12)] * 2)
         self.assertLessEqual(grids[0].box.right, grids[1].box.x)
 
     def test_frames_and_drawings_are_none(self):
@@ -285,7 +288,7 @@ class GridTest(unittest.TestCase):
         frame = image.copy()
         frame[300:620, 372:375] = 0  # a second line close beside one of the table's, and print between the two
         frame[400:425, 383:391] = frame[500:525, 383:391] = 0
-        self.assertFalse(any(g.ruled for g in find_tables(frame < 128, lines, rules, [], SIZE)))
+        self.assertFalse(any(g.is_ruled for g in find_tables(frame < 128, lines, rules, [], SIZE)))
 
     def test_a_picture_of_a_table_is_none(self):
         image, lines = _draw(ruled=True)
@@ -297,7 +300,7 @@ class GridTest(unittest.TestCase):
         ink[50:75, 20:40] = ink[69:75, 46:52] = True  # a letter and its full stop
         ink[69:75, 120:126] = ink[69:75, 180:186] = True  # a leader, close above the letters of the next line
         ink[85:110, 130:176] = True
-        _, pieces, entry, leader = print_in(ink, Box(0, 0, 600, 200), [], [], SIZE)
+        _, pieces, entry, leader = extract_print(ink, Box(0, 0, 600, 200), [], [], SIZE)
         self.assertEqual(sorted(pieces[leader, 0].tolist()), [120, 180])
         self.assertEqual(sorted(pieces[entry, 0].tolist()), [20, 46, 130])
 
@@ -326,7 +329,7 @@ class ReadTest(unittest.TestCase):
 
     def test_two_hyphens_are_a_dash(self):
         glyphs = [Glyph(c, Box(10 * i, 0, 8, 20), 0.9) for i, c in enumerate("9--10")]
-        word = _with_dash(Word("9--10", Box(0, 0, 48, 20), 0.9, glyphs=glyphs))
+        word = _merge_hyphens(Word("9--10", Box(0, 0, 48, 20), 0.9, glyphs=glyphs))
         self.assertEqual((word.text, word.glyphs[1].box), ("9—10", Box(10, 0, 18, 20)))
 
     def test_the_text_around_stays_in_order(self):
@@ -341,7 +344,7 @@ class ReadTest(unittest.TestCase):
 
     def test_a_head_is_cut_where_its_rules_run(self):
         area = Box(0, 0, 400, 100)
-        parts = _parts(area, [Box(100, 0, 3, 100), Box(250, 50, 3, 50)], [Box(102, 49, 298, 3)], SIZE)
+        parts = _split_head(area, [Box(100, 0, 3, 100), Box(250, 50, 3, 50)], [Box(102, 49, 298, 3)], SIZE)
         self.assertEqual(sorted((b.x, b.y, b.w, b.h) for b in parts),
                          [(0, 0, 102, 100), (102, 0, 298, 50), (102, 50, 150, 50), (252, 50, 148, 50)])
 
@@ -352,7 +355,7 @@ class ReadTest(unittest.TestCase):
         ink[180:183, 103:400] = ink[180:260, 250:253] = True  # under a heading over two columns
         ink[140:215, 450:453] = True  # stems of large letters in two rows
         grid = Grid(Box(0, 100, 500, 400), [(0, 100), (103, 250), (253, 500)], [(260, 500)], 260, [], True)
-        found = {(b.x, b.y, b.w, b.h) for b in _short_rules(ink, grid, [], SIZE)}
+        found = {(b.x, b.y, b.w, b.h) for b in _find_short_rules(ink, grid, [], SIZE)}
         self.assertEqual({b for b in found if b[1] < 260}, {(100, 100, 3, 160), (100, 180, 300, 3), (250, 180, 3, 80)})
 
 
@@ -383,26 +386,26 @@ def _book(page: Page) -> Book:
 
 class SetTest(unittest.TestCase):
     def test_a_tabular_of_the_printed_size(self):
-        tex = book_to_latex(_book(_table_page()), Path("."))
+        tex = convert_book_to_latex(_book(_table_page()), Path("."))
         self.assertIn(r"\begin{tabular}{@{}E{144.00bp}U{-1.08bp}{2.16bp}E{72.00bp}@{}}", tex)
         self.assertIn(r"\multicolumn{2}{E{216.00bp}}", tex)
         self.assertEqual(tex.split(r"\begin{document}")[1].count(r"\celevel{"), 2)
         self.assertEqual(tex.count("\\Line("), 1)  # the rule elsewhere on the page is the page's
 
     def test_colored_rules(self):
-        tex = book_to_latex(_red_ruled(), Path("."))
+        tex = convert_book_to_latex(_red_ruled(), Path("."))
         self.assertIn(r"V{\color{red}}{-1.08bp}{2.16bp}", tex)
         self.assertEqual(tex.count(r"\celevelin{\color{red}}{0.00bp}{216.00bp}"), 2)
 
     def test_books_without_tables_load_nothing_for_them(self):
         page = _table_page()
         page = replace(page, regions=[replace(page.regions[0], table=None)])
-        self.assertNotIn("newcolumntype", book_to_latex(_book(page), Path(".")))
+        self.assertNotIn("newcolumntype", convert_book_to_latex(_book(page), Path(".")))
 
     @unittest.skipUnless(shutil.which("lualatex") and shutil.which("pdftoppm"), "lualatex or Poppler missing")
     def test_the_rules_stand_where_they_were_printed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "t.tex").write_text(book_to_latex(_red_ruled(), Path(".")), encoding="utf-8")
+            Path(tmp, "t.tex").write_text(convert_book_to_latex(_red_ruled(), Path(".")), encoding="utf-8")
             run = subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error", "t.tex"], cwd=tmp,
                                  capture_output=True, text=True, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout[-2000:])
@@ -419,11 +422,11 @@ class SetTest(unittest.TestCase):
         page = _table_page()
         late = Line("late", Box(300, 210, 50, 25), [Word("late", Box(300, 210, 50, 25), 1.0)])
         page.regions[0].lines.append(late)
-        self.assertIn("late", book_to_latex(_book(page), Path(".")))
+        self.assertIn("late", convert_book_to_latex(_book(page), Path(".")))
 
     def test_alto_has_a_block_for_each_entry(self):
-        root = page_to_alto(_book(_table_page()), _table_page()).getroot()
-        table, = root.iter(f"{{{NS}}}ComposedBlock")
+        root = convert_page_to_alto(_book(_table_page()), _table_page()).getroot()
+        table, = root.iter(f"{{{ALTO_NAMESPACE}}}ComposedBlock")
         self.assertEqual((table.get("TYPE"), len(table)), ("table", 5))
         self.assertEqual(table[4].get("ID"), "t-row2-column1")
 
@@ -438,7 +441,7 @@ class SetTest(unittest.TestCase):
 
     def test_the_layout_is_saved(self):
         book = _book(_table_page())
-        self.assertEqual(book_from_dict(book_to_dict(book)), book)
+        self.assertEqual(build_book_from_dict(convert_book_to_dict(book)), book)
 
 
 class StructureTest(unittest.TestCase):

@@ -31,7 +31,7 @@ tried; one wins only with a higher function-word rate and a higher mean word con
 Latin read (a garbled read of a Latin page can hit short Greek words). That choice picks the
 recognition model for the whole book (e.g.
 `deu+Latin_ce`, `Fraktur_ce4+frk`, `Latin_vi`). Our fine-tuned models are used when present in
-`models/tessdata_mixed` (`toolkit.FINE_TUNED`).
+`models/tessdata_mixed` (`toolkit.FINE_TUNED_MODELS_BY_SETTING`).
 
 Then [fête](https://zenodo.org/records/24602222), a transformer that sees the whole page, reads every line again, and its
 text is taken where it reads the same line (`--set second_reader=none` turns it off; docs/pipeline.md, stage 3).
@@ -91,7 +91,7 @@ uv run cassiodorus fetch-models
 (On macOS, set up Tesseract's model folder first: [docs/macos.md](docs/macos.md).) It downloads them and the tessdata_best models they sit beside (`Latin`, `Fraktur`, `deu`, `eng`, tag
 4.1.0), checks every checksum against `src/cassiodorus/offline/release/manifest.json`, and links the
 system's Tesseract language models (apt: `tesseract-ocr` and its language packs) into
-`models/tessdata_mixed/`. The pipeline uses our models whenever they are there (`toolkit.FINE_TUNED`),
+`models/tessdata_mixed/`. The pipeline uses our models whenever they are there (`toolkit.FINE_TUNED_MODELS_BY_SETTING`),
 and stock Tesseract otherwise. `cassiodorus pack-models --tag TAG` builds the files of a new release
 and rewrites the manifest.
 
@@ -153,7 +153,7 @@ OCR (`offline/training/training_lines.py`). `cassiodorus train-tess` fine-tunes 
 (`offline/training/train_tesseract.py`), optionally adding characters the base model lacks (`--extend`:
 Vietnamese letters, Romanian ĭ, long s in Antiqua, and signs such as §); lines holding an added
 character are repeated ten times in the training list. Wikisource train books are used through their
-page wikitext (`gold.wikitext_to_text`), DTA train books through a 60-page sample.
+page wikitext (`gold_text.convert_wikitext_to_text`), DTA train books through a 60-page sample.
 
 | Model | Base | Training lines | Used for | Dev effect |
 | --- | --- | --- | --- | --- |
@@ -162,7 +162,7 @@ page wikitext (`gold.wikitext_to_text`), DTA train books through a 60-page sampl
 | `Latin_ml` | Latin (best) + 41 letters | Wikisource lines, many languages | base for Latin_vi | mixed: no clear gain on clean Antiqua |
 | `Latin_vi` | Latin_ml + 10 letters | 7.9k from 13 Vietnamese books | Vietnamese books, alone (without vie) | Vietnamese 22.2% → 17.8% |
 
-The defaults are in `toolkit.FINE_TUNED` and `FINE_TUNED_MODES`.
+The defaults are in `toolkit.FINE_TUNED_MODELS_BY_SETTING` and `FINE_TUNED_MODES`.
 
 Kraken models can be fine-tuned with `ketos train` on the same lines (the `.png` / `.gt.txt` pairs),
 on the GPU: `catmus-ce1.mlmodel` is CATMuS Print Large fine-tuned on 55k Antiqua lines (validation
@@ -182,7 +182,7 @@ accuracy 97.2%).
 
 Body text (running text and footnotes) and page furniture (running headers, page numbers, catchwords,
 signature marks, verse and line numbers in the margin) are scored separately: gold sources record furniture inconsistently. A word split
-across a page break is counted where each part is printed (`bench.split_word_adjust`). We iterate on
+across a page break is counted where each part is printed (`benchmark.adjust_split_word`). We iterate on
 the dev split and score the test split only at checkpoints.
 
 ## Layout
@@ -201,8 +201,8 @@ the dev split and score the test split only at checkpoints.
 | `src/cassiodorus/stages/font_loop/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts), the glyph clusterer and corrector (`glyph_clusters.py`), the font builder (`font_builder.py` over `average_shapes.py`, `letter_outlines.py`, `font_file.py`), the word check (`word_check.py`), the move of every line to its ink (`line_placing.py`) and signs told by their shape (`accent_marks.py`, `versicles.py`) |
 | `src/cassiodorus/stages/structure/` | Stage 5 rules: reading order (torn lines, columns that go on past a figure, side notes) and page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
 | `src/cassiodorus/stages/assets/` | Stage 6: crops of figures and of regions kept as images |
-| `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX: text as justified boxes of plain text (`latex_blocks.py`), its tables, and the fonts fitted to it (`faces.py`), the tables as CSV, the check that no ink is missing, quality report |
-| `src/cassiodorus/toolkit.py` | Tool slots (`Toolkit`), their interfaces, `default_toolkit` (the approved tools) and `open_resources` |
+| `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX: text as justified boxes of plain text (`latex_blocks.py`), its tables, and the fonts fitted to it (`latex_fonts.py`), the tables as CSV, the check that no ink is missing, quality report |
+| `src/cassiodorus/toolkit.py` | Tool slots (`Toolkit`), their interfaces, `build_default_toolkit` (the approved tools) and `open_resources` |
 | `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the typeset pages' ink against the scan, rebuilt fonts against reference fonts and on simulated bad scans of known fonts (`font_simulation.py`), the benchmark runner |
 | `src/cassiodorus/offline/training/` | Training lines from gold pages; Tesseract fine-tuning |
 | `corpus/` | Catalog, selection and download scripts for the gold-standard corpus |

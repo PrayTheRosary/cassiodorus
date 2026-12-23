@@ -16,21 +16,15 @@ from pathlib import Path
 from typing import Any
 
 
-@functools.lru_cache(maxsize=None)
-def _file_hash(path: Path, size: int, changed: int) -> str:
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()[:12]
-
-
-def _held(tool: Any) -> list[Any]:
-    """The tool and the tools and settings it holds."""
-    if isinstance(tool, (list, tuple)):
-        return [x for item in tool for x in _held(item)]
-    if isinstance(tool, functools.partial):
-        return [tool.func]
-    if is_dataclass(tool) and not isinstance(tool, type):
-        return [tool, *(x for f in fields(tool) for x in _held(getattr(tool, f.name)))]
-    return [tool]
+def hash_model_files(tool: Any) -> str:
+    """Contents of the model files the tool may read."""
+    paths = {p.resolve() for x in _list_held_tools(tool) if hasattr(x, "model_files") for p in x.model_files()
+             if p.exists()}
+    file_hashes = []
+    for path in sorted(paths):
+        stat = path.stat()
+        file_hashes.append(f"{path.name}={_hash_file(path, stat.st_size, stat.st_mtime_ns)}")
+    return hashlib.sha256(",".join(file_hashes).encode()).hexdigest()[:12] if file_hashes else "-"
 
 
 def describe(tool: Any) -> str:
@@ -55,17 +49,24 @@ def describe(tool: Any) -> str:
     return name
 
 
-def tool_modules(tool: Any) -> set[str]:
+def find_tool_modules(tool: Any) -> set[str]:
     """The cassiodorus modules the tool and the tools it holds are written in."""
-    names = {getattr(x, "__module__", None) or type(x).__module__ for x in _held(tool) if x is not None}
+    names = {getattr(x, "__module__", None) or type(x).__module__ for x in _list_held_tools(tool) if x is not None}
     return {n for n in names if n.startswith("cassiodorus.")}
 
 
-def model_hashes(tool: Any) -> str:
-    """Contents of the model files the tool may read."""
-    paths = {p.resolve() for x in _held(tool) if hasattr(x, "model_files") for p in x.model_files() if p.exists()}
-    out = []
-    for path in sorted(paths):
-        stat = path.stat()
-        out.append(f"{path.name}={_file_hash(path, stat.st_size, stat.st_mtime_ns)}")
-    return hashlib.sha256(",".join(out).encode()).hexdigest()[:12] if out else "-"
+def _list_held_tools(tool: Any) -> list[Any]:
+    """The tool and the tools and settings it holds."""
+    if isinstance(tool, (list, tuple)):
+        return [x for item in tool for x in _list_held_tools(item)]
+    if isinstance(tool, functools.partial):
+        return [tool.func]
+    if is_dataclass(tool) and not isinstance(tool, type):
+        return [tool, *(x for f in fields(tool) for x in _list_held_tools(getattr(tool, f.name)))]
+    return [tool]
+
+
+@functools.lru_cache(maxsize=None)
+def _hash_file(path: Path, size: int, modified_ns: int) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()[:12]

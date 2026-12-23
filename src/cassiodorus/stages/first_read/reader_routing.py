@@ -16,14 +16,14 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.engine_interfaces import Judge, RegionRead, Recognizer
 from cassiodorus.shared.model import Page, Region, RegionType, Word
 
-_ORDER = {BackendKind.LOCAL: 0, BackendKind.GPU: 1, BackendKind.API: 2}
+_BACKEND_ORDER = {BackendKind.LOCAL: 0, BackendKind.GPU: 1, BackendKind.API: 2}
 
 
 @dataclass
 class RoutedRead:
     read: RegionRead
     tried: list[str]
-    judged: bool
+    is_judged: bool
 
 
 @dataclass
@@ -33,65 +33,66 @@ class RoutedWords:
     tried: list[str]
 
 
-def _mean_confidence(words: list[Word]) -> float:
-    return sum(w.confidence for w in words) / len(words) if words else 0.0
-
-
 class Router:
     def __init__(self, recognizers: list[Recognizer], profile: Profile, judge: Judge | None = None):
         self.recognizers = recognizers
         self.profile = profile
         self.judge = judge
 
-    def candidates(self, region: Region, script: str | None = None) -> list[Recognizer]:
+    def list_candidates(self, region: Region, script: str | None = None) -> list[Recognizer]:
         """Recognizers allowed by the profile that read this region type in `script` (default: the region's)."""
-        wanted = script or region.script
+        wanted_script = script or region.script
         region_type = region.type if script is None else RegionType.TEXT
-        ok = [r for r in self.recognizers
-              if r.kind in self.profile.allowed
-              and region_type in r.region_types
-              and (not r.scripts or wanted is None or wanted in r.scripts)
-              and r.available()]
-        return sorted(ok, key=lambda r: _ORDER[r.kind])
+        allowed = [r for r in self.recognizers
+                   if r.kind in self.profile.allowed
+                   and region_type in r.region_types
+                   and (not r.scripts or wanted_script is None or wanted_script in r.scripts)
+                   and r.is_available()]
+        return sorted(allowed, key=lambda r: _BACKEND_ORDER[r.kind])
 
-    def reads_script(self, backend: str, script: str) -> bool:
+    def can_read_script(self, backend: str, script: str) -> bool:
         """Whether the named backend reads `script`; unknown backends and script-agnostic ones count as yes."""
-        rec = next((r for r in self.recognizers if r.name == backend), None)
-        return rec is None or not rec.scripts or script in rec.scripts
+        recognizer = next((r for r in self.recognizers if r.name == backend), None)
+        return recognizer is None or not recognizer.scripts or script in recognizer.scripts
 
-    def read(self, page: Page, region: Region, workspace: Workspace, at_least: float | None = None) -> RoutedRead | None:
-        """The best answer, or None when its confidence is under at_least (default: the fallback threshold)."""
+    def read(self, page: Page, region: Region, workspace: Workspace,
+             min_confidence: float | None = None) -> RoutedRead | None:
+        """The best answer, or None when its confidence is under min_confidence (default: the fallback threshold)."""
         reads: list[RegionRead] = []
         tried: list[str] = []
-        for rec in self.candidates(region):
-            tried.append(rec.name)
-            reads.append(rec.recognize(page, region, workspace))
+        for recognizer in self.list_candidates(region):
+            tried.append(recognizer.name)
+            reads.append(recognizer.recognize(page, region, workspace))
             if max(r.confidence for r in reads) >= self.profile.escalate_below:
                 break
         if not reads:
             return None
-        judged = self.judge is not None and len(reads) > 1
-        if judged:
+        is_judged = self.judge is not None and len(reads) > 1
+        if is_judged:
             best = max(reads, key=lambda r: self.judge.score(page, region, r, workspace))
         else:
             best = max(reads, key=lambda r: r.confidence)
-        if best.confidence < (self.profile.fallback_below if at_least is None else at_least):
+        if best.confidence < (self.profile.fallback_below if min_confidence is None else min_confidence):
             return None
-        return RoutedRead(best, tried, judged)
+        return RoutedRead(best, tried, is_judged)
 
     def reread(self, page: Page, region: Region, words: list[Word], script: str,
                workspace: Workspace) -> RoutedWords | None:
         """Read words again in `script`, escalating like read(); None when no allowed backend reads it well."""
         best: RoutedWords | None = None
         tried: list[str] = []
-        for rec in self.candidates(region, script):
-            tried.append(rec.name)
-            got = rec.reread(page, region, words, script, workspace)
-            if best is None or _mean_confidence(got) > _mean_confidence(best.words):
-                best = RoutedWords(got, rec.name, tried)
-            if _mean_confidence(got) >= self.profile.escalate_below:
+        for recognizer in self.list_candidates(region, script):
+            tried.append(recognizer.name)
+            new_words = recognizer.reread(page, region, words, script, workspace)
+            if best is None or _average_confidence(new_words) > _average_confidence(best.words):
+                best = RoutedWords(new_words, recognizer.name, tried)
+            if _average_confidence(new_words) >= self.profile.escalate_below:
                 break
-        if best is None or _mean_confidence(best.words) < self.profile.fallback_below:
+        if best is None or _average_confidence(best.words) < self.profile.fallback_below:
             return None
         best.tried = tried
         return best
+
+
+def _average_confidence(words: list[Word]) -> float:
+    return sum(w.confidence for w in words) / len(words) if words else 0.0

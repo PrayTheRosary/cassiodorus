@@ -13,7 +13,7 @@ from pathlib import Path
 
 from cassiodorus.stages.assets.assets_stage import crop_images
 from cassiodorus.shared.core.run_profiles import Profile
-from cassiodorus.shared.core.stage_runner import Run, RunEnv, StageOutcome
+from cassiodorus.shared.core.stage_runner import Run, RunEnvironment, StageOutcome
 from cassiodorus.shared.core.workspace import create_workspace
 from cassiodorus.stages.emit.emit_stage import write_outputs
 from cassiodorus.stages.ingest.ingest_stage import extract_pages
@@ -31,13 +31,13 @@ STAGES = (extract_pages, clean_pages, find_regions, read_text, rebuild_fonts, ma
 
 
 def run_pipeline(source: Path, work_dir: Path, profile: Profile, tools: Toolkit,
-                 first: int = 0, last: int = len(STAGES) - 1, force: bool = False,
+                 first_stage: int = 0, last_stage: int = len(STAGES) - 1, force: bool = False,
                  workers: int = 1) -> list[StageOutcome]:
     """Run stages first..last on `source` in `work_dir`; `workers` pages at once in page-by-page stages."""
-    ws = create_workspace(work_dir, source)
+    workspace = create_workspace(work_dir, source)
     log.info("book %s, work folder %s, profile %s, %d page workers", source.name, work_dir, profile.name, workers)
-    env = RunEnv(ws, profile, tools, workers)
-    run = Run(ws, first, last, force)
+    env = RunEnvironment(workspace, profile, tools, workers)
+    run = Run(workspace, first_stage, last_stage, force)
     book = extract_pages(run.start(), env)
     book = clean_pages(book, env)
     book = find_regions(book, env)

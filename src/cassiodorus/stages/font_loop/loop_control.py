@@ -15,9 +15,9 @@ Each pass:
 5. re-set every line in the rebuilt fonts and compare it with the scan;
 6. correct glyphs whose image disagrees with their label (e.g. a cluster member that matches 'e' better).
 
-After the last pass, letters get the accents that the readers do not know (accent_marks.py), versicle signs are told from
-capitals (versicles.py) and the fonts are built. The doubtful words are set in the finished fonts and held against the
-scan, each beside the other readings the book makes likely (WordChecker, word_check.py). Then every line is, and the
+After the last pass, letters get the accents that the readers do not know (accent_marks.py), versicle signs are told
+from capitals (versicles.py) and the fonts are built. The doubtful words are set in the finished fonts and held against
+the scan, each beside the other readings the book makes likely (WordChecker, word_check.py). Then every line is, and the
 letters of words that were cut in the wrong place move to their ink (line_placing.py).
 
 Stopping: a pass that changed a word's style or script is always followed by another. Otherwise the loop
@@ -56,14 +56,14 @@ class LabelPolicy:
 
 
 @dataclass
-class Labels:
+class LabelChanges:
     styles: list[TextStyle]
     restyled: int  # words (or parts of words) whose style changed this pass
     rescripted: list[WordRef]  # words whose script changed this pass: they are read again
 
 
 class BoundaryLabeler(Protocol):
-    def assign(self, book: Book, fonts: list[Font], policy: LabelPolicy, workspace: Workspace) -> Labels:
+    def assign(self, book: Book, fonts: list[Font], policy: LabelPolicy, workspace: Workspace) -> LabelChanges:
         """Decide each word's style and script; set Word.style_id, Word.script, and Glyph.style_id for
         changes inside a word.
 
@@ -84,7 +84,7 @@ class ClusterChanges:
     set_aside: int = 0  # outliers kept out of every prototype
 
     @property
-    def changed(self) -> int:
+    def change_count(self) -> int:
         return self.moved + self.split + self.merged + self.recut
 
 
@@ -140,7 +140,7 @@ class FontLoopParts:
     corrector: Corrector
     fonts_each_pass: bool = True  # whether a part reads the fonts of the pass before; if none does, they are
     # built once, after the last pass: a book's fonts take minutes
-    unknown: tuple[LetterReader, ...] = ()  # run once, before the last fonts are built
+    letter_readers: tuple[LetterReader, ...] = ()  # run once, before the last fonts are built
     words: WordChecker | None = None  # run once, on the last fonts
     places: Callable[[Book, list[Font], Workspace], Placement] | None = None  # moves letters to their ink, in the last
     # fonts
@@ -149,7 +149,7 @@ class FontLoopParts:
 
 
 @dataclass
-class PassStats:
+class PassStatistics:
     iteration: int
     styles: int
     restyled: int
@@ -160,22 +160,17 @@ class PassStats:
     corrections: int
 
     @property
-    def relabelled(self) -> int:
+    def relabeled_count(self) -> int:
         return self.restyled + self.rescripted
 
 
 @dataclass
 class LoopReport:
-    passes: list[PassStats] = field(default_factory=list)
+    passes: list[PassStatistics] = field(default_factory=list)
     stopped_because: str = ""
     letters_learned: int = 0  # by the readers of letters that were not known, after the last pass
     words_changed: int = 0  # by the word check, after that
     placement: Placement = field(default_factory=Placement)  # the move to their ink, after that
-
-
-def _text_lines(book: Book) -> list[tuple[Page, Line]]:
-    return [(page, line) for page in book.pages for region in page.regions
-            if region.type in TEXT_REGIONS and region.fallback_image is None for line in region.lines]
 
 
 def run_font_loop(book: Book, workspace: Workspace, parts: FontLoopParts, max_iterations: int,
@@ -184,7 +179,7 @@ def run_font_loop(book: Book, workspace: Workspace, parts: FontLoopParts, max_it
     """Run the passes described above. `reread` reads the given words again and returns how many changed."""
     report = LoopReport()
 
-    def build(styles: list[TextStyle], iteration: int) -> list[Font]:
+    def build_fonts(styles: list[TextStyle], iteration: int) -> list[Font]:
         began = time.monotonic()
         fonts = [parts.fonts.build(book, style, iteration, workspace) for style in styles]
         for style, font in zip(styles, fonts):
@@ -193,66 +188,71 @@ def run_font_loop(book: Book, workspace: Workspace, parts: FontLoopParts, max_it
         log.info("font loop pass %d: %d fonts built (%.1f s)", iteration, len(fonts), time.monotonic() - began)
         return fonts
 
-    lines = _text_lines(book)
+    lines = _find_text_lines(book)
     if not lines:
         report.stopped_because = "no text lines"
         return report
-    previous: float | None = None
+    previous_match: float | None = None
     fonts: list[Font] = []
     matches: list[LineMatch] = []
     log.info("font loop: %d lines on %d pages, at most %d passes", len(lines),
              len({page.index for page, _ in lines}), max_iterations)
-    start = time.monotonic()
+    loop_began = time.monotonic()
     for iteration in range(1, max_iterations + 1):
-        began = step = time.monotonic()
+        began = step_began = time.monotonic()
 
-        def took() -> str:  # the time since the last step, for the log
-            nonlocal step
-            now, last = time.monotonic(), step
-            step = now
+        def format_step_time() -> str:  # the time since the last step, for the log
+            nonlocal step_began
+            now, last = time.monotonic(), step_began
+            step_began = now
             return f"{now - last:.1f} s"
 
         labels = parts.labeler.assign(book, fonts, policy, workspace)
         log.info("font loop pass %d: %d styles (%s); %d words restyled, %d rescripted (%s)", iteration,
                  len(labels.styles), ", ".join(s.id for s in labels.styles), labels.restyled,
-                 len(labels.rescripted), took())
+                 len(labels.rescripted), format_step_time())
         reread_changed = reread(labels.rescripted) if reread and labels.rescripted else 0
         if labels.rescripted:
             log.info("font loop pass %d: %d words read again, %d changed (%s)", iteration,
-                     len(labels.rescripted), reread_changed, took())
+                     len(labels.rescripted), reread_changed, format_step_time())
         clusters = parts.glyphs.refine(book, fonts, matches, iteration, workspace)
         log.info("font loop pass %d: %d clusters, %d cuts moved (%s)", iteration, clusters.clusters,
-                 clusters.moved, took())
+                 clusters.moved, format_step_time())
         if parts.fonts_each_pass:
-            fonts = build(labels.styles, iteration)
-            took()
+            fonts = build_fonts(labels.styles, iteration)
+            format_step_time()
         matches = [parts.comparer.compare(page, line, fonts, workspace) for page, line in lines]
-        mean = sum(m.score for m in matches) / len(matches)
-        log.info("font loop pass %d: %d lines compared, mean match %.4f (%s)", iteration, len(matches), mean,
-                 took())
+        mean_match = sum(m.score for m in matches) / len(matches)
+        log.info("font loop pass %d: %d lines compared, mean match %.4f (%s)", iteration, len(matches), mean_match,
+                 format_step_time())
         corrections = parts.corrector.correct(book, matches, workspace)
         log.info("font loop pass %d: %d letters corrected (%s); pass took %.1f s", iteration, corrections,
-                 took(), time.monotonic() - began)
-        stats = PassStats(iteration, len(labels.styles), labels.restyled, len(labels.rescripted), reread_changed,
-                          clusters, mean, corrections)
-        report.passes.append(stats)
-        if stats.relabelled == 0:
-            if corrections == 0 and clusters.changed == 0:
+                 format_step_time(), time.monotonic() - began)
+        pass_statistics = PassStatistics(iteration, len(labels.styles), labels.restyled, len(labels.rescripted),
+                                         reread_changed, clusters, mean_match, corrections)
+        report.passes.append(pass_statistics)
+        if pass_statistics.relabeled_count == 0:
+            if corrections == 0 and clusters.change_count == 0:
                 report.stopped_because = "stable: no labels, clusters or text changed"
                 break
-            if previous is not None and mean - previous < min_gain:
+            if previous_match is not None and mean_match - previous_match < min_gain:
                 report.stopped_because = f"match gain under {min_gain}"
                 break
-        previous = mean
+        previous_match = mean_match
     else:
         report.stopped_because = "iteration cap"
-    report.letters_learned = sum(reader.read(book, workspace) for reader in parts.unknown)
+    report.letters_learned = sum(reader.read(book, workspace) for reader in parts.letter_readers)
     if not parts.fonts_each_pass:
-        fonts = build(labels.styles, len(report.passes))
+        fonts = build_fonts(labels.styles, len(report.passes))
     if parts.words is not None:
         report.words_changed = parts.words.check(book, fonts, workspace)
     if parts.places is not None:
         report.placement = parts.places(book, fonts, workspace)
-    log.info("font loop: stopped after %d passes, %.1f s (%s)", len(report.passes), time.monotonic() - start,
+    log.info("font loop: stopped after %d passes, %.1f s (%s)", len(report.passes), time.monotonic() - loop_began,
              report.stopped_because)
     return report
+
+
+def _find_text_lines(book: Book) -> list[tuple[Page, Line]]:
+    return [(page, line) for page in book.pages for region in page.regions
+            if region.type in TEXT_REGIONS and region.fallback_image is None for line in region.lines]

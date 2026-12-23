@@ -13,10 +13,11 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Page, PageImages
 from cassiodorus.stages.preprocess import clean_pages
-from cassiodorus.stages.preprocess.clean_pages import (MAX_SKEW_DEG, OpenCvPreprocessor, clear_bed, clear_edges,
+from cassiodorus.stages.preprocess.clean_pages import (MAX_SKEW_DEG, PageCleaner, clear_bed, clear_edges,
                                                          clear_facing_page, clear_label, estimate_curl, estimate_lean,
-                                                         estimate_skew, flatten, measure_skew, paper_light, rotate,
-                                                         show_through, straighten)
+                                                         estimate_skew, flatten, measure_skew, estimate_paper_tone,
+                                                       rotate,
+                                                         find_show_through, straighten)
 
 
 def _page(seed: int = 0) -> np.ndarray:
@@ -237,7 +238,7 @@ class SurroundingsTest(unittest.TestCase):
         page[1880:] = 12
         with tempfile.TemporaryDirectory() as d:
             cv2.imwrite(str(Path(d) / "m.png"), page.astype(np.uint8))
-            [done] = OpenCvPreprocessor().process(Page(0, 1400, 2000, 300.0, PageImages("m.png")), Workspace(Path(d)))
+            [done] = PageCleaner().process(Page(0, 1400, 2000, 300.0, PageImages("m.png")), Workspace(Path(d)))
             gray = cv2.imread(str(Path(d) / "gray.png"), cv2.IMREAD_GRAYSCALE)
         self.assertEqual((done.width, done.height), (1400, 2000))
         self.assertGreater(int(np.percentile(gray[:, 1320:], 2)), 230)
@@ -320,7 +321,7 @@ class ShowThroughTest(unittest.TestCase):
         shades = np.tile(np.linspace(40, 250, 400, dtype=np.uint8), (300, 1))  # soft shading out to near white
         picture[200:500, 200:600] = shades
         picture[540:542, 100:102] = 90  # a single dot of a stippled drawing
-        ghost = show_through(picture)
+        ghost = find_show_through(picture)
         self.assertTrue(ghost[:120].all())
         self.assertFalse(ghost[200:500, 200:560].any())
         self.assertFalse(ghost[540:542, 100:102].any())
@@ -329,12 +330,12 @@ class ShowThroughTest(unittest.TestCase):
         picture = np.full((600, 800), 254, np.uint8)
         picture[450:] = 80
         cv2.circle(picture, (300, 160), 70, 222, -1)
-        ghost = show_through(cv2.GaussianBlur(picture, (0, 0), 4))
+        ghost = find_show_through(cv2.GaussianBlur(picture, (0, 0), 4))
         self.assertFalse(ghost[120:200, 260:340].any())
 
     def test_a_blank_or_wholly_dark_crop(self):
-        self.assertTrue(show_through(np.full((50, 60), 255, np.uint8)).all())
-        self.assertFalse(show_through(np.full((50, 60), 80, np.uint8)).any())
+        self.assertTrue(find_show_through(np.full((50, 60), 255, np.uint8)).all())
+        self.assertFalse(find_show_through(np.full((50, 60), 80, np.uint8)).any())
 
 
 class StripsTest(unittest.TestCase):
@@ -346,7 +347,7 @@ class StripsTest(unittest.TestCase):
         for image in (page, cv2.cvtColor(page, cv2.COLOR_GRAY2BGR)):
             for step in (flatten, lambda im: straighten(im, 0.7, (0.6, -0.8))):
                 strips = step(image).astype(int)
-                with mock.patch.object(clean_pages, "ROWS", 10_000):
+                with mock.patch.object(clean_pages, "ROWS_PER_BATCH", 10_000):
                     whole = step(image)
                 self.assertLessEqual(int(np.abs(strips - whole).max()), 1)
 
@@ -393,7 +394,7 @@ class PaperTest(unittest.TestCase):
     def test_a_page_that_is_all_picture_is_left_alone(self):
         page = np.full((2000, 1400), 235, np.uint8)
         page[100:1900, 80:1320] = np.random.default_rng(1).integers(40, 120, (1800, 1240), np.uint8)
-        self.assertIsNone(paper_light(page))
+        self.assertIsNone(estimate_paper_tone(page))
         self.assertTrue(np.array_equal(flatten(page), page))
 
     def test_colors_lose_the_papers_cast_only(self):

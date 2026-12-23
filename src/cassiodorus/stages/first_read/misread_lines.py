@@ -14,82 +14,99 @@ from dataclasses import replace
 
 import numpy as np
 
-from cassiodorus.shared.model import Box, Line, enclosing
-from .isolated_unread import is_sure, line_alone, usual_width
+from cassiodorus.shared.model import Box, Line, find_enclosing_box
+from .isolated_unread import is_sure, place_words_by_ink, estimate_line_width
 from .unread_ink import LooseInk
 
-SURE = 0.95  # mean confidence of the second reading
-TRUSTED = 0.8, 4  # confidence and letters of a first reading's word that has to be in the second: "m" may be "iii"
-ALIKE = 0.7  # share of letters that two readings have in common when they are of the same print
-LONG = 8  # letters of a line that other lines are searched for; shorter ones say the same by chance, as in tables
-LETTER = 0.4  # about how many line heights a usual letter is wide...
-FITS = 0.5, 1.4  # ...and how many times as wide as such letters the print is, without the spaces
-ONE_ROW = 1.6  # line heights that a word is tall at most; a taller box took in two rows
-LOW = 0.6  # line heights of a line whose words are lower: signs, or what was seen of its letters
+MIN_MEAN_CONFIDENCE = 0.95  # mean confidence of the second reading
+# confidence and letters of a first reading's word that has to be in the second: "m" may be "iii"
+MIN_SURE_WORD_CONFIDENCE_AND_LETTERS = 0.8, 4
+MIN_COMMON_LETTER_SHARE = 0.7  # share of letters that two readings have in common when they are of the same print
+# letters of a line that other lines are searched for; shorter ones say the same by chance, as in tables
+MIN_LETTERS_TO_COMPARE_LINES = 8
+USUAL_LETTER_WIDTH_LINE_HEIGHTS = 0.4  # about how many line heights a usual letter is wide...
+# ...and how many times as wide as such letters the print is, without the spaces
+MIN_MAX_PRINT_TO_TEXT_WIDTH_RATIO = 0.5, 1.4
+MAX_ROW_HEIGHT_LINE_HEIGHTS = 1.6  # line heights that a word is tall at most; a taller box took in two rows
+# line heights of a line whose words are lower: signs, or what was seen of its letters
+MIN_PRINT_HEIGHT_LINE_HEIGHTS = 0.6
 
 
-def _bare(text: str) -> str:
+def reread_line(line: Line, text: str, confidences: list[float], other_texts: Iterable[str], loose: LooseInk,
+                line_height: float) -> Line | None:
+    """The line with the second reader's text where it is the better reading of the same print, else None. other_texts:
+    what both readers say of the page's other lines; loose: the page's print, and which of it no letter of the first
+    reading holds."""
+    if (not is_sure([(text, confidences)]) or sum(confidences) < MIN_MEAN_CONFIDENCE * len(confidences)
+            or not _has_all_sure_words(line, text) or _is_text_of_another_line(text, other_texts)):
+        return None
+    letter_width = USUAL_LETTER_WIDTH_LINE_HEIGHTS * line_height
+    line_print = _find_line_print(line, estimate_line_width(text) * letter_width, loose, line_height)
+    if line_print is None:
+        return None
+    print_box, line_ink = line_print
+    needed_width = sum(estimate_line_width(w) for w in text.split()) * letter_width
+    if (
+        not MIN_MAX_PRINT_TO_TEXT_WIDTH_RATIO[0] * needed_width
+        <= np.count_nonzero(line_ink[print_box.y : print_box.bottom].any(axis=0))
+        <= MIN_MAX_PRINT_TO_TEXT_WIDTH_RATIO[1] * needed_width
+    ):
+        return None
+    new_line = place_words_by_ink(replace(line, box=print_box), text, confidences, line_ink, line_height)
+    return new_line and replace(new_line, box=line.box.union(find_enclosing_box([w.box for w in new_line.words])))
+
+
+def _find_line_print(line: Line, needed_width: float, loose: LooseInk,
+                     line_height: float) -> tuple[Box, np.ndarray] | None:
+    """Where the line's print stands, and its ink alone: in the first reading's words, and loose ink beside them when
+    they are less wide than the text needs."""
+    boxes = [w.box for w in line.words if w.box.h <= MAX_ROW_HEIGHT_LINE_HEIGHTS * line_height]
+    if not boxes:
+        return None
+    print_box = find_enclosing_box(boxes)
+    if print_box.h < MIN_PRINT_HEIGHT_LINE_HEIGHTS * line_height:  # a dot was all that was read
+        print_box = print_box.union(Box(print_box.x,
+                                        round(print_box.bottom - MIN_PRINT_HEIGHT_LINE_HEIGHTS * line_height),
+                                        print_box.w, 1))
+    for is_left in (True, False):
+        if print_box.w < needed_width and (loose_span := loose.beside(print_box,
+                                                                      print_box.x if is_left else print_box.right,
+                                                                      is_left, needed_width - print_box.w, line_height,
+                                                                      True)):
+            print_box = print_box.union(Box(loose_span[0], print_box.y, loose_span[1] - loose_span[0], print_box.h))
+    x, y = max(print_box.x, 0), max(print_box.y, 0)
+    print_box = Box(x, y, min(print_box.right, loose.ink.shape[1]) - x, min(print_box.bottom, loose.ink.shape[0]) - y)
+    if print_box.w <= 0 or not 0 < print_box.h <= MAX_ROW_HEIGHT_LINE_HEIGHTS * line_height:
+        return None
+    in_words = np.zeros_like(loose.ink)
+    for word_box in boxes:
+        in_words[max(word_box.y, 0):word_box.bottom, max(word_box.x, 0):word_box.right] = True
+    print_area = np.s_[print_box.y:print_box.bottom, print_box.x:print_box.right]
+    line_ink = np.zeros_like(loose.ink)
+    line_ink[print_area] = loose.free[print_area] | (in_words[print_area] & loose.ink[print_area])
+    return print_box, line_ink
+
+
+def _has_all_sure_words(line: Line, text: str) -> bool:
+    """Whether the words that the first reader was sure of are in the second reading."""
+    bare_text, bare_words = _to_bare_letters(text), [_to_bare_letters(w) for w in text.split()]
+    sure_words = [bare_word for w in line.words if w.confidence >= MIN_SURE_WORD_CONFIDENCE_AND_LETTERS[0]
+                  and len(bare_word := _to_bare_letters(w.text)) >= MIN_SURE_WORD_CONFIDENCE_AND_LETTERS[1]]
+    return all(b in bare_text or any(_measure_likeness(b, w) >= MIN_COMMON_LETTER_SHARE for w in bare_words)
+               for b in sure_words)
+
+
+def _is_text_of_another_line(text: str, other_texts: Iterable[str]) -> bool:
+    """Whether another line of the page says the same."""
+    bare_text = _to_bare_letters(text)
+    return (len(bare_text) >= MIN_LETTERS_TO_COMPARE_LINES
+            and any(_measure_likeness(bare_text, _to_bare_letters(other)) >= MIN_COMMON_LETTER_SHARE
+                    for other in other_texts))
+
+
+def _to_bare_letters(text: str) -> str:
     return "".join(c for c in text.casefold() if c.isalnum())
 
 
-def _alike(a: str, b: str) -> float:
+def _measure_likeness(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
-
-
-def _keeps_what_was_sure(line: Line, text: str) -> bool:
-    """Whether the words that the first reader was sure of are in the second reading."""
-    said, words = _bare(text), [_bare(w) for w in text.split()]
-    sure = [b for w in line.words if w.confidence >= TRUSTED[0] and len(b := _bare(w.text)) >= TRUSTED[1]]
-    return all(b in said or any(_alike(b, w) >= ALIKE for w in words) for b in sure)
-
-
-def _is_anothers(text: str, others: Iterable[str]) -> bool:
-    """Whether another line of the page says the same."""
-    said = _bare(text)
-    return len(said) >= LONG and any(_alike(said, _bare(other)) >= ALIKE for other in others)
-
-
-def _print_of(line: Line, wide: float, loose: LooseInk, line_height: float) -> tuple[Box, np.ndarray] | None:
-    """Where the line's print stands, and its ink alone: in the first reading's words, and loose ink beside them when
-    they are less wide than the text needs."""
-    boxes = [w.box for w in line.words if w.box.h <= ONE_ROW * line_height]
-    if not boxes:
-        return None
-    own = enclosing(boxes)
-    if own.h < LOW * line_height:  # a dot was all that was read
-        own = own.union(Box(own.x, round(own.bottom - LOW * line_height), own.w, 1))
-    for left in (True, False):
-        if own.w < wide and (more := loose.beside(own, own.x if left else own.right, left, wide - own.w, line_height,
-                                                  True)):
-            own = own.union(Box(more[0], own.y, more[1] - more[0], own.h))
-    x, y = max(own.x, 0), max(own.y, 0)
-    own = Box(x, y, min(own.right, loose.ink.shape[1]) - x, min(own.bottom, loose.ink.shape[0]) - y)
-    if own.w <= 0 or not 0 < own.h <= ONE_ROW * line_height:
-        return None
-    mine = np.zeros_like(loose.ink)
-    for b in boxes:
-        mine[max(b.y, 0):b.bottom, max(b.x, 0):b.right] = True
-    area = np.s_[own.y:own.bottom, own.x:own.right]
-    page = np.zeros_like(loose.ink)
-    page[area] = loose.free[area] | (mine[area] & loose.ink[area])
-    return own, page
-
-
-def reread(line: Line, text: str, confidences: list[float], others: Iterable[str], loose: LooseInk,
-           line_height: float) -> Line | None:
-    """The line with the second reader's text where it is the better reading of the same print, else None. others: what
-    both readers say of the page's other lines; loose: the page's print, and which of it no letter of the first reading
-    holds."""
-    if (not is_sure([(text, confidences)]) or sum(confidences) < SURE * len(confidences)
-            or not _keeps_what_was_sure(line, text) or _is_anothers(text, others)):
-        return None
-    letter = LETTER * line_height
-    found = _print_of(line, usual_width(text) * letter, loose, line_height)
-    if found is None:
-        return None
-    own, page = found
-    needed = sum(usual_width(w) for w in text.split()) * letter
-    if not FITS[0] * needed <= np.count_nonzero(page[own.y:own.bottom].any(axis=0)) <= FITS[1] * needed:
-        return None
-    new = line_alone(replace(line, box=own), text, confidences, page, line_height)
-    return new and replace(new, box=line.box.union(enclosing([w.box for w in new.words])))

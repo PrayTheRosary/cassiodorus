@@ -5,7 +5,7 @@ import unittest
 import cv2
 import numpy as np
 
-from cassiodorus.stages.font_loop.shape_sharpening import blur_of, sharpen, usual_blur, usual_ink
+from cassiodorus.stages.font_loop.shape_sharpening import measure_blur, sharpen, measure_usual_blur, measure_usual_ink
 
 FINE = 8  # the letter is drawn this many times larger, then blurred and brought down like a scan
 
@@ -31,13 +31,13 @@ def widths(ink: np.ndarray) -> tuple[float, float]:
 class SharpenTest(unittest.TestCase):
     def test_the_blur_is_measured_without_what_measuring_adds(self):
         for blur in (0.8, 1.6, 3.0):
-            self.assertAlmostEqual(blur_of(letter(blur)), blur, delta=0.12)
-        self.assertEqual(blur_of(np.zeros((20, 20), np.float32)), 0.0)
+            self.assertAlmostEqual(measure_blur(letter(blur)), blur, delta=0.12)
+        self.assertEqual(measure_blur(np.zeros((20, 20), np.float32)), 0.0)
 
     def test_strokes_get_their_width_back(self):
         for blur, off in ((0.8, 0.3), (1.6, 0.6), (2.5, 0.8)):
             mean = letter(blur)
-            stem, hairline = widths(sharpen(mean, blur_of(mean)))
+            stem, hairline = widths(sharpen(mean, measure_blur(mean)))
             self.assertAlmostEqual(stem, 12, delta=off)
             self.assertAlmostEqual(hairline, 3, delta=off)
 
@@ -52,15 +52,16 @@ class SharpenTest(unittest.TestCase):
 
     def test_a_font_has_one_blur(self):
         means = [letter(1.6), letter(1.6, 10, 5), letter(3.0), np.zeros((9, 9), np.float32)]
-        self.assertAlmostEqual(usual_blur(means), 1.6, delta=0.12)
-        self.assertEqual(usual_blur([]), 0.0)
+        self.assertAlmostEqual(measure_usual_blur(means), 1.6, delta=0.12)
+        self.assertEqual(measure_usual_blur([]), 0.0)
 
     def test_solid_ink_is_measured_where_strokes_are_wide(self):
         for dark in (0.6, 0.8, 0.95):  # red among black, uneven ink, a sharp scan
             means = [dark * letter(1.6, stem) for stem in (12, 14, 16)]
-            self.assertAlmostEqual(usual_ink(means, 1.6), dark, delta=0.03 * dark)
-        self.assertEqual(usual_ink([letter(2.5, 2, 2)], 2.5), 1.0)  # nothing wide enough: as dark as the lines' ink
-        self.assertEqual(usual_ink([1.2 * letter(1.6)], 1.6), 1.0)  # never darker
+            self.assertAlmostEqual(measure_usual_ink(means, 1.6), dark, delta=0.03 * dark)
+        self.assertEqual(measure_usual_ink([letter(2.5, 2, 2)], 2.5),
+                         1.0)  # nothing wide enough: as dark as the lines' ink
+        self.assertEqual(measure_usual_ink([1.2 * letter(1.6)], 1.6), 1.0)  # never darker
 
     def test_strokes_of_pale_ink_keep_their_width(self):
         ink = sharpen(0.6 * letter(1.6), 1.6 / 0.6, 0.6)  # the slope of a pale edge is that of a wider blur

@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 
 from cassiodorus.shared.model import Baseline, Book, Box, Line, Page, PageImages, Region, RegionType, Rule
-from cassiodorus.stages.emit.latex_page import book_to_latex
-from cassiodorus.stages.emit.page_margins import Sheet, sheets
+from cassiodorus.stages.emit.latex_page import convert_book_to_latex
+from cassiodorus.stages.emit.page_margins import Sheet, plan_sheets
 
 DPI = 360  # five pixels in a point
 WIDTH, HEIGHT, LEADING = 2000, 3000, 60
@@ -50,16 +50,16 @@ class MarginTest(unittest.TestCase):
 
     def test_pages_that_lie_askew_on_their_scans_are_brought_into_place(self):
         pages = [page(i, *off) for i, off in self.off.items()]
-        self.assertStraight(pages, sheets(book(pages)))
+        self.assertStraight(pages, plan_sheets(book(pages)))
 
     def test_left_and_right_pages_keep_margins_of_their_own(self):
-        found = sheets(book([page(i) for i in range(40)]))
+        found = plan_sheets(book([page(i) for i in range(40)]))
         self.assertEqual({(s.right, s.down) for s in found.values()}, {(0.0, 0.0)})
 
     def test_pages_become_one_size_but_a_folded_plate_stays_large(self):
         pages = [page(i, wider=10 * (i % 3)) for i in range(40)]
         pages[20] = page(20, wider=1500)
-        found = sheets(book(pages))
+        found = plan_sheets(book(pages))
         self.assertEqual({s.width for i, s in found.items() if i != 20}, {402.0})
         self.assertEqual(found[20], Sheet(700.0, 600.0))
 
@@ -67,8 +67,8 @@ class MarginTest(unittest.TestCase):
         pages = [page(i, *off) for i, off in self.off.items()]
         for i in (9, 16):
             pages[i] = page(i, *self.off[i], begins=8, header=False)
-        self.assertStraight([p for p in pages if p.index not in (9, 16)], sheets(book(pages)))
-        found = sheets(book(pages))
+        self.assertStraight([p for p in pages if p.index not in (9, 16)], plan_sheets(book(pages)))
+        found = plan_sheets(book(pages))
         for i in (9, 16):
             self.assertLess(abs(found[i].down), 4)
             self.assertAlmostEqual(self.off[i][0] / 5 + found[i].right, self.off[i - 2][0] / 5 + found[i - 2].right,
@@ -78,7 +78,7 @@ class MarginTest(unittest.TestCase):
         pages = [page(i, header=False) for i in range(40)]
         pages[12] = page(12, header=False, lines=34)
         pages[14] = page(14, header=False, begins=1)
-        found = sheets(book(pages))
+        found = plan_sheets(book(pages))
         self.assertEqual((found[12].down, found[14].down), (0.0, 0.0))
 
     def test_a_plate_moves_as_its_neighbors_do(self):
@@ -87,7 +87,7 @@ class MarginTest(unittest.TestCase):
         for i in (5, 30):
             pages[i] = Page(i, WIDTH, HEIGHT, DPI, PageImages("p.png"),
                             regions=[Region("f", RegionType.FIGURE, Box(500, 500, 900, 1500))])
-        found = sheets(book(pages))
+        found = plan_sheets(book(pages))
         for i in (5, 30):
             self.assertAlmostEqual(found[i].right, found[i + 2].right, delta=0.3)
 
@@ -98,7 +98,7 @@ class MarginTest(unittest.TestCase):
             ends = [Rule(200 + right, 300 + down, 1805 + right, 300 + down, 3),
                     Rule(200 + right, 2650 + down + i % 7 * 8, 1805 + right, 2650 + down + i % 7 * 8, 3)]
             pages.append(Page(i, WIDTH, HEIGHT, DPI, PageImages("p.png"), rules=sides + ends))
-        self.assertStraight(pages, sheets(book(pages)))
+        self.assertStraight(pages, plan_sheets(book(pages)))
 
     def framed(self, i: int, head: bool = True, foot: int = 2650, down: int = 0) -> Page:
         """A page with a frame, and its text `down` pixels lower in it."""
@@ -110,22 +110,22 @@ class MarginTest(unittest.TestCase):
     def test_a_page_whose_text_and_foot_stand_a_line_lower_stays_under_its_head(self):
         pages = [self.framed(i) for i in range(40)]
         pages[12] = self.framed(12, foot=2650 + LEADING, down=LEADING)
-        self.assertEqual(sheets(book(pages))[12].down, 0.0)
+        self.assertEqual(plan_sheets(book(pages))[12].down, 0.0)
 
     def test_the_foot_of_a_frame_alone_moves_no_page(self):
         pages = [self.framed(i) for i in range(40)]
         pages[12] = self.framed(12, head=False, foot=2670)
         pages[12].regions = []
-        self.assertEqual(sheets(book(pages))[12].down, 0.0)
+        self.assertEqual(plan_sheets(book(pages))[12].down, 0.0)
 
     def test_a_short_book_is_left_alone(self):
-        self.assertEqual({(s.right, s.down) for s in sheets(book([page(i, 9 * i) for i in range(8)])).values()},
+        self.assertEqual({(s.right, s.down) for s in plan_sheets(book([page(i, 9 * i) for i in range(8)])).values()},
                          {(0.0, 0.0)})
 
     def test_the_latex_moves_the_whole_page(self):
         one = book([page(0)])
-        self.assertIn("(400.00,600.00)(0.00,0.00)", book_to_latex(one, Path(".")))
-        tex = book_to_latex(one, Path("."), sheets={0: Sheet(410.0, 620.0, right=5.0, down=8.0)})
+        self.assertIn("(400.00,600.00)(0.00,0.00)", convert_book_to_latex(one, Path(".")))
+        tex = convert_book_to_latex(one, Path("."), sheets={0: Sheet(410.0, 620.0, right=5.0, down=8.0)})
         self.assertIn("\\pagewidth=410.00bp \\pageheight=620.00bp", tex)
         # a thing 100 points from the top of its page (y = 500 from its foot) is 108 from the top of the sheet
         self.assertIn("\\begin{picture}(410.00,620.00)(-5.00,-12.00)", tex)

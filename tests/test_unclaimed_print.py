@@ -13,10 +13,10 @@ import numpy as np
 from cassiodorus.shared.core.run_profiles import BackendKind, get_profile
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Initial, Line, Page, PageImages, Region, RegionType,
-                                      Table, Word, book_from_dict, book_to_dict)
-from cassiodorus.shared.model.ink_claims import crowded, page_pieces, text_words
+                                      Table, Word, build_book_from_dict, convert_book_to_dict)
+from cassiodorus.shared.model.ink_claims import find_crowded_words, find_page_pieces, list_text_words
 from cassiodorus.stages.emit.ink_check import check_ink
-from cassiodorus.stages.first_read.unclaimed_print import claim_leftovers, leftover_flags
+from cassiodorus.stages.first_read.unclaimed_print import claim_leftovers, flag_leftovers
 from cassiodorus.stages.first_read.reader_routing import Router
 
 W, H, ROW = 1000, 1000, 60  # the page, and the distance between its lines, in pixels
@@ -31,7 +31,7 @@ class Reader:
     def __init__(self, said: dict[int, list[Word]] | None = None):
         self.said, self.asked = said or {}, []
 
-    def available(self) -> bool:
+    def is_available(self) -> bool:
         return True
 
     def read_alone(self, page, image, area, name, workspace) -> list[Line]:
@@ -68,7 +68,7 @@ class _Page:
             self.image[50 + ROW * row:80 + ROW * row, x + 20 * i:x + 20 * i + 14] = 30
 
     def page(self) -> Page:
-        folder = self.ws.page_dir(0)
+        folder = self.ws.make_page_folder(0)
         cv2.imwrite(str(folder / "gray.png"), self.image)
         cv2.imwrite(str(folder / "bilevel.png"), np.where(self.image < 170, 0, 255).astype(np.uint8))
         images = PageImages("pages/0000/gray.png", "pages/0000/gray.png", "pages/0000/bilevel.png")
@@ -98,13 +98,13 @@ class PiecesTest(unittest.TestCase):
         layer[:, 20:] = 255
         cv2.imwrite(str(drawn.ws.root / "layer.png"), layer)
         page.regions.append(Region("d", RegionType.FIGURE, Box(490, 895, 40, 40), fallback_image="layer.png"))
-        pieces = page_pieces(page, drawn.ws.root, 40)
+        pieces = find_page_pieces(page, drawn.ws.root, 40)
         self.assertEqual([tuple(map(int, pieces.stats[i, :4])) for i in np.flatnonzero(pieces.free(40))],
                          [(100, 900, 200, 5), (500, 900, 14, 30)])  # the layer shows a third of the letter
         self.assertEqual((pieces.image[1:].sum(), pieces.specks(40)[1:].sum()), (0, 1))
         layer[:, 5:] = 255
         cv2.imwrite(str(drawn.ws.root / "layer.png"), layer)
-        self.assertEqual(page_pieces(page, drawn.ws.root, 40).image[1:].sum(), 1)
+        self.assertEqual(find_page_pieces(page, drawn.ws.root, 40).image[1:].sum(), 1)
 
     def test_a_part_that_an_image_does_not_show_is_not_held_with_the_rest(self):
         drawn = _Page(self, ROWS)
@@ -116,19 +116,19 @@ class PiecesTest(unittest.TestCase):
         cv2.imwrite(str(drawn.ws.root / "frame.png"), shown)
         frame = Region("d", RegionType.FIGURE, Box(0, 0, W, H), fallback_image="frame.png")
         page = replace(page, regions=[*page.regions, frame])
-        pieces = page_pieces(page, drawn.ws.root, 40)
+        pieces = find_page_pieces(page, drawn.ws.root, 40)
         [free] = np.flatnonzero(pieces.free(40))
         self.assertAlmostEqual(pieces.stats[free, 2], 495, delta=8)
         self.assertEqual(pieces.stats[1:, 4].sum(), np.count_nonzero(drawn.image < 170))
         shown[..., 3] = 255
         cv2.imwrite(str(drawn.ws.root / "frame.png"), shown)
-        self.assertFalse(page_pieces(page, drawn.ws.root, 40).free(40).any())
+        self.assertFalse(find_page_pieces(page, drawn.ws.root, 40).free(40).any())
 
     def test_a_large_piece_that_words_touch_is_not_theirs(self):
         drawn = _Page(self, ROWS)
         y = 50 + 4 * ROW
         drawn.image[y - 5:y + 95, 268:310] = 30  # a drop cap, a quarter of it under the boxes of two words
-        pieces = page_pieces(drawn.page(), drawn.ws.root, 40.0)
+        pieces = find_page_pieces(drawn.page(), drawn.ws.root, 40.0)
         cap = pieces.labels[y, 270]
         self.assertTrue(pieces.partly[cap] and pieces.free(40.0)[cap])
 
@@ -136,20 +136,21 @@ class PiecesTest(unittest.TestCase):
         drawn = _Page(self, ROWS)
         page = drawn.page()
         page.regions[0].fallback_image = ""
-        self.assertFalse(page_pieces(page, drawn.ws.root, 40).free(40).any())
-        self.assertTrue(page_pieces(page, drawn.ws.root, 40, finished=True).free(40).any())
+        self.assertFalse(find_page_pieces(page, drawn.ws.root, 40).free(40).any())
+        self.assertTrue(find_page_pieces(page, drawn.ws.root, 40, is_finished=True).free(40).any())
 
     def test_a_word_over_others_is_crowded(self):
         drawn = _Page(self, ROWS)
         page = drawn.page()
         line = page.regions[0].lines[3]
         line.words = [Word("lorem", line.words[0].box.union(line.words[2].box))]
-        self.assertEqual([w.text for w in crowded(page_pieces(page, drawn.ws.root, 40), text_words(page), 40)], ["lorem"])
+        self.assertEqual([w.text for w in find_crowded_words(find_page_pieces(page, drawn.ws.root, 40),
+                                                             list_text_words(page), 40)], ["lorem"])
 
 
 class LeftoversTest(unittest.TestCase):
     def _all_held(self, drawn: _Page, page: Page) -> None:
-        self.assertFalse(page_pieces(page, drawn.ws.root, 40).free(40).any())
+        self.assertFalse(find_page_pieces(page, drawn.ws.root, 40).free(40).any())
 
     def test_a_page_with_nothing_left_is_unchanged(self):
         drawn, reader = _Page(self, ROWS), Reader()
@@ -268,7 +269,7 @@ class LeftoversTest(unittest.TestCase):
         self.assertTrue(shown[850 - layer.box.y:854 - layer.box.y, 300 - layer.box.x:500 - layer.box.x].all())
         self.assertFalse(shown[60 + 5 * ROW - layer.box.y].any())  # a line of text is not in it
         self._all_held(drawn, got)
-        self.assertEqual(book_from_dict(book_to_dict(Book("b", "", "", pages=[got]))).pages[0], got)
+        self.assertEqual(build_book_from_dict(convert_book_to_dict(Book("b", "", "", pages=[got]))).pages[0], got)
 
     def test_a_plate_on_a_leaf_without_text_is_a_picture(self):
         drawn = _Page(self, [])
@@ -281,7 +282,7 @@ class LeftoversTest(unittest.TestCase):
                          [("p0000-plate0", RegionType.FIGURE, None)])
         self.assertEqual(got.regions[0].box, Box(0, 0, W, H))  # with whatever is printed around it
         self.assertEqual((done.plates, done.dirt), (1, 0))
-        self.assertIn("picture", " ".join(f.reason for f in leftover_flags([got], [done]) if f.page == 0))
+        self.assertIn("picture", " ".join(f.reason for f in flag_leftovers([got], [done]) if f.page == 0))
 
     def test_a_frame_that_runs_off_the_scan_is_shown_around_the_text(self):
         drawn = _Page(self, ROWS)

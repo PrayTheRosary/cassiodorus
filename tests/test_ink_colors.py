@@ -11,13 +11,13 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Book, Box, Glyph, Ink, Line, Page, PageImages, Region, RegionType, Word,
-                                      book_from_dict, book_to_dict)
-from cassiodorus.stages.assets.page_color import color_page
+                                      build_book_from_dict, convert_book_to_dict)
+from cassiodorus.stages.assets.page_color import load_color_page
 from cassiodorus.stages.assets.ink_colors import find_inks
-from cassiodorus.stages.assets.crop_assets import OpenCvCropper
-from cassiodorus.stages.emit.alto_xml import NS, page_to_alto
-from cassiodorus.stages.emit.latex_page import book_to_latex
-from cassiodorus.stages.preprocess.clean_pages import OpenCvPreprocessor, flatten
+from cassiodorus.stages.assets.crop_assets import AssetCropper
+from cassiodorus.stages.emit.alto_xml import ALTO_NAMESPACE, convert_page_to_alto
+from cassiodorus.stages.emit.latex_page import convert_book_to_latex
+from cassiodorus.stages.preprocess.clean_pages import PageCleaner, flatten
 
 PAPER, BLACK, RED = (190, 220, 232), (45, 50, 55), (50, 45, 190)  # BGR: yellowed paper, scanned inks
 
@@ -43,11 +43,11 @@ def _draw(root: Path, lines: list[list[list[tuple[int, int, int]]]], gray: bool 
     if gray:
         image = cv2.cvtColor(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
     ws = Workspace(root)
-    folder = ws.page_dir(0)
+    folder = ws.make_page_folder(0)
     cv2.imwrite(str(folder / "master.png"), image)
     ink = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) < 140
     cv2.imwrite(str(folder / "bilevel.png"), np.where(ink, 0, 255).astype(np.uint8))
-    images = PageImages(ws.rel(folder / "master.png"), bilevel=ws.rel(folder / "bilevel.png"))
+    images = PageImages(ws.to_relative(folder / "master.png"), bilevel=ws.to_relative(folder / "bilevel.png"))
     return ws, Page(0, 1000, 900, 300.0, images, regions=[Region("r", RegionType.TEXT, Box(50, 50, 900, 800), out, 0)])
 
 
@@ -107,16 +107,16 @@ class InkTest(unittest.TestCase):
 
     def test_the_writers_name_the_inks(self):
         book = self._find([[[BLACK] * 4, [RED] * 5, [RED] + [BLACK] * 3]] * 8)
-        tex = book_to_latex(book, self.root)
+        tex = convert_book_to_latex(book, self.root)
         self.assertIn("\\definecolor{ink1}{RGB}", tex)
         self.assertIn("\\textcolor{ink1}{lllll l}lll", tex)
-        alto = page_to_alto(book, book.pages[0]).getroot()
-        styles = {s.get("ID"): s.get("FONTCOLOR") for s in alto.iter(f"{{{NS}}}TextStyle")}
+        alto = convert_page_to_alto(book, book.pages[0]).getroot()
+        styles = {s.get("ID"): s.get("FONTCOLOR") for s in alto.iter(f"{{{ALTO_NAMESPACE}}}TextStyle")}
         self.assertEqual(styles["ink1"], "%02X%02X%02X" % book.inks[1].rgb)
-        self.assertTrue({s.get("STYLEREFS") for s in alto.iter(f"{{{NS}}}String")} - {None} <= set(styles))
+        self.assertTrue({s.get("STYLEREFS") for s in alto.iter(f"{{{ALTO_NAMESPACE}}}String")} - {None} <= set(styles))
 
     def test_a_one_ink_book_is_written_without_color(self):
-        self.assertNotIn("color", book_to_latex(self._find([[[BLACK] * 4]] * 8), self.root))
+        self.assertNotIn("color", convert_book_to_latex(self._find([[[BLACK] * 4]] * 8), self.root))
 
 
 class ColorPageTest(unittest.TestCase):
@@ -126,17 +126,20 @@ class ColorPageTest(unittest.TestCase):
         ws, page = _draw(self.root, [[[BLACK] * 20, [RED] * 20]] * 12)
         master = ws.to_absolute(page.images.master)
         turn = cv2.getRotationMatrix2D((500, 450), -1.0, 1.0)
-        cv2.imwrite(str(master), cv2.warpAffine(cv2.imread(str(master)), turn, (1000, 900), borderMode=cv2.BORDER_REPLICATE))
-        [cleaned] = OpenCvPreprocessor().process(page, ws)
+        cv2.imwrite(str(master), cv2.warpAffine(cv2.imread(str(master)), turn, (1000, 900),
+                                                borderMode=cv2.BORDER_REPLICATE))
+        [cleaned] = PageCleaner().process(page, ws)
         self.assertAlmostEqual(cleaned.rotation, 1.0, delta=0.1)
-        self.assertEqual(book_from_dict(book_to_dict(Book("b", "", "", pages=[cleaned]))).pages[0], cleaned)
-        color = flatten(cv2.cvtColor(color_page(cleaned, ws), cv2.COLOR_BGR2GRAY)).astype(int)  # as stage 1 evens it
+        self.assertEqual(build_book_from_dict(convert_book_to_dict(Book("b", "", "", pages=[cleaned]))).pages[0],
+                         cleaned)
+        color = flatten(cv2.cvtColor(load_color_page(cleaned, ws),
+                                     cv2.COLOR_BGR2GRAY)).astype(int)  # as stage 1 evens it
         gray = cv2.imread(str(ws.to_absolute(cleaned.images.gray)), cv2.IMREAD_GRAYSCALE).astype(int)
         self.assertLess(np.abs(color - gray)[50:-50, 50:-50].mean(), 2.0)
 
     def test_crops_are_in_color_on_white(self):
         ws, page = _draw(self.root, [[[RED] * 20]])
-        crop = cv2.imread(str(OpenCvCropper().crop(page, (60, 60, 200, 40), self.root / "c.png", ws)))
+        crop = cv2.imread(str(AssetCropper().crop(page, (60, 60, 200, 40), self.root / "c.png", ws)))
         self.assertGreater(crop.reshape(-1, 3).max(0).min(), 250)  # paper
         b, g, r = crop.reshape(-1, 3)[crop.reshape(-1, 3).sum(1).argmin()]
         self.assertTrue(r > 170 and g < 80, (r, g, b))
@@ -144,13 +147,13 @@ class ColorPageTest(unittest.TestCase):
     def test_a_speck_is_cropped_as_it_is(self):
         ws, page = _draw(self.root, [[[RED] * 20]])
         for size in ((2, 25), (25, 1)):  # a block the layout made of a speck beside the text
-            crop = OpenCvCropper().crop(page, (60, 60, *size), self.root / "c.png", ws, print_only=True)
+            crop = AssetCropper().crop(page, (60, 60, *size), self.root / "c.png", ws, print_only=True)
             self.assertEqual(cv2.imread(str(crop)).shape[1::-1], size)
 
     def test_a_dark_plate_to_the_edges_is_not_brightened(self):
         ws, page = _draw(self.root, [[[RED] * 20]])
         cv2.imwrite(str(ws.to_absolute(page.images.master)), np.full((900, 1000, 3), (40, 60, 90), np.uint8))
-        crop = cv2.imread(str(OpenCvCropper().crop(page, (0, 0, 1000, 900), self.root / "c.png", ws)))
+        crop = cv2.imread(str(AssetCropper().crop(page, (0, 0, 1000, 900), self.root / "c.png", ws)))
         self.assertEqual(crop[10, 10].tolist(), [40, 60, 90])
 
 

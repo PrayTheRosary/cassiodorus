@@ -16,13 +16,15 @@ from PIL import Image, ImageDraw, ImageFont
 from cassiodorus.offline.training import count_confusions as learning
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Book, Box, Font, Glyph, Line, Page, PageImages, Reading, Region, RegionType,
-                                      TextStyle, Word, enclosing)
+                                      TextStyle, Word, find_enclosing_box)
 from cassiodorus.stages.font_loop import word_check
-from cassiodorus.stages.font_loop.letter_confusions import TABLE, confusions
-from cassiodorus.stages.font_loop.glyph_clusters import glyph_parts
-from cassiodorus.stages.font_loop.loop_control import (ClusterChanges, LabelPolicy, Labels, LineMatch, FontLoopParts,
+from cassiodorus.stages.font_loop.letter_confusions import CONFUSIONS_BY_SCRIPT, list_confusions
+from cassiodorus.stages.font_loop.glyph_clusters import build_font_loop_parts
+from cassiodorus.stages.font_loop.loop_control import (ClusterChanges, LabelPolicy, LabelChanges, LineMatch,
+                                                       FontLoopParts,
                                                         run_font_loop)
-from cassiodorus.stages.font_loop.word_check import (FontWordCheck, Readings, choose, is_asked, prefers_first,
+from cassiodorus.stages.font_loop.word_check import (FontWordChecker, LikelierReadings, choose_reading,
+                                                     can_replace_second, is_first_reading_printed,
                                                           set_word)
 
 EM = 60  # pixels
@@ -45,45 +47,45 @@ def _word(text: str, x: float, baseline: int, font, confidence: float) -> Word:
         top = baseline + font.getbbox(c, anchor="ls")[1]
         glyphs.append(Glyph(c, Box(round(x0), top, max(round(x1 - x0), 1), baseline - top), confidence, origin=x0,
                             baseline=baseline))
-    return Word(text, enclosing([g.box for g in glyphs]), confidence, glyphs=glyphs)
+    return Word(text, find_enclosing_box([g.box for g in glyphs]), confidence, glyphs=glyphs)
 
 
 class ReadingsTest(unittest.TestCase):
     def readings(self, counts, listed=(), apostrophe="'"):
-        return Readings(Counter(counts), lambda w: w in listed, PAIRS, apostrophe)
+        return LikelierReadings(Counter(counts), lambda w: w in listed, PAIRS, apostrophe)
 
     def test_a_word_the_book_prints_far_more_often_is_asked_about(self):
-        self.assertEqual(self.readings({"et": 30, "ct": 2}).of("ct"), (("et", 30, 30.5 / 1.5),))
+        self.assertEqual(self.readings({"et": 30, "ct": 2}).find_likelier("ct"), (("et", 30, 30.5 / 1.5),))
 
     def test_a_word_printed_about_as_often_is_not(self):
-        self.assertEqual(self.readings({"et": 5, "ct": 4}).of("ct"), ())
+        self.assertEqual(self.readings({"et": 5, "ct": 4}).find_likelier("ct"), ())
 
     def test_a_listed_word_stands_against_one_nobody_knows(self):
-        self.assertEqual(self.readings({"clef": 1}, {"elef"}).of("clef"), (("elef", 1, 3.0),))
-        self.assertEqual(self.readings({"clef": 1}, {"elef", "clef"}).of("clef"), ())
+        self.assertEqual(self.readings({"clef": 1}, {"elef"}).find_likelier("clef"), (("elef", 1, 3.0),))
+        self.assertEqual(self.readings({"clef": 1}, {"elef", "clef"}).find_likelier("clef"), ())
 
     def test_a_letter_by_itself_is_left_alone(self):
-        self.assertEqual(self.readings({"si": 50}).of("a"), ())
-        self.assertEqual(self.readings({"si": 50}).of("a,"), ())
+        self.assertEqual(self.readings({"si": 50}).find_likelier("a"), ())
+        self.assertEqual(self.readings({"si": 50}).find_likelier("a,"), ())
 
     def test_a_number_stays_a_number_and_a_word_loses_its_digit(self):
         pairs = [("1", "I"), ("1", "i"), ("S", "s")]
-        readings = Readings(Counter({"is": 50, "il": 50}), lambda w: False, pairs)
-        self.assertEqual(readings.of("41S."), ())
-        self.assertEqual(readings.of("1l"), (("Il", 50, 101.0), ("il", 50, 101.0)))
+        readings = LikelierReadings(Counter({"is": 50, "il": 50}), lambda w: False, pairs)
+        self.assertEqual(readings.find_likelier("41S."), ())
+        self.assertEqual(readings.find_likelier("1l"), (("Il", 50, 101.0), ("il", 50, 101.0)))
 
     def test_a_lost_apostrophe_is_the_books_own(self):
         counts = {"c'est": 9, "cest": 1}
-        self.assertEqual(self.readings(counts, apostrophe="’").of("cest"), (("c’est", 9, 19.0),))
+        self.assertEqual(self.readings(counts, apostrophe="’").find_likelier("cest"), (("c’est", 9, 19.0),))
 
     def test_a_change_of_case_alone_is_not_asked_about(self):
-        self.assertEqual(self.readings({"il": 50}).of("ll"), (("Il", 50, 101.0),))
-        self.assertEqual(self.readings({"il": 50}).of("il"), ())
+        self.assertEqual(self.readings({"il": 50}).find_likelier("ll"), (("Il", 50, 101.0),))
+        self.assertEqual(self.readings({"il": 50}).find_likelier("il"), ())
 
 
 class ChoiceTest(unittest.TestCase):
     def choose(self, confidence, own, other, likelier=3.0, readings=("ct", "et")):
-        return choose(confidence, readings, [own, other], [(20, likelier)])
+        return choose_reading(confidence, readings, [own, other], [(20, likelier)])
 
     def test_a_doubtful_word_changes_for_a_clearly_nearer_reading(self):
         self.assertEqual(self.choose(0.7, 0.40, 0.37), 0)
@@ -104,14 +106,14 @@ class ChoiceTest(unittest.TestCase):
         self.assertEqual(self.choose(0.7, 0.40, 0.39, 300.0, ("cera", "cêra")), 0)
 
     def test_between_two_near_readings_the_commoner_wins(self):
-        self.assertEqual(choose(0.7, ("tut", "tat", "tot"), [0.40, 0.30, 0.31], [(2, 3.0), (200, 300.0)]), 1)
+        self.assertEqual(choose_reading(0.7, ("tut", "tat", "tot"), [0.40, 0.30, 0.31], [(2, 3.0), (200, 300.0)]), 1)
 
 
 class FirstReaderTest(unittest.TestCase):
     """The first reader's word against the second's: distances begin with the second's."""
 
     def prefers(self, first: str, second: str, nearer: float, listed=()) -> bool:
-        return prefers_first(first, second, [0.2, 0.2 * (1 - nearer)], lambda w: w in listed)
+        return is_first_reading_printed(first, second, [0.2, 0.2 * (1 - nearer)], lambda w: w in listed)
 
     def test_an_accent_or_a_figure_that_the_ink_shows(self):
         for first, second in (("venç", "venc"), ("l'éther", "l'êther"), ("Łut,", "Lut,"), ("1.", "l."), ("4", "A")):
@@ -130,9 +132,9 @@ class FirstReaderTest(unittest.TestCase):
     def test_only_a_sure_and_whole_word_is_asked_about(self):
         glyphs = [Glyph(c, Box(10 * i, 0, 10, 20)) for i, c in enumerate("eloaks")]
         word = Word("eloaks", Box(0, 0, 60, 20), glyphs=glyphs)
-        self.assertTrue(is_asked(Reading("cloaks", 0.9), word))
+        self.assertTrue(can_replace_second(Reading("cloaks", 0.9), word))
         for text, confidence in (("cloaks", 0.5), ("clo aks", 0.9), ("oaks", 0.9)):
-            self.assertFalse(is_asked(Reading(text, confidence), word), text)
+            self.assertFalse(can_replace_second(Reading(text, confidence), word), text)
 
 
 class SetWordTest(unittest.TestCase):
@@ -190,15 +192,15 @@ class CheckTest(unittest.TestCase):
                         if (n_word := k + len(found) - 1) in (first or {}):
                             found[-1].first = Reading(first[n_word], 0.9)
                         x += font.getlength(p) + 25
-                    lines.append(Line(f"l{k}", enclosing([w.box for w in found]), found))
+                    lines.append(Line(f"l{k}", find_enclosing_box([w.box for w in found]), found))
                 noise = np.random.default_rng(n).normal(0, 6, (image.height, image.width))
                 gray = np.clip(cv2.GaussianBlur(np.asarray(image, np.float32), (0, 0), 1.2) + noise, 0, 255)
                 cv2.imwrite(f"{folder}/{n}.png", gray.astype(np.uint8))
                 made.append(Page(n, image.width, image.height, 300, PageImages("", f"{n}.png"), regions=[
                     Region("r", RegionType.TEXT, Box(0, 0, image.width, image.height), lines)]))
             book = Book("b", "x.pdf", "0", pages=made, styles=[TextStyle("s0", font_id="f")])
-            checker = FontWordCheck(workers)
-            with (mock.patch.object(word_check, "confusions", lambda script: PAIRS),
+            checker = FontWordChecker(workers)
+            with (mock.patch.object(word_check, "list_confusions", lambda script: PAIRS),
                   mock.patch.object(word_check, "XHEIGHT_EM", XHEIGHT)):
                 checker.check(book, [Font("f", "x", "s0", path="font.ttf")], Workspace(Path(folder)))
             return [w.text for p in book.pages for r in p.regions for ln in r.lines for w in ln.words], checker
@@ -223,14 +225,16 @@ class CheckTest(unittest.TestCase):
         ink[0:12, 72:80] = 1  # a letter reaching down from the line above
         ink[:, 95:97] = 1  # a rule of the page
         ink[25:40, 0:5] = 1  # the end of the word before
-        own = word_check._own_ink(ink, (28, 72), (20, 40))
+        own = word_check._remove_foreign_ink(ink, (28, 72), (20, 40))
         self.assertEqual(float(own.sum()), 20 * 40 + 4 * 4)
-        self.assertEqual(word_check._trimmed(own).shape, (60, 40))
+        self.assertEqual(word_check._trim_columns(own).shape, (60, 40))
 
     def test_a_rare_word_that_is_printed_so_stays(self):
         text = ["et", "le", "roi", "et", "la", "reine", "et", "nous"] * 2
         printed = ["ct", *text[1:]]
-        with mock.patch.object(word_check, "SURE", 1.1), mock.patch.object(word_check, "LEADS", ((1.1, 0.05),)):
+        with mock.patch.object(word_check, "MIN_SURE_CONFIDENCE", 1.1), mock.patch.object(
+            word_check, "MIN_LEAD_SHARES_BY_CONFIDENCE", ((1.1, 0.05),)
+        ):
             after, checker = self.run_check(printed, printed)
         self.assertEqual(after, printed)
         self.assertEqual(checker.changes, [])
@@ -242,21 +246,21 @@ class CheckTest(unittest.TestCase):
 
     def test_processes_give_the_same_answer(self):
         text = ["et", "le", "roi", "et", "la", "reine", "et", "nous"] * 2
-        with mock.patch.object(word_check, "POOL_PAGES", 2):
+        with mock.patch.object(word_check, "MIN_PAGES_FOR_PROCESS_POOL", 2):
             after, checker = self.run_check(text, ["ct", *text[1:]], pages=3, workers=2)
         self.assertEqual(after, text * 3)
         self.assertEqual([c[0] for c in checker.changes], [0, 1, 2])
 
     def test_without_font_files_nothing_is_done(self):
         book = Book("b", "x.pdf", "0", pages=[], styles=[TextStyle("s0", font_id="f")])
-        self.assertEqual(FontWordCheck().check(book, [Font("f", "placeholder")], Workspace(Path("."))), 0)
+        self.assertEqual(FontWordChecker().check(book, [Font("f", "placeholder")], Workspace(Path("."))), 0)
 
 
 class WiringTest(unittest.TestCase):
     def test_the_check_comes_with_the_fonts_unless_turned_off(self):
-        self.assertIsInstance(glyph_parts(fonts=True, workers=3).words, FontWordCheck)
-        self.assertIsNone(glyph_parts(fonts=True, check=False).words)
-        self.assertIsNone(glyph_parts(fonts=False).words)
+        self.assertIsInstance(build_font_loop_parts(has_fonts=True, workers=3).words, FontWordChecker)
+        self.assertIsNone(build_font_loop_parts(has_fonts=True, has_word_check=False).words)
+        self.assertIsNone(build_font_loop_parts(has_fonts=False).words)
 
     def test_the_loop_runs_it_once_on_the_last_fonts(self):
         built, checked = [], []
@@ -275,7 +279,7 @@ class WiringTest(unittest.TestCase):
         for each_pass in (True, False):
             checked.clear()
             parts = FontLoopParts(
-                labeler=SimpleNamespace(assign=lambda *a: Labels([TextStyle("s0")], 0, [])),
+                labeler=SimpleNamespace(assign=lambda *a: LabelChanges([TextStyle("s0")], 0, [])),
                 glyphs=SimpleNamespace(refine=lambda *a: ClusterChanges(1, moved=1)),
                 fonts=SimpleNamespace(build=build),
                 comparer=SimpleNamespace(compare=lambda *a: LineMatch("l", 0.5)),
@@ -293,30 +297,30 @@ class LearnTest(unittest.TestCase):
                                         ("Pun", "l'un", ("P", "l'")), ("modem", "modern", ("m", "rn")),
                                         ("rernarque", "remarque", ("rn", "m")), ("1l", "Il", ("1", "I")),
                                         ("les", "le", ("es", "e")), ("un", "lun", ("u", "lu"))):
-            self.assertEqual(learning.confusion(read, printed), expected, (read, printed))
+            self.assertEqual(learning.find_confusion(read, printed), expected, (read, printed))
 
     def test_what_is_no_confusion_of_letters(self):
         for read, printed in (("est", "eſt"), ("mot", "mot,"), ("Le", "le"), ("abcd", "xbcy"), ("a", "12"),
                               ("fine.", "fine"), ("oraş", "oraș")):
-            self.assertIsNone(learning.confusion(read, printed), (read, printed))
+            self.assertIsNone(learning.find_confusion(read, printed), (read, printed))
 
     def test_counting_a_page(self):
         page = ("# gold body\nle roi et la reine c’est\n\n# hypothesis body\nle roi ct la reine cest\n\n"
                 "# gold furniture\n\n\n# hypothesis furniture\n\n")
-        self.assertEqual(learning.count_page(page), Counter({("c", "e"): 1, ("c", "c'"): 1}))
-        self.assertEqual(learning.count_page(page, "Latf"), Counter())  # no long s in the transcription
+        self.assertEqual(learning.count_page_confusions(page), Counter({("c", "e"): 1, ("c", "c'"): 1}))
+        self.assertEqual(learning.count_page_confusions(page, "Latf"), Counter())  # no long s in the transcription
 
     def test_only_train_books_are_learned_from(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "books.txt").write_text("a-dev-book\n")
             with mock.patch("cassiodorus.offline.evaluation.benchmark.find_books", return_value=[]):
                 with self.assertRaises(ValueError):
-                    learning.learn(Path(d), Path(d), Path(d) / "out.py")
+                    learning.learn_confusions(Path(d), Path(d), Path(d) / "out.py")
 
     def test_the_table_is_of_pairs(self):
-        for script in TABLE:
-            self.assertTrue(all(len(p) == 2 and all(p) for p in confusions(script)))
-        self.assertEqual(confusions("Zzzz"), confusions("Latn"))
+        for script in CONFUSIONS_BY_SCRIPT:
+            self.assertTrue(all(len(p) == 2 and all(p) for p in list_confusions(script)))
+        self.assertEqual(list_confusions("Zzzz"), list_confusions("Latn"))
 
 
 if __name__ == "__main__":

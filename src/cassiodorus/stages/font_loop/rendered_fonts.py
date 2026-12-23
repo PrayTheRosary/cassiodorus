@@ -9,12 +9,12 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Font
 
 
-class Faces:
+class RenderedFaces:
     """The fonts of the book's styles, each opened once per process and size."""
 
     def __init__(self, paths: dict[str, str]) -> None:
         self._paths = paths
-        self._letters: dict[str, frozenset[int]] = {}
+        self._code_points: dict[str, frozenset[int]] = {}
         self._fonts: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
 
     def font(self, style: str, size: int) -> ImageFont.FreeTypeFont:
@@ -26,13 +26,13 @@ class Faces:
         """Whether the style has a font, with every character of the text."""
         if style not in self._paths:
             return False
-        if style not in self._letters:
+        if style not in self._code_points:
             with TTFont(self._paths[style]) as font:
-                self._letters[style] = frozenset(font.getBestCmap())
-        return all(ord(c) in self._letters[style] for c in text)
+                self._code_points[style] = frozenset(font.getBestCmap())
+        return all(ord(c) in self._code_points[style] for c in text)
 
 
-def font_paths(book: Book, fonts: list[Font], workspace: Workspace) -> dict[str, str]:
+def find_font_paths(book: Book, fonts: list[Font], workspace: Workspace) -> dict[str, str]:
     """The file of each style's font, for the styles that have one."""
     files = {f.id: str(workspace.to_absolute(f.path)) for f in fonts if f.path}
     return {s.id: files[s.font_id] for s in book.styles if s.font_id in files}

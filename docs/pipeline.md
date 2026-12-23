@@ -105,7 +105,7 @@ Stage packages are not numbered: `pipeline.STAGES` holds the order, and `tests/t
 that the stage packages are listed in that order. Packages import each other by absolute name
 (`from cassiodorus.shared.model import Book`), so each import shows which group it reaches into.
 
-Each stage is a function in its package's `stage.py`, and `pipeline.py` calls them in order, each on
+Each stage is a function in its package's `<package>_stage.py`, and `pipeline.py` calls them in order, each on
 the previous one's result. The `@stage` decorator (`shared/core/stage_runner.py`) handles the rest: the cache, the
 `--from`/`--to` range, the network guard, timing and logs. A stage never changes the book it is given;
 it returns a new one, built with `dataclasses.replace`. Its tools keep no state between calls: the book
@@ -149,7 +149,7 @@ Profiles (`cassiodorus profiles`) decide which backends may run and how cautious
 `local` is the only profile: no remote backend is approved. Under `local`, every stage runs inside a
 network guard.
 
-Tools are wired into slots by `toolkit.default_toolkit`. Variants for experiments are passed as
+Tools are wired into slots by `toolkit.build_default_toolkit`. Variants for experiments are passed as
 settings, by section (`--set section.key=value` on `run` and `bench`; `shared/core/run_settings.py` lists them):
 for example `first_read.second_reader=kraken`, `first_read.engine=kraken`, `preprocess.target_letter=28`
 or `tesseract.models=script`. The older flat names (`second_reader=kraken`) still work; unknown names
@@ -221,7 +221,7 @@ estimate is 11% off at the median. A large folio cannot be told from its pixels:
    two columns is not recognized (4 of 59 pages of the Missale), the columns are measured as one, and one of them may
    be moved as a whole by a pixel or two (index 38: 2 px).
 4. **Make the paper white.** Every page is divided by the tone of its paper, so shadows, stains and yellowing go
-   and what is cut from the page has no ground of its own on the finished one (`paper_light`, `flatten`). The tone comes
+   and what is cut from the page has no ground of its own on the finished one (`estimate_paper_tone`, `flatten`). The tone comes
    from a morphological closing at quarter size, which takes the print away. A dark picture would pass for dark
    paper there and be bleached. But light and stains change gradually and a picture starts at an edge: an area darker
    than the paper around it could have become over that distance counts as a picture, and the paper under it is
@@ -273,7 +273,7 @@ decides once for the whole book which Tesseract model to use:
 
 The result picks the model per book: a language model plus a script model (`deu+Latin_ce`), a
 script model alone (`Latin_vi` for Vietnamese), or Fraktur with `frk` for German. Our fine-tuned
-models (`toolkit.FINE_TUNED`) are used whenever they are present in `models/tessdata_mixed`.
+models (`toolkit.FINE_TUNED_MODELS_BY_SETTING`) are used whenever they are present in `models/tessdata_mixed`.
 
 A language model is then dropped if it cannot write letters the book uses. Tesseract's `lat` model,
 for one, has no æ, œ or ú, so liturgical Latin read with `lat+Latin` came out as "Ecclesise". The
@@ -491,7 +491,7 @@ in its share of ink. The second condition tells E from F and C from G, which sha
 the solid letters of five ordinary typefaces fell together; with it, none did, and of 415 initials of the Missale of
 1852 only four stand in a group of another letter.
 
-A design's prints settle its letter together. Each letter A-Z is put before the first words beside them (`with_initial`:
+A design's prints settle its letter together. Each letter A-Z is put before the first words beside them (`prepend_initial`:
 "Q" + "Uos" → "Quos"; the printed capital after a cap is lowered when the rest of the word is in lower case), and scores
 the number of times the book prints the resulting words elsewhere (first words beside caps left out, since Tesseract
 repeats the same misreading at every cap: "N illo" as "Nillo"), plus 3 when the word list has them too. Tesseract's reads
@@ -706,7 +706,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
      0.94) are the letter's second shape. A capital's first shape is the one with more prints in mixed-case words, which
      sets small capitals and the cuts of headings apart from the text's capitals. The second shape becomes a glyph of
      its own (`E.alt`), which the font maps to the private-use character U+F0000 plus the letter's code point
-     (`model.alternate`).
+     (`model.to_alternate_character`).
    - Letters with few prints (60 or fewer) are held against the font's letters that are sure: a "k" that fits the
      book's "h" better than the other k's, or that has no ascender, is left out.
 
@@ -932,13 +932,13 @@ books, none of which has the signs.
 The glyph corrector votes on one letter at a time, and cannot turn "rn" into "m" or decide between two real words.
 Once the fonts are built, the word check takes whole words:
 
-1. **Other readings.** `confusions.py` lists the letters recognizers read for others, by script ("c" for "e", "m" for
+1. **Other readings.** `letter_confusions.py` lists the letters recognizers read for others, by script ("c" for "e", "m" for
    "rn", "c" for "c'"). It is counted on train books alone:
    `cassiodorus bench --name NAME --split train --pages 8`, then `cassiodorus confusions NAME`.
 2. **Likely ones.** A reading is tried when the book prints it at least three times as often as the word that was read;
    being in a word list counts as one print. Words read with a confidence of 0.95 or more, single letters, and
    the parts of a word split at a line's end are left alone, and so are numbers. Where the second reader's word took
-   the place of another that Tesseract had read (`Word.first`), that one is tried too, whatever the confidence.
+   the place of another that Tesseract had read (`Word.find_first`), that one is tried too, whatever the confidence.
 3. **The scan decides.** The word's own ink is cut from the page: pieces that run in from the lines above and below,
    from the words beside it or from a rule are left out. Each reading is drawn in the font of the word's style at
    20 pixels per x-height, and its columns are matched with the scan's, a little stretch allowed. The word

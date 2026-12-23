@@ -11,14 +11,14 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Rule, Word
-from cassiodorus.shared.model.ink_claims import page_pieces
+from cassiodorus.shared.model.ink_claims import find_page_pieces
 from cassiodorus.stages.assets.ink_colors import find_inks
-from cassiodorus.stages.emit.alto_xml import NS, page_to_alto
+from cassiodorus.stages.emit.alto_xml import ALTO_NAMESPACE, convert_page_to_alto
 from cassiodorus.stages.emit.ink_check import check_ink
-from cassiodorus.stages.emit.latex_page import book_to_latex
-from cassiodorus.stages.first_read.page_decoration import _without
+from cassiodorus.stages.emit.latex_page import convert_book_to_latex
+from cassiodorus.stages.first_read.page_decoration import _remove_drawn_rules
 from cassiodorus.stages.first_read.ornaments import find_strokes
-from cassiodorus.stages.first_read.rule_measurement import printed_rules
+from cassiodorus.stages.first_read.rule_measurement import find_printed_rules
 
 LH = 40
 TEXT = [Box(150, 200 + 50 * n, 600, 40) for n in range(12)]
@@ -27,7 +27,7 @@ TEXT = [Box(150, 200 + 50 * n, 600, 40) for n in range(12)]
 def _found(image: np.ndarray, ornaments: list[Box] = (), lines: list[Box] = TEXT) -> list[Rule]:
     ink = image < 128
     _, boxes, own = find_strokes(np.where(ink, 255, 0).astype(np.uint8), LH)
-    return printed_rules(ink, boxes, own, list(ornaments), lines, LH)[0]
+    return find_printed_rules(ink, boxes, own, list(ornaments), lines, LH)[0]
 
 
 def _blank() -> np.ndarray:
@@ -113,7 +113,7 @@ class KindTest(unittest.TestCase):
         for length, found in ((800, 1), (400, 0)):
             ink[:, 50 + length:] = 0
             _, boxes, own = find_strokes(ink, 14)
-            self.assertEqual(len(printed_rules(ink > 0, boxes, own, [], small, 14)[0]), found)
+            self.assertEqual(len(find_printed_rules(ink > 0, boxes, own, [], small, 14)[0]), found)
 
 
 class _Drawn:
@@ -129,7 +129,7 @@ class _Drawn:
         self.rules = [Rule(100, 102, 800, 102, 4), Rule(100, 902, 800, 902, 4)]
 
     def page(self) -> Page:
-        folder = self.ws.page_dir(0)
+        folder = self.ws.make_page_folder(0)
         cv2.imwrite(str(folder / "bilevel.png"), self.image)
         cv2.imwrite(str(folder / "gray.png"), self.image)
         word = Word("verba", Box(195, 295, 110, 40))
@@ -142,7 +142,7 @@ class OutputTest(unittest.TestCase):
     def test_the_ink_check_counts_drawn_rules(self):
         drawn = _Drawn(self)
         page = drawn.page()
-        self.assertEqual(np.count_nonzero(page_pieces(page, drawn.ws.root, LH, finished=True).rule), 2)
+        self.assertEqual(np.count_nonzero(find_page_pieces(page, drawn.ws.root, LH, is_finished=True).rule), 2)
         ink = check_ink(Book("b", "", "", pages=[page]), drawn.ws)
         self.assertTrue(ink["complete"])
         self.assertAlmostEqual(ink["shares"]["rules"], 5600 / 8600, 4)
@@ -154,7 +154,7 @@ class OutputTest(unittest.TestCase):
         mask = np.zeros((200, 900), np.uint8)
         mask[100:104, 100:800] = 255
         cv2.circle(mask, (450, 102), 20, 255, -1)
-        rest, shown = _without(mask, [Rule(100, 102, 800, 102, 4)], LH)
+        rest, shown = _remove_drawn_rules(mask, [Rule(100, 102, 800, 102, 4)], LH)
         self.assertTrue(shown[102, 110:790].all())
         self.assertFalse(rest[:, 100:420].any())
         rest[100:104, 100:800] = 255  # the rule as it is drawn
@@ -164,19 +164,20 @@ class OutputTest(unittest.TestCase):
         drawn = _Drawn(self)
         drawn.rules = [Rule(100, 102, 800, 102, 4), Rule(100, 102, 104, 902, 3, ink="ink1")]
         book = Book("b", "", "", pages=[drawn.page()])
-        tex = book_to_latex(book, drawn.ws.root)
+        tex = convert_book_to_latex(book, drawn.ws.root)
         self.assertIn("\\usepackage{pict2e}", tex)
         self.assertIn("\\put(0,0){\\linethickness{0.96bp}\\Line(24.00,263.52)(192.00,263.52)}", tex)
         self.assertIn("\\textcolor{ink1}{\\linethickness{0.72bp}\\Line(24.00,263.52)(24.96,71.52)}", tex)
-        elements = list(page_to_alto(book, book.pages[0]).getroot().iter(f"{{{NS}}}GraphicalElement"))
+        elements = list(convert_page_to_alto(book,
+                                             book.pages[0]).getroot().iter(f"{{{ALTO_NAMESPACE}}}GraphicalElement"))
         self.assertEqual([(e.get("HPOS"), e.get("WIDTH"), e.get("HEIGHT")) for e in elements][0], ("100", "700", "4"))
         plain = Book("b", "", "", pages=[Page(0, 9, 9, 300.0, PageImages("m.png"))])
-        self.assertNotIn("pict2e", book_to_latex(plain, drawn.ws.root))
+        self.assertNotIn("pict2e", convert_book_to_latex(plain, drawn.ws.root))
 
     def test_a_red_rule_is_red(self):
         drawn = _Drawn(self)
         page = drawn.page()
-        folder = drawn.ws.page_dir(0)
+        folder = drawn.ws.make_page_folder(0)
         # enough red letters for the book to have a red ink
         color = np.full((1200, 900, 3), 255, np.uint8)
         color[drawn.image < 128] = 30

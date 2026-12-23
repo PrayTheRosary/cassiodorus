@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Book, Box, Cell, Font, Glyph, Line, Page, PageImages, Region, RegionType, Table,
-                                      TextStyle, Word, enclosing)
+                                      TextStyle, Word, find_enclosing_box)
 from cassiodorus.stages.font_loop import line_placing
 
 EM = 60  # pixels
@@ -55,10 +55,10 @@ class PlaceLettersTest(unittest.TestCase):
                 box = Box(round(origin), round(foot) - 40, max(round(self.font.getlength(c)), 1), 40)
                 glyphs.append(Glyph(c, box, origin=origin, baseline=foot))
                 places.append(at)
-            read.append(Word(text, enclosing([g.box for g in glyphs]), glyphs=glyphs))
+            read.append(Word(text, find_enclosing_box([g.box for g in glyphs]), glyphs=glyphs))
             printed.append(places)
         image.save(Path(self._folder.name) / "gray.png")
-        line = Line("l", enclosing([w.box for w in read]), read, x_height=XHEIGHT * EM)
+        line = Line("l", find_enclosing_box([w.box for w in read]), read, x_height=XHEIGHT * EM)
         page = Page(0, 900, 200, 300, PageImages("", gray="gray.png"),
                     regions=[Region("r", RegionType.TEXT, line.box, [line])])
         return Book("b", "x.pdf", "0", pages=[page], styles=[TextStyle("s0", font_id="f")],
@@ -229,13 +229,19 @@ class PlaceLettersTest(unittest.TestCase):
     def test_a_short_line_has_the_size_around_it(self):
         paths = dict.fromkeys(("s0", "s0-1"), "font.ttf")
         for explained, taken in ((0.80, 1), (0.88, 1), (0.95, 0)):  # by its own size; 0.9 by that around it
-            row = line_placing._Row((), (), (0, 1), 32.0, 32.0, beside=24.0)
+            row = line_placing._TypeLine((), (), (0, 1), 32.0, 32.0, beside=24.0)
             shares = {32.0: explained, 24.0: 0.9}
             rows = [row, replace(row, xh=24.0)]
-            with (self.subTest(explained=explained),
-                  mock.patch.object(line_placing, "_place", lambda gray, row, *_, **__: line_placing._Placed((), (), (),
-                                                                                                             shares[row.xh]))):
-                self.assertEqual(line_placing._best_size(np.zeros((1, 1)), rows, line_placing._Faces(paths))[0], taken)
+            with (
+                self.subTest(explained=explained),
+                mock.patch.object(
+                    line_placing,
+                    "_place_line",
+                    lambda gray, row, *_, **__: line_placing._PlacedLine((), (), (), shares[row.xh]),
+                ),
+            ):
+                self.assertEqual(line_placing._find_best_size(np.zeros((1, 1)), rows,
+                                                              line_placing._LetterFaces(paths))[0], taken)
 
     def test_the_size_around_a_line_is_its_columns(self):
         def line(name: str, text: str, style: str) -> Line:
@@ -245,9 +251,9 @@ class PlaceLettersTest(unittest.TestCase):
                  line("d", "xxiii", "s0"), line("e", "Commemoratio omnium fidelium", "s1")]
         region = Region("r", RegionType.TEXT, Box(0, 0, 9, 9), lines)
         heights = {"s0": 14.0, "s1": 19.0}
-        self.assertEqual(line_placing._sizes_beside(region, "s0", heights), dict.fromkeys("acd", 19.0))
+        self.assertEqual(line_placing._find_sizes_beside(region, "s0", heights), dict.fromkeys("acd", 19.0))
         region.table = Table([0, 1, 2], [0, 1], cells=[Cell(0, 0, ["a", "b", "c", "d"]), Cell(0, 1, ["e"])])
-        self.assertEqual(line_placing._sizes_beside(region, "s0", heights), dict.fromkeys("acd", 14.0))
+        self.assertEqual(line_placing._find_sizes_beside(region, "s0", heights), dict.fromkeys("acd", 14.0))
 
     def test_a_letter_takes_the_shape_that_fits(self):
         book, _ = self._book([("Beatus", 60.0), ("xi.", 400.0)], {})
@@ -255,40 +261,44 @@ class PlaceLettersTest(unittest.TestCase):
         words[1].text = "Xi."
         words[1].glyphs[0].text = "X"  # read as a capital, and the font's first X is one; its second is a small x
         both = {"X": "X", "\U000f0058": "x"}
-        real, has = line_placing._Faces.letter, line_placing._Faces.has
-        with (mock.patch.object(line_placing._Faces, "letter", lambda s, style, c: real(s, style, both.get(c, c))),
-              mock.patch.object(line_placing._Faces, "has", lambda s, style, c: has(s, style, both.get(c, c)))):
+        real, has = line_placing._LetterFaces.letter, line_placing._LetterFaces.has
+        with (mock.patch.object(line_placing._LetterFaces, "letter", lambda s, style,
+                                c: real(s, style, both.get(c, c))),
+              mock.patch.object(line_placing._LetterFaces, "has", lambda s, style, c: has(s, style, both.get(c, c)))):
             self._place(book)
         self.assertEqual([g.variant for w in words for g in w.glyphs], [0] * 6 + [1, 0, 0])
 
     def test_a_heading_is_tried_in_the_other_founts(self):
         paths = dict.fromkeys(("s0", "c0"), str(Path(self._folder.name) / "font.ttf"))
-        faces = line_placing._Faces(paths)
+        faces = line_placing._LetterFaces(paths)
         book, _ = self._book([("DOMINICA", 60.0), ("XXI.", 500.0)], {})
         line = book.pages[0].regions[0].lines[0]
         book.pages[0].regions[0].lines.append(replace(line, words=[replace(w, style_id="c0") for w in line.words]))
-        ladder = line_placing._Ladder(book, faces)
-        row, _ = line_placing._row(line, "s0", faces, {})
-        (other, instead), = ladder.others(row)
+        ladder = line_placing._TypeSizes(book, faces)
+        row, _ = line_placing._build_type_line(line, "s0", faces, {})
+        (other, instead), = ladder.build_other_lines(row)
         self.assertEqual(({u.style for u in other.units}, other.xh, instead), ({"c0"}, row.xh, {"s0": "c0"}))
         text, _ = self._book([("Dominica", 60.0)], {})
-        row, _ = line_placing._row(text.pages[0].regions[0].lines[0], "s0", faces, {})
-        self.assertEqual(list(ladder.others(row)), [])  # it comes in one size, and is no heading
+        row, _ = line_placing._build_type_line(text.pages[0].regions[0].lines[0], "s0", faces, {})
+        self.assertEqual(list(ladder.build_other_lines(row)), [])  # it comes in one size, and is no heading
 
     def test_a_size_without_the_lines_letters_is_not_tried(self):
         book, line = self._sized(0.75, 1.0)
-        ladder = line_placing._Ladder(book, line_placing._Faces({"s0": str(Path(self._folder.name) / "font.ttf")}))
-        row, _ = line_placing._row(line, "s0", line_placing._Faces({"s0": str(Path(self._folder.name) / "font.ttf")}), {})
-        self.assertEqual(list(ladder.others(row)), [])
+        ladder = line_placing._TypeSizes(book,
+                                         line_placing._LetterFaces({"s0": str(Path(self._folder.name) / "font.ttf")}))
+        row, _ = line_placing._build_type_line(line, "s0",
+                                               line_placing._LetterFaces({"s0": str(Path(self._folder.name)
+                                                                                    / "font.ttf")}), {})
+        self.assertEqual(list(ladder.build_other_lines(row)), [])
 
     def test_a_ligatures_later_letters_go_with_the_first(self):
         book, _ = self._book([("fit", 60.0)], {})
         word = book.pages[0].regions[0].lines[0].words[0]
         word.glyphs[1].origin = word.glyphs[1].baseline = None
-        faces = line_placing._Faces({"s0": str(Path(self._folder.name) / "font.ttf")})
-        self.assertEqual([u.text for u, _ in line_placing._units(word, "s0", faces)], ["fi", "t"])
+        faces = line_placing._LetterFaces({"s0": str(Path(self._folder.name) / "font.ttf")})
+        self.assertEqual([u.text for u, _ in line_placing._build_units(word, "s0", faces)], ["fi", "t"])
         word.glyphs[0].origin = None
-        self.assertIsNone(line_placing._units(word, "s0", faces))
+        self.assertIsNone(line_placing._build_units(word, "s0", faces))
 
     def test_nothing_to_do_without_fonts(self):
         book, _ = self._book([("Deus", 60.0)], {})

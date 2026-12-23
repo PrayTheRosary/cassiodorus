@@ -1,4 +1,5 @@
-"""A rebuilt font against a reference font (offline/evaluation/typeface_comparison.py), on fonts drawn from plain boxes."""
+"""A rebuilt font against a reference font (offline/evaluation/typeface_comparison.py), on fonts drawn from plain
+boxes."""
 
 from __future__ import annotations
 
@@ -59,7 +60,7 @@ class TypefacesTest(unittest.TestCase):
         self.folder = Path(folder.name)
         self.reference = _font(self.folder / "reference.ttf", LETTERS)
 
-    def compare(self, letters=LETTERS, **changes) -> typeface_comparison.Report:
+    def compare(self, letters=LETTERS, **changes) -> typeface_comparison.FontReport:
         return typeface_comparison.compare_fonts(_font(self.folder / "ours.ttf", letters, **changes), self.reference)
 
     def test_a_font_agrees_with_itself(self):
@@ -76,7 +77,7 @@ class TypefacesTest(unittest.TestCase):
     def test_ink_spread_shows_as_weight_not_as_shape(self):
         report = self.compare(fatter=10)
         # both fonts are drawn at one x-height, and the fatter one's is 10 units taller
-        figures = typeface_comparison.summary(report)
+        figures = typeface_comparison.summarize_report(report)
         self.assertAlmostEqual(figures["weight"], 10 / (XHEIGHT + 10), delta=0.006)
         self.assertLess(figures["shape"], figures["weight"])  # what is left comes from the scale
         ours, reference = report.proportions["stem"]
@@ -103,8 +104,8 @@ class TypefacesTest(unittest.TestCase):
                  round(origin + x0 * unit):round(origin + x1 * unit)] = 30
         page[60:100, 75:80] = 30  # the next letter, beyond the print's cut
         page = cv2.GaussianBlur(page, (0, 0), 0.7)
-        mask = typeface_comparison._print_mask(page, (230.0, 30.0), Box(34, 58, 28, 44), origin, baseline, xh)
-        iou, weight, *_ = typeface_comparison._agreement(mask, face.mask("n"))
+        mask = typeface_comparison._extract_print_mask(page, (230.0, 30.0), Box(34, 58, 28, 44), origin, baseline, xh)
+        iou, weight, *_ = typeface_comparison._measure_agreement(mask, face.mask("n"))
         self.assertGreater(iou, 0.9)
         self.assertLess(abs(weight), 0.01)
 

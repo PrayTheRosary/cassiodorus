@@ -13,14 +13,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from cassiodorus.shared.core.tool_identity import describe, model_hashes, tool_modules
-from cassiodorus.shared.core.repository_paths import MODELS as REPO_MODELS
-from cassiodorus.shared.core.run_settings import Settings, settings
+from cassiodorus.shared.core.tool_identity import describe, hash_model_files, find_tool_modules
+from cassiodorus.shared.core.repository_paths import MODELS_FOLDER as REPO_MODELS
+from cassiodorus.shared.core.run_settings import Settings, parse_settings
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.engine_interfaces import Judge, LayoutAnalyzer, PageReader, Recognizer
 from cassiodorus.stages.ingest.page_sources import ExtractedPage
 from cassiodorus.shared.model import Book, Box, Page, Region
 from cassiodorus.stages.font_loop.loop_control import FontLoopParts
+
+
+MIXED_TESSDATA_FOLDER = REPO_MODELS / "tessdata_mixed"
+# Our fine-tuned Tesseract models, used when present (built with `cassiodorus train-tess`; git-ignored).
+# Latin_ce is trained on German Antiqua only: better for German and English on dev, slightly worse for
+# French, Danish, Polish and Catalan, so it serves German books until other languages have training lines.
+# Latin_vi, fine-tuned from Latin_ml on Vietnamese lines, reads Vietnamese best alone (dev 22.2% ->
+# 17.8%); with Tesseract's vie model beside it, 21.7%.
+FINE_TUNED_MODELS_BY_SETTING = {"tesseract.fraktur": "Fraktur_ce4",
+                                "tesseract.latin": "vi:Latin_vi,de:Latin_ce,*:Latin"}
+FINE_TUNED_MODES = "vi:script,*:lang+script"  # tesseract.models with the fine-tuned models
 
 
 class PageExtractor(Protocol):
@@ -99,11 +110,12 @@ class Toolkit:
         """The tools in these slots, how they are set up and their models' contents: part of the cache key
         of the stages that use them."""
         tools = [getattr(self, slot) for slot in slots]
-        return "|".join([*(f"{slot}={describe(t)}" for slot, t in zip(slots, tools)), f"models={model_hashes(tools)}"])
+        return "|".join([*(f"{slot}={describe(t)}" for slot, t in zip(slots, tools)),
+                         f"models={hash_model_files(tools)}"])
 
-    def modules(self, slots: tuple[str, ...]) -> tuple[str, ...]:
+    def list_modules(self, slots: tuple[str, ...]) -> tuple[str, ...]:
         """The modules the tools in these slots are written in."""
-        return tuple(sorted(tool_modules([getattr(self, slot) for slot in slots])))
+        return tuple(sorted(find_tool_modules([getattr(self, slot) for slot in slots])))
 
 
 @dataclass(frozen=True)
@@ -114,48 +126,7 @@ class Resources:
     fete: object | None = None  # engines.fete.FetePool
 
 
-@contextlib.contextmanager
-def open_resources() -> Iterator[Resources]:
-    """A run's resources, closed when the run ends: `with open_resources() as r: default_toolkit(r, ...)`."""
-    from cassiodorus.shared.engines.fete_reader import FetePool
-    from cassiodorus.shared.engines.kraken_lines import KrakenPool
-
-    kraken, fete = KrakenPool(), FetePool()
-    try:
-        yield Resources(kraken, fete)
-    finally:
-        kraken.close()
-        fete.close()
-
-
-MODELS = REPO_MODELS / "tessdata_mixed"
-# Our fine-tuned Tesseract models, used when present (built with `cassiodorus train-tess`; git-ignored).
-# Latin_ce is trained on German Antiqua only: better for German and English on dev, slightly worse for
-# French, Danish, Polish and Catalan, so it serves German books until other languages have training lines.
-# Latin_vi, fine-tuned from Latin_ml on Vietnamese lines, reads Vietnamese best alone (dev 22.2% ->
-# 17.8%); with Tesseract's vie model beside it, 21.7%.
-FINE_TUNED = {"tesseract.fraktur": "Fraktur_ce4", "tesseract.latin": "vi:Latin_vi,de:Latin_ce,*:Latin"}
-FINE_TUNED_MODES = "vi:script,*:lang+script"  # tesseract.models with the fine-tuned models
-
-
-def _with_fine_tuned(chosen: Settings) -> Settings:
-    """Settings with our fine-tuned models filled in where present and not set; they go into the cache
-    keys of the stages that read with them, so the stage cache tells the variants apart."""
-    out = chosen.as_dict()
-
-    def present(spec: str) -> bool:  # every model a spec names
-        return all((MODELS / f"{item.split(':')[-1]}.traineddata").exists() for item in spec.split(","))
-
-    found = {key: spec for key, spec in FINE_TUNED.items() if present(spec)}
-    if found and "tesseract.tessdata" not in out:
-        out["tesseract.tessdata"] = str(MODELS)
-        for key, spec in found.items():
-            out.setdefault(key, spec)
-        out.setdefault("tesseract.models", FINE_TUNED_MODES)
-    return settings(out)
-
-
-def default_toolkit(resources: Resources | None = None, **options: str) -> Toolkit:
+def build_default_toolkit(resources: Resources | None = None, **options: str) -> Toolkit:
     """The approved tools wired into their slots: Poppler/DjVuLibre, OpenCV, Tesseract (Latin, then Fraktur).
 
     Empty slots (script tagger, judge, and font_loop when its settings are off) degrade as each stage describes.
@@ -164,7 +135,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
     tesseract_models = script | lang | lang+script (see engines.models.book_model);
     tesseract_fraktur, tesseract_latin = the Tesseract script models for Fraktur and Antiqua books, one
       name or per language ("de:Latin_ce,*:Latin"); our fine-tuned models are the default when present
-      (FINE_TUNED), unless tessdata is set;
+      (FINE_TUNED_MODELS_BY_SETTING), unless tessdata is set;
     tesseract_frk = 1|0: add frk to the Fraktur model for German;
     preprocess.dpi = the scans' true resolution, when what they claim is wrong (default: what they claim, or an estimate
       when that cannot be true, stages/preprocess/scan_resolution.py);
@@ -174,15 +145,16 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
     tessdata = folder of Tesseract models to use instead of the system ones;
     engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface);
     second_reader = fete | kraken | none (default fete, when it is installed): fête reads every line again, and its
-      text is taken where it reads the same line (engines/fete_reader.py, first_read/second_reading.py); fete.device = auto | cpu |
+      text is taken where it reads the same line (engines/fete_reader.py, first_read/second_reading.py); fete.device =
+      auto | cpu |
       cuda:0 | mps (auto: a discrete graphics card or an Apple chip's graphics, else the processor);
     second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading
       (dictionary words, text/lexicon.py) is kept; kraken_device = cuda:0 | cpu; kraken_latn, kraken_latf =
       model files under models/kraken/ in place of the defaults (engines/kraken_reader.py KRAKEN_MODELS);
     glyphs = 1|0 (default 1): stage 4 cuts and clusters glyphs by shape and corrects letters its nearest
       neighbours by shape agree are another letter, where that makes a dictionary word (font_loop/glyph_clusters.py);
-    font_loop.fonts = 1|0 (default 1): stage 4 rebuilds the book's typefaces from its glyphs (font_loop/font_builder.py) and
-      holds doubtful words against the scan in them (font_loop.check = 0: not), and stage 7 sets the text in them;
+    font_loop.fonts = 1|0 (default 1): stage 4 rebuilds the book's typefaces from its glyphs (font_loop/font_builder.py)
+    and holds doubtful words against the scan in them (font_loop.check = 0: not), and stage 7 sets the text in them;
       0: the text is set in FreeSerif, and stage 4 takes a fraction of the time;
     font_loop.initials = 1|0 (default 1): stage 4 builds fonts from the book's drop caps and stage 7 sets them as text
       (font_loop/initial_fonts.py); 0: they stay in the page's decoration, as an image;
@@ -194,13 +166,17 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       it, or keeps it as an image (first_read/unclaimed_print.py);
     resources: from open_resources(); without them there is no second reader.
     """
-    from cassiodorus.stages.preprocess.clean_pages import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
+    from cassiodorus.stages.preprocess.clean_pages import (
+        MIN_FLATTEN_SPREAD_GRAY_LEVELS,
+        MIN_ROTATION_DEG,
+        PageCleaner,
+    )
     from cassiodorus.stages.ingest.page_sources import SourceExtractor
     from cassiodorus.shared.engines.tesseract_reader import TesseractConfig, TesseractLayout, TesseractRecognizer
     from cassiodorus.stages.structure.page_furniture import FurnitureRules
-    from cassiodorus.stages.assets.crop_assets import OpenCvCropper
+    from cassiodorus.stages.assets.crop_assets import AssetCropper
 
-    chosen = _with_fine_tuned(settings(options))
+    chosen = _fill_in_fine_tuned_models(parse_settings(options))
     get = chosen.get
     config = TesseractConfig(image=get("tesseract.image", "gray"), mode=get("tesseract.models", "lang+script"),
                              fraktur=get("tesseract.fraktur", "Fraktur"), latin=get("tesseract.latin", "Latin"),
@@ -221,29 +197,62 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
             pool = resources.kraken if resources else None
             recognizers = [SecondReader(r, device, models, pool=pool) if r.script in ("Latn", "Latf") else r
                            for r in recognizers]
-    second = None
+    second_reader = None
     if get("first_read.second_reader", "fete") == "fete" and resources is not None:
         from cassiodorus.shared.engines.fete_reader import FeteReader
 
-        second = FeteReader(get("fete.device", "auto"), resources.fete)
+        second_reader = FeteReader(get("fete.device", "auto"), resources.fete)
     font_loop = None
-    correct, fonts = get("font_loop.glyphs", "1") == "1", get("font_loop.fonts", "1") == "1"
-    check = get("font_loop.check", "1") == "1"  # the word check reads the fonts: without them it does nothing
-    if correct or fonts:
-        from cassiodorus.stages.font_loop.glyph_clusters import glyph_parts
+    has_correction, has_fonts = get("font_loop.glyphs", "1") == "1", get("font_loop.fonts", "1") == "1"
+    has_word_check = get("font_loop.check",
+                         "1") == "1"  # the word check reads the has_fonts: without them it does nothing
+    if has_correction or has_fonts:
+        from cassiodorus.stages.font_loop.glyph_clusters import build_font_loop_parts
 
-        font_loop = functools.partial(glyph_parts, correct=correct, fonts=fonts, check=check,
-                                       initials=get("font_loop.initials", "1") == "1")
+        font_loop = functools.partial(build_font_loop_parts, has_corrector=has_correction, has_fonts=has_fonts,
+                                      has_word_check=has_word_check,
+                                       has_initials=get("font_loop.initials", "1") == "1")
     return Toolkit(
         page_extractor=SourceExtractor(),
-        preprocessor=OpenCvPreprocessor(float(get("preprocess.target_letter", 0)),
-                                        float(get("preprocess.min_rotation", MIN_ROTATION)),
-                                        float(get("preprocess.flatten_spread", FLATTEN_SPREAD))),
+        preprocessor=PageCleaner(float(get("preprocess.target_letter", 0)),
+                                        float(get("preprocess.min_rotation", MIN_ROTATION_DEG)),
+                                        float(get("preprocess.flatten_spread", MIN_FLATTEN_SPREAD_GRAY_LEVELS))),
         layout=layout,
         recognizers=recognizers,
-        second_reader=second,
+        second_reader=second_reader,
         structure=FurnitureRules(),
         font_loop=font_loop,
-        cropper=OpenCvCropper(),
+        cropper=AssetCropper(),
         settings=chosen,
     )
+
+
+@contextlib.contextmanager
+def open_resources() -> Iterator[Resources]:
+    """A run's resources, closed when the run ends: `with open_resources() as r: build_default_toolkit(r, ...)`."""
+    from cassiodorus.shared.engines.fete_reader import FetePool
+    from cassiodorus.shared.engines.kraken_lines import KrakenPool
+
+    kraken, fete = KrakenPool(), FetePool()
+    try:
+        yield Resources(kraken, fete)
+    finally:
+        kraken.close()
+        fete.close()
+
+
+def _fill_in_fine_tuned_models(chosen: Settings) -> Settings:
+    """Settings with our fine-tuned models filled in where present and not set; they go into the cache
+    keys of the stages that read with them, so the stage cache tells the variants apart."""
+    options = chosen.to_dict()
+
+    def has_models(spec: str) -> bool:  # every model a spec names
+        return all((MIXED_TESSDATA_FOLDER / f"{item.split(':')[-1]}.traineddata").exists() for item in spec.split(","))
+
+    present_models = {key: spec for key, spec in FINE_TUNED_MODELS_BY_SETTING.items() if has_models(spec)}
+    if present_models and "tesseract.tessdata" not in options:
+        options["tesseract.tessdata"] = str(MIXED_TESSDATA_FOLDER)
+        for key, spec in present_models.items():
+            options.setdefault(key, spec)
+        options.setdefault("tesseract.models", FINE_TUNED_MODES)
+    return parse_settings(options)

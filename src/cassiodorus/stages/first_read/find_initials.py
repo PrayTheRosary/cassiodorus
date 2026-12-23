@@ -9,7 +9,8 @@ initial does has whole words beside it.
 
 The letter is kept as the line's initial (Line.initial), so the line's text reads whole while its words stay as printed.
 The page keeps the prints of each design of known letter (Page.initials), for stage 4 to build a font from.
-Kept per initial is a small picture (HEIGHT x WIDTH bytes), so a missal's thousands of them stay small.
+Kept per initial is a small picture (PICTURE_HEIGHT_PX x PICTURE_WIDTH_PX bytes), so a missal's thousands of them stay
+small.
 """
 
 from __future__ import annotations
@@ -24,26 +25,27 @@ from dataclasses import dataclass, replace
 import cv2
 import numpy as np
 
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Glyph, Initial, Line, enclosing, with_initial
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Glyph, Initial, Line, find_enclosing_box, prepend_initial
 
-HEIGHT, WIDTH = 32, 64  # of an initial's picture, its height scaled to HEIGHT
-SOFT = 0.4  # pixels its edges are blurred by, so that a ragged edge is a small difference
-SHIFT = 2, 2  # prints are compared at up to this many pixels to the side, and up or down
-ALIKE = 0.76  # prints are of one design when their pictures correlate by this much on average...
-SPOT = 5  # ...and no spot of this many pixels a side...
-APART = 0.45  # ...differs in its share of ink by more than this: E and F, C and G differ in one spot only
-SAME_HEIGHT = 0.16  # initials of one design are equally tall to within this (logarithm of the ratio)
+PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX = 32, 64  # of an initial's picture, its height scaled to PICTURE_HEIGHT_PX
+EDGE_BLUR_PX = 0.4  # pixels its edges are blurred by, so that a ragged edge is a small difference
+MAX_SHIFT_PX = 2, 2  # prints are compared at up to this many pixels to the side, and up or down
+MIN_DESIGN_CORRELATION = 0.76  # prints are of one design when their pictures correlate by this much on average...
+SPOT_SIDE_PX = 5  # ...and no spot of this many pixels a side...
+# ...differs in its share of ink by more than this: E and F, C and G differ in one spot only
+MAX_SPOT_INK_DIFFERENCE_SHARE = 0.45
+MAX_HEIGHT_LOG_RATIO = 0.16  # initials of one design are equally tall to within this (logarithm of the ratio)
 
-LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+CAPITAL_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 LEADING_LETTERS = re.compile(r"[^\W\d_]+")
-LEXICON_SCORE = 3  # a word in the word list counts as printed this many times more
-MIN_SCORE = 3  # a word beside a cap says something of its letter when the words it can make count this much
-WORD_TRUST = 0.9  # chance that the word beside a design's print is its word, well read
-WHOLE_WORD = 0.3  # a word beside a cap is this much less likely to be whole without its letter
-READ_TRUST = 0.3  # chance that a design read as some letter is read as its own
-SURE = 2.5  # a design's letter is this much more likely than the next (natural logarithm: 12 times)
-PRINTS = 3  # a design has at least this many prints for a font: a single initial stays a picture
-LEAD = 2.0  # a single cap's letter has this many times the next letter's score
+LEXICON_WORD_BONUS = 3  # a word in the word list counts as printed this many times more
+MIN_WORD_SCORE = 3  # a word beside a cap says something of its letter when the words it can make count this much
+WELL_READ_WORD_PROBABILITY = 0.9  # chance that the word beside a design's print is its word, well read
+WHOLE_WORD_WEIGHT = 0.3  # a word beside a cap is this much less likely to be whole without its letter
+CORRECT_READ_PROBABILITY = 0.3  # chance that a design read as some letter is read as its own
+MIN_LETTER_LOG_ODDS = 2.5  # a design's letter is this much more likely than the next (natural logarithm: 12 times)
+MIN_PRINTS_FOR_FONT = 3  # a design has at least this many prints for a font: a single initial stays a picture
+MIN_SCORE_LEAD_RATIO = 2.0  # a single cap's letter has this many times the next letter's score
 HINT_WEIGHT = 2  # each read of a cap that names a letter adds this many times its book count
 
 
@@ -74,119 +76,112 @@ class Design:
         return self.total / len(self.members)
 
 
-def cap_picture(ink: np.ndarray) -> np.ndarray:
+def assign_cap_letters(book: Book, caps: list[Cap], lexicons: list[frozenset[str]]) -> tuple[Book, int]:
+    """The book with each drop cap's letter set on the line beside it, and the designs' prints on their pages; how many
+    letters were set."""
+    if not caps:
+        return book, 0
+    cap_by_line = {(c.page, c.line_id): i for i, c in enumerate(caps) if c.line_id}
+    words_beside = [""] * len(caps)
+    for page in book.pages:
+        for region in page.regions:
+            for line in region.lines:
+                cap_idx = cap_by_line.get((page.index, line.id))
+                if cap_idx is not None and line.words:
+                    words_beside[cap_idx] = line.words[0].text
+    counts = _count_words(book, set(cap_by_line))
+    letters, design_names = _choose_letters(caps, words_beside, counts, lexicons)
+    cap_pages = {c.page for c in caps}
+    prints_by_page: dict[int, list[Initial]] = {}
+    for cap_idx, design in sorted(design_names.items()):
+        prints_by_page.setdefault(caps[cap_idx].page, []).append(
+            Initial(Glyph(letters[cap_idx], caps[cap_idx].box, cluster_id=design), caps[cap_idx].line_id))
+    pages, lettered_count = [], 0
+    for page in book.pages:
+        if page.index in cap_pages:
+            regions = []
+            for region in page.regions:
+                lines = []
+                for line in region.lines:
+                    cap_idx = cap_by_line.get((page.index, line.id))
+                    if cap_idx is not None and line.words and letters[cap_idx]:
+                        line = replace(_drop_doubled_letter(line, letters[cap_idx], counts, lexicons),
+                                       initial=letters[cap_idx])
+                        lettered_count += 1
+                    lines.append(line)
+                regions.append(replace(region, lines=lines))
+            page = replace(page, regions=regions, initials=prints_by_page.get(page.index, []))
+        pages.append(page)
+    return replace(book, pages=pages), lettered_count
+
+
+def make_cap_picture(ink: np.ndarray) -> np.ndarray:
     """An initial's ink (true where there is some) as a small picture, 0 to 255, at the left of its canvas."""
-    width = min(max(round(ink.shape[1] * HEIGHT / ink.shape[0]), 1), WIDTH)
-    out = np.zeros((HEIGHT, WIDTH), np.uint8)
-    out[:, :width] = cv2.resize(ink.astype(np.uint8) * 255, (width, HEIGHT), interpolation=cv2.INTER_AREA)
-    return out
+    width = min(max(round(ink.shape[1] * PICTURE_HEIGHT_PX / ink.shape[0]), 1), PICTURE_WIDTH_PX)
+    picture = np.zeros((PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX), np.uint8)
+    picture[:, :width] = cv2.resize(ink.astype(np.uint8) * 255, (width, PICTURE_HEIGHT_PX),
+                                    interpolation=cv2.INTER_AREA)
+    return picture
 
 
-def _look(small: np.ndarray) -> np.ndarray:
-    return cv2.GaussianBlur(small.astype(np.float32) / 255, (0, 0), SOFT)
-
-
-def _unit(img: np.ndarray) -> np.ndarray:
-    return img / max(float(np.linalg.norm(img)), 1e-6)
-
-
-def _views(img: np.ndarray) -> np.ndarray:
-    """A picture at every shift it is compared at, one flat row each."""
-    across, down = SHIFT
-    padded = np.pad(img, ((down, down), (across, across)))
-    return np.stack([padded[y:y + HEIGHT, x:x + WIDTH].ravel()
-                     for y in range(2 * down + 1) for x in range(2 * across + 1)])
-
-
-def _spots(img: np.ndarray) -> np.ndarray:
-    """The share of ink in the spot around each pixel."""
-    return cv2.blur(img.reshape(HEIGHT, WIDTH), (SPOT, SPOT), borderType=cv2.BORDER_CONSTANT)
-
-
-def _collect(pictures: Sequence[np.ndarray], heights: Sequence[float]) -> list[Design]:
-    """Each print with the design it is most like, or as the first of a new one."""
-    found: list[Design] = []
-    room = np.zeros((64, HEIGHT * WIDTH), np.float32)  # the designs' means, and room for more
-    tall = np.log(np.asarray(heights, float))
-    firsts: list[int] = []  # each design's first print
-    for i, small in enumerate(pictures):
-        img = _look(small)
-        views = _views(img)
-        length = max(float(np.linalg.norm(img)), 1e-6)
-        alike = room[:len(found)] @ views.T / length  # designs x shifts
-        alike[np.abs(tall[firsts] - tall[i]) >= SAME_HEIGHT] = -1
-        for k in np.argsort(-alike.max(axis=1)) if found else ():
-            view = int(np.argmax(alike[k]))
-            if alike[k, view] < ALIKE:
-                k = -1
-                break
-            if np.abs(_spots(views[view]) - _spots(found[k].ink / len(found[k].members))).max() <= APART:
-                break
-        else:
-            k = -1
-        if k < 0:
-            view = len(views) // 2  # not shifted
-            found.append(Design([], heights[i], *np.zeros((2, HEIGHT * WIDTH), np.float32)))
-            firsts.append(i)
-            if len(found) > len(room):
-                room = np.concatenate([room, np.zeros_like(room)])
-        found[k].members.append(i)
-        found[k].total += views[view] / length
-        found[k].ink += views[view]
-        room[k] = found[k].mean
-    return found
-
-
-def _joined(found: list[Design]) -> list[Design]:
-    """The designs, those that are one put together: the nearest two first, by how alike their prints are on average."""
-    if len(found) < 2:
-        return found
-    means = np.stack([d.mean for d in found])
-    across, down = SHIFT
-    padded = np.pad(means.reshape(-1, HEIGHT, WIDTH), ((0, 0), (down, down), (across, across)))
-    alike = np.full((len(found), len(found)), -1, np.float32)
-    for y in range(2 * down + 1):
-        for x in range(2 * across + 1):
-            np.maximum(alike, means @ padded[:, y:y + HEIGHT, x:x + WIDTH].reshape(len(found), -1).T, out=alike)
-    tall = np.log([d.height for d in found])
-    alike[np.abs(tall[:, None] - tall) >= SAME_HEIGHT] = -1
-    alike = np.minimum(alike, alike.T)
-    np.fill_diagonal(alike, -1)
-    sizes = np.array([len(d.members) for d in found], float)
-    left = dict(enumerate(found))
-    while len(left) > 1:
-        i, j = divmod(int(np.argmax(alike)), len(found))
-        if alike[i, j] < ALIKE:
-            break
-        if (sizes[i], j) < (sizes[j], i):
-            i, j = j, i  # the design with fewer prints joins the other
-        one, other = left[i], left[j]
-        views, inks = _views(other.total.reshape(HEIGHT, WIDTH)), _views(other.ink.reshape(HEIGHT, WIDTH))
-        view = int(np.argmax(views @ one.total))
-        if np.abs(_spots(inks[view]) / sizes[j] - _spots(one.ink) / sizes[i]).max() > APART:
-            alike[i, j] = alike[j, i] = -1
-            continue
-        alike[i] = alike[:, i] = (sizes[i] * alike[i] + sizes[j] * alike[j]) / (sizes[i] + sizes[j])
-        alike[i, i] = alike[j] = alike[:, j] = -1
-        sizes[i] += sizes[j]
-        one.total += views[view]
-        one.ink += inks[view]
-        one.members += left.pop(j).members
-    return list(left.values())
-
-
-def designs(pictures: Sequence[np.ndarray], heights: Sequence[float]) -> list[Design]:
+def find_designs(pictures: Sequence[np.ndarray], heights: Sequence[float]) -> list[Design]:
     """The designs among a book's initials, the most used first: from their pictures, and heights in lines of text."""
-    return sorted(_joined(_collect(pictures, heights)), key=lambda d: -len(d.members))
+    return sorted(_join_designs(_group_by_design(pictures, heights)), key=lambda d: -len(d.members))
 
 
-def fold(word: str) -> str:
+def fold_word(word: str) -> str:
     """A word for counting: lower case, without accents (é, ë), long s as s."""
     decomposed = unicodedata.normalize("NFD", word.replace("ſ", "s").lower())
     return "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
 
 
-def _counts(book: Book, skip: set[tuple[int, str]]) -> Counter:
+def choose_cap_letter(word: str, hints: tuple[str, ...], counts: Counter, lexicons: list[frozenset[str]]) -> str:
+    """The drop cap's letter that best completes the first word beside it, or "" when none is clear."""
+    match = LEADING_LETTERS.match(word)
+    if not match:
+        return ""
+    scores = {a: _score_word(prepend_initial(a, match.group()), counts, lexicons) * (1 + HINT_WEIGHT * hints.count(a))
+              for a in CAPITAL_LETTERS}
+    ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+    (best_letter, best_score), (_, second_score) = ranked[0], ranked[1]
+    return best_letter if best_score >= MIN_WORD_SCORE and best_score >= MIN_SCORE_LEAD_RATIO * second_score else ""
+
+
+def choose_design_letter(words: list[str], hints: Counter, print_count: int, counts: Counter,
+                         lexicons: list[frozenset[str]]) -> str | None:
+    """The letter of a design from the first words beside its prints and Tesseract's reads of them; "" when it is no
+    letter, None when that is not clear. The same word or read over and over is no new evidence each time: it counts
+    by the logarithm of how often it came."""
+    answers = ["", *CAPITAL_LETTERS]
+    log_likelihoods = np.zeros(len(answers))
+    whole_count = fitting_count = 0
+    for word, times in Counter(words).items():
+        scores = np.array([_score_word(prepend_initial(a, word) if a else word, counts, lexicons) for a in answers],
+                          float)
+        if scores.sum() < MIN_WORD_SCORE:
+            continue  # misread, or printed only here
+        scores[0] *= WHOLE_WORD_WEIGHT
+        fitting_count += times
+        whole_count += times * bool(scores.argmax() == 0)
+        log_likelihoods += (1 + math.log(times)) * np.log(WELL_READ_WORD_PROBABILITY * scores / scores.sum()
+                                                          + (1 - WELL_READ_WORD_PROBABILITY) / len(answers))
+    for read_letter, times in hints.items():
+        chances = np.array([1 / len(CAPITAL_LETTERS),
+                            *(CORRECT_READ_PROBABILITY
+                              if a == read_letter else (1 - CORRECT_READ_PROBABILITY) / (len(CAPITAL_LETTERS) - 1)
+                                                        for a in CAPITAL_LETTERS)])
+        log_likelihoods += (1 + math.log(times)) * np.log(chances)
+    most_reads = max(hints.values(), default=0)
+    if not fitting_count and 3 * most_reads < 2 * max(print_count, hints.total()):
+        return None  # a few reads alone, or many different ones: so is a shape read that Tesseract does not know
+    second_idx, best_idx = np.argsort(log_likelihoods)[-2:]
+    if (log_likelihoods[best_idx] - log_likelihoods[second_idx] < MIN_LETTER_LOG_ODDS
+        or (best_idx == 0 and 2 * whole_count <= fitting_count)):
+        return None  # a mixed design fits no letter, but its words are not whole either
+    return answers[best_idx]
+
+
+def _count_words(book: Book, skipped_lines: set[tuple[int, str]]) -> Counter:
     """How often the book prints each word (folded), leaving out the first words of the lines in skip:
     those beside drop caps, where Tesseract makes the same misreading at every cap ("Nillo")."""
     counts: Counter = Counter()
@@ -194,132 +189,176 @@ def _counts(book: Book, skip: set[tuple[int, str]]) -> Counter:
         for region in page.regions:
             if region.type in TEXT_REGIONS:
                 for line in region.lines:
-                    for w in line.words[1 if (page.index, line.id) in skip else 0:]:
-                        m = LEADING_LETTERS.match(w.text)
-                        if m:
-                            counts[fold(m.group())] += 1
+                    for word in line.words[1 if (page.index, line.id) in skipped_lines else 0:]:
+                        match = LEADING_LETTERS.match(word.text)
+                        if match:
+                            counts[fold_word(match.group())] += 1
     return counts
 
 
-def _score(word: str, counts: Counter, lexicons: list[frozenset[str]]) -> int:
-    """How much a word is one of the book's: it must print it elsewhere; the word list only adds weight."""
-    known = fold(word)
-    score = counts[known]
-    if score and any(known in lex or known.replace("æ", "ae").replace("œ", "oe") in lex for lex in lexicons):
-        score += LEXICON_SCORE
-    return score
-
-
-def cap_letter(word: str, hints: tuple[str, ...], counts: Counter, lexicons: list[frozenset[str]]) -> str:
-    """The drop cap's letter that best completes the first word beside it, or "" when none is clear."""
-    m = LEADING_LETTERS.match(word)
-    if not m:
-        return ""
-    scores = {a: _score(with_initial(a, m.group()), counts, lexicons) * (1 + HINT_WEIGHT * hints.count(a))
-              for a in LETTERS}
-    ranked = sorted(scores.items(), key=lambda kv: -kv[1])
-    (best, top), (_, second) = ranked[0], ranked[1]
-    return best if top >= MIN_SCORE and top >= LEAD * second else ""
-
-
-def design_letter(words: list[str], hints: Counter, prints: int, counts: Counter,
-                  lexicons: list[frozenset[str]]) -> str | None:
-    """The letter of a design from the first words beside its prints and Tesseract's reads of them; "" when it is no
-    letter, None when that is not clear. The same word or read over and over is no new evidence each time: it counts
-    by the logarithm of how often it came."""
-    answers = ["", *LETTERS]
-    likely = np.zeros(len(answers))
-    whole = fits = 0
-    for word, n in Counter(words).items():
-        scores = np.array([_score(with_initial(a, word) if a else word, counts, lexicons) for a in answers], float)
-        if scores.sum() < MIN_SCORE:
-            continue  # misread, or printed only here
-        scores[0] *= WHOLE_WORD
-        fits += n
-        whole += n * bool(scores.argmax() == 0)
-        likely += (1 + math.log(n)) * np.log(WORD_TRUST * scores / scores.sum() + (1 - WORD_TRUST) / len(answers))
-    for read, n in hints.items():
-        chance = np.array([1 / len(LETTERS), *(READ_TRUST if a == read else (1 - READ_TRUST) / (len(LETTERS) - 1)
-                                               for a in LETTERS)])
-        likely += (1 + math.log(n)) * np.log(chance)
-    most = max(hints.values(), default=0)
-    if not fits and 3 * most < 2 * max(prints, hints.total()):
-        return None  # a few reads alone, or many different ones: so is a shape read that Tesseract does not know
-    second, best = np.argsort(likely)[-2:]
-    if likely[best] - likely[second] < SURE or (best == 0 and 2 * whole <= fits):
-        return None  # a mixed design fits no letter, but its words are not whole either
-    return answers[best]
-
-
-def _letters(caps: list[Cap], beside: list[str], counts: Counter,
-             lexicons: list[frozenset[str]]) -> tuple[list[str], dict[int, str]]:
+def _choose_letters(caps: list[Cap], words_beside: list[str], counts: Counter,
+                    lexicons: list[frozenset[str]]) -> tuple[list[str], dict[int, str]]:
     """Each cap's letter: its design's, or where that is not clear, the one its own word and reads give. Also the names
     of the designs of known letter, by cap."""
-    first = [m.group() if (m := LEADING_LETTERS.search(word)) else "" for word in beside]
-    # most printers set the letter after an initial as a capital: a small one there is of another line, or misread
-    capital = 2 * sum(w[0].isupper() for w in first if w) > sum(bool(w) for w in first)
-    letters, named = [""] * len(caps), {}
-    for n, design in enumerate(designs([c.picture for c in caps], [c.height for c in caps])):
-        words = [first[i] for i in design.members if first[i] and (first[i][0].isupper() or not capital)]
-        hints = Counter(h for i in design.members for h in caps[i].hints if h in LETTERS)
-        letter = design_letter(words, hints, len(design.members), counts, lexicons)
-        for i in design.members:
-            letters[i] = cap_letter(beside[i], caps[i].hints, counts, lexicons) if letter is None else letter
-            if letter and len(design.members) >= PRINTS:
-                named[i] = f"initial{n}"
-    return letters, named
+    first_words = [m.group() if (m := LEADING_LETTERS.search(word)) else "" for word in words_beside]
+    # most printers set the letter after an initial as a has_capital_next: a small one there is of another line, or
+    # misread
+    has_capital_next = 2 * sum(w[0].isupper() for w in first_words if w) > sum(bool(w) for w in first_words)
+    letters, design_names = [""] * len(caps), {}
+    for design_idx, design in enumerate(find_designs([c.picture for c in caps], [c.height for c in caps])):
+        words = [first_words[i] for i in design.members if first_words[i]
+                 and (first_words[i][0].isupper() or not has_capital_next)]
+        hints = Counter(h for i in design.members for h in caps[i].hints if h in CAPITAL_LETTERS)
+        letter = choose_design_letter(words, hints, len(design.members), counts, lexicons)
+        for cap_idx in design.members:
+            letters[cap_idx] = (choose_cap_letter(words_beside[cap_idx], caps[cap_idx].hints, counts, lexicons)
+                                if letter is None else letter)
+            if letter and len(design.members) >= MIN_PRINTS_FOR_FONT:
+                design_names[cap_idx] = f"initial{design_idx}"
+    return letters, design_names
 
 
-def _without_doubled(line: Line, letter: str, counts: Counter, lexicons: list[frozenset[str]]) -> Line:
+def _join_designs(found_designs: list[Design]) -> list[Design]:
+    """The designs, those that are one put together: the nearest two first, by how alike their prints are on average."""
+    if len(found_designs) < 2:
+        return found_designs
+    means = np.stack([d.mean for d in found_designs])
+    across, down = MAX_SHIFT_PX
+    padded = np.pad(means.reshape(-1, PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX), ((0, 0), (down, down), (across, across)))
+    correlations = np.full((len(found_designs), len(found_designs)), -1, np.float32)
+    for y in range(2 * down + 1):
+        for x in range(2 * across + 1):
+            np.maximum(
+                correlations,
+                means
+                @ padded[:, y : y + PICTURE_HEIGHT_PX, x : x + PICTURE_WIDTH_PX].reshape(len(found_designs), -1).T,
+                out=correlations,
+            )
+    log_heights = np.log([d.height for d in found_designs])
+    correlations[np.abs(log_heights[:, None] - log_heights) >= MAX_HEIGHT_LOG_RATIO] = -1
+    correlations = np.minimum(correlations, correlations.T)
+    np.fill_diagonal(correlations, -1)
+    print_counts = np.array([len(d.members) for d in found_designs], float)
+    remaining = dict(enumerate(found_designs))
+    while len(remaining) > 1:
+        i, j = divmod(int(np.argmax(correlations)), len(found_designs))
+        if correlations[i, j] < MIN_DESIGN_CORRELATION:
+            break
+        if (print_counts[i], j) < (print_counts[j], i):
+            i, j = j, i  # the design with fewer prints joins the other
+        one, other = remaining[i], remaining[j]
+        views, ink_views = _shift_picture(other.total.reshape(PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX)), _shift_picture(
+            other.ink.reshape(PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX)
+        )
+        view_idx = int(np.argmax(views @ one.total))
+        if np.abs(_measure_spot_ink(ink_views[view_idx]) / print_counts[j] - _measure_spot_ink(one.ink)
+                  / print_counts[i]).max() > MAX_SPOT_INK_DIFFERENCE_SHARE:
+            correlations[i, j] = correlations[j, i] = -1
+            continue
+        correlations[i] = correlations[:, i] = (print_counts[i] * correlations[i] + print_counts[j]
+                                                * correlations[j]) / (print_counts[i] + print_counts[j])
+        correlations[i, i] = correlations[j] = correlations[:, j] = -1
+        print_counts[i] += print_counts[j]
+        one.total += views[view_idx]
+        one.ink += ink_views[view_idx]
+        one.members += remaining.pop(j).members
+    return list(remaining.values())
+
+
+def _group_by_design(pictures: Sequence[np.ndarray], heights: Sequence[float]) -> list[Design]:
+    """Each print with the design it is most like, or as the first of a new one."""
+    found_designs: list[Design] = []
+    design_means = np.zeros((64, PICTURE_HEIGHT_PX * PICTURE_WIDTH_PX),
+                            np.float32)  # the designs' means, and room for more
+    log_heights = np.log(np.asarray(heights, float))
+    first_prints: list[int] = []  # each design's first print
+    for print_idx, picture in enumerate(pictures):
+        soft_picture = _blur_picture(picture)
+        views = _shift_picture(soft_picture)
+        picture_norm = max(float(np.linalg.norm(soft_picture)), 1e-6)
+        correlations = design_means[:len(found_designs)] @ views.T / picture_norm  # designs x shifts
+        correlations[np.abs(log_heights[first_prints] - log_heights[print_idx]) >= MAX_HEIGHT_LOG_RATIO] = -1
+        for design_idx in np.argsort(-correlations.max(axis=1)) if found_designs else ():
+            view_idx = int(np.argmax(correlations[design_idx]))
+            if correlations[design_idx, view_idx] < MIN_DESIGN_CORRELATION:
+                design_idx = -1
+                break
+            if (
+                np.abs(
+                    _measure_spot_ink(views[view_idx])
+                    - _measure_spot_ink(found_designs[design_idx].ink / len(found_designs[design_idx].members))
+                ).max()
+                <= MAX_SPOT_INK_DIFFERENCE_SHARE
+            ):
+                break
+        else:
+            design_idx = -1
+        if design_idx < 0:
+            view_idx = len(views) // 2  # not shifted
+            found_designs.append(Design([], heights[print_idx], *np.zeros((2, PICTURE_HEIGHT_PX * PICTURE_WIDTH_PX),
+                                                                          np.float32)))
+            first_prints.append(print_idx)
+            if len(found_designs) > len(design_means):
+                design_means = np.concatenate([design_means, np.zeros_like(design_means)])
+        found_designs[design_idx].members.append(print_idx)
+        found_designs[design_idx].total += views[view_idx] / picture_norm
+        found_designs[design_idx].ink += views[view_idx]
+        design_means[design_idx] = found_designs[design_idx].mean
+    return found_designs
+
+
+def _drop_doubled_letter(line: Line, letter: str, counts: Counter, lexicons: list[frozenset[str]]) -> Line:
     """The line without its initial's letter at the head of its first word, where a reader saw the initial too and read
     it into the line ("PReces" beside a P)."""
     word = line.words[0]
-    m = LEADING_LETTERS.match(word.text)
-    if m is None or len(m.group()) < 2 or fold(m.group()[0]) != fold(letter) or len(word.glyphs) < 2 \
-            or word.glyphs[0].text != word.text[0]:
+    match = LEADING_LETTERS.match(word.text)
+    if (
+        match is None
+        or len(match.group()) < 2
+        or fold_word(match.group()[0]) != fold_word(letter)
+        or len(word.glyphs) < 2
+        or word.glyphs[0].text != word.text[0]
+    ):
         return line
-    once, twice = (_score(w, counts, lexicons) for w in (m.group(), with_initial(letter, m.group())))
+    once_score, twice_score = (_score_word(w, counts, lexicons)
+                               for w in (match.group(), prepend_initial(letter, match.group())))
     # an initial is followed by one capital, seldom by two
-    if once < twice or (once == twice and not m.group()[:2].isupper()):
+    if once_score < twice_score or (once_score == twice_score and not match.group()[:2].isupper()):
         return line
-    first, second, *rest = word.glyphs
-    second = replace(second, box=enclosing([first.box, second.box]))  # the letter had no ink of its own
-    return replace(line, words=[replace(word, text=word.text[1:], glyphs=[second, *rest]), *line.words[1:]])
+    first_glyph, second_glyph, *other_glyphs = word.glyphs
+    second_glyph = replace(second_glyph,
+                           box=find_enclosing_box([first_glyph.box,
+                                                   second_glyph.box]))  # the letter had no ink of its own
+    return replace(line, words=[replace(word, text=word.text[1:], glyphs=[second_glyph, *other_glyphs]),
+                                *line.words[1:]])
 
 
-def letter_caps(book: Book, caps: list[Cap], lexicons: list[frozenset[str]]) -> tuple[Book, int]:
-    """The book with each drop cap's letter set on the line beside it, and the designs' prints on their pages; how many
-    letters were set."""
-    if not caps:
-        return book, 0
-    wanted = {(c.page, c.line_id): i for i, c in enumerate(caps) if c.line_id}
-    beside = [""] * len(caps)
-    for page in book.pages:
-        for region in page.regions:
-            for line in region.lines:
-                i = wanted.get((page.index, line.id))
-                if i is not None and line.words:
-                    beside[i] = line.words[0].text
-    counts = _counts(book, set(wanted))
-    letters, named = _letters(caps, beside, counts, lexicons)
-    touched = {c.page for c in caps}
-    prints: dict[int, list[Initial]] = {}
-    for i, design in sorted(named.items()):
-        prints.setdefault(caps[i].page, []).append(
-            Initial(Glyph(letters[i], caps[i].box, cluster_id=design), caps[i].line_id))
-    pages, done = [], 0
-    for page in book.pages:
-        if page.index in touched:
-            regions = []
-            for region in page.regions:
-                lines = []
-                for line in region.lines:
-                    i = wanted.get((page.index, line.id))
-                    if i is not None and line.words and letters[i]:
-                        line = replace(_without_doubled(line, letters[i], counts, lexicons), initial=letters[i])
-                        done += 1
-                    lines.append(line)
-                regions.append(replace(region, lines=lines))
-            page = replace(page, regions=regions, initials=prints.get(page.index, []))
-        pages.append(page)
-    return replace(book, pages=pages), done
+def _score_word(word: str, counts: Counter, lexicons: list[frozenset[str]]) -> int:
+    """How much a word is one of the book's: it must print it elsewhere; the word list only adds weight."""
+    folded = fold_word(word)
+    score = counts[folded]
+    if score and any(folded in lex or folded.replace("æ", "ae").replace("œ", "oe") in lex for lex in lexicons):
+        score += LEXICON_WORD_BONUS
+    return score
+
+
+def _blur_picture(picture: np.ndarray) -> np.ndarray:
+    return cv2.GaussianBlur(picture.astype(np.float32) / 255, (0, 0), EDGE_BLUR_PX)
+
+
+def _shift_picture(picture: np.ndarray) -> np.ndarray:
+    """A picture at every shift it is compared at, one flat row each."""
+    across, down = MAX_SHIFT_PX
+    padded = np.pad(picture, ((down, down), (across, across)))
+    return np.stack([padded[y:y + PICTURE_HEIGHT_PX, x:x + PICTURE_WIDTH_PX].ravel()
+                     for y in range(2 * down + 1) for x in range(2 * across + 1)])
+
+
+def _measure_spot_ink(picture: np.ndarray) -> np.ndarray:
+    """The share of ink in the spot around each pixel."""
+    return cv2.blur(picture.reshape(PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX), (SPOT_SIDE_PX, SPOT_SIDE_PX),
+                    borderType=cv2.BORDER_CONSTANT)
+
+
+def _normalize_picture(picture: np.ndarray) -> np.ndarray:
+    return picture / max(float(np.linalg.norm(picture)), 1e-6)

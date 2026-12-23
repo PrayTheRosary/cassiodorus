@@ -14,18 +14,26 @@ from pathlib import Path
 
 from cassiodorus.stages.first_read.reader_routing import Router
 from cassiodorus.shared.core.run_profiles import BackendKind, get_profile
-from cassiodorus.stages.emit import book_to_latex, page_to_alto, tex_escape
-from cassiodorus.offline.evaluation.scoring import cer, wer
+from cassiodorus.stages.emit import convert_book_to_latex, convert_page_to_alto, escape_tex
+from cassiodorus.offline.evaluation.scoring import compute_cer, compute_wer
 from cassiodorus.shared.model import (
-    Book, Box, Font, Glyph, Page, PageImages, Region, RegionType, TextStyle, WordRef, book_from_dict, book_to_dict,
+    Book, Box, Font, Glyph, Page, PageImages, Region, RegionType, TextStyle, WordRef, build_book_from_dict,
+    convert_book_to_dict,
 )
-from cassiodorus.shared.core.network_guard import NetworkBlocked, no_network
+from cassiodorus.shared.core.network_guard import NetworkBlockedError, block_network
 from cassiodorus.pipeline import run_pipeline
-from cassiodorus.shared.text.writing_systems import graphemes, mixed_scripts, text_script, to_script
-from cassiodorus.shared.core.stage_runner import RunEnv
+from cassiodorus.shared.text.writing_systems import split_graphemes, has_mixed_scripts, find_text_script, to_script
+from cassiodorus.shared.core.stage_runner import RunEnvironment
 from cassiodorus.stages.first_read.first_read_stage import read_text
 from cassiodorus.toolkit import Toolkit
-from cassiodorus.stages.font_loop.loop_control import ClusterChanges, LabelPolicy, Labels, LineMatch, FontLoopParts, run_font_loop
+from cassiodorus.stages.font_loop.loop_control import (
+    ClusterChanges,
+    LabelPolicy,
+    LabelChanges,
+    LineMatch,
+    FontLoopParts,
+    run_font_loop,
+)
 from cassiodorus.shared.core.workspace import Workspace
 
 from fakes import FakeCropper, FakeExtractor, FakeLayout, FakeRecognizer, FakeTagger, make_line
@@ -45,23 +53,23 @@ def sample_book() -> Book:
 class ModelTest(unittest.TestCase):
     def test_round_trip(self):
         book = sample_book()
-        again = book_from_dict(json.loads(json.dumps(book_to_dict(book))))
+        again = build_book_from_dict(json.loads(json.dumps(convert_book_to_dict(book))))
         self.assertEqual(again, book)
 
     def test_graphemes_keep_stacked_marks(self):
-        self.assertEqual(graphemes("Tiếng"), ["T", "i", "ế", "n", "g"])
-        self.assertEqual(graphemes("ᾧ"), ["ᾧ"])
-        self.assertEqual(len(graphemes("בְּרֵאשִׁית")), 6)  # 6 letters, points attached
+        self.assertEqual(split_graphemes("Tiếng"), ["T", "i", "ế", "n", "g"])
+        self.assertEqual(split_graphemes("ᾧ"), ["ᾧ"])
+        self.assertEqual(len(split_graphemes("בְּרֵאשִׁית")), 6)  # 6 letters, points attached
 
 
 class ScriptTextTest(unittest.TestCase):
     def test_script_from_text(self):
-        self.assertEqual([text_script(t) for t in ("Paris", "Москва", "λόγος", "שָׁלוֹם", "1850")],
+        self.assertEqual([find_text_script(t) for t in ("Paris", "Москва", "λόγος", "שָׁלוֹם", "1850")],
                          ["Latn", "Cyrl", "Grek", "Hebr", None])
 
     def test_lookalikes_resolve_to_the_words_script(self):
         latin_with_cyrillic_o = "M\u043eskva"
-        self.assertTrue(mixed_scripts(latin_with_cyrillic_o))
+        self.assertTrue(has_mixed_scripts(latin_with_cyrillic_o))
         self.assertEqual(to_script(latin_with_cyrillic_o, "Latn"), "Moskva")
         self.assertEqual(to_script("Mocквa", "Cyrl"), "Москва")
         self.assertEqual(to_script(latin_with_cyrillic_o, "Latf"), "Moskva")  # Fraktur resolves as Latin
@@ -70,10 +78,10 @@ class ScriptTextTest(unittest.TestCase):
 
 class EvaluationTest(unittest.TestCase):
     def test_rates(self):
-        self.assertEqual(cer("abc", "abc"), 0.0)
-        self.assertAlmostEqual(cer("abcd", "abxd"), 0.25)
-        self.assertAlmostEqual(wer("the cat sat", "the hat sat"), 1 / 3)
-        self.assertEqual(cer("e\u0301", "é"), 0.0)  # NFC before comparing
+        self.assertEqual(compute_cer("abc", "abc"), 0.0)
+        self.assertAlmostEqual(compute_cer("abcd", "abxd"), 0.25)
+        self.assertAlmostEqual(compute_wer("the cat sat", "the hat sat"), 1 / 3)
+        self.assertEqual(compute_cer("e\u0301", "é"), 0.0)  # NFC before comparing
 
 
 class RouterTest(unittest.TestCase):
@@ -101,7 +109,7 @@ class RouterTest(unittest.TestCase):
 
 class NetGuardTest(unittest.TestCase):
     def test_blocks_connections(self):
-        with no_network(), self.assertRaises(NetworkBlocked):
+        with block_network(), self.assertRaises(NetworkBlockedError):
             FakeRecognizer("leaky", BackendKind.LOCAL, 1.0, network=True).recognize(None, Region(
                 "r", RegionType.TEXT, Box(0, 0, 1, 1)), None)
 
@@ -119,7 +127,7 @@ class Labeler:
 
     def assign(self, book, fonts, policy, ws):
         self.seen_fonts.append(len(fonts))
-        return Labels([TextStyle("s0")], restyled=0, rescripted=next(self.rescripted, []))
+        return LabelChanges([TextStyle("s0")], restyled=0, rescripted=next(self.rescripted, []))
 
 
 class Glyphs:
@@ -180,7 +188,8 @@ class FontLoopTest(unittest.TestCase):
 
     def test_stops_when_stable(self):
         _, report = self.loop([0.7], corrections=0)
-        self.assertEqual((len(report.passes), report.stopped_because), (1, "stable: no labels, clusters or text changed"))
+        self.assertEqual((len(report.passes), report.stopped_because),
+                         (1, "stable: no labels, clusters or text changed"))
 
     def test_cluster_refinement_keeps_the_loop_going_and_sees_the_previous_pass(self):
         glyphs = Glyphs(unsettled=2)
@@ -188,7 +197,8 @@ class FontLoopTest(unittest.TestCase):
         self.assertEqual([p.clusters.moved for p in report.passes], [2, 2, 0])
         self.assertEqual(report.stopped_because, "stable: no labels, clusters or text changed")
         # pass 1 seeds from labels alone; later passes get the previous fonts and line matches
-        self.assertEqual([(i, f > 0, m > 0) for i, f, m in glyphs.seen], [(1, False, False), (2, True, True), (3, True, True)])
+        self.assertEqual([(i, f > 0, m > 0) for i, f, m in glyphs.seen], [(1, False, False), (2, True, True),
+                                                                          (3, True, True)])
 
     def test_moving_cuts_that_improve_nothing_do_not_keep_the_loop_going(self):
         _, report = self.loop([0.7, 0.701], corrections=1, glyphs=Glyphs(unsettled=9))
@@ -216,8 +226,8 @@ class RecognizeTest(unittest.TestCase):
         page = Page(0, 2400, 3600, 400.0, PageImages("p.png"))
         page.regions = [Region("r0", RegionType.TEXT, Box(200, 300, 2000, 400), reading_order=0)]
         book = Book("b", "s.pdf", "0" * 64, pages=[page])
-        env = RunEnv(Workspace(Path(tempfile.mkdtemp())), get_profile("local"),
-                     Toolkit(recognizers=recognizers, script_tagger=tagger))
+        env = RunEnvironment(Workspace(Path(tempfile.mkdtemp())), get_profile("local"),
+                             Toolkit(recognizers=recognizers, script_tagger=tagger))
         out = read_text.__wrapped__(book, env)
         self.assertEqual(book.pages[0].regions[0].lines, [])  # the stage's input is left as it was
         return out.pages[0].regions[0], out
@@ -252,7 +262,7 @@ class RecognizeTest(unittest.TestCase):
 class WriterTest(unittest.TestCase):
     def test_alto_marks_word_break_hyphen(self):
         book = sample_book()
-        root = page_to_alto(book, book.pages[0]).getroot()
+        root = convert_page_to_alto(book, book.pages[0]).getroot()
         line = root.find(f".//{ALTO}TextLine")
         tags = [el.tag.removeprefix(ALTO) for el in line]
         self.assertEqual(tags, ["String", "SP", "String", "HYP"])
@@ -260,12 +270,13 @@ class WriterTest(unittest.TestCase):
         self.assertEqual(root.find(f".//{ALTO}MeasurementUnit").text, "pixel")
 
     def test_tex_escape(self):
-        self.assertEqual(tex_escape("50% of $5 & #1"), r"50\% of \$5 \& \#1")
+        self.assertEqual(escape_tex("50% of $5 & #1"), r"50\% of \$5 \& \#1")
 
     def test_alto_names_the_image_its_positions_refer_to(self):
         page = replace(sample_book().pages[0], images=PageImages(master="pages/0000/master.jpg"))
         cleaned = replace(page, images=replace(page.images, gray="pages/0000/gray.png"))
-        names = [page_to_alto(sample_book(), p).getroot().findtext(f".//{ALTO}fileName") for p in (page, cleaned)]
+        names = [convert_page_to_alto(sample_book(), p).getroot().findtext(f".//{ALTO}fileName")
+                 for p in (page, cleaned)]
         self.assertEqual(names, ["pages/0000/master.jpg", "pages/0000/gray.png"])
 
     def test_alto_splits_a_word_at_a_style_change(self):
@@ -273,11 +284,12 @@ class WriterTest(unittest.TestCase):
         word = book.pages[0].regions[0].lines[1].words[0]  # "ld"
         word.style_id, word.language = "roman", "en"
         word.glyphs[1].style_id = "italic"
-        line = page_to_alto(book, book.pages[0]).getroot().findall(f".//{ALTO}TextLine")[1]
+        line = convert_page_to_alto(book, book.pages[0]).getroot().findall(f".//{ALTO}TextLine")[1]
         tags = [el.tag.removeprefix(ALTO) for el in line]
         self.assertEqual(tags[:3], ["String", "String", "SP"])  # no space inside the word
         first, second = line.findall(f"{ALTO}String")[:2]
-        self.assertEqual([(first.get("CONTENT"), first.get("STYLEREFS")), (second.get("CONTENT"), second.get("STYLEREFS"))],
+        self.assertEqual([(first.get("CONTENT"), first.get("STYLEREFS")),
+                          (second.get("CONTENT"), second.get("STYLEREFS"))],
                          [("l", "roman"), ("d", "italic")])
         self.assertEqual(first.get("LANG"), "en")
 
@@ -308,7 +320,7 @@ class WriterTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("kpsewhich"), "TeX Live not installed")
     def test_latex_switches_inside_a_line(self):
         with tempfile.TemporaryDirectory() as d:
-            tex = book_to_latex(self.mixed_book(Path(d)), Path(d))
+            tex = convert_book_to_latex(self.mixed_book(Path(d)), Path(d))
         line = next(l for l in tex.splitlines() if "ibid" in l)
         self.assertIn("{\\cefontB \\fontsize{11.00bp}{13.20bp}\\selectfont ibid}", line)
         # the rebuilt font sits inside \textlang, which would otherwise reset it to the main font
@@ -320,7 +332,7 @@ class WriterTest(unittest.TestCase):
     def test_latex_compiles(self):
         with tempfile.TemporaryDirectory() as d:
             tex = Path(d) / "book.tex"
-            tex.write_text(book_to_latex(self.mixed_book(Path(d)), Path(d)))
+            tex.write_text(convert_book_to_latex(self.mixed_book(Path(d)), Path(d)))
             r = subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error", tex.name],
                                cwd=d, capture_output=True, text=True, timeout=300)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:])
@@ -339,7 +351,7 @@ class WriterTest(unittest.TestCase):
         book.pages.append(second)
         with tempfile.TemporaryDirectory() as d:
             tex = Path(d) / "book.tex"
-            tex.write_text(book_to_latex(book, Path(d)))
+            tex.write_text(convert_book_to_latex(book, Path(d)))
             r = subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error", tex.name],
                                cwd=d, capture_output=True, text=True, timeout=300)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:])
@@ -353,7 +365,7 @@ class WriterTest(unittest.TestCase):
     def test_latex_one_size_per_block_from_x_height(self):
         """Lines of a block share the size its letters' x-height gives, whatever their box heights; a
         heading with letters enough of another size keeps its own."""
-        from cassiodorus.stages.emit.latex_words import XHEIGHT_EM, line_sizes
+        from cassiodorus.stages.emit.latex_words import XHEIGHT_EM, measure_line_sizes
         from cassiodorus.shared.model import Region, RegionType
 
         def line(line_id: str, text: str, x_height: int, box_h: int):
@@ -365,7 +377,7 @@ class WriterTest(unittest.TestCase):
 
         body = [line("a", "comes", 20, 60), line("b", "nunc", 20, 30), line("c", "sumus", 20, 140)]
         heading = line("h", "commemoratio", 30, 70)
-        sizes = line_sizes(Region("r", RegionType.TEXT, Box(0, 0, 900, 500), body + [heading]), 72.0)
+        sizes = measure_line_sizes(Region("r", RegionType.TEXT, Box(0, 0, 900, 500), body + [heading]), 72.0)
         self.assertAlmostEqual(sizes["a"], 20 / XHEIGHT_EM, places=2)
         self.assertEqual(sizes["a"], sizes["b"])
         self.assertEqual(sizes["b"], sizes["c"])
@@ -374,7 +386,7 @@ class WriterTest(unittest.TestCase):
     def test_latex_sets_a_block_as_a_box_of_text(self):
         book = sample_book()
         with tempfile.TemporaryDirectory() as d:
-            tex = book_to_latex(book, Path(d))
+            tex = convert_book_to_latex(book, Path(d))
         line = next(l for l in tex.splitlines() if "Hello" in l)
         self.assertRegex(line, r"^(\\cefit\{[\d.]+\}\{)?Hello wor-\}?\\cebr$")
         self.assertEqual(tex.split("\\begin{document}")[1].count("\\cebox{"), 1)
@@ -426,28 +438,28 @@ class PipelineTest(unittest.TestCase):
         (tmp / "in.pdf").write_bytes(b"%PDF-1.4 stand-in")
         tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
                         cropper=FakeCropper())
-        first = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools, last=2)
+        first = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools, last_stage=2)
         self.assertEqual([(o.number, o.status) for o in first], [(0, "ran"), (1, "ran"), (2, "ran")])
-        later = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools, first=3)
+        later = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools, first_stage=3)
         self.assertEqual([(o.number, o.status) for o in later], [(n, "ran") for n in range(3, 8)])
-        too_late = run_pipeline(tmp / "in.pdf", tmp / "w2", get_profile("local"), tools, first=3)
+        too_late = run_pipeline(tmp / "in.pdf", tmp / "w2", get_profile("local"), tools, first_stage=3)
         self.assertEqual([o.status for o in too_late], ["blocked"])
 
     def test_stages_leave_their_input_as_it_was(self):
-        from cassiodorus.shared.core.stage_runner import RunEnv
+        from cassiodorus.shared.core.stage_runner import RunEnvironment
         from cassiodorus.shared.core.workspace import Workspace
-        from cassiodorus.shared.model import book_to_dict, load_book
+        from cassiodorus.shared.model import convert_book_to_dict, load_book
         from cassiodorus.pipeline import STAGES
 
         work, outcomes = self.run_fake("local", [FakeRecognizer("local", BackendKind.LOCAL, 0.95)])
         tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()],
                         recognizers=[FakeRecognizer("local", BackendKind.LOCAL, 0.95)], cropper=FakeCropper())
-        env = RunEnv(Workspace(work), get_profile("local"), tools)
+        env = RunEnvironment(Workspace(work), get_profile("local"), tools)
         for before, stage in zip(STAGES, STAGES[1:]):
             book = load_book(work / "stages" / f"{before.number:02d}-{before.name}" / "book.json")
-            snapshot = book_to_dict(book)
+            snapshot = convert_book_to_dict(book)
             stage.__wrapped__(book, env)
-            self.assertEqual(book_to_dict(book), snapshot, stage.name)
+            self.assertEqual(convert_book_to_dict(book), snapshot, stage.name)
 
     def test_a_code_change_reruns_only_the_stages_it_can_affect(self):
         from unittest import mock
@@ -458,31 +470,32 @@ class PipelineTest(unittest.TestCase):
         work, _ = self.run_fake("local", [recognizer])
         tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
                         cropper=FakeCropper())
-        real = run_module.stage_code
-        with mock.patch.object(run_module, "stage_code", lambda p, tools=(): real(p, tools) + ("-new" if p == "emit" else "")):
+        real = run_module.hash_stage_code
+        with mock.patch.object(run_module, "hash_stage_code", lambda p,
+                               tools=(): real(p, tools) + ("-new" if p == "emit" else "")):
             outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
         self.assertEqual([o.status for o in outcomes], ["cached"] * 7 + ["ran"])
 
     def test_a_section_is_known_by_its_stages_old_name(self):
-        from cassiodorus.shared.core.run_settings import settings
+        from cassiodorus.shared.core.run_settings import parse_settings
 
-        chosen = settings({"typography.fonts": "0", "recognize.tables": "0", "engine": "kraken"})
-        self.assertEqual(chosen.as_dict(), {"font_loop.fonts": "0", "first_read.tables": "0",
+        chosen = parse_settings({"typography.fonts": "0", "recognize.tables": "0", "engine": "kraken"})
+        self.assertEqual(chosen.to_dict(), {"font_loop.fonts": "0", "first_read.tables": "0",
                                             "first_read.engine": "kraken"})
         self.assertEqual(chosen.get("font_loop.fonts"), "0")
 
     def test_settings_by_section_and_by_old_name(self):
-        from cassiodorus.shared.core.run_settings import settings
+        from cassiodorus.shared.core.run_settings import parse_settings
 
-        chosen = settings({"tesseract_image": "bilevel", "preprocess.min_rotation": "0.15"})
+        chosen = parse_settings({"tesseract_image": "bilevel", "preprocess.min_rotation": "0.15"})
         self.assertEqual(chosen.get("tesseract.image"), "bilevel")
         self.assertEqual(chosen.get("min_rotation"), "0.15")
         self.assertEqual(chosen.describe(("preprocess",)), "preprocess.min_rotation=0.15")
         with self.assertRaises(ValueError):
-            settings({"tesseract.colour": "red"})
+            parse_settings({"tesseract.colour": "red"})
 
     def test_local_profile_blocks_network_inside_stages(self):
-        with self.assertRaises(NetworkBlocked):
+        with self.assertRaises(NetworkBlockedError):
             self.run_fake("local", [FakeRecognizer("leaky", BackendKind.LOCAL, 0.95, network=True)])
 
     def test_missing_extractor_blocks_cleanly(self):

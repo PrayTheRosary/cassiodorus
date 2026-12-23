@@ -6,10 +6,8 @@ stage's cache key covers it. A letter lost in reading stands with the letter bef
 
 from __future__ import annotations
 
-TABLE = {
-    "Latf": (
-        "I>J f>ſ ſ>f n>u e>o u>n o>a V>D ß>tz c>e B>V r>x n>m ſ>j e>s r>n f>k <>ch i>l l>t ff>ſſ t>tz B>H "
-    ),
+CONFUSIONS_BY_SCRIPT = {
+    "Latf": ("I>J f>ſ ſ>f n>u e>o u>n o>a V>D ß>tz c>e B>V r>x n>m ſ>j e>s r>n f>k <>ch i>l l>t ff>ſſ t>tz B>H "),
     "Latn": (
         "e>c i>í c>e i>î I>l n>u o>ó l>t d>đ u>n ả>ấ é>e b>h i>ì 1>i e>o m>n e>é å>â ẩ>ẳ h>b 1>l í>i á>a t>l ì>i i>l "
         "a>o é>ê à>â ỏ>ổ J>l i>t ề>ể l>l' a>á ấ>ầ á>ắ t>f i>ị ả>ầ a>e a>u è>ê é>è E>É 1>I à>á á>ă e>a o>e đ>d à>ả ề>ế "
@@ -28,6 +26,6 @@ TABLE = {
 }
 
 
-def confusions(script: str) -> list[tuple[str, str]]:
+def list_confusions(script: str) -> list[tuple[str, str]]:
     """The confusions met in print of this script (ISO 15924); those of roman type for a script not listed."""
-    return [tuple(pair.split(">")) for pair in TABLE.get(script, TABLE["Latn"]).split()]
+    return [tuple(pair.split(">")) for pair in CONFUSIONS_BY_SCRIPT.get(script, CONFUSIONS_BY_SCRIPT["Latn"]).split()]

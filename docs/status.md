@@ -19,7 +19,7 @@ Handover, 2026-12-23. Read this before picking up work; [pipeline.md](pipeline.m
   | Colón | 0.855 |
 
   The large gain came from re-cutting glyph boundaries in pass 1 (`stages/font_loop/glyph_clusters.py`,
-  `FIRST_RECUTS`).
+  `MAX_FIRST_PASS_RECUT_ROUNDS`).
 - **Level lines, whole letters, one font per size** (2026-12-23), after the maintainer found the 1852 Missale's text
   wobbling and its fonts smudged. Measured on 60 of its pages, 5,592 lines (docs/pipeline.md, stages 2 to 4 and "The font
   builder"):

@@ -15,10 +15,16 @@ from unittest import mock
 import numpy as np
 
 from cassiodorus.shared.core import gpu, memory_guard
-from cassiodorus.shared.core.network_guard import NetworkBlocked, no_network
-from cassiodorus.shared.core.worker_processes import process_pool
+from cassiodorus.shared.core.network_guard import NetworkBlockedError, block_network
+from cassiodorus.shared.core.worker_processes import create_process_pool
 from cassiodorus.stages.font_loop import glyph_clusters
-from cassiodorus.stages.font_loop.glyph_clusters import _ink_rows, _neighbours, _peers, _word_edges, _worth_changing
+from cassiodorus.stages.font_loop.glyph_clusters import (
+    _find_ink_rows,
+    _find_neighbors,
+    _sample_peers,
+    _find_cut_columns,
+    _is_worth_changing,
+)
 from cassiodorus.shared.model import Box
 
 LEXICON = [frozenset({"vous", "toujours", "garçons", "inden", "indem", "ausschuss"})]
@@ -39,13 +45,13 @@ class CutTest(unittest.TestCase):
     def test_boundary_moves_to_the_emptiest_column_near_tesseracts(self):
         cols = np.full(100, 9)
         cols[47] = 0  # the gap between the two letters, two columns left of Tesseract's boundary
-        edges = _word_edges(cols, [Box(20, 0, 30, 10), Box(50, 0, 30, 10)])
+        edges = _find_cut_columns(cols, [Box(20, 0, 30, 10), Box(50, 0, 30, 10)])
         self.assertEqual(edges, [20, 47, 80])
 
     def test_a_boundary_never_moves_far(self):
         cols = np.full(100, 9)
         cols[25] = 0  # far inside the first letter: not a candidate
-        edges = _word_edges(cols, [Box(20, 0, 30, 10), Box(50, 0, 30, 10)])
+        edges = _find_cut_columns(cols, [Box(20, 0, 30, 10), Box(50, 0, 30, 10)])
         self.assertTrue(40 <= edges[1] <= 60)
 
 
@@ -55,7 +61,7 @@ def _connect(_job: int) -> None:
 
 class ProcessPoolTest(unittest.TestCase):
     def test_workers_may_not_use_the_network_either(self):
-        with process_pool(1, int) as pool, self.assertRaises(NetworkBlocked):
+        with create_process_pool(1, int) as pool, self.assertRaises(NetworkBlockedError):
             list(pool.map(_connect, [0]))
 
 
@@ -77,12 +83,13 @@ class RecutTest(unittest.TestCase):
                 page[14:20, a + 4:a + 26] = 1
             cuts = [edges[0], *(e + int(rng.integers(-5, 6)) for e in edges[1:4]), edges[4]]
             data.words[(0, "l", w)] = list(range(4 * w, 4 * w + 4))
-            data.glyphs += [glyph_clusters._Glyph(0, line, w, k, "ab"[k % 2], cuts[k], cuts[k + 1], False) for k in range(4)]
+            data.glyphs += [glyph_clusters._Glyph(0, line, w, k, "ab"[k % 2], cuts[k], cuts[k + 1], False)
+                            for k in range(4)]
         data.allocate()
-        inks = {0: glyph_clusters._Ink(np.packbits(page, axis=1), page.shape[1])}
-        glyph_clusters._measure(data, inks, {})
-        protos = glyph_clusters._prototypes(data)
-        glyph_clusters._measure(data, inks, protos)
+        inks = {0: glyph_clusters._PageInk(np.packbits(page, axis=1), page.shape[1])}
+        glyph_clusters._update_cuts_and_fits(data, inks, {})
+        protos = glyph_clusters._build_prototypes(data)
+        glyph_clusters._update_cuts_and_fits(data, inks, protos)
         return data, inks, protos
 
     def test_shapes_equal_a_resize_for_each_cut(self):
@@ -92,41 +99,43 @@ class RecutTest(unittest.TestCase):
             rows = inks[0].rows(10, 10 + height)
             got = glyph_clusters._WordInk(rows, height, 10, 130).shapes(starts, ends)
             for shape, a, b in zip(got, starts, ends):
-                want = glyph_clusters._framed(rows, height, a, b).reshape(glyph_clusters.CUT_H, glyph_clusters.CUT_W).T.ravel()
+                want = glyph_clusters._frame_cut(rows, height, a, b).reshape(glyph_clusters.CUT_HEIGHT_PX,
+                                                                             glyph_clusters.CUT_WIDTH_PX).T.ravel()
                 np.testing.assert_allclose(shape, want, atol=1e-4)
 
     def test_moves_improve_the_fit_and_neighbours_stay_joined(self):
         data, inks, protos = self._book(57)
-        before = float(data.fit.sum())
-        moved = glyph_clusters._recut(data, inks, protos)
+        before = float(data.fit_distances.sum())
+        moved = glyph_clusters._recut_book(data, inks, protos)
         self.assertTrue(moved)
         for members in data.words.values():
             for a, b in zip(members, members[1:]):
                 self.assertEqual(data.glyphs[a].x1, data.glyphs[b].x0)
-        glyph_clusters._measure(data, inks, protos)
-        self.assertLess(float(data.fit.sum()), before)
+        glyph_clusters._update_cuts_and_fits(data, inks, protos)
+        self.assertLess(float(data.fit_distances.sum()), before)
 
     def test_processes_give_the_same_cuts(self):
         results = []
         for workers in (1, 2):
             data, inks, protos = self._book(57)
-            with mock.patch.object(glyph_clusters, "POOL_GLYPHS", 0), no_network():  # as in a `local` run
-                moved = glyph_clusters._recut(data, inks, protos, workers=workers)
+            with mock.patch.object(glyph_clusters, "MIN_GLYPHS_FOR_PROCESS_POOL",
+                                   0), block_network():  # as in a `local` run
+                moved = glyph_clusters._recut_book(data, inks, protos, workers=workers)
             results.append((moved, [(g.x0, g.x1) for g in data.glyphs]))
         self.assertEqual(*results)
 
     def test_processes_give_the_same_projections(self):
         data, inks, _ = self._book(57, words=24)  # more glyphs than DIMS
-        rows, z = glyph_clusters._sharp_projections(data, inks)
-        with mock.patch.object(glyph_clusters, "POOL_GLYPHS", 0), no_network():
-            pooled_rows, pooled = glyph_clusters._sharp_projections(data, inks, workers=2)
+        rows, z = glyph_clusters._project_sharp_shapes(data, inks)
+        with mock.patch.object(glyph_clusters, "MIN_GLYPHS_FOR_PROCESS_POOL", 0), block_network():
+            pooled_rows, pooled = glyph_clusters._project_sharp_shapes(data, inks, workers=2)
         self.assertEqual(rows, list(range(len(data.glyphs))))
         self.assertEqual(rows, pooled_rows)
         np.testing.assert_array_equal(z, pooled)
 
     def test_only_boundaries_beside_the_named_glyphs_move(self):
         data, inks, protos = self._book(57)
-        self.assertLessEqual(glyph_clusters._recut(data, inks, protos, only={5}), {4, 5, 6})
+        self.assertLessEqual(glyph_clusters._recut_book(data, inks, protos, allowed_glyphs={5}), {4, 5, 6})
 
 
 class InkRowsTest(unittest.TestCase):
@@ -136,31 +145,31 @@ class InkRowsTest(unittest.TestCase):
         inked[20:28] = True  # an accent
         inked[30:52] = True  # the letter
         inked[62:69] = True  # an accent of the line below
-        self.assertEqual(_ink_rows(inked, 22, 51), (20, 51))
+        self.assertEqual(_find_ink_rows(inked, 22, 51), (20, 51))
 
     def test_no_ink_in_the_box(self):
         inked = np.zeros(30, bool)
         inked[0:3] = True
-        self.assertIsNone(_ink_rows(inked, 10, 20))
+        self.assertIsNone(_find_ink_rows(inked, 10, 20))
 
 
 class WordRuleTest(unittest.TestCase):
     def test_a_non_word_may_become_a_word(self):
-        self.assertTrue(_worth_changing("yous", "vous", LEXICON, Counter()))
-        self.assertTrue(_worth_changing("tuujours,", "toujours,", LEXICON, Counter()))
+        self.assertTrue(_is_worth_changing("yous", "vous", LEXICON, Counter()))
+        self.assertTrue(_is_worth_changing("tuujours,", "toujours,", LEXICON, Counter()))
 
     def test_a_real_word_is_never_turned_into_another(self):
-        self.assertFalse(_worth_changing("indem", "inden", LEXICON, Counter()))
+        self.assertFalse(_is_worth_changing("indem", "inden", LEXICON, Counter()))
 
     def test_a_word_the_book_prints_often_counts_as_real(self):
-        self.assertFalse(_worth_changing("yous", "vous", LEXICON, Counter({"yous": 3})))
+        self.assertFalse(_is_worth_changing("yous", "vous", LEXICON, Counter({"yous": 3})))
 
     def test_changes_the_word_lists_cannot_see_are_left_alone(self):
-        self.assertFalse(_worth_changing("Ausſchuß", "Ausschuß", LEXICON, Counter()))
+        self.assertFalse(_is_worth_changing("Ausſchuß", "Ausschuß", LEXICON, Counter()))
 
     def test_garbled_words_are_left_alone(self):
-        self.assertFalse(_worth_changing("gewe>t", "gehe>t", LEXICON, Counter()))
-        self.assertFalse(_worth_changing("yous", "vous-même", LEXICON, Counter()))
+        self.assertFalse(_is_worth_changing("gewe>t", "gehe>t", LEXICON, Counter()))
+        self.assertFalse(_is_worth_changing("yous", "vous-même", LEXICON, Counter()))
 
 
 class DiscreteGpuTest(unittest.TestCase):
@@ -169,28 +178,29 @@ class DiscreteGpuTest(unittest.TestCase):
         _fake_gpu(self.root, 0, 0, 0, None)  # the CPU node
         _fake_gpu(self.root, 1, 160, 0x300, 16 << 30)  # a discrete GPU, 16 GB
         _fake_gpu(self.root, 2, 4, 0x1200, 512 << 20)  # integrated graphics, 512 MB carve-out
-        patch = mock.patch.multiple(gpu, TOPOLOGY=self.root / "nodes", PCI=self.root / "pci")
+        patch = mock.patch.multiple(gpu, KFD_TOPOLOGY_FOLDER=self.root / "nodes", PCI_DEVICES_FOLDER=self.root / "pci")
         patch.start()
         self.addCleanup(patch.stop)
 
     def test_only_gpus_with_their_own_memory_are_used(self):
-        self.assertEqual(gpu.discrete_gpus(), [0])
-        device, env = gpu.gpu_env("cuda:0", {})
+        self.assertEqual(gpu.find_discrete_gpus(), [0])
+        device, env = gpu.build_gpu_environment("cuda:0", {})
         self.assertEqual((device, env["ROCR_VISIBLE_DEVICES"]), ("cuda:0", "0"))
 
     def test_no_discrete_gpu_means_the_cpu(self):
-        with mock.patch.object(gpu, "MIN_VRAM", 64 << 30):
-            self.assertEqual(gpu.gpu_env("cuda:0", {}), ("cpu", {}))
+        with mock.patch.object(gpu, "MIN_DISCRETE_VRAM_BYTES", 64 << 30):
+            self.assertEqual(gpu.build_gpu_environment("cuda:0", {}), ("cpu", {}))
 
     def test_cpu_work_is_left_alone(self):
-        self.assertEqual(gpu.gpu_env("cpu", {"A": "1"}), ("cpu", {"A": "1"}))
+        self.assertEqual(gpu.build_gpu_environment("cpu", {"A": "1"}), ("cpu", {"A": "1"}))
 
     def test_an_apple_chip_is_asked_for_its_own_graphics(self):
         for system, machine, device in (("darwin", "arm64", "mps"), ("darwin", "x86_64", "cuda:0"),
                                         ("linux", "aarch64", "cuda:0"), ("linux", "x86_64", "cuda:0")):
-            with mock.patch.object(gpu.sys, "platform", system), mock.patch.object(gpu.platform, "machine", lambda: machine):
-                self.assertEqual(gpu.best_device(), device)
-        self.assertEqual(gpu.gpu_env("mps", {"A": "1"}), ("mps", {"A": "1"}))
+            with mock.patch.object(gpu.sys, "platform", system), mock.patch.object(gpu.platform, "machine",
+                                                                                   lambda: machine):
+                self.assertEqual(gpu.choose_default_device(), device)
+        self.assertEqual(gpu.build_gpu_environment("mps", {"A": "1"}), ("mps", {"A": "1"}))
 
 
 class NeighbourSearchTest(unittest.TestCase):
@@ -201,50 +211,51 @@ class NeighbourSearchTest(unittest.TestCase):
     def brute(self) -> list[set[int]]:
         sim = self.z @ self.z.T
         np.fill_diagonal(sim, -2.0)
-        return [set(np.argsort(-row)[:glyph_clusters.NEIGHBOURS]) for row in sim]
+        return [set(np.argsort(-row)[:glyph_clusters.NEIGHBOR_COUNT]) for row in sim]
 
     def test_blocks_of_one_row_find_the_same_neighbours(self):
-        with mock.patch.object(glyph_clusters, "SEARCH_BYTES", 1):
-            near = _neighbours(self.z)
+        with mock.patch.object(glyph_clusters, "MAX_SEARCH_MEMORY_BYTES", 1):
+            near = _find_neighbors(self.z)
         self.assertEqual([set(r) for r in near], self.brute())
-        self.assertEqual([set(r) for r in _neighbours(self.z, workers=4)], self.brute())
+        self.assertEqual([set(r) for r in _find_neighbors(self.z, workers=4)], self.brute())
 
     def test_never_its_own_neighbour_among_sampled_peers(self):
         peers = np.arange(0, 300, 2)
-        near = _neighbours(self.z, peers)
+        near = _find_neighbors(self.z, peers)
         self.assertTrue(all(i not in row and set(row) <= set(peers) for i, row in enumerate(near)))
 
     def test_asking_for_some_rows_gives_their_rows_of_the_full_search(self):
         peers, asked = np.arange(0, 300, 2), np.array([3, 4, 250])
-        some, full = _neighbours(self.z, peers, asked=asked), _neighbours(self.z, peers)
+        some, full = _find_neighbors(self.z, peers, query_rows=asked), _find_neighbors(self.z, peers)
         self.assertEqual([set(r) for r in some], [set(full[i]) for i in asked])
-        self.assertEqual(_neighbours(self.z, peers, asked=np.zeros(0, np.int64)).shape, (0, glyph_clusters.NEIGHBOURS))
+        self.assertEqual(_find_neighbors(self.z, peers, query_rows=np.zeros(0, np.int64)).shape,
+                         (0, glyph_clusters.NEIGHBOR_COUNT))
 
     def test_peers_keep_rare_labels_whole_and_cap_common_ones(self):
         labels = np.array(["e"] * 50 + ["ſ"] * 3)
-        with mock.patch.object(glyph_clusters, "PEERS_PER_LABEL", 10):
-            peers = _peers(labels)
+        with mock.patch.object(glyph_clusters, "MAX_PEERS_PER_LABEL", 10):
+            peers = _sample_peers(labels)
         self.assertEqual(Counter(labels[peers]), Counter({"e": 10, "ſ": 3}))
 
 
 class MemoryGuardTest(unittest.TestCase):
     def test_floor_is_a_share_of_memory_but_never_under_the_minimum(self):
-        self.assertEqual(memory_guard.floor_bytes(64 * 2**30), int(6.4 * 2**30))
-        self.assertEqual(memory_guard.floor_bytes(8 * 2**30), 2 * 2**30)
+        self.assertEqual(memory_guard.compute_floor_bytes(64 * 2**30), int(6.4 * 2**30))
+        self.assertEqual(memory_guard.compute_floor_bytes(8 * 2**30), 2 * 2**30)
 
     @unittest.skipUnless(Path("/proc").is_dir(), "the memory guard reads Linux's /proc")
     def test_descendants_include_grandchildren(self):
         child = subprocess.Popen(["sh", "-c", "sleep 30 & wait"])
         try:
             for _ in range(50):
-                found = memory_guard._descendants(os.getpid())
+                found = memory_guard._find_descendants(os.getpid())
                 if len(found) >= 2:
                     break
                 subprocess.run(["sleep", "0.05"])
             self.assertIn(child.pid, found)
             self.assertGreaterEqual(len(found), 2)
         finally:
-            for pid in memory_guard._descendants(child.pid):
+            for pid in memory_guard._find_descendants(child.pid):
                 os.kill(pid, 9)
             child.kill()
             child.wait()
@@ -256,9 +267,9 @@ class KrakenPoolTest(unittest.TestCase):
 
         with open_resources() as resources:
             pool = resources.kraken
-            first = pool.reader("a.mlmodel", "cpu")
-            self.assertIs(pool.reader("a.mlmodel", "cpu"), first)
-            self.assertIsNot(pool.reader("a.mlmodel", "cuda:0"), first)
+            first = pool.get_reader("a.mlmodel", "cpu")
+            self.assertIs(pool.get_reader("a.mlmodel", "cpu"), first)
+            self.assertIsNot(pool.get_reader("a.mlmodel", "cuda:0"), first)
         self.assertEqual(pool._readers, {})  # closed: no worker outlives the run
 
 

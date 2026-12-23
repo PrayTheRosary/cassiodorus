@@ -14,10 +14,16 @@ from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.ttLib import TTFont
 
 from cassiodorus.shared.model import (Book, Box, Font, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
-                                      Word, alternate)
-from cassiodorus.stages.emit.latex_blocks import nominal_size, type_sizes
-from cassiodorus.stages.emit.latex_fonts import ABOVE, BELOW, STEP, TRIMMED, Faces
-from cassiodorus.stages.emit.latex_page import book_to_latex
+                                      Word, to_alternate_character)
+from cassiodorus.stages.emit.latex_blocks import choose_nominal_size, measure_type_sizes
+from cassiodorus.stages.emit.latex_fonts import (
+    SELECTION_ASCENT_EM,
+    SELECTION_DESCENT_EM,
+    LETTER_SPACING_STEP_EM,
+    MARGIN_TRIM_EM,
+    Faces,
+)
+from cassiodorus.stages.emit.latex_page import convert_book_to_latex
 from cassiodorus.stages.emit.latex_words import XHEIGHT_EM, FontCommands
 
 WIDE = 0.5  # em: every letter's advance, its ink a bar from 0.05 to 0.45
@@ -27,7 +33,8 @@ TOOLS = shutil.which("lualatex") and shutil.which("pdftotext")
 
 
 def write_font(path: Path, letters: str = "abcdefghijklmnopqrstuvwxyz.") -> None:
-    names = {ord(c): f"uni{ord(c):04X}" for c in letters} | {0x20: "space", ord(alternate("a")): "uni0061.alt"}
+    names = {ord(c): f"uni{ord(c):04X}" for c in letters} | {0x20: "space",
+                                                             ord(to_alternate_character("a")): "uni0061.alt"}
     shapes = {}
     for name in [".notdef", *names.values()]:
         pen = T2CharStringPen(500, None)
@@ -102,39 +109,40 @@ class FacesTest(unittest.TestCase):
 
     def test_a_letterspaced_face_has_wider_letters_of_the_same_shape(self):
         faces = Faces(self.root / "fonts")
-        plain, _ = faces.options(self.path)
-        wide, _ = faces.options(self.path, 4)
+        plain, _ = faces.get_file_and_options(self.path)
+        wide, _ = faces.get_file_and_options(self.path, 4)
         self.assertNotEqual(plain, wide)
         font = self.written(faces, wide)
-        self.assertAlmostEqual(font["hmtx"]["uni006E"][0] / 1000, WIDE + 4 * STEP, delta=0.001)
+        self.assertAlmostEqual(font["hmtx"]["uni006E"][0] / 1000, WIDE + 4 * LETTER_SPACING_STEP_EM, delta=0.001)
         self.assertEqual(self.written(faces, plain)["hmtx"]["uni006E"][0] / 1000, WIDE)
         self.assertEqual(self.bounds(font, "uni006E")[2] - self.bounds(font, "uni006E")[0], 400)
         faces = Faces(self.root / "fonts", em=0.5)  # every measure of the font twice as large
-        font = self.written(faces, faces.options(self.path, 4)[0])
-        self.assertAlmostEqual(font["hmtx"]["uni006E"][0] / 2000, WIDE + 4 * STEP, delta=0.001)
-        self.assertEqual(font["hmtx"]["uni006E.end"][0], 900 - 2000 * TRIMMED)
+        font = self.written(faces, faces.get_file_and_options(self.path, 4)[0])
+        self.assertAlmostEqual(font["hmtx"]["uni006E"][0] / 2000, WIDE + 4 * LETTER_SPACING_STEP_EM, delta=0.001)
+        self.assertEqual(font["hmtx"]["uni006E.end"][0], 900 - 2000 * MARGIN_TRIM_EM)
 
     def test_a_second_shape_has_a_character_of_its_own(self):
         faces = Faces(self.root / "fonts")
-        name, _ = faces.options(self.path)
+        name, _ = faces.get_file_and_options(self.path)
         self.assertEqual(faces.letter(str(self.path), "n"), "n")
-        second = faces.letter(str(self.path), alternate("a"))
+        second = faces.letter(str(self.path), to_alternate_character("a"))
         self.assertTrue(0xE000 <= ord(second) <= 0xF8FF)  # poppler reads the names of these alone
         self.assertEqual(self.written(faces, name).getBestCmap()[ord(second)], "uni0061.alt")
 
     def test_a_smaller_nominal_size_has_larger_glyphs(self):
         faces = Faces(self.root / "fonts", em=0.5)
-        name, options = faces.options(self.path)
+        name, options = faces.get_file_and_options(self.path)
         self.assertIn("Scale=0.5", options)
         font = self.written(faces, name)
         self.assertEqual(self.bounds(font, "uni006E"), (100, 0, 900, 920))
         self.assertEqual(font["head"].unitsPerEm, 1000)
-        self.assertEqual((font["hhea"].ascent, font["hhea"].descent), (2000 * ABOVE, -2000 * BELOW))
+        self.assertEqual((font["hhea"].ascent, font["hhea"].descent),
+                         (2000 * SELECTION_ASCENT_EM, -2000 * SELECTION_DESCENT_EM))
 
     def test_the_letters_at_a_margin_leave_out_the_paper_beside_them(self):
         faces = Faces(self.root / "fonts", em=0.5)  # every measure of the font twice as large
-        font = self.written(faces, faces.options(self.path)[0])
-        inside = 2000 * TRIMMED
+        font = self.written(faces, faces.get_file_and_options(self.path)[0])
+        inside = 2000 * MARGIN_TRIM_EM
         self.assertEqual(font["hmtx"]["uni006E.end"][0], 900 - inside)  # its ink ends at 900
         self.assertEqual(self.bounds(font, "uni006E.end"), (100, 0, 900, 920))
         self.assertEqual(font["hmtx"]["uni006E.begin"][0], 1000 - 100 - inside)
@@ -145,21 +153,21 @@ class FacesTest(unittest.TestCase):
     def test_without_a_folder_the_fonts_are_used_as_they_are(self):
         faces = Faces()
         self.assertEqual(faces.letter(str(self.path), "n"), "n")
-        self.assertIn(f"Path={self.root}/", faces.options(self.path)[1])
+        self.assertIn(f"Path={self.root}/", faces.get_file_and_options(self.path)[1])
 
     def test_only_columns_that_stand_close_get_a_smaller_nominal_size(self):
         for gutter, em in ((5.0, 0.687), (15.0, 1.0)):
             book = two_columns("s0.otf", gutter)
             book.pages *= 2
             commands, styles = FontCommands(book, self.root, Faces()), {s.id: s for s in book.styles}
-            found = nominal_size(book, type_sizes(book, commands, styles), commands, styles)
+            found = choose_nominal_size(book, measure_type_sizes(book, commands, styles), commands, styles)
             self.assertAlmostEqual(found, em, delta=0.01)  # joins lines 10 points apart
 
     @unittest.skipUnless(TOOLS, "needs lualatex and poppler")
     def test_readers_of_the_pdf_find_whole_words_column_by_column(self):
         book = two_columns("s0.otf", 5.0)
         book.pages.append(two_columns("s0.otf", 5.0).pages[0])
-        (self.root / "book.tex").write_text(book_to_latex(book, self.root, self.root / "fonts"))
+        (self.root / "book.tex").write_text(convert_book_to_latex(book, self.root, self.root / "fonts"))
         subprocess.run(["lualatex", "-interaction=nonstopmode", "book.tex"], cwd=self.root, capture_output=True)
         text = subprocess.run(["pdftotext", "-l", "1", "book.pdf", "-"], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(text.stdout.split(), ["xx", *["annos", "dominorum", "mensi"] * 12,

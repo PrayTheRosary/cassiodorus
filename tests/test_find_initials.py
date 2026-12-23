@@ -9,8 +9,9 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.first_read.find_initials import (Cap, cap_letter, cap_picture, design_letter, designs, fold,
-                                                   letter_caps)
+from cassiodorus.stages.first_read.find_initials import (Cap, choose_cap_letter, make_cap_picture, choose_design_letter,
+                                                         find_designs, fold_word,
+                                                   assign_cap_letters)
 
 COUNTS = Counter({"quos": 150, "suos": 100, "tuos": 90, "fratres": 110, "deus": 300, "meus": 40, "in": 200,
                   "sequentia": 30})
@@ -33,48 +34,49 @@ class DesignTest(unittest.TestCase):
     def test_worn_prints_of_a_letter_are_one_design(self):
         rng = np.random.default_rng(1)
         letters = "DOPDOPDOPDOP"
-        found = designs([cap_picture(_print(c, rng)) for c in letters], [2.0] * len(letters))
+        found = find_designs([make_cap_picture(_print(c, rng)) for c in letters], [2.0] * len(letters))
         self.assertEqual(sorted("".join(sorted({letters[i] for i in d.members})) for d in found), ["D", "O", "P"])
         self.assertEqual([len(d.members) for d in found], [4, 4, 4])
 
     def test_a_letter_in_another_size_is_another_design(self):
         rng = np.random.default_rng(2)
-        found = designs([cap_picture(_print("D", rng)) for _ in range(4)], [2.0, 2.05, 3.5, 3.4])
+        found = find_designs([make_cap_picture(_print("D", rng)) for _ in range(4)], [2.0, 2.05, 3.5, 3.4])
         self.assertEqual(sorted(sorted(d.members) for d in found), [[0, 1], [2, 3]])
 
     def test_none(self):
-        self.assertEqual(designs([], []), [])
+        self.assertEqual(find_designs([], []), [])
 
 
 class LetterTest(unittest.TestCase):
     def test_cap_letter(self):
-        self.assertEqual(cap_letter("Ratres:", (), COUNTS, LEXICONS), "F")  # only one letter makes a word
-        self.assertEqual(cap_letter("Eus,", (), COUNTS, LEXICONS), "D")  # far more often than "meus"
-        self.assertEqual(cap_letter("Uos", (), COUNTS, LEXICONS), "")  # quos, suos, tuos: too close...
-        self.assertEqual(cap_letter("Uos", ("Q",), COUNTS, LEXICONS), "Q")  # ...until the cap is read
-        self.assertEqual(cap_letter("illo", (), COUNTS, LEXICONS), "")  # in the word list, never in the book
-        self.assertEqual(cap_letter("—", (), COUNTS, LEXICONS), "")
+        self.assertEqual(choose_cap_letter("Ratres:", (), COUNTS, LEXICONS), "F")  # only one letter makes a word
+        self.assertEqual(choose_cap_letter("Eus,", (), COUNTS, LEXICONS), "D")  # far more often than "meus"
+        self.assertEqual(choose_cap_letter("Uos", (), COUNTS, LEXICONS), "")  # quos, suos, tuos: too close...
+        self.assertEqual(choose_cap_letter("Uos", ("Q",), COUNTS, LEXICONS), "Q")  # ...until the cap is read
+        self.assertEqual(choose_cap_letter("illo", (), COUNTS, LEXICONS), "")  # in the word list, never in the book
+        self.assertEqual(choose_cap_letter("—", (), COUNTS, LEXICONS), "")
 
     def test_a_design_is_the_letter_that_fits_all_its_words(self):
         counts = COUNTS + Counter({"quum": 20, "dum": 60, "sum": 60})
-        self.assertEqual(design_letter(["Uos", "Uum"], Counter(), 2, counts, LEXICONS), "Q")
-        self.assertIsNone(design_letter(["Uos"], Counter(), 2, counts, LEXICONS))
+        self.assertEqual(choose_design_letter(["Uos", "Uum"], Counter(), 2, counts, LEXICONS), "Q")
+        self.assertIsNone(choose_design_letter(["Uos"], Counter(), 2, counts, LEXICONS))
 
     def test_an_ornament_before_whole_words_is_no_letter(self):
         words = ["Sequentia"] * 20
-        self.assertEqual(design_letter(words, Counter({"E": 8, "B": 6, "L": 3}), 20, COUNTS, LEXICONS), "")
+        self.assertEqual(choose_design_letter(words, Counter({"E": 8, "B": 6, "L": 3}), 20, COUNTS, LEXICONS), "")
 
     def test_a_mixed_design_is_not_settled(self):
-        self.assertIsNone(design_letter(["Ratres", "Eus", "N", "Uos"], Counter({"E": 3, "B": 2}), 12, COUNTS, LEXICONS))
+        self.assertIsNone(choose_design_letter(["Ratres", "Eus", "N", "Uos"], Counter({"E": 3, "B": 2}), 12, COUNTS,
+                                               LEXICONS))
 
     def test_a_few_reads_alone_say_nothing(self):
-        self.assertIsNone(design_letter([], Counter({"T": 2}), 6, COUNTS, LEXICONS))
-        self.assertIsNone(design_letter([], Counter({"Q": 4, "G": 3, "C": 2}), 6, COUNTS, LEXICONS))
-        self.assertEqual(design_letter([], Counter({"M": 5}), 6, COUNTS, LEXICONS), "M")
+        self.assertIsNone(choose_design_letter([], Counter({"T": 2}), 6, COUNTS, LEXICONS))
+        self.assertIsNone(choose_design_letter([], Counter({"Q": 4, "G": 3, "C": 2}), 6, COUNTS, LEXICONS))
+        self.assertEqual(choose_design_letter([], Counter({"M": 5}), 6, COUNTS, LEXICONS), "M")
 
     def test_fold(self):
-        self.assertEqual(fold("Concéde"), "concede")
-        self.assertEqual(fold("Chriſtus"), "christus")
+        self.assertEqual(fold_word("Concéde"), "concede")
+        self.assertEqual(fold_word("Chriſtus"), "christus")
 
 
 class BookTest(unittest.TestCase):
@@ -84,10 +86,14 @@ class BookTest(unittest.TestCase):
         text = [Word(w, Box(300, 0, 50, 20)) for w in ["deus"] * 40 + ["meus"] * 5 + ["illo"] * 9]
         lines = [Line(f"l{i}", Box(200, 100 * i, 400, 40), [Word(w, Box(200, 100 * i, 80, 30))])
                  for i, w in enumerate(beside)]
-        region = Region("r", RegionType.TEXT, Box(0, 0, 800, 900), lines=[*lines, Line("t", Box(0, 800, 800, 40), text)])
+        region = Region("r", RegionType.TEXT, Box(0, 0, 800, 900),
+                        lines=[*lines, Line("t", Box(0, 800, 800, 40), text)])
         book = Book("b", "b", "b", pages=[Page(7, 800, 900, 300.0, PageImages("", "", ""), regions=[region])])
-        caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", (), 2.2, cap_picture(_print("D", rng))) for i in range(4)]
-        got, done = letter_caps(book, [*caps, Cap(7, Box(0, 0, 9, 9), None, (), 2.0, cap_picture(_print("O", rng)))], LEXICONS)
+        caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", (), 2.2, make_cap_picture(_print("D", rng)))
+                for i in range(4)]
+        got, done = assign_cap_letters(book,
+                                       [*caps, Cap(7, Box(0, 0, 9, 9), None, (), 2.0,
+                                                   make_cap_picture(_print("O", rng)))], LEXICONS)
         self.assertEqual([ln.initial for ln in got.pages[0].regions[0].lines], ["D", "D", "D", "D", ""])
         self.assertEqual(done, 4)
         self.assertEqual([(i.letter.text, i.line_id) for i in got.pages[0].initials],
@@ -105,11 +111,12 @@ class BookTest(unittest.TestCase):
                       [Word(read, Box(200, 100 * i, 10 * len(read), 30),
                             glyphs=[Glyph(c, Box(200 + 10 * k, 100 * i, 10, 30)) for k, c in enumerate(read)])])
                  for i, (read, _, _) in enumerate(cases)]
-        region = Region("r", RegionType.TEXT, Box(0, 0, 800, 900), lines=[*lines, Line("t", Box(0, 800, 800, 40), text)])
+        region = Region("r", RegionType.TEXT, Box(0, 0, 800, 900),
+                        lines=[*lines, Line("t", Box(0, 800, 800, 40), text)])
         book = Book("b", "b", "b", pages=[Page(7, 800, 900, 300.0, PageImages("", "", ""), regions=[region])])
-        caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", ("P",), 2.2, cap_picture(_print("P", rng)))
+        caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", ("P",), 2.2, make_cap_picture(_print("P", rng)))
                 for i in range(len(cases))]
-        got = letter_caps(book, caps, LEXICONS)[0].pages[0].regions[0].lines[:-1]
+        got = assign_cap_letters(book, caps, LEXICONS)[0].pages[0].regions[0].lines[:-1]
         self.assertEqual([ln.initial for ln in got], ["P"] * len(cases))
         self.assertEqual([(ln.words[0].text, ln.text) for ln in got], [case[1:] for case in cases])
         self.assertEqual("".join(g.text for g in got[0].words[0].glyphs), "Reces")

@@ -11,7 +11,7 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.first_read.isolated_unread import is_sure, is_unread, line_alone, lines_to_ask
+from cassiodorus.stages.first_read.isolated_unread import is_sure, is_unread, place_words_by_ink, select_lines_to_ask
 from cassiodorus.stages.first_read.second_reading import read_again
 
 LH = 40.0
@@ -46,14 +46,15 @@ class AskTest(unittest.TestCase):
     def test_the_first_readers_lines_or_the_whole_block(self):
         region = Region("r", RegionType.TEXT, Box(100, 100, 200, 40), [], 0, fallback_image="")
         self.assertTrue(is_unread(region))
-        self.assertEqual([ln.id for ln in lines_to_ask(region, None, LH)], ["r-l0"])
+        self.assertEqual([ln.id for ln in select_lines_to_ask(region, None, LH)], ["r-l0"])
         line = Line("l3", region.box, [Word("x", region.box, 0.3)])
         read = Region("r", RegionType.TEXT, region.box, [line, Line("l4", region.box, [])], 0)
-        self.assertEqual(lines_to_ask(region, read, LH), [line])
+        self.assertEqual(select_lines_to_ask(region, read, LH), [line])
 
     def test_blocks_of_no_height_of_a_line_are_not_asked_for(self):
         for box in (Box(100, 100, 400, 10), Box(100, 100, 400, 200), Box(100, 100, 10, 40)):
-            self.assertEqual(lines_to_ask(Region("r", RegionType.TEXT, box, [], 0, fallback_image=""), None, LH), [])
+            self.assertEqual(select_lines_to_ask(Region("r", RegionType.TEXT, box, [], 0, fallback_image=""), None, LH),
+                             [])
 
 
 class SureTest(unittest.TestCase):
@@ -78,25 +79,25 @@ class SureTest(unittest.TestCase):
 class PlaceTest(unittest.TestCase):
     def test_words_stand_between_the_widest_gaps(self):
         ink = _ink([(100, 120), (150, 160), (164, 175), (205, 225)])
-        line = line_alone(Line("l", Box(95, 105, 140, 35), []), *_sure("\u2014 14 \u2014"), ink, LH)
+        line = place_words_by_ink(Line("l", Box(95, 105, 140, 35), []), *_sure("\u2014 14 \u2014"), ink, LH)
         self.assertEqual([(w.text, w.box) for w in line.words], [
             ("\u2014", Box(100, 110, 20, 25)), ("14", Box(150, 110, 25, 25)), ("\u2014", Box(205, 110, 20, 25))])
         self.assertEqual([len(w.glyphs) for w in line.words], [1, 2, 1])
 
     def test_words_that_the_ink_does_not_part(self):
-        line = line_alone(Line("l", Box(100, 105, 200, 35), []), *_sure("lor em"), _ink([(100, 300)]), LH)
+        line = place_words_by_ink(Line("l", Box(100, 105, 200, 35), []), *_sure("lor em"), _ink([(100, 300)]), LH)
         self.assertEqual([(w.box.x, w.box.right) for w in line.words], [(100, 220), (220, 300)])
 
     def test_more_letters_than_the_block_has_room_for(self):
         line = Line("l", Box(100, 105, 40, 35), [])
-        self.assertIsNone(line_alone(line, *_sure("Encyklopedia"), _ink([(100, 140)]), LH))
+        self.assertIsNone(place_words_by_ink(line, *_sure("Encyklopedia"), _ink([(100, 140)]), LH))
 
     def test_words_that_stand_close_keep_their_widths(self):
         """"neque secúndum" with a gap between two letters as wide as the space: no word is left without ink."""
         letters = [(100 + 14 * n, 111 + 14 * n) for n in range(5)] + [(176 + 14 * n, 187 + 14 * n) for n in range(4)]
         letters += [(240 + 14 * n, 251 + 14 * n) for n in range(4)]
         ink = _ink(letters)
-        line = line_alone(Line("l", Box(95, 105, 220, 35), []), *_sure("neque secundno"), ink, LH)
+        line = place_words_by_ink(Line("l", Box(95, 105, 220, 35), []), *_sure("neque secundno"), ink, LH)
         self.assertEqual([(w.text, w.box.x, w.box.right) for w in line.words],
                          [("neque", 100, 167), ("secundno", 176, 293)])
 
@@ -105,13 +106,13 @@ class BlockTest(unittest.TestCase):
     def _read(self, ink: np.ndarray, confidence: float = 0.97) -> tuple[Region, _Reader]:
         with tempfile.TemporaryDirectory() as folder:
             ws = Workspace(Path(folder))
-            path = ws.page_dir(0) / "bilevel.png"
+            path = ws.make_page_folder(0) / "bilevel.png"
             cv2.imwrite(str(path), np.where(ink, 0, 255).astype(np.uint8))
             text = [Line(f"l{n}", Box(100, 150 + 45 * n, 400, 40), [Word("lorem", Box(100, 150 + 45 * n, 90, 40), 0.9)])
                     for n in range(3)]
             block = Region("r0", RegionType.TEXT, Box(95, 105, 140, 35), [], 0, fallback_image="",
                            fallback_reason="unsure")
-            page = Page(0, 600, 300, 300.0, PageImages("m.png", None, ws.rel(path)),
+            page = Page(0, 600, 300, 300.0, PageImages("m.png", None, ws.to_relative(path)),
                         regions=[block, Region("r1", RegionType.TEXT, Box(100, 150, 400, 130), text, 1)])
             reader = _Reader({"r0-l0": _sure("CAPUT IV.", confidence)})
             book, _ = read_again(Book("b", "", "", pages=[page]), reader, ws, 1)
@@ -131,13 +132,13 @@ class BlockTest(unittest.TestCase):
         """The first words of a line, kept as an image: read alone, they are not the line's as well."""
         with tempfile.TemporaryDirectory() as folder:
             ws = Workspace(Path(folder))
-            path = ws.page_dir(0) / "bilevel.png"
+            path = ws.make_page_folder(0) / "bilevel.png"
             cv2.imwrite(str(path), np.where(_ink([(100, 120), (140, 200)]), 0, 255).astype(np.uint8))
             row = [Line(f"l{n}", Box(260, 107 + 45 * n, 300, 40), [Word(w, Box(260 + 60 * i, 107 + 45 * n, 50, 40), 0.9)
                                                                for i, w in enumerate("der in vielem diesem".split())])
                    for n in range(3)]
             block = Region("r0", RegionType.TEXT, Box(95, 105, 110, 35), [], 0, fallback_image="", fallback_reason="")
-            page = Page(0, 600, 300, 300.0, PageImages("m.png", None, ws.rel(path)),
+            page = Page(0, 600, 300, 300.0, PageImages("m.png", None, ws.to_relative(path)),
                         regions=[block, Region("r1", RegionType.TEXT, Box(260, 107, 300, 130), row, 1)])
             for sure, texts in ((0.97, ["p. 124.", "der in vielem diesem"]),
                                 (0.6, ["", "p. 124. der in vielem diesem"])):

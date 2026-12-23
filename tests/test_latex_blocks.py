@@ -13,9 +13,9 @@ from pathlib import Path
 from cassiodorus.shared.model import (Book, Box, Font, Glyph, Initial, Line, Page, PageImages, Region, RegionType,
                                       TextStyle)
 from cassiodorus.stages.emit import latex_words
-from cassiodorus.stages.emit.latex_blocks import type_sizes
+from cassiodorus.stages.emit.latex_blocks import measure_type_sizes
 from cassiodorus.stages.emit.latex_fonts import Faces
-from cassiodorus.stages.emit.latex_page import book_to_latex
+from cassiodorus.stages.emit.latex_page import convert_book_to_latex
 from cassiodorus.stages.emit.latex_words import FontCommands
 from test_latex_fonts import DPI, SIZE, TOOLS, WIDE, line, write_font
 
@@ -39,7 +39,7 @@ class BlocksTest(unittest.TestCase):
 
     def tex(self, *lines: Line, initials: tuple[Initial, ...] = ()) -> str:
         """What stands in the page's boxes."""
-        out = book_to_latex(self.book(*lines, initials=initials), self.root)
+        out = convert_book_to_latex(self.book(*lines, initials=initials), self.root)
         return out.split("\\begin{document}")[1].split("(0.00,0.00)", 1)[1].split("\\end{picture}")[0].strip()
 
     def full(self, n: int, text: str = "annos dominorum mensi", x: float = 20) -> Line:
@@ -185,7 +185,7 @@ class BlocksTest(unittest.TestCase):
         self.assertIn("\\vskip8.0bp", tex)
 
     def test_a_bracket_is_no_option_of_the_font(self):
-        self.assertIn("{[}", latex_words.tex_escape("[Enter"))
+        self.assertIn("{[}", latex_words.escape_tex("[Enter"))
 
     def test_letterspaced_words_have_a_wider_face(self):
         spaced = line("l1", "dominorum", 20, 52)
@@ -194,7 +194,7 @@ class BlocksTest(unittest.TestCase):
         word = spaced.words[0]
         word.box = spaced.box = Box(word.box.x, word.box.y, word.glyphs[-1].box.right - word.box.x, word.box.h)
         book = self.book(self.full(0), spaced, self.full(2))
-        tex = book_to_latex(book, self.root, self.root / "fonts")
+        tex = convert_book_to_latex(book, self.root, self.root / "fonts")
         face = re.search(r"\{(\\cefontAwide[A-Z]+) dominorum\}", tex)
         self.assertTrue(face, tex[-600:])
         self.assertIn(f"\\newfontfamily{face[1]}", tex)
@@ -210,7 +210,7 @@ class BlocksTest(unittest.TestCase):
         for ln in book.pages[0].regions[0].lines:
             ln.x_height *= 1.05
         styles = {s.id: s for s in book.styles}
-        sizes = type_sizes(book, FontCommands(book, self.root, Faces()), styles)
+        sizes = measure_type_sizes(book, FontCommands(book, self.root, Faces()), styles)
         for size in sizes.values():
             self.assertAlmostEqual(size, SIZE, delta=0.05)
 
@@ -224,7 +224,7 @@ class BlocksTest(unittest.TestCase):
             ln.x_height *= 1.04
         book.pages += [replace(copy.deepcopy(book.pages[0]), index=1), near]
         styles = {s.id: s for s in book.styles}
-        sizes = type_sizes(book, FontCommands(book, self.root, Faces()), styles)
+        sizes = measure_type_sizes(book, FontCommands(book, self.root, Faces()), styles)
         for (page, _), size in sizes.items():
             self.assertAlmostEqual(size, SIZE * (1.04 if page == 2 else 1.0), delta=0.05)
 
@@ -236,7 +236,7 @@ class BlocksTest(unittest.TestCase):
         lines = [self.full(0, first, 45), self.full(1, first, 45), self.full(2, "minus dominorum annos"), self.full(3),
                  self.full(4, "plus dominorum mensi"), self.full(5, "annos dominorum mensium"), self.full(6)]
         book = self.book(*lines, initials=(Initial(letter, "l0"),))
-        (self.root / "book.tex").write_text(book_to_latex(book, self.root, self.root / "fonts"))
+        (self.root / "book.tex").write_text(convert_book_to_latex(book, self.root, self.root / "fonts"))
         subprocess.run(["lualatex", "-interaction=nonstopmode", "book.tex"], cwd=self.root, capture_output=True)
         self.assertNotIn("Overfull", (self.root / "book.log").read_text(errors="replace"))
         text = subprocess.run(["pdftotext", "-bbox-layout", "book.pdf", "-"], cwd=self.root, capture_output=True,

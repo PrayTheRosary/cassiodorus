@@ -6,33 +6,33 @@ import logging
 from dataclasses import replace
 
 from cassiodorus.shared.core.page_workers import map_pages
-from cassiodorus.shared.core.stage_runner import RunEnv, stage, with_flags
-from cassiodorus.shared.engines.engine_interfaces import for_book
+from cassiodorus.shared.core.stage_runner import RunEnvironment, stage, add_flags
+from cassiodorus.shared.engines.engine_interfaces import bind_to_book
 from cassiodorus.shared.model import Book, Box, Flag, Region, RegionType
 
 log = logging.getLogger(__name__)
 
 
 @stage(2, "layout", "2", slots=("layout",), reads=("tesseract", "first_read", "kraken"))
-def find_regions(book: Book, env: RunEnv) -> Book:
-    analyzers = [a for a in env.tools.layout if a.kind in env.profile.allowed and a.available()]
+def find_regions(book: Book, env: RunEnvironment) -> Book:
+    analyzers = [a for a in env.tools.layout if a.kind in env.profile.allowed and a.is_available()]
     if not analyzers:  # whole page as one region: it will fall back to an image
         pages = [replace(page, regions=[Region(f"p{page.index:04d}-r0", RegionType.UNKNOWN,
                                                Box(0, 0, page.width, page.height), reading_order=0)])
                  for page in book.pages]
-        return with_flags(replace(book, pages=pages),
-                          Flag(-1, "layout skipped: no layout analyzer chosen; pages kept whole"))
+        return add_flags(replace(book, pages=pages),
+                         Flag(-1, "layout skipped: no layout analyzer chosen; pages kept whole"))
     analyzer, notes = analyzers[0], []
     if hasattr(analyzer, "probe"):  # book-level decisions before the pages
         log.info("layout: probing the book (typeface, languages, models)")
         decisions, notes = analyzer.probe(book, env.workspace, env.workers)
         if decisions is not None:
             book = replace(book, decisions=decisions, languages=book.languages or list(decisions.languages))
-        analyzer = for_book(analyzer, decisions)
+        analyzer = bind_to_book(analyzer, decisions)
     if hasattr(analyzer, "prepare_pages"):
         notes = notes + analyzer.prepare_pages(book.pages, env.workspace)
     for note in notes:
         log.info("layout: %s", note)
-    regions = map_pages(env.workers, "layout", book.pages, lambda page: analyzer.analyze(page, env.workspace))
-    pages = [replace(page, regions=found) for page, found in zip(book.pages, regions)]
-    return with_flags(replace(book, pages=pages), *(Flag(-1, note) for note in notes))
+    page_regions = map_pages(env.workers, "layout", book.pages, lambda page: analyzer.analyze(page, env.workspace))
+    pages = [replace(page, regions=found) for page, found in zip(book.pages, page_regions)]
+    return add_flags(replace(book, pages=pages), *(Flag(-1, note) for note in notes))

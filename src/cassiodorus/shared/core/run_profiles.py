@@ -25,7 +25,7 @@ class Profile:
     min_style_support: int  # a style needs glyphs from at least this many words before it can claim a word
 
     @property
-    def allow_network(self) -> bool:
+    def can_use_network(self) -> bool:
         return self.allowed != frozenset({BackendKind.LOCAL})
 
 

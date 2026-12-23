@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.engines.music_staves import find_staves, without_staves
+from cassiodorus.shared.engines.music_staves import find_staves, remove_staves
 from cassiodorus.shared.model import Page, PageImages, RegionType
 from cassiodorus.stages.first_read.page_decoration import decorate_page
 
@@ -43,7 +43,7 @@ class FindStavesTest(unittest.TestCase):
         self.assertEqual({s.lines for s in found}, {4})
         for s in found:
             self.assertTrue(s.box.right <= 885 or s.box.x >= 887, s.box)
-        left = without_staves(ink, found, 0)
+        left = remove_staves(ink, found, 0)
         self.assertGreater(left[250:900, 884:887].sum(), 600)
         self.assertEqual(int(left.sum()), int(left[:, 880:890].sum()))  # nothing else is left
 
@@ -57,7 +57,7 @@ class FindStavesTest(unittest.TestCase):
         ink[490:508, 600:620] = 1  # just under the staff
         found = find_staves(ink)
         self.assertEqual([s.lines for s in found], [4, 4])
-        self.assertEqual(int(without_staves(ink, found, 0).sum()), 0)
+        self.assertEqual(int(remove_staves(ink, found, 0).sum()), 0)
 
     def test_a_drop_cap_under_the_clef_stays_whole(self):
         """The clef's stem runs down into the initial, and the last line of the staff through it."""
@@ -68,7 +68,7 @@ class FindStavesTest(unittest.TestCase):
         cap = np.zeros_like(ink)
         cap[400 + 3 * STEP - 14:400 + 3 * STEP + 70, 200:255] = 1  # ...ends on the initial
         [found] = find_staves(ink | cap)
-        left = without_staves(ink | cap, [found], 0)
+        left = remove_staves(ink | cap, [found], 0)
         self.assertLess(int((left != cap).sum()), 5)
 
     def test_music_of_five_lines(self):
@@ -91,7 +91,7 @@ class FindStavesTest(unittest.TestCase):
 
     def test_no_staves_change_nothing(self):
         ink = blank()
-        self.assertIs(without_staves(ink, [], 0), ink)
+        self.assertIs(remove_staves(ink, [], 0), ink)
 
 
 class KeptTest(unittest.TestCase):
@@ -101,11 +101,11 @@ class KeptTest(unittest.TestCase):
         staff(ink, 200, 1000, 700, lines=5)
         with tempfile.TemporaryDirectory() as folder:
             workspace = Workspace(Path(folder))
-            where = workspace.page_dir(0)
+            where = workspace.make_page_folder(0)
             where.mkdir(parents=True, exist_ok=True)
             for name in ("gray", "bilevel"):
                 cv2.imwrite(str(where / f"{name}.png"), (1 - ink) * 255)
-            rel = {name: workspace.rel(where / f"{name}.png") for name in ("gray", "bilevel")}
+            rel = {name: workspace.to_relative(where / f"{name}.png") for name in ("gray", "bilevel")}
             page = Page(0, WIDTH, HEIGHT, 300.0, PageImages(rel["gray"], gray=rel["gray"], bilevel=rel["bilevel"]))
             page, caps, dropped = decorate_page(page, 40.0, None, workspace)
             self.assertEqual([r.type for r in page.regions], [RegionType.CHANT, RegionType.MUSIC])

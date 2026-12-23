@@ -22,20 +22,24 @@ from cassiodorus.shared.model import Book, Line, Page, RegionType
 
 log = logging.getLogger(__name__)
 # lengths in points (1/72 inch)
-BIN = 0.25
-SPREADS = 4.0, 2.0, 1.0, 0.6, 0.6  # how near its usual place a thing counts, from the first pass to the last
-FARTHEST = 0.07  # share of the page's width or height that a page is moved by at most
-LIKELY = 0.025, 0.01  # shares of width and height that such steps spread by: a page could land a line too high or low
-AGREE = 1.0  # a thing within this of where most of its kind stand is in its place
-USUAL = 0.2  # share of a side's pages that have something in one place, for that to be a usual place
-VOTES = 0.75  # what a page's things in their usual places weigh together, at least, for it to be moved by them
-LONG = 0.33  # share of the page's width or height that a rule is long enough to count at
-FEW = 6  # pages of a side below which it has no usual places
-SAME_SIZE = 0.08  # share by which a page's size differs from the usual one at most to be made that size
-NEAR = 5  # pages before and after one that has no place of its own which tell how it moves
+BIN_WIDTH_PT = 0.25
+VOTE_SPREADS_PT = 4.0, 2.0, 1.0, 0.6, 0.6  # how near its usual place a thing counts, from the first pass to the last
+MAX_MOVE_SHARE = 0.07  # share of the page's width or height that a page is moved by at most
+# shares of width and height that such steps spread by: a page could land a line too high or low
+LIKELY_MOVE_SHARES = 0.025, 0.01
+MAX_OFFSET_IN_PLACE_PT = 1.0  # a thing within this of where most of its kind stand is in its place
+# share of a side's pages that have something in one place, for that to be a usual place
+MIN_USUAL_PLACE_PAGES_SHARE = 0.2
+# what a page's things in their usual places weigh together, at least, for it to be moved by them
+MIN_WEIGHT_IN_PLACE = 0.75
+MIN_RULE_LENGTH_SHARE = 0.33  # share of the page's width or height that a rule is long enough to count at
+MIN_PAGES_PER_SIDE = 6  # pages of a side below which it has no usual places
+MAX_SIZE_DIFFERENCE_SHARE = 0.08  # share by which a page's size differs from the usual one at most to be made that size
+NEIGHBOR_PAGES_EACH_WAY = 5  # pages before and after one that has no place of its own which tell how it moves
 # What each kind of thing weighs in the vote. A chapter may begin or end on a page, and frames are not all equally
 # high (those of the 1852 Missale vary by 12 points): what stands at a page's foot says less than what is at its head.
-WEIGHTS = {"rule": 1.0, "left": 1.0, "right": 1.0, "header": 1.0, "first": 0.5, "last": 0.25, "low rule": 0.25}
+VOTE_WEIGHT_BY_KIND = {"rule": 1.0, "left": 1.0, "right": 1.0, "header": 1.0, "first": 0.5, "last": 0.25,
+                       "low rule": 0.25}
 
 
 @dataclass(frozen=True)
@@ -48,139 +52,159 @@ class Sheet:
     down: float = 0.0
 
 
+def plan_sheets(book: Book) -> dict[int, Sheet]:
+    """The sheet each page of the book is printed on, by the page's index."""
+    sizes = {p.index: (p.width * 72 / p.dpi, p.height * 72 / p.dpi) for p in book.pages}
+    if not sizes:
+        return {}
+    usual_size = np.median(np.array(list(sizes.values())), axis=0)
+    usual_size_pages = [p for p in book.pages if all(abs(a - b) <= MAX_SIZE_DIFFERENCE_SHARE * b
+                                                     for a, b in zip(sizes[p.index], usual_size))]
+    page_sheets = {i: Sheet(*size) for i, size in sizes.items()}
+    moves: dict[int, list[float]] = {p.index: [0.0, 0.0] for p in usual_size_pages}
+    for side in (0, 1):
+        side_pages = [p for p in usual_size_pages if p.index % 2 == side]
+        for axis, find_landmarks in enumerate((_find_sideways_landmarks, _find_vertical_landmarks)):
+            for page_idx, step in _find_steps({p.index: find_landmarks(p) for p in side_pages}, float(usual_size[axis]),
+                                              LIKELY_MOVE_SHARES[axis]).items():
+                moves[page_idx][axis] = step
+    for page_idx, (right, down) in moves.items():
+        page_sheets[page_idx] = Sheet(float(usual_size[0]), float(usual_size[1]), right, down)
+    steps = np.abs(np.array(list(moves.values()))) if moves else np.zeros((1, 2))
+    log.info("emit: %d of %d pages made %.1f by %.1f pt; print moved %.1f pt across, %.1f down (median), %.1f at most",
+             len(usual_size_pages), len(sizes), *usual_size, *np.median(steps, axis=0), steps.max())
+    return page_sheets
+
+
 @dataclass(frozen=True)
-class _Thing:
+class _Landmark:
     kind: str
     at: float
     share: float  # of its kind's weight
 
 
-def sheets(book: Book) -> dict[int, Sheet]:
-    """The sheet each page of the book is printed on, by the page's index."""
-    sizes = {p.index: (p.width * 72 / p.dpi, p.height * 72 / p.dpi) for p in book.pages}
-    if not sizes:
-        return {}
-    usual = np.median(np.array(list(sizes.values())), axis=0)
-    alike = [p for p in book.pages if all(abs(a - b) <= SAME_SIZE * b for a, b in zip(sizes[p.index], usual))]
-    out = {i: Sheet(*size) for i, size in sizes.items()}
-    moved: dict[int, list[float]] = {p.index: [0.0, 0.0] for p in alike}
-    for side in (0, 1):
-        pages = [p for p in alike if p.index % 2 == side]
-        for axis, things in enumerate((_across, _down)):
-            for i, step in _steps({p.index: things(p) for p in pages}, float(usual[axis]), LIKELY[axis]).items():
-                moved[i][axis] = step
-    for i, (right, down) in moved.items():
-        out[i] = Sheet(float(usual[0]), float(usual[1]), right, down)
-    steps = np.abs(np.array(list(moved.values()))) if moved else np.zeros((1, 2))
-    log.info("emit: %d of %d pages made %.1f by %.1f pt; print moved %.1f pt across, %.1f down (median), %.1f at most",
-             len(alike), len(sizes), *usual, *np.median(steps, axis=0), steps.max())
-    return out
-
-
-def _across(page: Page) -> list[_Thing]:
+def _find_sideways_landmarks(page: Page) -> list[_Landmark]:
     """What tells where the page stands sideways."""
-    k = 72 / page.dpi
-    lines = _text(page)
-    out = [_Thing(kind, at * k, 1 / len(lines)) for ln in lines
-           for kind, at in (("left", ln.box.x), ("right", ln.box.right))]
-    return out + _rules("rule", [(r.x0 + r.x1) / 2 * k for r in page.rules
-                                 if r.upright and r.length > LONG * page.height])
+    points_per_pixel = 72 / page.dpi
+    lines = _list_text_lines(page)
+    landmarks = [_Landmark(kind, at * points_per_pixel, 1 / len(lines)) for ln in lines
+                 for kind, at in (("left", ln.box.x), ("right", ln.box.right))]
+    return landmarks + _build_rule_landmarks("rule", [(r.x0 + r.x1) / 2 * points_per_pixel for r in page.rules
+                                                      if r.upright and r.length > MIN_RULE_LENGTH_SHARE * page.height])
 
 
-def _down(page: Page) -> list[_Thing]:
+def _find_vertical_landmarks(page: Page) -> list[_Landmark]:
     """What tells where the page stands up and down."""
-    k = 72 / page.dpi
-    level = [(r.y0 + r.y1) / 2 for r in page.rules if not r.upright and r.length > LONG * page.width]
-    out = _rules("rule", [y * k for y in level if y < page.height / 2])
-    out += _rules("low rule", [y * k for y in level if y >= page.height / 2])
-    header = [_foot(ln) for r in page.regions if r.type is RegionType.RUNNING_HEADER for ln in r.lines]
-    if header:
-        out.append(_Thing("header", float(np.median(header)) * k, 1.0))
-    if lines := [_foot(ln) for ln in _text(page)]:
-        out += [_Thing("first", min(lines) * k, 1.0), _Thing("last", max(lines) * k, 1.0)]
-    return out
+    points_per_pixel = 72 / page.dpi
+    level_rule_ys = [(r.y0 + r.y1) / 2 for r in page.rules if not r.upright
+                     and r.length > MIN_RULE_LENGTH_SHARE * page.width]
+    landmarks = _build_rule_landmarks("rule", [y * points_per_pixel for y in level_rule_ys if y < page.height / 2])
+    landmarks += _build_rule_landmarks("low rule",
+                                       [y * points_per_pixel for y in level_rule_ys if y >= page.height / 2])
+    header_baselines = [_measure_baseline_y(ln) for r in page.regions if r.type is RegionType.RUNNING_HEADER
+                        for ln in r.lines]
+    if header_baselines:
+        landmarks.append(_Landmark("header", float(np.median(header_baselines)) * points_per_pixel, 1.0))
+    if baselines := [_measure_baseline_y(ln) for ln in _list_text_lines(page)]:
+        landmarks += [_Landmark("first", min(baselines) * points_per_pixel, 1.0),
+                      _Landmark("last", max(baselines) * points_per_pixel, 1.0)]
+    return landmarks
 
 
-def _steps(things: dict[int, list[_Thing]], length: float, spread_by: float) -> dict[int, float]:
+def _find_steps(landmarks_by_page: dict[int, list[_Landmark]], length: float, spread_share: float) -> dict[int, float]:
     """How far each page of one side moves along one axis, so that its things stand where they usually do.
 
-    length: the page's along that axis; spread_by: the share of it that such steps spread by."""
-    if len(things) < FEW:
-        return dict.fromkeys(things, 0.0)
-    size = int(max((t.at for own in things.values() for t in own), default=0) / BIN) + 2
-    reach = int(FARTHEST * length / BIN)
-    likely = np.exp(-0.5 * (np.arange(-reach, reach + 1) * BIN / (spread_by * length)) ** 2)
-    steps = dict.fromkeys(things, 0.0)
-    for spread in SPREADS:
-        places = _places(things, steps, size, reach, spread)
-        votes = {i: _votes(own, places, reach) * likely for i, own in things.items()}
-        steps = {i: (int(np.argmax(v)) - reach) * BIN if v.max() > 0 else 0.0 for i, v in votes.items()}
-    peaks = {kind: _usual(things, steps, kind) for kind in WEIGHTS}
-    sure = {i for i, own in things.items() if _agreed(own, steps[i], peaks) >= VOTES}
-    if len(sure) < FEW:
-        return dict.fromkeys(things, 0.0)
-    middle = float(np.median([steps[i] for i in sure]))
-    known = {i: steps[i] - middle for i in sorted(sure)}
-    at = np.array(list(known))
-    out = {}
-    for i in things:
-        near = [known[int(j)] for j in at[np.abs(at - i) <= 2 * NEAR]]  # a side has every other page
-        out[i] = known[i] if i in known else float(np.median(near)) if near else 0.0
-    return out
+    length: the page's along that axis; spread_share: the share of it that such steps spread by."""
+    if len(landmarks_by_page) < MIN_PAGES_PER_SIDE:
+        return dict.fromkeys(landmarks_by_page, 0.0)
+    bin_count = int(max((t.at for own in landmarks_by_page.values() for t in own), default=0) / BIN_WIDTH_PT) + 2
+    max_step_bins = int(MAX_MOVE_SHARE * length / BIN_WIDTH_PT)
+    step_likelihood = np.exp(-0.5 * (np.arange(-max_step_bins,
+                                               max_step_bins + 1) * BIN_WIDTH_PT / (spread_share * length)) ** 2)
+    steps = dict.fromkeys(landmarks_by_page, 0.0)
+    for spread in VOTE_SPREADS_PT:
+        places = _map_places(landmarks_by_page, steps, bin_count, max_step_bins, spread)
+        votes = {i: _count_votes(own, places, max_step_bins) * step_likelihood for i, own in landmarks_by_page.items()}
+        steps = {i: (int(np.argmax(v)) - max_step_bins) * BIN_WIDTH_PT if v.max() > 0 else 0.0
+                 for i, v in votes.items()}
+    usual_places = {kind: _find_usual_places(landmarks_by_page, steps, kind) for kind in VOTE_WEIGHT_BY_KIND}
+    placed_pages = {i for i, own in landmarks_by_page.items() if _weigh_in_place(own, steps[i],
+                                                                                 usual_places) >= MIN_WEIGHT_IN_PLACE}
+    if len(placed_pages) < MIN_PAGES_PER_SIDE:
+        return dict.fromkeys(landmarks_by_page, 0.0)
+    median_step = float(np.median([steps[i] for i in placed_pages]))
+    known_steps = {i: steps[i] - median_step for i in sorted(placed_pages)}
+    known_pages = np.array(list(known_steps))
+    final_steps = {}
+    for page_idx in landmarks_by_page:
+        neighbor_steps = [known_steps[int(j)]
+                          for j in known_pages[np.abs(known_pages
+                                                      - page_idx) <= 2
+                                               * NEIGHBOR_PAGES_EACH_WAY]]  # a side has every other page
+        final_steps[page_idx] = (known_steps[page_idx] if page_idx in known_steps else float(np.median(neighbor_steps))
+                                 if neighbor_steps else 0.0)
+    return final_steps
 
 
-def _places(things: dict[int, list[_Thing]], steps: dict[int, float], size: int, reach: int,
-            spread: float) -> dict[str, np.ndarray]:
+def _map_places(landmarks_by_page: dict[int, list[_Landmark]], steps: dict[int, float], bin_count: int,
+                max_step_bins: int, spread: float) -> dict[str, np.ndarray]:
     """For each kind of thing, how usual each place is over all pages, with room to move at both ends."""
-    out: dict[str, np.ndarray] = defaultdict(lambda: np.zeros(size + 2 * reach))
-    for i, own in things.items():
-        for t in own:
-            out[t.kind][min(max(round((t.at + steps[i]) / BIN) + reach, 0), size + 2 * reach - 1)] += t.share
-    width = max(round(spread / BIN), 1)
-    bump = np.exp(-0.5 * (np.arange(-3 * width, 3 * width + 1) / width) ** 2)
-    return {kind: np.convolve(seen, bump, "same") / len(things) for kind, seen in out.items()}
+    place_counts: dict[str, np.ndarray] = defaultdict(lambda: np.zeros(bin_count + 2 * max_step_bins))
+    for page_idx, landmarks in landmarks_by_page.items():
+        for landmark in landmarks:
+            place_counts[landmark.kind][min(max(round((landmark.at + steps[page_idx]) / BIN_WIDTH_PT) + max_step_bins,
+                                                0), bin_count + 2 * max_step_bins - 1)] += landmark.share
+    spread_bins = max(round(spread / BIN_WIDTH_PT), 1)
+    bump = np.exp(-0.5 * (np.arange(-3 * spread_bins, 3 * spread_bins + 1) / spread_bins) ** 2)
+    return {kind: np.convolve(seen, bump, "same") / len(landmarks_by_page) for kind, seen in place_counts.items()}
 
 
-def _votes(own: list[_Thing], places: dict[str, np.ndarray], reach: int) -> np.ndarray:
+def _count_votes(landmarks: list[_Landmark], places: dict[str, np.ndarray], max_step_bins: int) -> np.ndarray:
     """What the things of a page say to each step it could move by, from -reach to +reach bins."""
-    votes = np.zeros(2 * reach + 1)
-    for t in own:
-        at = round(t.at / BIN)
-        seen = places[t.kind][at:at + 2 * reach + 1]
-        votes[:len(seen)] += WEIGHTS[t.kind] * t.share * seen
+    votes = np.zeros(2 * max_step_bins + 1)
+    for landmark in landmarks:
+        place_bin = round(landmark.at / BIN_WIDTH_PT)
+        place_counts = places[landmark.kind][place_bin:place_bin + 2 * max_step_bins + 1]
+        votes[:len(place_counts)] += VOTE_WEIGHT_BY_KIND[landmark.kind] * landmark.share * place_counts
     return votes
 
 
-def _usual(things: dict[int, list[_Thing]], steps: dict[int, float], kind: str) -> np.ndarray:
+def _find_usual_places(landmarks_by_page: dict[int, list[_Landmark]], steps: dict[int, float], kind: str) -> np.ndarray:
     """The places where things of this kind stand on many pages."""
-    found = sorted((t.at + steps[i], t.share) for i, own in things.items() for t in own if t.kind == kind)
+    found = sorted((t.at + steps[i], t.share) for i, own in landmarks_by_page.items() for t in own if t.kind == kind)
     if not found:
         return np.zeros(0)
-    at, share = np.array(found).T
-    total = np.concatenate([[0.0], np.cumsum(share)])
-    near = total[np.searchsorted(at, at + AGREE, "right")] - total[np.searchsorted(at, at - AGREE, "left")]
-    pages = sum(any(t.kind == kind for t in own) for own in things.values())
-    return at[near >= USUAL * pages * float(np.median(share))] if "rule" in kind else at[near >= USUAL * pages]
+    positions, shares = np.array(found).T
+    summed_shares = np.concatenate([[0.0], np.cumsum(shares)])
+    nearby_shares = (
+        summed_shares[np.searchsorted(positions, positions + MAX_OFFSET_IN_PLACE_PT, "right")]
+        - summed_shares[np.searchsorted(positions, positions - MAX_OFFSET_IN_PLACE_PT, "left")]
+    )
+    page_count = sum(any(t.kind == kind for t in own) for own in landmarks_by_page.values())
+    return (positions[nearby_shares >= MIN_USUAL_PLACE_PAGES_SHARE * page_count * float(np.median(shares))]
+            if "rule" in kind else positions[nearby_shares >= MIN_USUAL_PLACE_PAGES_SHARE * page_count])
 
 
-def _agreed(own: list[_Thing], step: float, peaks: dict[str, np.ndarray]) -> float:
+def _weigh_in_place(landmarks: list[_Landmark], step: float, usual_places: dict[str, np.ndarray]) -> float:
     """What the things of a page weigh that stand in a usual place once it is moved."""
-    out = 0.0
-    for t in own:
-        usual = peaks[t.kind]
-        n = int(np.searchsorted(usual, t.at + step))
-        if any(abs(usual[j] - t.at - step) <= AGREE for j in (n - 1, n) if 0 <= j < len(usual)):
-            out += WEIGHTS[t.kind] * t.share
-    return out
+    weight = 0.0
+    for landmark in landmarks:
+        kind_places = usual_places[landmark.kind]
+        next_idx = int(np.searchsorted(kind_places, landmark.at + step))
+        if any(abs(kind_places[j] - landmark.at - step) <= MAX_OFFSET_IN_PLACE_PT for j in (next_idx - 1, next_idx)
+               if 0 <= j < len(kind_places)):
+            weight += VOTE_WEIGHT_BY_KIND[landmark.kind] * landmark.share
+    return weight
 
 
-def _text(page: Page) -> list[Line]:
+def _build_rule_landmarks(kind: str, places: list[float]) -> list[_Landmark]:
+    return [_Landmark(kind, at, 1 / len(places)) for at in places]
+
+
+def _measure_baseline_y(line: Line) -> float:
+    return (line.baseline.interpolate_y(line.box.x + line.box.w / 2)
+            if line.baseline is not None else float(line.box.bottom))
+
+
+def _list_text_lines(page: Page) -> list[Line]:
     return [ln for r in page.regions if r.type is RegionType.TEXT for ln in r.lines]
-
-
-def _rules(kind: str, places: list[float]) -> list[_Thing]:
-    return [_Thing(kind, at, 1 / len(places)) for at in places]
-
-
-def _foot(line: Line) -> float:
-    return line.baseline.y_at(line.box.x + line.box.w / 2) if line.baseline is not None else float(line.box.bottom)

@@ -24,555 +24,79 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from cassiodorus.shared.engines.hocr_parser import mean_confidence
+from cassiodorus.shared.engines.hocr_parser import compute_mean_confidence
 from cassiodorus.shared.model import (TEXT_REGIONS, Baseline, Box, Cell, Flag, Glyph, Line, Page, Region, RegionType,
-                                      Rule, Table, Word, enclosing)
-from cassiodorus.shared.model.line_measures import page_line_height
+                                      Rule, Table, Word, find_enclosing_box)
+from cassiodorus.shared.model.line_measures import measure_page_line_height
 from .script_boundaries import label_from_text
-from .table_grid import SIGN, Grid, find_tables, print_in, upright_strokes, without_letters
-from .rule_measurement import measured
+from .table_grid import (
+    MAX_SIGN_WIDTH_OR_GAP_LINE_HEIGHTS,
+    Grid,
+    find_tables,
+    extract_print,
+    find_upright_strokes,
+    drop_letter_stems,
+)
+from .rule_measurement import measure_rules
 
-PICTURE = "-picture"  # in the id of a region that page_decoration.py made of a picture
-MIN_LINES = 5  # pages with fewer lines read hold no table
-DASH = 0.25, 0.4  # a dash is at most this tall and at least this wide
-CROSS = 0.4, 1.1  # a plus sign is between these sizes
-DITTO = 0.15, 0.45, 0.35  # each stroke of a ditto mark is between these heights and at most this wide
-SPACE = 0.15  # space that sets a sign off from what stands before it
-PAD = 14  # pixels of paper around an entry that is read
-APART = 0.52  # space between the headings of one row; words of one stand nearer
-MARKS = 0.15  # share of a table's figures that may have another decimal mark, for it to be a misreading
-SURE = 0.5  # words of a heading read with less confidence than this are dirt, or print for unclaimed_print.py
-CRUMB = 0.35  # a piece smaller than this and farther than this from a word is dirt
-NARROW, ON_RULE = 0.15, 0.2  # a piece this narrow and this near an upright rule is a crumb of it
-THROUGH = 0.7  # share of a head's height or width that a rule runs over to cut it
-SHORT = 2.5  # line heights that a level rule under a heading is long at least
-MEETS = 0.7  # line heights from a level rule, or the head's edge, within which an upright rule in the head ends
-ROW_END = 0.55  # share of a row's height over which the end of an upright rule shows unbroken ink
-OWN_RULE = 0.5  # share of a rule that is on the page's list already
-LETTER = 0.5  # letters this tall show where a row's baseline is
-
-
-@dataclass
-class _Print:
-    """The print of a table's area."""
-
-    labels: np.ndarray  # the piece each pixel belongs to
-    pieces: np.ndarray  # x, y, w, h and ink of each, on the page
-    entry: np.ndarray  # whether it is an entry's...
-    leader: np.ndarray  # ...or a leader's dot
-    area: Box
-
-    def within(self, x0: float, x1: float, y0: float, y1: float, which: np.ndarray) -> list[int]:
-        """The pieces whose middle is there, from left to right."""
-        x, y = self.pieces[:, 0] + self.pieces[:, 2] / 2, self.pieces[:, 1] + self.pieces[:, 3] / 2
-        found = np.flatnonzero(which & (x >= x0) & (x < x1) & (y >= y0) & (y < y1))
-        return sorted((int(i) for i in found), key=lambda i: self.pieces[i, 0])
-
-    def box(self, own: list[int]) -> Box:
-        return enclosing([Box(*map(int, self.pieces[i, :4])) for i in own])
-
-    def mask(self, i: int) -> np.ndarray:
-        x, y, w, h, _ = self.pieces[i]
-        return self.labels[y - self.area.y:y + h - self.area.y, x - self.area.x:x + w - self.area.x] == i
-
-    def alone(self, gray: np.ndarray, own: list[int]) -> tuple[np.ndarray, int, int]:
-        """A gray image of these pieces on white paper, and where its corner is on the page."""
-        b = self.box(own)
-        x0, y0 = max(b.x - 6, self.area.x), max(b.y - 6, self.area.y)
-        x1, y1 = min(b.right + 6, self.area.right), min(b.bottom + 6, self.area.bottom)
-        labels = self.labels[y0 - self.area.y:y1 - self.area.y, x0 - self.area.x:x1 - self.area.x]
-        near = cv2.dilate(np.isin(labels, own).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-        image = np.where(near, gray[y0:y1, x0:x1], 255).astype(np.uint8)
-        return cv2.copyMakeBorder(image, PAD, PAD, PAD, PAD, cv2.BORDER_CONSTANT, value=255), x0 - PAD, y0 - PAD
+PICTURE_ID_PART = "-picture"  # in the id of a region that page_decoration.py made of a picture
+MIN_LINES_FOR_TABLES = 5  # pages with fewer lines read hold no table
+DASH_HEIGHT_AND_WIDTH_LINE_HEIGHTS = 0.25, 0.4  # a dash is at most this tall and at least this wide
+MIN_MAX_PLUS_SIZE_LINE_HEIGHTS = 0.4, 1.1  # a plus sign is between these sizes
+# each stroke of a ditto mark is between these heights and at most this wide
+DITTO_STROKE_LIMITS_LINE_HEIGHTS = 0.15, 0.45, 0.35
+MIN_SIGN_GAP_LINE_HEIGHTS = 0.15  # space that sets a sign off from what stands before it
+ENTRY_PADDING_PX = 14  # pixels of paper around an entry that is read
+MIN_HEADING_GAP_LINE_HEIGHTS = 0.52  # space between the headings of one row; words of one stand nearer
+# share of a table's figures that may have another decimal mark, for it to be a misreading
+MAX_ODD_DECIMAL_MARK_SHARE = 0.15
+# words of a heading read with less confidence than this are dirt, or print for unclaimed_print.py
+MIN_HEADING_WORD_CONFIDENCE = 0.5
+MAX_CRUMB_SIZE_LINE_HEIGHTS = 0.35  # a piece smaller than this and farther than this from a word is dirt
+# a piece this narrow and this near an upright rule is a crumb of it
+MAX_RULE_CRUMB_WIDTH_LINE_HEIGHTS, MAX_RULE_OFFSET_LINE_HEIGHTS = 0.15, 0.2
+MIN_HEAD_CUT_SHARE = 0.7  # share of a head's height or width that a rule runs over to cut it
+MIN_HEAD_RULE_LENGTH_LINE_HEIGHTS = 2.5  # line heights that a level rule under a heading is long at least
+# line heights from a level rule, or the head's edge, within which an upright rule in the head ends
+MAX_RULE_END_GAP_LINE_HEIGHTS = 0.7
+MIN_RULE_END_HEIGHT_SHARE = 0.55  # share of a row's height over which the end of an upright rule shows unbroken ink
+MIN_KNOWN_RULE_SHARE = 0.5  # share of a rule that is on the page's list already
+MIN_LETTER_HEIGHT_LINE_HEIGHTS = 0.5  # letters this tall show where a row's baseline is
 
 
-def _is_cross(m: np.ndarray) -> bool:
-    """Whether a piece is a plus sign: a level and an upright stroke, and nothing in the corners."""
-    h, w = m.shape
-    if min(h, w) < 8 or not 0.6 < w / h < 1.7:
-        return False
-    corners = sum(float(q.mean()) for q in (m[:h // 4, :w // 4], m[:h // 4, -(w // 4):], m[-(h // 4):, :w // 4],
-                                            m[-(h // 4):, -(w // 4):]))
-    return (corners < 0.15 and m[h // 3:h - h // 3].any(axis=0).mean() > 0.9
-            and m[:, w // 3:w - w // 3].any(axis=1).mean() > 0.9)
-
-
-def _sign(p: _Print, i: int, size: float) -> str:
-    """A dash or a plus sign, by its shape; "" for anything else."""
-    w, h = p.pieces[i, 2:4] / size
-    if h <= DASH[0] and w >= DASH[1]:
-        return "—"
-    return "+" if CROSS[0] <= min(w, h) and max(w, h) <= CROSS[1] and _is_cross(p.mask(i)) else ""
-
-
-def _mark(p: _Print, own: list[int], size: float) -> str:
-    """An entry that is a sign alone or a ditto mark; "" for one that has to be read."""
-    if len(own) == 1:
-        return _sign(p, own[0], size)
-    if len(own) != 2:
-        return ""
-    a, b = (p.pieces[i] / size for i in own)
-    strokes = all(DITTO[0] <= q[3] <= DITTO[1] and q[2] <= DITTO[2] for q in (a, b))
-    return "„" if strokes and abs(a[1] - b[1]) <= 0.15 and abs(a[0] - b[0]) <= 0.5 else ""
-
-
-def _word(text: str, box: Box) -> Word:
-    """A word of one sign that was known by its shape."""
-    return Word(text, box, 1.0, glyphs=[Glyph(text, box, 1.0)])
-
-
-def _by_entry(p: _Print, grid: Grid, size: float) -> list[list[list[int]]]:
-    """The pieces of each entry of the body, row by row."""
-    out = []
-    for y0, y1 in grid.rows:
-        row = [p.within(x0, x1, y0, y1, p.entry) for x0, x1 in grid.columns]
-        for n, (own, after) in enumerate(zip(row, row[1:])):
-            if not own or not after or (n and len(own) == 1) or not _sign(p, own[-1], size):
-                continue
-            x, _, w, _, _ = p.pieces[own[-1]]
-            before = max((p.pieces[i, 0] + p.pieces[i, 2] for i in own[:-1]), default=-size)
-            if p.pieces[after, 0].min() - (x + w) <= SIGN * size and x - before >= SPACE * size:
-                after.insert(0, own.pop())
-        out.append(row)
-    return out
-
-
-def _said(lines: list[Line]) -> str:
-    return "".join(w.text for ln in lines for w in ln.words)
-
-
-def _most_said(reads: list[list[Line]]) -> list[Line]:
-    """The reading with the most confidence behind what it says, over all that say the same."""
-    trust: Counter[str] = Counter()
-    for lines in reads:
-        trust[_said(lines)] += max(mean_confidence(lines), 0.01)
-    reads = [lines for lines in reads if _said(lines)]
-    return max(reads, key=lambda lines: trust[_said(lines)], default=[])
-
-
-def _is_figure(text: str) -> bool:
-    digits = sum(c.isdigit() for c in text)
-    return digits > 0 and digits >= 0.5 * sum(c.isalnum() for c in text)
-
-
-def _respelled(word: Word, letters: list[tuple[str, Glyph]]) -> Word:
-    """The word with other text for some of its glyphs; "" drops one."""
-    glyphs = [replace(g, text=text) for text, g in letters if text]
-    return replace(word, text="".join(g.text for g in glyphs), glyphs=glyphs)
-
-
-def _without_bars(word: Word) -> Word | None:
-    """A figure without the bar that the end of a rule was read as; None when nothing else is left."""
-    if not _is_figure(word.text) and word.text.strip("|"):
-        return word
-    word = _respelled(word, [("" if g.text == "|" else g.text, g) for g in word.glyphs]) if word.glyphs else word
-    return word if word.text.strip("|") else None
-
-
-def _with_dash(word: Word) -> Word:
-    """The word with a dash for each two hyphens beside each other: Tesseract's name for the dash of a range."""
-    if "--" not in word.text or len(word.glyphs) != len(word.text):
-        return replace(word, text=word.text.replace("--", "—"))
-    out: list[tuple[str, Glyph]] = []
-    for g in word.glyphs:
-        if g.text == "-" and out and out[-1][0] == "-":
-            out[-1] = "—", replace(out[-1][1], text="—", box=out[-1][1].box.union(g.box))
-        else:
-            out.append((g.text, g))
-    return _respelled(word, out)
-
-
-def _shared_out(p: _Print, own: list[int], boxes: list[Box], upright: bool) -> list[list[int]]:
-    """The pieces of print shared out among boxes beside each other (upright: under each other), each to the nearest."""
-    out: list[list[int]] = [[] for _ in boxes]
-    side = 1 if upright else 0
-    spans = [(b.y, b.bottom) if upright else (b.x, b.right) for b in boxes]
-    for i in own:
-        at = p.pieces[i, side] + p.pieces[i, side + 2] / 2
-        away = [max(a - at, at - b, 0) + 1e-3 * abs(at - (a + b) / 2) for a, b in spans]
-        out[away.index(min(away))].append(i)
-    return out
-
-
-def _on_print(p: _Print, glyph: Glyph, own: list[int]) -> Glyph:
-    """A letter as high as its print: some of the reader's boxes are as high as the line."""
-    b = glyph.box
-    under = [i for i in own if min(p.pieces[i, 0] + p.pieces[i, 2], b.right) - max(p.pieces[i, 0], b.x)
-             >= 0.5 * min(p.pieces[i, 2], b.w)]
-    if not under:
-        return glyph
-    top, bottom = p.box(under).y, p.box(under).bottom
-    return replace(glyph, box=Box(b.x, top, b.w, bottom - top))
-
-
-def _fitted(p: _Print, own: list[int], words: list[Word], size: float, upright: bool = False) -> list[Word]:
-    """The words, each as large as its print: a reader's boxes take in paper, or leave out half a letter. upright: they
-    are printed sideways."""
-    if not words:
+def build_table_flags(counts: list[int]) -> list[Flag]:
+    if not sum(counts):
         return []
-    prints = _shared_out(p, own, [w.box for w in words], upright)
-    out = []
-    side = 1 if upright else 0
-    for word, print_ in zip(words, prints):
-        start, end = (word.box.y, word.box.bottom) if upright else (word.box.x, word.box.right)
-        print_ = [i for i in print_ if p.pieces[i, 2:4].max() >= CRUMB * size
-                  or start - CRUMB * size < p.pieces[i, side] < end + CRUMB * size]
-        if print_:
-            box = p.box(print_)
-            glyphs = [replace(word.glyphs[0], box=box)] if len(word.glyphs) == 1 else [
-                _on_print(p, g, print_) for g in word.glyphs]
-            word = replace(word, box=box, glyphs=glyphs)
-        out.append(word)
-    return out
+    return [Flag(-1, f"tables: {sum(counts)} read entry by entry, on {sum(n > 0 for n in counts)} pages")]
 
 
-def _read_entry(p: _Print, own: list[int], gray: np.ndarray, reader, size: float, first: bool) -> list[Word]:
-    """The words of an entry; first: of the table's first column, where a dash is a word's, not a number's."""
-    if not first and (mark := _mark(p, own, size)):
-        return [_word(mark, p.box(own))]
-    lead = []
-    if not first and len(own) > 1 and (sign := _sign(p, own[0], size)):
-        x, _, w, _, _ = p.pieces[own[0]]
-        if p.pieces[own[1], 0] - (x + w) >= SPACE * size:
-            lead, own = [_word(sign, p.box(own[:1]))], own[1:]
-    lines = _most_said(reader.read_entry(*p.alone(gray, own)))
-    words = [_with_dash(w) for ln in lines for word in ln.words if (w := _without_bars(word))]
-    return lead + _fitted(p, own, words, size)
-
-
-def _one_decimal_mark(rows: list[list[list[Word]]]) -> None:
-    """The decimal mark most of the table's figures have, in all of them."""
-    figures = [w for row in rows for words in row[1:] for w in words if len(re.findall(r"\d[.,]\d", w.text)) == 1]
-    counts = Counter(re.search(r"\d([.,])\d", w.text)[1] for w in figures)
-    if len(counts) < 2 or min(counts.values()) > MARKS * sum(counts.values()):
-        return
-    mark = counts.most_common(1)[0][0]
-    for row in rows:
-        for words in row[1:]:
-            for n, w in enumerate(words):
-                if any(w is f for f in figures) and "".join(g.text for g in w.glyphs) == w.text:
-                    words[n] = _respelled(w, [(mark if g.text in ".," and 0 < k < len(w.glyphs) - 1
-                                               and w.glyphs[k - 1].text.isdigit() and w.glyphs[k + 1].text.isdigit()
-                                               else g.text, g) for k, g in enumerate(w.glyphs)])
-
-
-def _row_baseline(p: _Print, row: list[list[int]], box: Box, size: float) -> Baseline:
-    """Where a row's letters stand, from one side of the table to the other."""
-    own = [i for entry in row for i in entry if p.pieces[i, 3] >= LETTER * size]
-    if not own:
-        feet = max((int(p.pieces[i, 1] + p.pieces[i, 3]) for entry in row for i in entry), default=box.bottom)
-        return Baseline(((box.x, feet), (box.right, feet)))
-    x, feet = p.pieces[own, 0] + p.pieces[own, 2] / 2, p.pieces[own, 1] + p.pieces[own, 3]
-    slope, start = 0.0, float(np.median(feet))
-    for _ in range(3):  # letters with descenders fall out
-        near = np.abs(feet - start - slope * x) <= 0.12 * size
-        if np.count_nonzero(near) < 8 or np.ptp(x[near]) < 0.5 * box.w:
-            break
-        slope, start = np.polyfit(x[near], feet[near], 1)
-    return Baseline(tuple((at, round(start + slope * at)) for at in (box.x, box.right)))
-
-
-def _body(p: _Print, grid: Grid, gray: np.ndarray, reader, size: float, name: str,
-          first_row: int) -> tuple[list[Line], list[Cell]]:
-    """The entries below the head."""
-    entries = _by_entry(p, grid, size)
-    rows = [[_read_entry(p, own, gray, reader, size, n == 0) if own else [] for n, own in enumerate(row)]
-            for row in entries]
-    _one_decimal_mark(rows)
-    lines, cells = [], []
-    for r, (row, (y0, y1)) in enumerate(zip(rows, grid.rows)):
-        baseline = _row_baseline(p, entries[r], grid.box, size)
-        for c, (words, (x0, x1)) in enumerate(zip(row, grid.columns)):
-            words = sorted(words + [_word(".", p.box([i])) for i in p.within(x0, x1, y0, y1, p.leader)],
-                           key=lambda w: w.box.x)
-            if words:
-                line = Line(f"{name}-r{first_row + r}-c{c}", enclosing([w.box for w in words]), words, baseline)
-                lines.append(line)
-                cells.append(Cell(first_row + r, c, [line.id]))
-    return lines, cells
-
-
-def _parts(area: Box, strokes: list[Box], level: list[Box], size: float) -> list[Box]:
-    """A head with rules, cut where one runs all through it (of several, the one that does so most fully), and its parts
-    again."""
-    m = 0.5 * size
-    across = [((min(r.right, area.right) - max(r.x, area.x)) / area.w, round(r.y + r.h / 2)) for r in level]
-    down = [((min(s.bottom, area.bottom) - max(s.y, area.y)) / area.h, round(s.x + s.w / 2)) for s in strokes]
-    across = [(share, y) for share, y in across if share >= THROUGH and area.y + m < y < area.bottom - m]
-    down = [(share, x) for share, x in down if share >= THROUGH and area.x + m < x < area.right - m]
-    if not across and not down:
-        return [area]
-    if max(down, default=(0, 0))[0] >= max(across, default=(0, 0))[0]:
-        x = max(down)[1]
-        halves = Box(area.x, area.y, x - area.x, area.h), Box(x, area.y, area.right - x, area.h)
-    else:
-        y = max(across)[1]
-        halves = Box(area.x, area.y, area.w, y - area.y), Box(area.x, y, area.w, area.bottom - y)
-    return [part for half in halves for part in _parts(half, strokes, level, size)]
-
-
-def _turned_back(line: Line, height: int, x0: int, y0: int) -> Line:
-    """A line that was read from an image turned with the clock, where it stands on the page. Its letters' places are
-    of no use to later stages, which know level letters."""
-    def back(b: Box) -> Box:
-        return Box(x0 + b.y, y0 + height - b.right, b.h, b.w)
-
-    return replace(line, box=back(line.box), baseline=None, turned=90,
-                   words=[replace(w, box=back(w.box), glyphs=[]) for w in line.words])
-
-
-def _read_heading(p: _Print, own: list[int], gray: np.ndarray, reader, size: float) -> list[Line]:
-    """The lines of a heading, level or printed sideways."""
-    image, x0, y0 = p.alone(gray, own)
-    level = reader.read_entry(image, x0, y0, block=True)[0]
-    box = p.box(own)
-    if box.h > max(box.w, 2 * size):
-        turned = reader.read_entry(np.rot90(image, -1), 0, 0, block=True)[0]
-        if mean_confidence(turned) * len(_said(turned)) > mean_confidence(level) * len(_said(level)):
-            level = [_turned_back(ln, image.shape[0], x0, y0) for ln in turned]
-    level = [ln for ln in level if ln.words]
-    upright = any(ln.turned for ln in level)
-    out = []
-    for line, print_ in zip(level, _shared_out(p, own, [ln.box for ln in level], not upright) if level else ()):
-        words = [w for w in _fitted(p, print_, line.words, size, upright) if w.confidence >= SURE and w.text.strip("|")]
-        if _said([line]).strip("|-—.,'") and words:
-            box = enclosing([w.box for w in words])
-            foot = None if upright else _row_baseline(p, [print_], box, size) if print_ else line.baseline
-            out.append(replace(line, words=words, box=box, baseline=foot))
-    return out
-
-
-def _ruled_head(p: _Print, grid: Grid, strokes: list[Box], level: list[Box], gray: np.ndarray, reader, size: float,
-                name: str) -> tuple[list[Line], list[Cell], list[float]]:
-    """The headings between rules; the head's rows begin wherever one of them does."""
-    area = Box(grid.box.x, grid.box.y, grid.box.w, grid.head - grid.box.y)
-    parts = _parts(area, strokes, level, size)
-    tops: list[float] = []
-    for y in sorted(b.y for b in parts):
-        if not tops or y - tops[-1] > 0.5 * size:
-            tops.append(y)
-    middles = [(a + b) / 2 for a, b in grid.columns]
-    lines, cells = [], []
-    for part in parts:
-        own = p.within(part.x, part.right, part.y, part.bottom, p.entry)
-        over = [n for n, x in enumerate(middles) if part.x <= x < part.right]
-        if not own or not over:
-            continue
-        row = max(n for n, y in enumerate(tops) if y <= part.y + 0.5 * size)
-        rows = sum(part.y + 0.5 * size < y < part.bottom - 0.5 * size for y in tops) + 1
-        read = [replace(ln, id=f"{name}-h{row}-c{over[0]}-l{n}")
-                for n, ln in enumerate(_read_heading(p, own, gray, reader, size))]
-        if read:
-            lines += read
-            cells.append(Cell(row, over[0], [ln.id for ln in read], rows, len(over)))
-    return lines, cells, tops
-
-
-def _middles(p: _Print, grid: Grid) -> list[float]:
-    """The middle of what each column holds below the head."""
-    out = []
-    for x0, x1 in grid.columns:
-        own = p.within(x0, x1, grid.head, grid.box.bottom, p.entry)
-        out.append((p.pieces[own, 0].min() + (p.pieces[own, 0] + p.pieces[own, 2]).max()) / 2 if own else (x0 + x1) / 2)
-    return out
-
-
-def _headings(p: _Print, row: list[int], middles: list[float], size: float) -> list[tuple[int, int, list[int]]]:
-    """The headings of a row, and the first and last column each stands over: those whose middles it covers, else the
-    one whose middle is nearest."""
-    entries: list[list[int]] = []
-    for i in row:
-        if entries and p.pieces[i, 0] - max(p.pieces[k, 0] + p.pieces[k, 2] for k in entries[-1]) < APART * size:
-            entries[-1].append(i)
-        else:
-            entries.append([i])
-    out: list[tuple[int, int, list[int]]] = []
-    for entry in entries:
-        b = p.box(entry)
-        nearest = min(range(len(middles)), key=lambda c: abs(middles[c] - b.x - b.w / 2))
-        over = [c for c, x in enumerate(middles) if b.x <= x <= b.right] or [nearest]
-        if out and over[0] <= out[-1][1]:  # one column cannot have two headings in a row
-            out[-1] = out[-1][0], max(over[-1], out[-1][1]), out[-1][2] + entry
-        else:
-            out.append((over[0], over[-1], entry))
-    return out
-
-
-def _plain_head(p: _Print, grid: Grid, gray: np.ndarray, reader, size: float,
-                name: str) -> tuple[list[Line], list[Cell], list[float]]:
-    """The headings of a table without rules, row by row."""
-    own = p.within(grid.box.x, grid.box.right, grid.box.y, grid.head, p.entry)
-    rows: list[list[int]] = []
-    letters = [i for i in own if p.pieces[i, 3] >= 0.4 * size]
-    for i in sorted(letters, key=lambda i: p.pieces[i, 1] + p.pieces[i, 3] / 2):
-        y = p.pieces[i, 1] + p.pieces[i, 3] / 2
-        if rows and y - np.mean([p.pieces[k, 1] + p.pieces[k, 3] / 2 for k in rows[-1]]) <= 0.5 * size:
-            rows[-1].append(i)
-        else:
-            rows.append([i])
-    boxes = [p.box(row) for row in rows]
-    lines, cells, tops, middles = [], [], [], _middles(p, grid)
-    for n, box in enumerate(boxes):
-        top = grid.box.y if n == 0 else round((boxes[n - 1].bottom + box.y) / 2)
-        bottom = round((box.bottom + boxes[n + 1].y) / 2) if n + 1 < len(boxes) else grid.head
-        tops.append(top)
-        row = p.within(grid.box.x, grid.box.right, top, bottom, p.entry)
-        for first, last, entry in _headings(p, row, middles, size):
-            words = _fitted(p, entry, [w for ln in _most_said(reader.read_entry(*p.alone(gray, entry)))
-                                       for w in ln.words], size)
-            if words:
-                line = Line(f"{name}-h{n}-c{first}", enclosing([w.box for w in words]), words,
-                            _row_baseline(p, [entry], p.box(entry), size))
-                lines.append(line)
-                cells.append(Cell(n, first, [line.id], 1, last - first + 1))
-    return lines, cells, tops
-
-
-def _edges(spans: list[tuple[int, int]], first: float, last: float) -> list[float]:
-    """The edges between spans, midway."""
-    return [first, *((a[1] + b[0]) / 2 for a, b in zip(spans, spans[1:])), last]
-
-
-def _goes_on(ink: np.ndarray, grid: Grid, size: float) -> list[Box]:
-    """The ends of the table's upright rules that a level rule cuts off: a row high, and in line with a rule above."""
-    out = []
-    for s in grid.strokes:
-        for y0, y1 in grid.rows:
-            y0, y1 = round(y0), round(y1)
-            in_line = [b for b in grid.strokes if abs(b.x + b.w / 2 - s.x - s.w / 2) <= ON_RULE * size]
-            if any(min(b.bottom, y1) - max(b.y, y0) > 0.3 * (y1 - y0) for b in in_line + out
-                   if abs(b.x + b.w / 2 - s.x - s.w / 2) <= ON_RULE * size) or abs(y0 - s.bottom) > size:
-                continue
-            m = max(round(ON_RULE * size), 1)
-            x0 = max(s.x - m, 0)
-            strip = ink[y0:y1, x0:s.right + m].astype(np.uint8)
-            tall = cv2.morphologyEx(strip, cv2.MORPH_OPEN, np.ones((max(round(ROW_END * (y1 - y0)), 3), 1), np.uint8))
-            ys, xs = np.nonzero(tall)
-            if len(ys) and np.ptp(xs) + 1 <= s.w + m:
-                out.append(Box(int(x0 + xs.min()), int(y0 + ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1))
-    return out
-
-
-def _short_rules(ink: np.ndarray, grid: Grid, lines: list[Line], size: float) -> list[Box]:
-    """Rules too short to be found on a page: those between the headings of a table, upright and level, and the ends of
-    upright ones in the rows of its sums."""
-    top, left = max(grid.box.y, 0), max(grid.box.x, 0)
-    head = ink[top:grid.head, left:grid.box.right]
-    if not grid.ruled:
-        return []
-    if head.shape[0] < size:
-        return _goes_on(ink, grid, size)
-    level = [Box(b.y, b.x, b.h, b.w) for b in upright_strokes(head.T, size) if b.h >= SHORT * size]
-    ends = [0, head.shape[0], *(b.y for b in level)]  # an upright one begins or ends there, letters in two rows do not
-    upright = [b for b in upright_strokes(head, size)
-               if min(abs(e - y) for e in ends for y in (b.y, b.bottom)) <= MEETS * size]
-    found = [Box(b.x + left, b.y + top, b.w, b.h) for b in upright + level]
-    return without_letters(found, lines) + _goes_on(ink, grid, size)
-
-
-def _read_table(ink: np.ndarray, gray: np.ndarray, grid: Grid, rules: list[Box], short: list[Box], reader, size: float,
-                name: str, script: str | None) -> Region | None:
-    p = _Print(*print_in(ink, grid.box, grid.strokes, rules + short, size), grid.box)
-    for s in grid.strokes:
-        x = p.pieces[:, 0] + p.pieces[:, 2] / 2
-        p.entry &= ~((p.pieces[:, 2] <= NARROW * size) & (abs(x - s.x - s.w / 2) <= ON_RULE * size + s.w / 2))
-    level = [r for r in rules + short if r.w > r.h]
-    lines, cells, tops = [], [], []
-    if grid.head > grid.box.y and grid.ruled:
-        strokes = grid.strokes + [s for s in short if s.h > s.w]
-        lines, cells, tops = _ruled_head(p, grid, strokes, level, gray, reader, size, name)
-    elif grid.head > grid.box.y:
-        lines, cells, tops = _plain_head(p, grid, gray, reader, size, name)
-    body = _body(p, grid, gray, reader, size, name, len(tops))
-    lines, cells = lines + body[0], sorted(cells + body[1], key=lambda c: (c.row, c.column))
-    if not body[0]:
-        return None
-    by_id = {ln.id: ln for ln in lines}
-    lines = [by_id[i] for c in cells for i in c.line_ids]
-    table = Table(_edges(grid.columns, grid.box.x, grid.box.right),
-                  [*tops, *_edges(grid.rows, grid.head, grid.box.bottom)], len(tops), cells)
-    region = Region(name, RegionType.TABLE, enclosing([grid.box, *(ln.box for ln in lines)]), lines, script=script,
-                    table=table, confidence=mean_confidence(lines))
-    return label_from_text(region)[0]
-
-
-def _with_table(regions: list[Region], table: Region) -> list[Region]:
-    """The page's regions, in order, with the table in place of what was read there."""
-    b = table.box
-
-    def inside(box: Box) -> bool:
-        return b.x <= box.x + box.w / 2 < b.right and b.y <= box.y + box.h / 2 < b.bottom
-
-    out: list[Region] = []
-    at = None
-    for region in regions:
-        if region.type not in TEXT_REGIONS or region.table is not None:
-            out.append(region)
-            continue
-        if not region.lines:
-            if region.fallback_image is not None and inside(region.box):
-                at = len(out) if at is None else at
-                continue
-            out.append(region)
-            continue
-        kept = [replace(ln, words=words) for ln in region.lines
-                if (words := [w for w in ln.words if not inside(w.box)])]
-        if sum(len(ln.words) for ln in kept) == sum(len(ln.words) for ln in region.lines):
-            out.append(region)
-            continue
-        kept = [replace(ln, box=enclosing([w.box for w in ln.words])) for ln in kept]
-        above = [ln for ln in kept if ln.box.y + ln.box.h / 2 < b.y + b.h / 2]
-        below = [ln for ln in kept if not any(ln is o for o in above)]
-        if above:
-            out.append(replace(region, lines=above, box=enclosing([ln.box for ln in above])))
-        at = len(out) if at is None else at
-        if below:
-            name = f"{region.id}-below" if above else region.id
-            out.append(replace(region, id=name, lines=below, box=enclosing([ln.box for ln in below])))
-    if at is None:
-        at = next((n for n, r in enumerate(out) if r.type in TEXT_REGIONS and r.box.y > b.y), len(out))
-    return [*out[:at], table, *out[at:]]
-
-
-def _more_rules(ink: np.ndarray, strokes: list[Box], known: list[Rule], size: float) -> list[Rule]:
-    """The table's rules that are not among the page's yet."""
-    out: list[Rule] = []
-    for s in sorted(strokes, key=lambda s: -max(s.w, s.h)):
-        covered = 0
-        for b in (r.box for r in known + out if r.upright == (s.h > s.w)):
-            across = abs(b.x + b.w / 2 - s.x - s.w / 2) if s.h > s.w else abs(b.y + b.h / 2 - s.y - s.h / 2)
-            along = (min(b.bottom, s.bottom) - max(b.y, s.y)) if s.h > s.w else (min(b.right, s.right) - max(b.x, s.x))
-            covered += max(along, 0) if across <= 0.3 * size else 0
-        if covered < OWN_RULE * max(s.w, s.h):
-            out += measured(ink, ink[s.y:s.bottom, s.x:s.right], s, size)
-    return out
-
-
-def read_tables(page: Page, book_height: float, reader, root: Path, unsure: Sequence[Line] = ()) -> tuple[Page, int]:
+def read_tables(page: Page, book_line_height: float, reader, root: Path,
+                unsure_lines: Sequence[Line] = ()) -> tuple[Page, int]:
     """The page with its tables read entry by entry, and how many there are. reader: a recognizer with read_entry;
-    unsure: lines read with too little confidence, whose blocks the page keeps as images."""
-    texts = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.table is None]
-    lines = [*(ln for r in texts for ln in r.lines), *unsure]
-    if len(lines) < MIN_LINES or not page.images.bilevel or not page.images.gray:
+    unsure_lines: lines read with too little confidence, whose blocks the page keeps as images."""
+    text_regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.table is None]
+    lines = [*(ln for r in text_regions for ln in r.lines), *unsure_lines]
+    if len(lines) < MIN_LINES_FOR_TABLES or not page.images.bilevel or not page.images.gray:
         return page, 0
-    size = page_line_height(page, book_height)
+    line_height = measure_page_line_height(page, book_line_height)
     bilevel, gray = (cv2.imread(str(root / path), cv2.IMREAD_GRAYSCALE)
                      for path in (page.images.bilevel, page.images.gray))
-    if bilevel is None or gray is None or gray.shape != bilevel.shape or size <= 0:
+    if bilevel is None or gray is None or gray.shape != bilevel.shape or line_height <= 0:
         return page, 0
     ink = bilevel < 128
-    level = [r.box for r in page.rules]
-    pictures = [r.box for r in page.regions if r.type == RegionType.FIGURE and PICTURE in r.id]
-    grids = find_tables(ink, lines, level, pictures, size)
+    rule_boxes = [r.box for r in page.rules]
+    picture_boxes = [r.box for r in page.regions if r.type == RegionType.FIGURE and PICTURE_ID_PART in r.id]
+    grids = find_tables(ink, lines, rule_boxes, picture_boxes, line_height)
     regions = sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
     rules, count = list(page.rules), 0
-    for n, grid in enumerate(sorted(grids, key=lambda g: g.box.y)):
-        script = next((r.script for r in texts if r.script), None)
-        short = _short_rules(ink, grid, lines, size)
-        table = _read_table(ink, gray, grid, level, short, reader, size, f"p{page.index:04d}-table{n}", script)
+    for table_idx, grid in enumerate(sorted(grids, key=lambda g: g.box.y)):
+        script = next((r.script for r in text_regions if r.script), None)
+        short_rules = _find_short_rules(ink, grid, lines, line_height)
+        table = _read_table(ink, gray, grid, rule_boxes, short_rules, reader, line_height,
+                            f"p{page.index:04d}-table{table_idx}", script)
         if table is not None:
-            regions, count = _with_table(regions, table), count + 1
-            rules += _more_rules(ink, grid.strokes + short, rules, size)
+            regions, count = _insert_table(regions, table), count + 1
+            rules += _find_missing_rules(ink, grid.strokes + short_rules, rules, line_height)
     if not count:
         return page, 0
     order = iter(range(len(regions)))
@@ -581,7 +105,551 @@ def read_tables(page: Page, book_height: float, reader, root: Path, unsure: Sequ
     return replace(page, regions=regions, rules=rules), count
 
 
-def table_flags(counts: list[int]) -> list[Flag]:
-    if not sum(counts):
+@dataclass
+class _TablePrint:
+    """The print of a table's area."""
+
+    labels: np.ndarray  # the piece each pixel belongs to
+    pieces: np.ndarray  # x, y, w, h and ink of each, on the page
+    is_entry: np.ndarray  # whether it is an entry's...
+    is_leader_dot: np.ndarray  # ...or a leader's dot
+    area: Box
+
+    def find_within(self, x0: float, x1: float, y0: float, y1: float, is_wanted: np.ndarray) -> list[int]:
+        """The pieces whose middle is there, from left to right."""
+        x, y = self.pieces[:, 0] + self.pieces[:, 2] / 2, self.pieces[:, 1] + self.pieces[:, 3] / 2
+        found = np.flatnonzero(is_wanted & (x >= x0) & (x < x1) & (y >= y0) & (y < y1))
+        return sorted((int(i) for i in found), key=lambda i: self.pieces[i, 0])
+
+    def box(self, piece_ids: list[int]) -> Box:
+        return find_enclosing_box([Box(*map(int, self.pieces[i, :4])) for i in piece_ids])
+
+    def mask(self, piece_id: int) -> np.ndarray:
+        x, y, w, h, _ = self.pieces[piece_id]
+        return self.labels[y - self.area.y:y + h - self.area.y, x - self.area.x:x + w - self.area.x] == piece_id
+
+    def cut_out(self, gray: np.ndarray, piece_ids: list[int]) -> tuple[np.ndarray, int, int]:
+        """A gray image of these pieces on white paper, and where its corner is on the page."""
+        box = self.box(piece_ids)
+        x0, y0 = max(box.x - 6, self.area.x), max(box.y - 6, self.area.y)
+        x1, y1 = min(box.right + 6, self.area.right), min(box.bottom + 6, self.area.bottom)
+        labels = self.labels[y0 - self.area.y:y1 - self.area.y, x0 - self.area.x:x1 - self.area.x]
+        is_near = cv2.dilate(np.isin(labels, piece_ids).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        image = np.where(is_near, gray[y0:y1, x0:x1], 255).astype(np.uint8)
+        return cv2.copyMakeBorder(image, ENTRY_PADDING_PX, ENTRY_PADDING_PX, ENTRY_PADDING_PX, ENTRY_PADDING_PX,
+                                  cv2.BORDER_CONSTANT, value=255), x0 - ENTRY_PADDING_PX, y0 - ENTRY_PADDING_PX
+
+
+def _find_short_rules(ink: np.ndarray, grid: Grid, lines: list[Line], line_height: float) -> list[Box]:
+    """Rules too short to be found on a page: those between the headings of a table, upright and level, and the ends of
+    upright ones in the rows of its sums."""
+    top, left = max(grid.box.y, 0), max(grid.box.x, 0)
+    head_ink = ink[top:grid.head, left:grid.box.right]
+    if not grid.is_ruled:
         return []
-    return [Flag(-1, f"tables: {sum(counts)} read entry by entry, on {sum(n > 0 for n in counts)} pages")]
+    if head_ink.shape[0] < line_height:
+        return _find_rule_ends(ink, grid, line_height)
+    level_rules = [Box(b.y, b.x, b.h, b.w) for b in find_upright_strokes(head_ink.T, line_height)
+                   if b.h >= MIN_HEAD_RULE_LENGTH_LINE_HEIGHTS * line_height]
+    end_ys = [0, head_ink.shape[0],
+              *(b.y for b in level_rules)]  # an upright one begins or ends there, letters in two rows do not
+    upright_rules = [b for b in find_upright_strokes(head_ink, line_height)
+                     if min(abs(e - y) for e in end_ys
+                            for y in (b.y, b.bottom)) <= MAX_RULE_END_GAP_LINE_HEIGHTS * line_height]
+    short_rules = [Box(b.x + left, b.y + top, b.w, b.h) for b in upright_rules + level_rules]
+    return drop_letter_stems(short_rules, lines) + _find_rule_ends(ink, grid, line_height)
+
+
+def _find_rule_ends(ink: np.ndarray, grid: Grid, line_height: float) -> list[Box]:
+    """The ends of the table's upright rules that a level rule cuts off: a row high, and in line with a rule above."""
+    rule_ends = []
+    for stroke in grid.strokes:
+        for y0, y1 in grid.rows:
+            y0, y1 = round(y0), round(y1)
+            aligned_strokes = [b for b in grid.strokes
+                               if abs(b.x + b.w / 2 - stroke.x - stroke.w / 2) <= MAX_RULE_OFFSET_LINE_HEIGHTS
+                               * line_height]
+            if any(min(b.bottom, y1) - max(b.y, y0) > 0.3 * (y1 - y0) for b in aligned_strokes + rule_ends
+                   if abs(b.x + b.w / 2 - stroke.x - stroke.w / 2) <= MAX_RULE_OFFSET_LINE_HEIGHTS
+                   * line_height) or abs(y0 - stroke.bottom) > line_height:
+                continue
+            margin = max(round(MAX_RULE_OFFSET_LINE_HEIGHTS * line_height), 1)
+            x0 = max(stroke.x - margin, 0)
+            strip_ink = ink[y0:y1, x0:stroke.right + margin].astype(np.uint8)
+            tall_ink = cv2.morphologyEx(strip_ink, cv2.MORPH_OPEN,
+                                        np.ones((max(round(MIN_RULE_END_HEIGHT_SHARE * (y1 - y0)), 3), 1), np.uint8))
+            ys, xs = np.nonzero(tall_ink)
+            if len(ys) and np.ptp(xs) + 1 <= stroke.w + margin:
+                rule_ends.append(Box(int(x0 + xs.min()), int(y0 + ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1))
+    return rule_ends
+
+
+def _read_table(ink: np.ndarray, gray: np.ndarray, grid: Grid, rules: list[Box], short_rules: list[Box], reader,
+                line_height: float, name: str, script: str | None) -> Region | None:
+    table_print = _TablePrint(*extract_print(ink, grid.box, grid.strokes, rules + short_rules, line_height), grid.box)
+    for stroke in grid.strokes:
+        x = table_print.pieces[:, 0] + table_print.pieces[:, 2] / 2
+        table_print.is_entry &= ~((table_print.pieces[:, 2] <= MAX_RULE_CRUMB_WIDTH_LINE_HEIGHTS * line_height)
+                                  & (abs(x - stroke.x - stroke.w / 2) <= MAX_RULE_OFFSET_LINE_HEIGHTS * line_height
+                                     + stroke.w / 2))
+    level_rules = [r for r in rules + short_rules if r.w > r.h]
+    lines, cells, tops = [], [], []
+    if grid.head > grid.box.y and grid.is_ruled:
+        strokes = grid.strokes + [s for s in short_rules if s.h > s.w]
+        lines, cells, tops = _read_ruled_head(table_print, grid, strokes, level_rules, gray, reader, line_height, name)
+    elif grid.head > grid.box.y:
+        lines, cells, tops = _read_plain_head(table_print, grid, gray, reader, line_height, name)
+    body = _read_body(table_print, grid, gray, reader, line_height, name, len(tops))
+    lines, cells = lines + body[0], sorted(cells + body[1], key=lambda c: (c.row, c.column))
+    if not body[0]:
+        return None
+    line_by_id = {ln.id: ln for ln in lines}
+    lines = [line_by_id[i] for c in cells for i in c.line_ids]
+    table = Table(_find_edges(grid.columns, grid.box.x, grid.box.right),
+                  [*tops, *_find_edges(grid.rows, grid.head, grid.box.bottom)], len(tops), cells)
+    region = Region(name, RegionType.TABLE, find_enclosing_box([grid.box, *(ln.box for ln in lines)]), lines,
+                    script=script, table=table, confidence=compute_mean_confidence(lines))
+    return label_from_text(region)[0]
+
+
+def _read_ruled_head(table_print: _TablePrint, grid: Grid, strokes: list[Box], level_rules: list[Box], gray: np.ndarray,
+                     reader, line_height: float, name: str) -> tuple[list[Line], list[Cell], list[float]]:
+    """The headings between rules; the head's rows begin wherever one of them does."""
+    area = Box(grid.box.x, grid.box.y, grid.box.w, grid.head - grid.box.y)
+    parts = _split_head(area, strokes, level_rules, line_height)
+    tops: list[float] = []
+    for y in sorted(b.y for b in parts):
+        if not tops or y - tops[-1] > 0.5 * line_height:
+            tops.append(y)
+    middles = [(a + b) / 2 for a, b in grid.columns]
+    lines, cells = [], []
+    for part in parts:
+        piece_ids = table_print.find_within(part.x, part.right, part.y, part.bottom, table_print.is_entry)
+        covered_columns = [n for n, x in enumerate(middles) if part.x <= x < part.right]
+        if not piece_ids or not covered_columns:
+            continue
+        row_idx = max(n for n, y in enumerate(tops) if y <= part.y + 0.5 * line_height)
+        row_count = sum(part.y + 0.5 * line_height < y < part.bottom - 0.5 * line_height for y in tops) + 1
+        heading_lines = [replace(ln, id=f"{name}-h{row_idx}-c{covered_columns[0]}-l{n}")
+                         for n, ln in enumerate(_read_heading(table_print, piece_ids, gray, reader, line_height))]
+        if heading_lines:
+            lines += heading_lines
+            cells.append(Cell(row_idx, covered_columns[0], [ln.id for ln in heading_lines], row_count,
+                              len(covered_columns)))
+    return lines, cells, tops
+
+
+def _split_head(area: Box, strokes: list[Box], level_rules: list[Box], line_height: float) -> list[Box]:
+    """A head with rules, cut where one runs all through it (of several, the one that does so most fully), and its parts
+    again."""
+    margin = 0.5 * line_height
+    level_cuts = [((min(r.right, area.right) - max(r.x, area.x)) / area.w, round(r.y + r.h / 2)) for r in level_rules]
+    upright_cuts = [((min(s.bottom, area.bottom) - max(s.y, area.y)) / area.h, round(s.x + s.w / 2)) for s in strokes]
+    level_cuts = [(share, y) for share, y in level_cuts if share >= MIN_HEAD_CUT_SHARE
+                  and area.y + margin < y < area.bottom - margin]
+    upright_cuts = [(share, x) for share, x in upright_cuts if share >= MIN_HEAD_CUT_SHARE
+                    and area.x + margin < x < area.right - margin]
+    if not level_cuts and not upright_cuts:
+        return [area]
+    if max(upright_cuts, default=(0, 0))[0] >= max(level_cuts, default=(0, 0))[0]:
+        x = max(upright_cuts)[1]
+        halves = Box(area.x, area.y, x - area.x, area.h), Box(x, area.y, area.right - x, area.h)
+    else:
+        y = max(level_cuts)[1]
+        halves = Box(area.x, area.y, area.w, y - area.y), Box(area.x, y, area.w, area.bottom - y)
+    return [part for half in halves for part in _split_head(half, strokes, level_rules, line_height)]
+
+
+def _read_heading(table_print: _TablePrint, piece_ids: list[int], gray: np.ndarray, reader,
+                  line_height: float) -> list[Line]:
+    """The lines of a heading, level or printed sideways."""
+    image, x0, y0 = table_print.cut_out(gray, piece_ids)
+    lines = reader.read_entry(image, x0, y0, block=True)[0]
+    box = table_print.box(piece_ids)
+    if box.h > max(box.w, 2 * line_height):
+        turned_lines = reader.read_entry(np.rot90(image, -1), 0, 0, block=True)[0]
+        if compute_mean_confidence(turned_lines) * len(_join_text(turned_lines)) > compute_mean_confidence(lines) * len(
+            _join_text(lines)
+        ):
+            lines = [_turn_back(ln, image.shape[0], x0, y0) for ln in turned_lines]
+    lines = [ln for ln in lines if ln.words]
+    is_sideways = any(ln.turned for ln in lines)
+    sure_lines = []
+    for line, line_pieces in zip(lines, _share_out_pieces(table_print, piece_ids, [ln.box for ln in lines],
+                                                          not is_sideways) if lines else ()):
+        words = [w for w in _fit_words(table_print, line_pieces, line.words, line_height, is_sideways)
+                 if w.confidence >= MIN_HEADING_WORD_CONFIDENCE and w.text.strip("|")]
+        if _join_text([line]).strip("|-—.,'") and words:
+            box = find_enclosing_box([w.box for w in words])
+            baseline = (None if is_sideways else _fit_row_baseline(table_print, [line_pieces], box, line_height)
+                        if line_pieces else line.baseline)
+            sure_lines.append(replace(line, words=words, box=box, baseline=baseline))
+    return sure_lines
+
+
+def _turn_back(line: Line, image_height: int, x0: int, y0: int) -> Line:
+    """A line that was read from an image turned with the clock, where it stands on the page. Its letters' places are
+    of no use to later stages, which know level letters."""
+    def turn_box(b: Box) -> Box:
+        return Box(x0 + b.y, y0 + image_height - b.right, b.h, b.w)
+
+    return replace(line, box=turn_box(line.box), baseline=None, turned=90,
+                   words=[replace(w, box=turn_box(w.box), glyphs=[]) for w in line.words])
+
+
+def _read_plain_head(table_print: _TablePrint, grid: Grid, gray: np.ndarray, reader, line_height: float,
+                     name: str) -> tuple[list[Line], list[Cell], list[float]]:
+    """The headings of a table without rules, row by row."""
+    piece_ids = table_print.find_within(grid.box.x, grid.box.right, grid.box.y, grid.head, table_print.is_entry)
+    rows: list[list[int]] = []
+    letters = [i for i in piece_ids if table_print.pieces[i, 3] >= 0.4 * line_height]
+    for piece_id in sorted(letters, key=lambda i: table_print.pieces[i, 1] + table_print.pieces[i, 3] / 2):
+        y = table_print.pieces[piece_id, 1] + table_print.pieces[piece_id, 3] / 2
+        if (rows and y - np.mean([table_print.pieces[k, 1] + table_print.pieces[k, 3] / 2
+                                  for k in rows[-1]]) <= 0.5 * line_height):
+            rows[-1].append(piece_id)
+        else:
+            rows.append([piece_id])
+    row_boxes = [table_print.box(row) for row in rows]
+    lines, cells, tops, middles = [], [], [], _find_column_middles(table_print, grid)
+    for row_idx, box in enumerate(row_boxes):
+        top = grid.box.y if row_idx == 0 else round((row_boxes[row_idx - 1].bottom + box.y) / 2)
+        bottom = round((box.bottom + row_boxes[row_idx + 1].y) / 2) if row_idx + 1 < len(row_boxes) else grid.head
+        tops.append(top)
+        row_pieces = table_print.find_within(grid.box.x, grid.box.right, top, bottom, table_print.is_entry)
+        for first_column, last_column, entry in _find_headings(table_print, row_pieces, middles, line_height):
+            words = _fit_words(table_print, entry,
+                               [w for ln in _choose_reading(reader.read_entry(*table_print.cut_out(gray, entry)))
+                                                    for w in ln.words], line_height)
+            if words:
+                line = Line(f"{name}-h{row_idx}-c{first_column}", find_enclosing_box([w.box for w in words]), words,
+                            _fit_row_baseline(table_print, [entry], table_print.box(entry), line_height))
+                lines.append(line)
+                cells.append(Cell(row_idx, first_column, [line.id], 1, last_column - first_column + 1))
+    return lines, cells, tops
+
+
+def _find_column_middles(table_print: _TablePrint, grid: Grid) -> list[float]:
+    """The middle of what each column holds below the head."""
+    middles = []
+    for x0, x1 in grid.columns:
+        piece_ids = table_print.find_within(x0, x1, grid.head, grid.box.bottom, table_print.is_entry)
+        middles.append((table_print.pieces[piece_ids, 0].min() + (table_print.pieces[piece_ids, 0]
+                                                                  + table_print.pieces[piece_ids, 2]).max()) / 2
+                       if piece_ids else (x0 + x1) / 2)
+    return middles
+
+
+def _find_headings(table_print: _TablePrint, piece_ids: list[int], middles: list[float],
+                   line_height: float) -> list[tuple[int, int, list[int]]]:
+    """The headings of a row, and the first and last column each stands covered_columns: those whose middles it covers,
+    else the one whose middle is nearest."""
+    entries: list[list[int]] = []
+    for piece_id in piece_ids:
+        if (entries and table_print.pieces[piece_id, 0] - max(table_print.pieces[k, 0] + table_print.pieces[k, 2]
+                                                              for k in entries[-1]) < MIN_HEADING_GAP_LINE_HEIGHTS
+            * line_height):
+            entries[-1].append(piece_id)
+        else:
+            entries.append([piece_id])
+    headings: list[tuple[int, int, list[int]]] = []
+    for entry in entries:
+        box = table_print.box(entry)
+        nearest = min(range(len(middles)), key=lambda c: abs(middles[c] - box.x - box.w / 2))
+        covered_columns = [c for c, x in enumerate(middles) if box.x <= x <= box.right] or [nearest]
+        if headings and covered_columns[0] <= headings[-1][1]:  # one column cannot have two headings in a row
+            headings[-1] = headings[-1][0], max(covered_columns[-1], headings[-1][1]), headings[-1][2] + entry
+        else:
+            headings.append((covered_columns[0], covered_columns[-1], entry))
+    return headings
+
+
+def _read_body(table_print: _TablePrint, grid: Grid, gray: np.ndarray, reader, line_height: float, name: str,
+               first_row: int) -> tuple[list[Line], list[Cell]]:
+    """The entries below the head."""
+    entries = _group_pieces_by_entry(table_print, grid, line_height)
+    rows = [[_read_entry(table_print, own, gray, reader, line_height, n == 0) if own else []
+             for n, own in enumerate(row)]
+            for row in entries]
+    _unify_decimal_marks(rows)
+    lines, cells = [], []
+    for row_idx, (row, (y0, y1)) in enumerate(zip(rows, grid.rows)):
+        baseline = _fit_row_baseline(table_print, entries[row_idx], grid.box, line_height)
+        for column_idx, (words, (x0, x1)) in enumerate(zip(row, grid.columns)):
+            words = sorted(words + [_build_sign_word(".", table_print.box([i]))
+                                    for i in table_print.find_within(x0, x1, y0, y1, table_print.is_leader_dot)],
+                           key=lambda w: w.box.x)
+            if words:
+                line = Line(f"{name}-r{first_row + row_idx}-c{column_idx}", find_enclosing_box([w.box for w in words]),
+                            words, baseline)
+                lines.append(line)
+                cells.append(Cell(first_row + row_idx, column_idx, [line.id]))
+    return lines, cells
+
+
+def _group_pieces_by_entry(table_print: _TablePrint, grid: Grid, line_height: float) -> list[list[list[int]]]:
+    """The pieces of each entry of the body, row by row."""
+    rows = []
+    for y0, y1 in grid.rows:
+        row = [table_print.find_within(x0, x1, y0, y1, table_print.is_entry) for x0, x1 in grid.columns]
+        for column_idx, (entry, next_entry) in enumerate(zip(row, row[1:])):
+            if (not entry or not next_entry or (column_idx and len(entry) == 1)
+                or not _identify_sign(table_print, entry[-1], line_height)):
+                continue
+            x, _, w, _, _ = table_print.pieces[entry[-1]]
+            previous_right = max((table_print.pieces[i, 0] + table_print.pieces[i, 2] for i in entry[:-1]),
+                                 default=-line_height)
+            if (table_print.pieces[next_entry, 0].min() - (x + w) <= MAX_SIGN_WIDTH_OR_GAP_LINE_HEIGHTS * line_height
+                and x - previous_right >= MIN_SIGN_GAP_LINE_HEIGHTS * line_height):
+                next_entry.insert(0, entry.pop())
+        rows.append(row)
+    return rows
+
+
+def _read_entry(table_print: _TablePrint, piece_ids: list[int], gray: np.ndarray, reader, line_height: float,
+                is_first_column: bool) -> list[Word]:
+    """The words of an entry; is_first_column: of the table's first column, where a dash is a word's, not a number's."""
+    if not is_first_column and (mark := _identify_mark(table_print, piece_ids, line_height)):
+        return [_build_sign_word(mark, table_print.box(piece_ids))]
+    sign_words = []
+    if not is_first_column and len(piece_ids) > 1 and (sign := _identify_sign(table_print, piece_ids[0], line_height)):
+        x, _, w, _, _ = table_print.pieces[piece_ids[0]]
+        if table_print.pieces[piece_ids[1], 0] - (x + w) >= MIN_SIGN_GAP_LINE_HEIGHTS * line_height:
+            sign_words, piece_ids = [_build_sign_word(sign, table_print.box(piece_ids[:1]))], piece_ids[1:]
+    lines = _choose_reading(reader.read_entry(*table_print.cut_out(gray, piece_ids)))
+    words = [_merge_hyphens(w) for ln in lines for word in ln.words if (w := _drop_bars(word))]
+    return sign_words + _fit_words(table_print, piece_ids, words, line_height)
+
+
+def _identify_mark(table_print: _TablePrint, piece_ids: list[int], line_height: float) -> str:
+    """An entry that is a sign alone or a ditto mark; "" for one that has to be read."""
+    if len(piece_ids) == 1:
+        return _identify_sign(table_print, piece_ids[0], line_height)
+    if len(piece_ids) != 2:
+        return ""
+    first, second = (table_print.pieces[i] / line_height for i in piece_ids)
+    has_ditto_strokes = all(DITTO_STROKE_LIMITS_LINE_HEIGHTS[0] <= q[3] <= DITTO_STROKE_LIMITS_LINE_HEIGHTS[1]
+                            and q[2] <= DITTO_STROKE_LIMITS_LINE_HEIGHTS[2] for q in (first, second))
+    return "„" if has_ditto_strokes and abs(first[1] - second[1]) <= 0.15 and abs(first[0] - second[0]) <= 0.5 else ""
+
+
+def _identify_sign(table_print: _TablePrint, piece_id: int, line_height: float) -> str:
+    """A dash or a plus sign, by its shape; "" for anything else."""
+    w, h = table_print.pieces[piece_id, 2:4] / line_height
+    if h <= DASH_HEIGHT_AND_WIDTH_LINE_HEIGHTS[0] and w >= DASH_HEIGHT_AND_WIDTH_LINE_HEIGHTS[1]:
+        return "—"
+    return ("+" if MIN_MAX_PLUS_SIZE_LINE_HEIGHTS[0] <= min(w, h) and max(w, h) <= MIN_MAX_PLUS_SIZE_LINE_HEIGHTS[1]
+            and _is_plus_sign(table_print.mask(piece_id)) else "")
+
+
+def _is_plus_sign(mask: np.ndarray) -> bool:
+    """Whether a piece is a plus sign: a level and an upright stroke, and nothing in the corners."""
+    h, w = mask.shape
+    if min(h, w) < 8 or not 0.6 < w / h < 1.7:
+        return False
+    corners = sum(float(q.mean()) for q in (mask[:h // 4, :w // 4], mask[:h // 4, -(w // 4):],
+                                            mask[-(h // 4):, :w // 4],
+                                            mask[-(h // 4):, -(w // 4):]))
+    return (corners < 0.15 and mask[h // 3:h - h // 3].any(axis=0).mean() > 0.9
+            and mask[:, w // 3:w - w // 3].any(axis=1).mean() > 0.9)
+
+
+def _choose_reading(readings: list[list[Line]]) -> list[Line]:
+    """The reading with the most confidence behind what it says, over all that say the same."""
+    trust: Counter[str] = Counter()
+    for lines in readings:
+        trust[_join_text(lines)] += max(compute_mean_confidence(lines), 0.01)
+    readings = [lines for lines in readings if _join_text(lines)]
+    return max(readings, key=lambda lines: trust[_join_text(lines)], default=[])
+
+
+def _merge_hyphens(word: Word) -> Word:
+    """The word with a dash for each two hyphens beside each other: Tesseract's name for the dash of a range."""
+    if "--" not in word.text or len(word.glyphs) != len(word.text):
+        return replace(word, text=word.text.replace("--", "—"))
+    letters: list[tuple[str, Glyph]] = []
+    for glyph in word.glyphs:
+        if glyph.text == "-" and letters and letters[-1][0] == "-":
+            letters[-1] = "—", replace(letters[-1][1], text="—", box=letters[-1][1].box.union(glyph.box))
+        else:
+            letters.append((glyph.text, glyph))
+    return _respell(word, letters)
+
+
+def _fit_words(table_print: _TablePrint, piece_ids: list[int], words: list[Word], line_height: float,
+               is_sideways: bool = False) -> list[Word]:
+    """The words, each as large as its print: a reader's boxes take in paper, or leave out half a letter. is_sideways:
+    they are printed sideways."""
+    if not words:
+        return []
+    pieces_by_word = _share_out_pieces(table_print, piece_ids, [w.box for w in words], is_sideways)
+    fitted = []
+    axis = 1 if is_sideways else 0
+    for word, word_pieces in zip(words, pieces_by_word):
+        start, end = (word.box.y, word.box.bottom) if is_sideways else (word.box.x, word.box.right)
+        word_pieces = [i for i in word_pieces
+                       if table_print.pieces[i, 2:4].max() >= MAX_CRUMB_SIZE_LINE_HEIGHTS * line_height
+                       or start - MAX_CRUMB_SIZE_LINE_HEIGHTS * line_height < table_print.pieces[i, axis] < end
+                       + MAX_CRUMB_SIZE_LINE_HEIGHTS * line_height]
+        if word_pieces:
+            box = table_print.box(word_pieces)
+            glyphs = [replace(word.glyphs[0], box=box)] if len(word.glyphs) == 1 else [
+                _fit_glyph_height(table_print, g, word_pieces) for g in word.glyphs]
+            word = replace(word, box=box, glyphs=glyphs)
+        fitted.append(word)
+    return fitted
+
+
+def _share_out_pieces(table_print: _TablePrint, piece_ids: list[int], boxes: list[Box],
+                      is_stacked: bool) -> list[list[int]]:
+    """The pieces of print shared out among boxes beside each other (is_stacked: under each other), each to the
+    nearest."""
+    shares: list[list[int]] = [[] for _ in boxes]
+    axis = 1 if is_stacked else 0
+    spans = [(b.y, b.bottom) if is_stacked else (b.x, b.right) for b in boxes]
+    for piece_id in piece_ids:
+        middle = table_print.pieces[piece_id, axis] + table_print.pieces[piece_id, axis + 2] / 2
+        distances = [max(a - middle, middle - b, 0) + 1e-3 * abs(middle - (a + b) / 2) for a, b in spans]
+        shares[distances.index(min(distances))].append(piece_id)
+    return shares
+
+
+def _fit_glyph_height(table_print: _TablePrint, glyph: Glyph, piece_ids: list[int]) -> Glyph:
+    """A letter as high as its print: some of the reader's boxes are as high as the line."""
+    box = glyph.box
+    glyph_pieces = [i for i in piece_ids if min(table_print.pieces[i, 0] + table_print.pieces[i, 2],
+                                                box.right) - max(table_print.pieces[i, 0], box.x)
+                    >= 0.5 * min(table_print.pieces[i, 2], box.w)]
+    if not glyph_pieces:
+        return glyph
+    top, bottom = table_print.box(glyph_pieces).y, table_print.box(glyph_pieces).bottom
+    return replace(glyph, box=Box(box.x, top, box.w, bottom - top))
+
+
+def _unify_decimal_marks(rows: list[list[list[Word]]]) -> None:
+    """The decimal mark most of the table's figures have, in all of them."""
+    decimal_words = [w for row in rows for words in row[1:] for w in words if len(re.findall(r"\d[.,]\d", w.text)) == 1]
+    mark_counts = Counter(re.search(r"\d([.,])\d", w.text)[1] for w in decimal_words)
+    if len(mark_counts) < 2 or min(mark_counts.values()) > MAX_ODD_DECIMAL_MARK_SHARE * sum(mark_counts.values()):
+        return
+    mark = mark_counts.most_common(1)[0][0]
+    for row in rows:
+        for words in row[1:]:
+            for word_idx, word in enumerate(words):
+                if any(word is f for f in decimal_words) and "".join(g.text for g in word.glyphs) == word.text:
+                    words[word_idx] = _respell(word, [(mark if g.text in ".," and 0 < k < len(word.glyphs) - 1
+                                                       and word.glyphs[k - 1].text.isdigit()
+                                                       and word.glyphs[k + 1].text.isdigit()
+                                                       else g.text, g) for k, g in enumerate(word.glyphs)])
+
+
+def _fit_row_baseline(table_print: _TablePrint, row: list[list[int]], box: Box, line_height: float) -> Baseline:
+    """Where a row's letters stand, from one side of the table to the other."""
+    letters = [i for entry in row
+               for i in entry if table_print.pieces[i, 3] >= MIN_LETTER_HEIGHT_LINE_HEIGHTS * line_height]
+    if not letters:
+        feet = max((int(table_print.pieces[i, 1] + table_print.pieces[i, 3]) for entry in row for i in entry),
+                   default=box.bottom)
+        return Baseline(((box.x, feet), (box.right, feet)))
+    x, feet = (
+        table_print.pieces[letters, 0] + table_print.pieces[letters, 2] / 2,
+        table_print.pieces[letters, 1] + table_print.pieces[letters, 3],
+    )
+    slope, start = 0.0, float(np.median(feet))
+    for _ in range(3):  # letters with descenders fall out
+        is_near = np.abs(feet - start - slope * x) <= 0.12 * line_height
+        if np.count_nonzero(is_near) < 8 or np.ptp(x[is_near]) < 0.5 * box.w:
+            break
+        slope, start = np.polyfit(x[is_near], feet[is_near], 1)
+    return Baseline(tuple((at, round(start + slope * at)) for at in (box.x, box.right)))
+
+
+def _insert_table(regions: list[Region], table: Region) -> list[Region]:
+    """The page's regions, in order, with the table in place of what was read there."""
+    table_box = table.box
+
+    def is_inside(box: Box) -> bool:
+        return (table_box.x <= box.x + box.w / 2 < table_box.right
+                and table_box.y <= box.y + box.h / 2 < table_box.bottom)
+
+    new_regions: list[Region] = []
+    insert_idx = None
+    for region in regions:
+        if region.type not in TEXT_REGIONS or region.table is not None:
+            new_regions.append(region)
+            continue
+        if not region.lines:
+            if region.fallback_image is not None and is_inside(region.box):
+                insert_idx = len(new_regions) if insert_idx is None else insert_idx
+                continue
+            new_regions.append(region)
+            continue
+        kept_lines = [replace(ln, words=words) for ln in region.lines
+                      if (words := [w for w in ln.words if not is_inside(w.box)])]
+        if sum(len(ln.words) for ln in kept_lines) == sum(len(ln.words) for ln in region.lines):
+            new_regions.append(region)
+            continue
+        kept_lines = [replace(ln, box=find_enclosing_box([w.box for w in ln.words])) for ln in kept_lines]
+        lines_above = [ln for ln in kept_lines if ln.box.y + ln.box.h / 2 < table_box.y + table_box.h / 2]
+        lines_below = [ln for ln in kept_lines if not any(ln is o for o in lines_above)]
+        if lines_above:
+            new_regions.append(replace(region, lines=lines_above,
+                                       box=find_enclosing_box([ln.box for ln in lines_above])))
+        insert_idx = len(new_regions) if insert_idx is None else insert_idx
+        if lines_below:
+            region_id = f"{region.id}-below" if lines_above else region.id
+            new_regions.append(replace(region, id=region_id, lines=lines_below,
+                                       box=find_enclosing_box([ln.box for ln in lines_below])))
+    if insert_idx is None:
+        insert_idx = next((n for n, r in enumerate(new_regions) if r.type in TEXT_REGIONS and r.box.y > table_box.y),
+                          len(new_regions))
+    return [*new_regions[:insert_idx], table, *new_regions[insert_idx:]]
+
+
+def _find_missing_rules(ink: np.ndarray, strokes: list[Box], known_rules: list[Rule], line_height: float) -> list[Rule]:
+    """The table's rules that are not among the page's yet."""
+    missing_rules: list[Rule] = []
+    for stroke in sorted(strokes, key=lambda s: -max(s.w, s.h)):
+        covered = 0
+        for box in (r.box for r in known_rules + missing_rules if r.upright == (stroke.h > stroke.w)):
+            offset = (abs(box.x + box.w / 2 - stroke.x - stroke.w / 2)
+                      if stroke.h > stroke.w else abs(box.y + box.h / 2 - stroke.y - stroke.h / 2))
+            overlap = ((min(box.bottom, stroke.bottom) - max(box.y, stroke.y))
+                       if stroke.h > stroke.w else (min(box.right, stroke.right) - max(box.x, stroke.x)))
+            covered += max(overlap, 0) if offset <= 0.3 * line_height else 0
+        if covered < MIN_KNOWN_RULE_SHARE * max(stroke.w, stroke.h):
+            missing_rules += measure_rules(ink, ink[stroke.y:stroke.bottom, stroke.x:stroke.right], stroke, line_height)
+    return missing_rules
+
+
+def _build_sign_word(text: str, box: Box) -> Word:
+    """A word of one sign that was known by its shape."""
+    return Word(text, box, 1.0, glyphs=[Glyph(text, box, 1.0)])
+
+
+def _join_text(lines: list[Line]) -> str:
+    return "".join(w.text for ln in lines for w in ln.words)
+
+
+def _drop_bars(word: Word) -> Word | None:
+    """A figure without the bar that the end of a rule was read as; None when nothing else is left."""
+    if not _is_number(word.text) and word.text.strip("|"):
+        return word
+    word = _respell(word, [("" if g.text == "|" else g.text, g) for g in word.glyphs]) if word.glyphs else word
+    return word if word.text.strip("|") else None
+
+
+def _is_number(text: str) -> bool:
+    digits = sum(c.isdigit() for c in text)
+    return digits > 0 and digits >= 0.5 * sum(c.isalnum() for c in text)
+
+
+def _respell(word: Word, letters: list[tuple[str, Glyph]]) -> Word:
+    """The word with other text for some of its glyphs; "" drops one."""
+    glyphs = [replace(g, text=text) for text, g in letters if text]
+    return replace(word, text="".join(g.text for g in glyphs), glyphs=glyphs)
+
+
+def _find_edges(spans: list[tuple[int, int]], first: float, last: float) -> list[float]:
+    """The edges between spans, midway."""
+    return [first, *((a[1] + b[0]) / 2 for a, b in zip(spans, spans[1:])), last]

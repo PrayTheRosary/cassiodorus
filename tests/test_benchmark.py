@@ -9,9 +9,10 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from cassiodorus.offline.evaluation.benchmark import (ArchiveScan, _copy_base, _page_image, compare_runs, find_books,
-                                                      run_bench)
-from cassiodorus.offline.evaluation.typeset_check import word_place, word_score
+from cassiodorus.offline.evaluation.benchmark import (ArchiveScan, _copy_base_run, _extract_page_image, compare_runs,
+                                                      find_books,
+                                                      run_benchmark)
+from cassiodorus.offline.evaluation.typeset_check import find_word_place, score_word
 from cassiodorus.shared.model import Box
 
 
@@ -24,7 +25,7 @@ class RerunTest(unittest.TestCase):
                 (base / "work/stages" / stage / "book.json").write_text(stage)
             (base / "src").mkdir()
             (base / "src/0007.png").write_text("scan")
-            _copy_base(base, out, 4)
+            _copy_base_run(base, out, 4)
             self.assertEqual([p.name for p in (out / "work/stages").iterdir()], ["03-first_read"])
             self.assertTrue((out / "src/0007.png").exists())
             (out / "work/stages/03-first_read/book.json").write_text("changed")
@@ -32,7 +33,7 @@ class RerunTest(unittest.TestCase):
 
     def test_a_later_start_needs_a_base_run(self):
         with self.assertRaises(ValueError):
-            run_bench(Path("corpus"), Path("unused"), "dev", None, 0, 12, 1, {}, first=4)
+            run_benchmark(Path("corpus"), Path("unused"), "dev", None, 0, 12, 1, {}, first_stage=4)
 
 
 class ArchiveScanTest(unittest.TestCase):
@@ -40,7 +41,7 @@ class ArchiveScanTest(unittest.TestCase):
 
     def test_pages_are_found_on_their_leaves(self):
         scan = ArchiveScan(Path("item"), "1:0 576:577")
-        self.assertEqual([scan.leaf(n) for n in (1, 12, 575, 576, 613)], [0, 11, 574, 577, 614])
+        self.assertEqual([scan.find_leaf(n) for n in (1, 12, 575, 576, 613)], [0, 11, 574, 577, 614])
 
     def test_the_book_is_read_from_the_other_scan_under_a_name_of_its_own(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -62,7 +63,7 @@ class ArchiveScanTest(unittest.TestCase):
             (corpus / "scans.csv").write_text(f"url,scan_url,leaves,reason\n{url},{scan_url},1:0 2:5,test\n")
             (new,), (old,) = (find_books(corpus, "dev", listing=name) for name in ("new.csv", "old.csv"))
             self.assertEqual((new.key, old.key), ("dta-buch_1898-item", "dta-buch_1898"))
-            self.assertEqual([_page_image(new, n).read_text() for n in (1, 2)], ["leaf 0", "leaf 5"])
+            self.assertEqual([_extract_page_image(new, n).read_text() for n in (1, 2)], ["leaf 0", "leaf 5"])
             (corpus / "scans.csv").write_text("url,scan_url,leaves,reason\n")
             with self.assertRaises(ValueError):  # which leaf is which page is never guessed
                 find_books(corpus, "dev", listing="new.csv")
@@ -74,7 +75,7 @@ class PageImageTest(unittest.TestCase):
             book = Path(tmp)
             (book / "scan.jpg").write_bytes(b"image")
             (book / "meta.json").write_text(json.dumps({"scan_file": "scan.jpg"}))
-            found = _page_image(SimpleNamespace(scan=None, source="wikisource", directory=book), 1)
+            found = _extract_page_image(SimpleNamespace(scan=None, source="wikisource", directory=book), 1)
             self.assertEqual(found, book / "scan.jpg")
 
 
@@ -82,7 +83,8 @@ class CompareTest(unittest.TestCase):
     def test_a_book_that_failed_in_one_run_is_named(self):
         page = {"page": 1, "role": "core", "body": {"chars": 100, "errors": 4}}
         with tempfile.TemporaryDirectory() as tmp:
-            for run, rows in (("old", [{"book": "a", **page}, {"book": "b", **page}, {"book": "c", "error": "no scan"}]),
+            for run, rows in (("old", [{"book": "a", **page}, {"book": "b", **page},
+                                       {"book": "c", "error": "no scan"}]),
                               ("new", [{"book": "a", **page}, {"book": "b", "error": "ValueError: empty"}])):
                 (Path(tmp) / run).mkdir()
                 (Path(tmp) / run / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
@@ -97,7 +99,7 @@ class WordScoreTest(unittest.TestCase):
         ink[5:15, 5:9] = ink[12:15, 9:22] = True
         around = np.zeros((40, 70), bool)  # reaches 20 pixels aside and 10 up and down
         around[7:27, 26:56] = ink
-        iou, *place = word_place(ink, around)
+        iou, *place = find_word_place(ink, around)
         self.assertAlmostEqual(iou, 1.0, places=5)
         self.assertEqual(place, [6, -3])
 
@@ -105,7 +107,7 @@ class WordScoreTest(unittest.TestCase):
         ink = np.ones((10, 4), bool)
         around = np.zeros((30, 44), bool)
         around[10:20, 4:8] = around[10:20, 25:29] = True
-        self.assertEqual(word_place(ink, around)[1:], (5, 0))
+        self.assertEqual(find_word_place(ink, around)[1:], (5, 0))
 
     def test_letters_as_fat_as_the_black_and_white_page_are_told_from_the_print(self):
         gray, fat = np.full((60, 200), 250, np.uint8), np.full((60, 200), 255, np.uint8)
@@ -114,11 +116,11 @@ class WordScoreTest(unittest.TestCase):
             gray[20:40, x - 1:x + 5], fat[20:40, x - 1:x + 5] = 160, 0  # a gray edge, black on that page
             gray[20:40, x:x + 4], right[20:40, x:x + 4] = 20, 0
         box = Box(18, 20, 164, 20)
-        iou, iou_gray, weight, *place = word_score(fat, gray, fat, box, 135, (30, 5))
+        iou, iou_gray, weight, *place = score_word(fat, gray, fat, box, 135, (30, 5))
         self.assertAlmostEqual(iou, 1.0, places=5)
         self.assertEqual((weight, place), (1.5, [0, 0]))
         self.assertAlmostEqual(iou_gray, 2 / 3)
-        self.assertEqual(word_score(fat, gray, right, box, 135, (30, 5))[1:3], (1.0, 1.0))
+        self.assertEqual(score_word(fat, gray, right, box, 135, (30, 5))[1:3], (1.0, 1.0))
 
 
 if __name__ == "__main__":

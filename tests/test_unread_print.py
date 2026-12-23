@@ -4,7 +4,12 @@ import unittest
 
 import numpy as np
 
-from cassiodorus.shared.engines.unread_print import add_lines, confident, line_height, unread_areas
+from cassiodorus.shared.engines.unread_print import (
+    add_lines,
+    keep_confident_lines,
+    measure_line_height,
+    find_unread_areas,
+)
 from cassiodorus.shared.model import Box, Line, RegionType, Word
 
 
@@ -27,7 +32,7 @@ def _texts(blocks) -> list[list[str]]:
 
 
 def _areas(ink: np.ndarray, lines: list[Line], page: list[Line] | None = None):
-    return unread_areas(ink, lines, line_height(lines, lines if page is None else page))
+    return find_unread_areas(ink, lines, measure_line_height(lines, lines if page is None else page))
 
 
 class UnreadAreasTest(unittest.TestCase):
@@ -48,7 +53,8 @@ class UnreadAreasTest(unittest.TestCase):
         areas, other = _areas(self.ink, self.lines)
         self.assertEqual(len(areas), 1)
         self.assertTrue(280 <= areas[0].x <= 300 and 384 <= areas[0].right <= 404, areas)
-        self.assertTrue(other[230, 284 - 6 * 18] and not other[230, 305])  # its neighbours are something else, not itself
+        self.assertTrue(other[230, 284 - 6 * 18]
+                        and not other[230, 305])  # its neighbours are something else, not itself
 
     def test_a_word_read_in_part_is_no_area(self):
         word = self.lines[3].words[2]
@@ -66,43 +72,49 @@ class UnreadAreasTest(unittest.TestCase):
         _print(strip, 300, 40, 3)  # a running title above the columns
         areas, _ = _areas(strip, [], self.lines)
         self.assertEqual(len(areas), 1)
-        self.assertTrue(areas[0].x <= 300 and areas[0].right >= 584 and areas[0].y <= 40 <= 60 <= areas[0].bottom, areas)
+        self.assertTrue(areas[0].x <= 300 and areas[0].right >= 584 and areas[0].y <= 40 <= 60 <= areas[0].bottom,
+                        areas)
 
     def test_a_page_in_which_nothing_was_read_gives_no_size_to_go_by(self):
         self.assertEqual(_areas(self.ink, [])[0], [])
 
     def test_a_part_with_few_lines_goes_by_the_page(self):
         large = [Line("title", Box(0, 0, 300, 90), [])]
-        self.assertEqual(line_height(large, large + self.lines), 30)
-        self.assertEqual(line_height(5 * large, large + self.lines), 90)
+        self.assertEqual(measure_line_height(large, large + self.lines), 30)
+        self.assertEqual(measure_line_height(5 * large, large + self.lines), 90)
 
 
 class ConfidentTest(unittest.TestCase):
     def test_doubtful_words_and_strokes_go(self):
         words = [Word(t, Box(0, 0, 10, 10), c) for t, c in (("|", 0.9), ("conferátur,", 0.92), ("q", 0.3))]
-        self.assertEqual([ln.text for ln in confident([Line("l", Box(0, 0, 10, 10), words)])], ["conferátur,"])
+        self.assertEqual([ln.text for ln in keep_confident_lines([Line("l", Box(0, 0, 10, 10), words)])],
+                         ["conferátur,"])
 
     def test_a_doubtful_word_stays_in_a_clear_line(self):
         words = [Word(t, Box(0, 0, 10, 10), c) for t, c in (("Dominica", 0.32), ("ii.", 0.95), ("Adventus.", 0.94))]
-        self.assertEqual([ln.text for ln in confident([Line("l", Box(0, 0, 10, 10), words)])], ["Dominica ii. Adventus."])
-        self.assertEqual(confident([Line("l", Box(0, 0, 10, 10), words[:1])]), [])
+        self.assertEqual([ln.text for ln in keep_confident_lines([Line("l", Box(0, 0, 10, 10), words)])],
+                         ["Dominica ii. Adventus."])
+        self.assertEqual(keep_confident_lines([Line("l", Box(0, 0, 10, 10), words[:1])]), [])
         title = [Word(t, Box(0, 0, 10, 10), c) for t, c in (("Festa", 0.0), ("Junii.", 0.94))]
-        self.assertEqual([ln.text for ln in confident([Line("l", Box(0, 0, 10, 10), title)])], ["Festa Junii."])
+        self.assertEqual([ln.text for ln in keep_confident_lines([Line("l", Box(0, 0, 10, 10), title)])],
+                         ["Festa Junii."])
 
     def test_noise_goes_whole(self):
         words = [Word(t, Box(0, 0, 10, 10), c) for t, c in (("Dg", 0.55), ("yii", 0.6), ("OSE", 0.4))]
-        self.assertEqual(confident([Line("l", Box(0, 0, 10, 10), words)]), [])
+        self.assertEqual(keep_confident_lines([Line("l", Box(0, 0, 10, 10), words)]), [])
 
     def test_a_clear_line_among_noise_stays(self):
         lines = [Line(t, Box(0, 0, 10, 10), [Word(t, Box(0, 0, 10, 10), c)])
                  for t, c in (("Adagio", 0.9), ("kltration", 0.1), ("1", 0.9), ("Jr-uſ", 0.5))]
-        self.assertEqual([ln.text for ln in confident(lines)], ["Adagio"])
+        self.assertEqual([ln.text for ln in keep_confident_lines(lines)], ["Adagio"])
 
 
 class AddLinesTest(unittest.TestCase):
     def setUp(self):
-        self.left = (Box(100, 100, 300, 110), RegionType.TEXT, [_line("eins", 160, 100, 240), _line("zwei", 100, 180, 300)])
-        self.right = (Box(430, 100, 300, 110), RegionType.TEXT, [_line("drei", 430, 100, 300), _line("vier", 430, 180, 300)])
+        self.left = (Box(100, 100, 300, 110), RegionType.TEXT, [_line("eins", 160, 100, 240),
+                                                                _line("zwei", 100, 180, 300)])
+        self.right = (Box(430, 100, 300, 110), RegionType.TEXT, [_line("drei", 430, 100, 300),
+                                                                 _line("vier", 430, 180, 300)])
 
     def test_a_word_joins_its_line(self):
         got = add_lines([self.left, self.right], [[_line("am", 105, 101)]])

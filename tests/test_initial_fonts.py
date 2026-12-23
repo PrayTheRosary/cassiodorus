@@ -11,12 +11,17 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Book, Box, Font, Glyph, Initial, Line, Page, PageImages, Region, RegionType,
-                                      TextStyle, Word, book_from_dict, book_to_dict)
+                                      TextStyle, Word, build_book_from_dict, convert_book_to_dict)
 from cassiodorus.stages.assets.ink_colors import find_inks
-from cassiodorus.stages.assets.crop_assets import OpenCvCropper
+from cassiodorus.stages.assets.crop_assets import AssetCropper
 from cassiodorus.stages.assets.assets_stage import _crop_region
-from cassiodorus.stages.emit.latex_page import book_to_latex
-from cassiodorus.stages.font_loop.initial_fonts import _alone, _designs, _faces, build_initials
+from cassiodorus.stages.emit.latex_page import convert_book_to_latex
+from cassiodorus.stages.font_loop.initial_fonts import (
+    _is_clear_of_text,
+    _collect_designs,
+    _group_into_faces,
+    build_initial_fonts,
+)
 
 RED = (50, 45, 190)  # BGR
 
@@ -54,11 +59,12 @@ class FaceTest(unittest.TestCase):
         return Book("b", "", "", pages=[page])
 
     def test_designs_of_a_height_are_a_face_and_a_second_design_of_a_letter_goes_into_the_next(self):
-        faces = _faces(_designs(self._book(("D", "a", 90), ("O", "b", 92), ("D", "c", 91), ("S", "d", 250))))
+        faces = _group_into_faces(_collect_designs(self._book(("D", "a", 90), ("O", "b", 92), ("D", "c", 91),
+                                                              ("S", "d", 250))))
         self.assertEqual(sorted("".join(sorted(f.designs)) for f in faces), ["D", "DO", "S"])
 
     def test_a_tail_does_not_make_a_letter_taller(self):
-        faces = _faces(_designs(self._book(("D", "a", 90), ("Q", "b", 110), ("O", "c", 110))))
+        faces = _group_into_faces(_collect_designs(self._book(("D", "a", 90), ("Q", "b", 110), ("O", "c", 110))))
         self.assertEqual(sorted("".join(sorted(f.designs)) for f in faces), ["DQ", "O"])
 
     def test_a_print_that_a_word_reaches_into_is_not_alone(self):
@@ -67,16 +73,16 @@ class FaceTest(unittest.TestCase):
             return Page(0, 900, 900, 300.0, PageImages(""), regions=[Region("r", RegionType.TEXT, word, [line])])
 
         cap = Box(100, 100, 100, 100)
-        self.assertTrue(_alone(cap, page(Box(195, 100, 60, 40))))
-        self.assertFalse(_alone(cap, page(Box(170, 100, 60, 40))))
-        self.assertTrue(_alone(cap, page(Box(100, 190, 300, 40))))  # the line below, which a box may touch
+        self.assertTrue(_is_clear_of_text(cap, page(Box(195, 100, 60, 40))))
+        self.assertFalse(_is_clear_of_text(cap, page(Box(170, 100, 60, 40))))
+        self.assertTrue(_is_clear_of_text(cap, page(Box(100, 190, 300, 40))))  # the line below, which a box may touch
 
 
 class BuildTest(unittest.TestCase):
     def test_prints_are_set_where_they_stand(self):
         with tempfile.TemporaryDirectory() as d:
             book = _drawn(Path(d), "DOEDOEDOE")
-            self.assertEqual(build_initials(book, Workspace(Path(d))), 9)
+            self.assertEqual(build_initial_fonts(book, Workspace(Path(d))), 9)
             self.assertEqual([s.id for s in book.styles], ["s0", "initials0"])  # the text's style stays the first
             self.assertTrue((Path(d) / book.fonts[1].path).exists())
             for page in book.pages:
@@ -88,7 +94,7 @@ class BuildTest(unittest.TestCase):
     def test_a_design_with_few_prints_stays_a_picture(self):
         with tempfile.TemporaryDirectory() as d:
             book = _drawn(Path(d), "DODODS")
-            self.assertEqual(build_initials(book, Workspace(Path(d))), 3)  # O and S: two prints and one
+            self.assertEqual(build_initial_fonts(book, Workspace(Path(d))), 3)  # O and S: two prints and one
             self.assertEqual({i.letter.text for p in book.pages for i in p.initials if i.letter.style_id}, {"D"})
 
 
@@ -98,7 +104,7 @@ class OutputTest(unittest.TestCase):
             layer = np.zeros((300, 300, 4), np.uint8)
             layer[50:120, 50:120, 3] = layer[200:204, 10:290, 3] = 255  # a letter and a rule
             cv2.imwrite(str(Path(d) / "layer.png"), layer)
-            cropper, path, dest = OpenCvCropper(), Path(d) / "layer.png", Path(d) / "images" / "left.png"
+            cropper, path, dest = AssetCropper(), Path(d) / "layer.png", Path(d) / "images" / "left.png"
             self.assertEqual(cropper.clear(path, [Box(50, 50, 70, 70)], dest), dest)
             left = cv2.imread(str(dest), cv2.IMREAD_UNCHANGED)[..., 3] > 0
             self.assertEqual((left[50:120, 50:120].any(), left[200:204, 10:290].all()), (False, True))
@@ -136,8 +142,8 @@ class OutputTest(unittest.TestCase):
                                   fonts=[Font("f1", "I", path="i.otf")]), ws)
             (Path(d) / "i.otf").touch()
             self.assertEqual({i.letter.ink for i in book.pages[0].initials}, {"ink1"})
-            self.assertEqual(book_from_dict(book_to_dict(book)), book)
-            tex = [row for row in book_to_latex(book, Path(d)).splitlines() if "\\textcolor{ink1}{I}" in row]
+            self.assertEqual(build_book_from_dict(convert_book_to_dict(book)), book)
+            tex = [row for row in convert_book_to_latex(book, Path(d)).splitlines() if "\\textcolor{ink1}{I}" in row]
         self.assertRegex(tex[0], r"\\cedrop\{.*\\fontsize\{40\.00bp\}.*\\textcolor\{ink1\}\{I\}\}.*a a a")
         self.assertEqual(len(tex), 24)
 

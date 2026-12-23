@@ -19,7 +19,12 @@ from cassiodorus.shared.engines import fete_reader
 from cassiodorus.shared.engines.helper_process import JsonWorker
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
 from cassiodorus.stages.first_read.unread_ink import LooseInk
-from cassiodorus.stages.first_read.second_reading import read_again, second_reading, within_entry, without_neighbours
+from cassiodorus.stages.first_read.second_reading import (
+    read_again,
+    fit_second_reading,
+    trim_to_entry,
+    drop_neighbor_words,
+)
 
 ECHO = """import json, sys
 print(json.dumps({"ready": True}), flush=True)
@@ -41,7 +46,7 @@ def _line(*words: tuple[str, int]) -> Line:
 
 
 def _read(line: Line, text: str, confidence: float = 0.99) -> Line | None:
-    return second_reading(line, text, [confidence] * len(text))
+    return fit_second_reading(line, text, [confidence] * len(text))
 
 
 class SecondReadingTest(unittest.TestCase):
@@ -80,7 +85,7 @@ class SecondReadingTest(unittest.TestCase):
         for a, b in ink:
             page[105:125, a:b] = True
         held = [g.box for w in line.words for g in w.glyphs]
-        return second_reading(line, text, [0.99] * len(text), LooseInk(page, held))
+        return fit_second_reading(line, text, [0.99] * len(text), LooseInk(page, held))
 
     def test_letters_the_line_lacked_stand_on_their_ink(self):
         got = self._on_ink(_line(("ícibus", 100), ("nostris", 180)), "supplícibus nostris",
@@ -118,7 +123,7 @@ class SecondReadingTest(unittest.TestCase):
 
     def test_marks_stay_with_their_letters_and_hyphens_are_ours(self):
         sure = [0.9, 0.9, 0.5, 0.9, 1, 1, 1, 1, 1]
-        got = second_reading(_line(("Mu\u0308h", 0), ("cou-", 60)), "Mu\u0308h cou\u00ac", sure)
+        got = fit_second_reading(_line(("Mu\u0308h", 0), ("cou-", 60)), "Mu\u0308h cou\u00ac", sure)
         self.assertEqual(got.text, "M\u00fch cou-")
         self.assertEqual([g.confidence for g in got.words[0].glyphs], [0.9, 0.5, 0.9])
 
@@ -137,8 +142,8 @@ class SecondReadingTest(unittest.TestCase):
 
 class NeighbourTest(unittest.TestCase):
     def _kept(self, text: str, own: str, left: str = "", right: str = "") -> str:
-        got, sure = without_neighbours(text, [n / 100 for n in range(len(text))], own.split(),
-                                       [left.split()] if left else [], [right.split()] if right else [])
+        got, sure = drop_neighbor_words(text, [n / 100 for n in range(len(text))], own.split(),
+                                        [left.split()] if left else [], [right.split()] if right else [])
         self.assertEqual(sure, [n / 100 for n in range(text.index(got), text.index(got) + len(got))])
         return got
 
@@ -176,12 +181,12 @@ class NeighbourTest(unittest.TestCase):
     def test_words_that_only_the_neighbours_second_reading_nearly_has_stay(self):
         text = "from the belly side. 1/2 nat. size. After Versluys and"
         beside = [["size.", "After", "V.", "and"], ["1/1", "nat.", "size.", "After", "Versluys", "and"]]
-        self.assertEqual(without_neighbours(text, [1.0] * len(text), "from the belly side. 14".split(), [], beside)[0],
+        self.assertEqual(drop_neighbor_words(text, [1.0] * len(text), "from the belly side. 14".split(), [], beside)[0],
                          text)
 
     def test_an_entry_of_a_table_ends_where_its_print_does(self):
         def kept(text: str, own: str) -> str:
-            return within_entry(text, [1.0] * len(text), own.split())[0]
+            return trim_to_entry(text, [1.0] * len(text), own.split())[0]
 
         self.assertEqual(kept("Mineralstoffe . . . 3.9", "Mineralstoffe . . ."), "Mineralstoffe . . .")
         self.assertEqual(kept("In Futter + 16.8", "In Futter"), "In Futter")
@@ -294,12 +299,12 @@ class FeteReaderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ws, models = Workspace(Path(folder)), Path(folder) / "models"
             models.mkdir()
-            (models / fete_reader.MODEL).write_bytes(b"weights")
-            cv2.imwrite(str(ws.page_dir(0) / "gray.png"), np.full((50, 50), 255, np.uint8))
+            (models / fete_reader.FETE_MODEL_FILE).write_bytes(b"weights")
+            cv2.imwrite(str(ws.make_page_folder(0) / "gray.png"), np.full((50, 50), 255, np.uint8))
             page = Page(0, 50, 50, 300.0, PageImages("m.png", "pages/0000/gray.png"))
             pool = fete_reader.FetePool()
-            pool.worker = lambda device, threads: Worker()
-            with mock.patch.object(fete_reader, "MODELS", models):
+            pool.get_worker = lambda device, threads: Worker()
+            with mock.patch.object(fete_reader, "KRAKEN_MODELS_DIR", models):
                 reader = fete_reader.FeteReader(pool=pool)
                 for languages in (["de", "la"], ["de"], ["xx"]):
                     got = reader.read_lines(page, [_line(("avail", 0))], languages, ws)
@@ -316,7 +321,7 @@ class FeteReaderTest(unittest.TestCase):
         reader = fete_reader.FeteReader()
         self.assertTrue(reader.reads(["de", "la"]))
         self.assertFalse(reader.reads(["vi"]))
-        self.assertFalse(reader.available())
+        self.assertFalse(reader.is_available())
 
 
 class JsonWorkerTest(unittest.TestCase):

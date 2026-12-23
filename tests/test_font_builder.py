@@ -14,21 +14,22 @@ from fontTools.ttLib import TTFont
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Baseline, Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
-                                      Word, ink_baseline)
+                                      Word, fit_ink_baseline)
 from cassiodorus.stages.font_loop import font_file, font_builder, average_shapes
 from cassiodorus.stages.emit import latex_words
 from cassiodorus.stages.font_loop.font_file import _Spacing, _write_font
-from cassiodorus.stages.font_loop.letter_outlines import _glyph_bitmap, _parse_svg_paths, _trace
-from cassiodorus.stages.font_loop.letter_positions import _advance, set_origins
-from cassiodorus.stages.font_loop.average_shapes import (CANVAS_XH, UPM, XHEIGHT_EM, _baseline_row, _canvas_size, _Print,
+from cassiodorus.stages.font_loop.letter_outlines import _extract_glyph_bitmap, _parse_svg_paths, _trace_outline
+from cassiodorus.stages.font_loop.letter_positions import _compute_advance, set_origins
+from cassiodorus.stages.font_loop.average_shapes import (CANVAS_XHEIGHT_PX, UNITS_PER_EM, XHEIGHT_EM,
+                                                         _compute_baseline_row, _compute_canvas_size, _Print,
                                                           _Shape)
 
 
-def ring(label: str, width_px: int, height_px: int = CANVAS_XH, accent: bool = False) -> _Shape:
+def ring(label: str, width_px: int, height_px: int = CANVAS_XHEIGHT_PX, accent: bool = False) -> _Shape:
     """A shape like an o: an ellipse ring of the given ink size standing on the baseline, centred."""
-    w, h = _canvas_size()
+    w, h = _compute_canvas_size()
     mean = np.zeros((h, w), np.float32)
-    base = int(round(_baseline_row()))
+    base = int(round(_compute_baseline_row()))
     centre = (w // 2, base - height_px // 2)
     cv2.ellipse(mean, centre, (width_px // 2, height_px // 2), 0, 0, 360, 1.0, thickness=12)
     if accent:
@@ -53,33 +54,33 @@ class ParseTest(unittest.TestCase):
 class TraceTest(unittest.TestCase):
     def test_outline_in_font_units(self):
         shape = ring("o", 90)
-        _trace(shape)
-        k = UPM * XHEIGHT_EM / CANVAS_XH  # font units per canvas pixel
+        _trace_outline(shape)
+        k = UNITS_PER_EM * XHEIGHT_EM / CANVAS_XHEIGHT_PX  # font units per canvas pixel
         self.assertEqual(len(shape.contours), 2)  # outside and the counter
         self.assertAlmostEqual(shape.x_max - shape.x_min, (90 + 12) * k, delta=3 * k)
         self.assertAlmostEqual((shape.x_min + shape.x_max) / 2, 0, delta=2 * k)  # centred on the middle column
         ys = [pt[1] for contour in shape.contours for c in contour for pt in c[1:]]
         self.assertAlmostEqual(min(ys), -6 * k, delta=2 * k)  # stands on the baseline
-        self.assertAlmostEqual(max(ys), (CANVAS_XH + 6) * k, delta=2 * k)  # up to the x-height
+        self.assertAlmostEqual(max(ys), (CANVAS_XHEIGHT_PX + 6) * k, delta=2 * k)  # up to the x-height
 
     def test_accent_kept_and_noise_dropped(self):
         shape = ring("ó", 90, accent=True)
-        w, _ = _canvas_size()
+        w, _ = _compute_canvas_size()
         cv2.circle(shape.mean, (int(w / 2 + 160), 30), 6, 1.0, -1)  # a speck far off to the side
-        _trace(shape)
+        _trace_outline(shape)
         self.assertEqual(len(shape.contours), 3)  # ring, counter and accent; no speck
 
     def test_a_neighbours_sliver_goes_and_the_letters_own_piece_stays(self):
-        w, h = _canvas_size()
+        w, h = _compute_canvas_size()
         mean = np.zeros((h, w), np.float32)
-        mid, base = w // 2, int(_baseline_row())
+        mid, base = w // 2, int(_compute_baseline_row())
         mean[base - 90:base, mid - 20:mid + 10] = 1  # the letter
         mean[base - 60:base - 10, mid + 40:mid + 70] = 1  # a neighbour that stands beside it
         mean[base - 130:base - 105, mid - 5:mid + 60] = 1  # the letter's own arm, which touches the neighbour's column
         own = np.ones((h, w), bool)
         own[:, mid + 48:] = False  # from here on the prints show something else each time
-        shape = _Shape("x", mean, prints=10, cut=(mid - 25, mid + 50), own=own)
-        out = _glyph_bitmap(shape)
+        shape = _Shape("x", mean, prints=10, cut=(mid - 25, mid + 50), own_area=own)
+        out = _extract_glyph_bitmap(shape)
         self.assertTrue(out[base - 50, mid])
         self.assertFalse(out[base - 40, mid + 44])
         self.assertTrue(out[base - 120, mid + 20])
@@ -88,7 +89,7 @@ class TraceTest(unittest.TestCase):
     def test_written_font(self):
         shapes = {"o": ring("o", 90), "n": ring("n", 80)}
         for s in shapes.values():
-            _trace(s)
+            _trace_outline(s)
         spacing = _Spacing(lsb={"o": 20, "n": 40}, rsb={"o": 25, "n": 45}, space=300,
                            kerning={("o", "n"): -30})
         with tempfile.TemporaryDirectory() as d:
@@ -110,7 +111,7 @@ class TraceTest(unittest.TestCase):
             self.assertAlmostEqual(pen.bounds[0], 20, delta=1)
             self.assertAlmostEqual(advance - pen.bounds[2], 25, delta=1)
             self.assertAlmostEqual(advance, 20 + (o.x_max - o.x_min) + 25, delta=1)
-            self.assertEqual(font["OS/2"].sxHeight, round(XHEIGHT_EM * UPM))
+            self.assertEqual(font["OS/2"].sxHeight, round(XHEIGHT_EM * UNITS_PER_EM))
             pairs = [(r.FirstGlyph if hasattr(r, "FirstGlyph") else None)
                      for lookup in font["GPOS"].table.LookupList.Lookup for r in lookup.SubTable]
             self.assertTrue(pairs)  # the kerning feature was compiled
@@ -119,8 +120,9 @@ class TraceTest(unittest.TestCase):
 class LigatureTest(unittest.TestCase):
     def test_merge_takes_the_longest_run(self):
         line = Line("l", Box(0, 0, 100, 30))
-        word = [font_builder._Print(0, line, ch, 10 * i, 10 * i + 12, 20.0, False, None) for i, ch in enumerate("affix")]
-        merged = font_builder._merge(word, frozenset({"ff", "ffi", "fi"}))
+        word = [font_builder._Print(0, line, ch, 10 * i, 10 * i + 12, 20.0, False, None)
+                for i, ch in enumerate("affix")]
+        merged = font_builder._merge_ligatures(word, frozenset({"ff", "ffi", "fi"}))
         self.assertEqual([p.label for p in merged], ["a", "ffi", "x"])
         self.assertEqual((merged[1].x0, merged[1].x1), (10, 42))
 
@@ -128,7 +130,7 @@ class LigatureTest(unittest.TestCase):
     def test_ligature_glyph_and_substitution(self):
         shapes = {"f": ring("f", 60), "i": ring("i", 30), "fi": ring("fi", 80)}
         for s in shapes.values():
-            _trace(s)
+            _trace_outline(s)
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "lig.otf"
             _write_font(path, "Cassiodorus", "s0", shapes, _Spacing({}, {}, 300, {}))
@@ -155,23 +157,24 @@ class OriginTest(unittest.TestCase):
     def setUp(self):
         self.shapes = {"o": ring("o", 90), "n": ring("n", 80)}
         for s in self.shapes.values():
-            _trace(s)
+            _trace_outline(s)
         self.spacing = _Spacing(lsb={"o": 20, "n": 40}, rsb={"o": 25, "n": 45}, space=300, kerning={})
-        self.em = CANVAS_XH / XHEIGHT_EM  # page pixels per em, for prints whose line x-height is CANVAS_XH
+        # page pixels per em, for prints whose line x-height is CANVAS_XHEIGHT_PX
+        self.em = CANVAS_XHEIGHT_PX / XHEIGHT_EM
 
     def word(self, labels: str, misplaced: dict[int, float] | None = None) -> list[_Print]:
         """Prints standing where the font's advances put them, some moved by the given em."""
-        width, _ = _canvas_size()
+        width, _ = _compute_canvas_size()
         line = Line("l", Box(0, 0, 1000, 100), [])
         out, origin = [], 100.0
         for i, ch in enumerate(labels):
             s = self.shapes[ch]
             at = origin + (misplaced or {}).get(i, 0.0) * self.em
-            u = s.canvas_u(s.x_min - self.spacing.lsb[ch])  # where the font's origin is on the canvas
-            out.append(_Print(0, line, ch, 0, 0, CANVAS_XH, False, None, centre=at - u + width / 2,
+            u = s.to_canvas_u(s.x_min - self.spacing.lsb[ch])  # where the font's origin is on the canvas
+            out.append(_Print(0, line, ch, 0, 0, CANVAS_XHEIGHT_PX, False, None, center_x=at - u + width / 2,
                               glyphs=(Glyph(ch, Box(0, 0, 1, 1)),)))
             after = labels[i + 1] if i + 1 < len(labels) else None
-            origin += _advance(self.shapes, self.spacing, ch, after) / UPM * self.em
+            origin += _compute_advance(self.shapes, self.spacing, ch, after) / UNITS_PER_EM * self.em
         return out
 
     def test_origins_where_the_prints_stand(self):
@@ -179,7 +182,7 @@ class OriginTest(unittest.TestCase):
         set_origins([word], self.shapes, self.spacing)
         origins = [p.glyphs[0].origin for p in word]
         self.assertAlmostEqual(origins[0], 100.0, delta=0.01)
-        step = _advance(self.shapes, self.spacing, "n", "o") / UPM * self.em
+        step = _compute_advance(self.shapes, self.spacing, "n", "o") / UNITS_PER_EM * self.em
         self.assertAlmostEqual(origins[1] - origins[0], step, delta=0.02)
 
     def assertPlaces(self, word: list[_Print], right: list[_Print], off: dict[int, float] | None = None) -> None:
@@ -227,10 +230,10 @@ class OriginTest(unittest.TestCase):
         for n, word in enumerate(words):
             for i, p in enumerate(word):
                 p.line, p.x0 = words[0][0].line, 1000 * n
-                p.centre += 1000 * n
-                p.shift = (0.0, -off(n, i, p.centre) * CANVAS_XH)
+                p.center_x += 1000 * n
+                p.shift = (0.0, -off(n, i, p.center_x) * CANVAS_XHEIGHT_PX)
         set_origins(words, self.shapes, self.spacing)
-        return [[(p.glyphs[0].baseline - p.line.box.bottom) / CANVAS_XH for p in word] for word in words]
+        return [[(p.glyphs[0].baseline - p.line.box.bottom) / CANVAS_XHEIGHT_PX for p in word] for word in words]
 
     def test_unevenly_set_letters_stay_and_one_far_off_its_word_is_brought_back(self):
         rng = np.random.default_rng(1)
@@ -251,7 +254,7 @@ class OriginTest(unittest.TestCase):
         got = self.lower(words, printed)
         for n, word in enumerate(got):
             for i, off in enumerate(word):
-                self.assertAlmostEqual(off, printed(n, i, words[n][i].centre), delta=0.01)
+                self.assertAlmostEqual(off, printed(n, i, words[n][i].center_x), delta=0.01)
 
     def test_a_line_in_another_face_keeps_its_letters_places(self):
         """Its o are set much closer than the font's, so its letters do not stand where the font would have them."""
@@ -273,10 +276,13 @@ class OriginTest(unittest.TestCase):
 
     def test_a_letter_the_font_lacks_is_set_in_the_fallback_font(self):
         cmds = {"s0": "\\cefontA", "@\\cefontA": "s0.otf", "!\\cefontA": "\\cefallback"}
-        with patch.object(latex_words, "metrics", lambda path: _Letters("abc\u00e9")):
-            self.assertEqual(latex_words.set_text("ab\u0111\u0111c", "\\cefontA", cmds), "ab{\\cefallback \u0111\u0111}c")
-            self.assertEqual(latex_words.set_text("e\u0301a", "\\cefontA", cmds), "e\u0301a")  # the font has the accented letter
-            self.assertEqual(latex_words.set_text("ax\u0301", "\\cefontA", cmds), "a{\\cefallback x\u0301}")  # with its accent
+        with patch.object(latex_words, "load_metrics", lambda path: _Letters("abc\u00e9")):
+            self.assertEqual(latex_words.set_text("ab\u0111\u0111c", "\\cefontA", cmds),
+                             "ab{\\cefallback \u0111\u0111}c")
+            self.assertEqual(latex_words.set_text("e\u0301a", "\\cefontA", cmds),
+                             "e\u0301a")  # the font has the accented letter
+            self.assertEqual(latex_words.set_text("ax\u0301", "\\cefontA", cmds),
+                             "a{\\cefallback x\u0301}")  # with its accent
         self.assertEqual(latex_words.set_text("\u0111&", "", cmds), "\u0111\\&")  # no rebuilt font: all is FreeSerif
 
 
@@ -296,9 +302,9 @@ class BorrowTest(unittest.TestCase):
                      for i, (c, g) in enumerate(zip(text, glyphs))]
         one = Book("b", "", "", pages=[Page(0, 400, 2000, 300.0, PageImages("m.png"), regions=[
             Region("r", RegionType.TEXT, Box(0, 0, 400, 2000), lines)])])
-        prints, words = font_builder._prints(one, SimpleNamespace(glyphs=cuts), TextStyle("s0-1", kin=["s0"]))
+        prints, words = font_builder._collect_prints(one, SimpleNamespace(glyphs=cuts), TextStyle("s0-1", kin=["s0"]))
         self.assertEqual((len(prints["Q"]), len(prints["n"]), len(words)), (21, 19, 10))
-        alone, _ = font_builder._prints(one, SimpleNamespace(glyphs=cuts), TextStyle("s0-1"))
+        alone, _ = font_builder._collect_prints(one, SimpleNamespace(glyphs=cuts), TextStyle("s0-1"))
         self.assertEqual(len(alone["Q"]), 1)
 
 
@@ -319,21 +325,21 @@ class AverageTest(unittest.TestCase):
                 prints.append(_Print(n, line, "o", x - 22, x + 22 + wide, 40.0, False, base))
             cv2.imwrite(str(folder / f"{n}.png"), image)
             book.pages.append(Page(n, 900, 120, 300.0, PageImages(f"{n}.png", gray=f"{n}.png")))
-        means = average_shapes._average(book, Workspace(folder), {"o": prints[::2]}, prints, workers)
+        means = average_shapes._average_prints(book, Workspace(folder), {"o": prints[::2]}, prints, workers)
         return prints, means
 
     def test_worker_processes_give_the_same_shapes_and_places(self):
-        with tempfile.TemporaryDirectory() as d, patch.object(average_shapes, "POOL_PRINTS", 1):
+        with tempfile.TemporaryDirectory() as d, patch.object(average_shapes, "MIN_PRINTS_FOR_PROCESSES", 1):
             alone, one = self._average(Path(d), 1)
             shared, two = self._average(Path(d), 2)
-        self.assertEqual([(p.centre, p.shift) for p in alone], [(p.centre, p.shift) for p in shared])
+        self.assertEqual([(p.center_x, p.shift) for p in alone], [(p.center_x, p.shift) for p in shared])
         np.testing.assert_array_equal(one["o"].mean, two["o"].mean)
 
     def test_a_print_with_too_wide_a_cut_is_put_where_the_others_are(self):
         with tempfile.TemporaryDirectory() as d:
             prints, means = self._average(Path(d), 1)
-        ink = means["o"].canvas_u(0)  # the middle of the canvas, where the mean ring's centre is
-        rings = [p.page_x(ink) for p in prints[:8]]
+        ink = means["o"].to_canvas_u(0)  # the middle of the canvas, where the mean ring's centre is
+        rings = [p.to_page_x(ink) for p in prints[:8]]
         for i, x in enumerate(rings):
             self.assertAlmostEqual(x, 60.5 + 100 * i + (7 * i) % 5, delta=1.0)
 
@@ -356,19 +362,20 @@ class SpacingTest(unittest.TestCase):
         rows, rhs = np.zeros((500, 8)), list(gaps)
         rows[np.arange(500), 4 + first] = 1.0
         rows[np.arange(500), second] = 1.0
-        prior = font_file.PRIOR ** 0.5 * 0.1 * font_file.XHEIGHT_EM * font_file.UPM
+        prior = font_file.BEARING_PRIOR_PRINTS ** 0.5 * 0.1 * font_file.XHEIGHT_EM * font_file.UNITS_PER_EM
         for i, label in enumerate(self.labels):
-            if label in font_file.SYMMETRIC:
+            if label in font_file.SYMMETRIC_LETTERS:
                 rows = np.vstack((rows, 3.0 * (np.eye(8)[i] - np.eye(8)[4 + i])))
                 rhs.append(0.0)
-        rows, rhs = np.vstack((rows, font_file.PRIOR ** 0.5 * np.eye(8))), [*rhs, *[prior] * 8]
+        rows, rhs = np.vstack((rows, font_file.BEARING_PRIOR_PRINTS ** 0.5 * np.eye(8))), [*rhs, *[prior] * 8]
         plain = np.linalg.lstsq(rows, np.array(rhs), rcond=None)[0]
-        np.testing.assert_allclose(np.concatenate(font_file._bearings(first, second, gaps, self.labels)), plain, atol=1e-6)
+        np.testing.assert_allclose(np.concatenate(font_file._solve_bearings(first, second, gaps, self.labels)), plain,
+                                   atol=1e-6)
 
     def test_a_pair_set_closer_is_kerned(self):
         first, second, gaps = self._gaps()
-        left, right = font_file._bearings(first, second, gaps, self.labels)
-        kerning = font_file._pair_kerning(first, second, gaps - right[first] - left[second], self.labels)
+        left, right = font_file._solve_bearings(first, second, gaps, self.labels)
+        kerning = font_file._measure_pair_kerning(first, second, gaps - right[first] - left[second], self.labels)
         self.assertLess(kerning["v", "o"], -15)
         self.assertNotIn(("a", "b"), kerning)
 
@@ -378,17 +385,17 @@ class SpacingTest(unittest.TestCase):
         kept = np.setdiff1d(np.arange(500), few[5:])  # "ab" printed five times, always cut half a letter off
         first, second, gaps = first[kept], second[kept], gaps[kept]
         gaps[(first == 0) & (second == 1)] += 230.0
-        left, right = font_file._settled_bearings(first, second, gaps, self.labels)
+        left, right = font_file._solve_robust_bearings(first, second, gaps, self.labels)
         self.assertAlmostEqual(right[0] + left[2], 80.0, delta=6.0)  # "ao" as before
         off = gaps - right[first] - left[second]
-        self.assertNotIn(("a", "b"), font_file._pair_kerning(first, second, off, self.labels))
+        self.assertNotIn(("a", "b"), font_file._measure_pair_kerning(first, second, off, self.labels))
         # a pair whose prints disagree is not kerned either
         gaps[(first == 0) & (second == 1)] = 110.0 + 30.0 + np.array([-90.0, 90.0, -60.0, 60.0, 0.0])
         off = gaps - right[first] - left[second]
-        self.assertNotIn(("a", "b"), font_file._pair_kerning(first, second, off, self.labels))
+        self.assertNotIn(("a", "b"), font_file._measure_pair_kerning(first, second, off, self.labels))
 
     def test_no_letters_and_no_gaps(self):
-        self.assertEqual(font_file._spacing([], {}).lsb, {})
+        self.assertEqual(font_file._measure_spacing([], {}).lsb, {})
 
 
 class InkBaselineTest(unittest.TestCase):
@@ -401,47 +408,47 @@ class InkBaselineTest(unittest.TestCase):
 
     def test_fits_a_tilted_line_through_the_feet(self):
         feet = [("n", x, round(100 + 0.004 * (x + 10))) for x in range(0, 1000, 60)]  # 4 px drop
-        base = ink_baseline(self.line(feet))
-        self.assertAlmostEqual(base.y_at(0), 100, delta=0.6)
-        self.assertAlmostEqual(base.y_at(1000), 104, delta=0.6)
+        base = fit_ink_baseline(self.line(feet))
+        self.assertAlmostEqual(base.interpolate_y(0), 100, delta=0.6)
+        self.assertAlmostEqual(base.interpolate_y(1000), 104, delta=0.6)
 
     def test_follows_a_curved_line(self):
         # a line sagging 6 px in the middle, as on a page that curls into the gutter
         feet = [("n", x, round(100 + 6 * (1 - ((x + 10 - 500) / 500) ** 2))) for x in range(0, 1000, 50)]
-        base = ink_baseline(self.line(feet))
+        base = fit_ink_baseline(self.line(feet))
         self.assertGreater(len(base.points), 2)
-        self.assertAlmostEqual(base.y_at(500), 106, delta=0.6)
-        self.assertAlmostEqual(base.y_at(0), 100, delta=0.8)
+        self.assertAlmostEqual(base.interpolate_y(500), 106, delta=0.6)
+        self.assertAlmostEqual(base.interpolate_y(0), 100, delta=0.8)
 
     def test_straight_line_stays_straight(self):
         feet = [("n", x, 100 + (x // 50) % 2) for x in range(0, 1000, 50)]  # 1 px of jitter, no curve
-        self.assertEqual(len(ink_baseline(self.line(feet)).points), 2)
+        self.assertEqual(len(fit_ink_baseline(self.line(feet)).points), 2)
 
     def test_few_feet_move_the_engine_baseline(self):
-        base = ink_baseline(self.line([("n", 100, 106), ("m", 300, 107), ("i", 500, 106), ("g", 700, 125)]))
-        self.assertAlmostEqual(base.y_at(0), 106)  # the g's descender is no foot
-        self.assertAlmostEqual(base.y_at(1000), 106)
+        base = fit_ink_baseline(self.line([("n", 100, 106), ("m", 300, 107), ("i", 500, 106), ("g", 700, 125)]))
+        self.assertAlmostEqual(base.interpolate_y(0), 106)  # the g's descender is no foot
+        self.assertAlmostEqual(base.interpolate_y(1000), 106)
 
     def test_letters_cut_with_ink_of_the_next_line_do_not_tip_the_line(self):
         # the last five letters' boxes reach into the line below, one more than the other
         feet = [("n", x, 100) for x in range(0, 700, 50)] + [("n", 700 + 50 * i, 112 + 3 * i) for i in range(5)]
-        base = ink_baseline(self.line(feet))
-        self.assertAlmostEqual(base.y_at(0), 100, delta=0.5)
-        self.assertAlmostEqual(base.y_at(1000), 100, delta=0.5)
+        base = fit_ink_baseline(self.line(feet))
+        self.assertAlmostEqual(base.interpolate_y(0), 100, delta=0.5)
+        self.assertAlmostEqual(base.interpolate_y(1000), 100, delta=0.5)
 
     def test_two_far_groups_at_different_heights_do_not_tip_the_line(self):
         feet = [("n", x, 100) for x in (0, 30, 60, 90)] + [("n", x, 118) for x in (900, 930, 960)]
-        base = ink_baseline(self.line(feet, engine_y=100))
-        self.assertAlmostEqual(base.y_at(0), 100, delta=0.5)
-        self.assertAlmostEqual(base.y_at(1000), 100, delta=0.5)
+        base = fit_ink_baseline(self.line(feet, engine_y=100))
+        self.assertAlmostEqual(base.interpolate_y(0), 100, delta=0.5)
+        self.assertAlmostEqual(base.interpolate_y(1000), 100, delta=0.5)
 
     def test_outliers_make_no_curve(self):
         feet = [("n", x, 100 + (18 if 400 <= x < 600 else 0)) for x in range(0, 1000, 50)]
-        base = ink_baseline(self.line(feet))
-        self.assertAlmostEqual(base.y_at(500), 100, delta=1.0)
+        base = fit_ink_baseline(self.line(feet))
+        self.assertAlmostEqual(base.interpolate_y(500), 100, delta=1.0)
 
     def test_nothing_to_go_by(self):
-        self.assertIsNone(ink_baseline(self.line([("g", 100, 125)], engine_y=None)))
+        self.assertIsNone(fit_ink_baseline(self.line([("g", 100, 125)], engine_y=None)))
 
 
 class ModuleTest(unittest.TestCase):

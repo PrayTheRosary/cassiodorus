@@ -11,10 +11,11 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, with_initial
-from cassiodorus.stages.assets.crop_assets import OpenCvCropper
-from cassiodorus.stages.first_read.page_decoration import (_beside, _filled, _layer, _letters, _misread_cap, _picture_regions,
-                                                   _shading, decorate_page)
+from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, prepend_initial
+from cassiodorus.stages.assets.crop_assets import AssetCropper
+from cassiodorus.stages.first_read.page_decoration import (_read_letters_beside, _fill_broad_strokes, _build_layer,
+                                                           _find_letter_areas, _is_misread_cap, _build_picture_regions,
+                                                   _find_shading, decorate_page)
 from cassiodorus.stages.first_read.ornaments import Decoration, find_decoration
 
 LH = 40  # line height of the synthetic page
@@ -68,7 +69,8 @@ class DecorationTest(unittest.TestCase):
         self.assertTrue((deco.mask[464:536, 290:680][ink] > 0).all())
 
     def test_an_ornament_read_into_the_line_beside_it_is_no_letter_of_it(self):
-        for tall, letter in ((140, False), (100, True)):  # the frame's corner beside the page's title; a primer's capital
+        for tall, letter in ((140, False),
+                             (100, True)):  # the frame's corner beside the page's title; a primer's capital
             with self.subTest(tall=tall):
                 img, words = _page()
                 cv2.ellipse(img, (150, 120), (45, tall // 2), 0, 0, 360, 0, 6)
@@ -132,9 +134,9 @@ class DecorationTest(unittest.TestCase):
         gray[305:325, 155:205] = 40
         shading, label = Box(150, 100, 60, 30), Box(150, 300, 60, 30)
         words = [(shading, "wii", 0.7), (label, "Fig.", 0.7), (shading, "WEIN", 0.95)]
-        self.assertEqual(_shading(words, gray, LH), [True, False, False])
+        self.assertEqual(_find_shading(words, gray, LH), [True, False, False])
         shadowed = np.rint(gray * np.linspace(1, 0.6, 400)).astype(np.uint8)
-        self.assertEqual(_shading([(Box(330, 300, 60, 30), "Ende", 0.7)], shadowed, LH), [False])
+        self.assertEqual(_find_shading([(Box(330, 300, 60, 30), "Ende", 0.7)], shadowed, LH), [False])
 
     def test_dark_parts_of_a_picture_beside_text_are_no_caps(self):
         img, words = _page()
@@ -189,7 +191,7 @@ class DecorationTest(unittest.TestCase):
         gray[150:170, 146:156] = 90  # a word's letter close by
         mask = np.where(gray == 110, 255, 0).astype(np.uint8)
         mask[110:190, 108:132] = 0
-        filled = _filled(mask, gray, [Box(144, 145, 20, 30)], LH)
+        filled = _fill_broad_strokes(mask, gray, [Box(144, 145, 20, 30)], LH)
         self.assertTrue((filled[100:200, 100:140] > 0).all())
         self.assertEqual(int(filled[140:160, 210:230].max()), 0)
         self.assertEqual(int(filled[150:170, 146:156].max()), 0)
@@ -201,20 +203,20 @@ class PictureTest(unittest.TestCase):
             ws = Workspace(Path(folder))
             gray = np.full((1200, 900), 200, np.uint8)
             gray[300:700, 200:700] = 90
-            cv2.imwrite(str(ws.page_dir(0) / "gray.png"), gray)
+            cv2.imwrite(str(ws.make_page_folder(0) / "gray.png"), gray)
             word = Word("Fig.", Box(220, 640, 60, 40), 0.9)
-            page = Page(0, 900, 1200, 300.0, PageImages("m", gray=ws.rel(ws.page_dir(0) / "gray.png")),
+            page = Page(0, 900, 1200, 300.0, PageImages("m", gray=ws.to_relative(ws.make_page_folder(0) / "gray.png")),
                         regions=[Region("r", RegionType.TEXT, word.box, [Line("l", word.box, [word])])])
             mask = np.zeros((1200, 900), np.uint8)
             mask[300:304, 200:700] = mask[40:44, 100:800] = 255  # the picture's outline, and a rule
             deco = Decoration(rules=[Box(100, 40, 700, 4)], pictures=[Box(180, 280, 540, 440)], mask=mask)
-            (region,) = _picture_regions(page, deco, ws)
+            (region,) = _build_picture_regions(page, deco, ws)
             self.assertEqual((region.type, region.box), (RegionType.FIGURE, deco.pictures[0]))
             image = cv2.imread(str(ws.to_absolute(region.fallback_image)), cv2.IMREAD_UNCHANGED)
             self.assertEqual((int(image[5, 5, 0]), int(image[5, 5, 3])), (255, 255))  # white paper
             self.assertTrue(100 < image[200, 200, 0] < 130)  # the dark inside, though it is no ink
             self.assertEqual(int(image[365:395, 45:95, 3].max()), 0)  # the word stays text
-            layer, shown = _layer(page, deco.mask, deco, ws, LH)
+            layer, shown = _build_layer(page, deco.mask, deco, ws, LH)
             self.assertTrue(layer.box.bottom < 60 and not shown[280:720].any())  # and nothing is shown twice
 
 
@@ -234,7 +236,7 @@ class BesideTest(unittest.TestCase):
             return SimpleNamespace(read=SimpleNamespace(lines=[line], confidence=confidence,
                                                         provenance=Provenance("first_read", "fake")))
 
-        return _beside(SimpleNamespace(read=read), self.page, self.region, self.free, LH, None)
+        return _read_letters_beside(SimpleNamespace(read=read), self.page, self.region, self.free, LH, None)
 
     def test_a_title_beside_a_head_band_is_text(self):
         (title,) = self._regions(0.9)
@@ -248,8 +250,8 @@ class BesideTest(unittest.TestCase):
         self.assertTrue(title.box.h < 60)
 
     def test_letters_the_layer_shows_are_none(self):
-        self.assertEqual(len(_letters(self.free, self.region.box, LH)), 1)
-        self.assertEqual(_letters(self.free & ~self.free, self.region.box, LH), [])
+        self.assertEqual(len(_find_letter_areas(self.free, self.region.box, LH)), 1)
+        self.assertEqual(_find_letter_areas(self.free & ~self.free, self.region.box, LH), [])
 
     def test_a_title_under_a_band_is_not_lost_with_its_region(self):
         img, words = _page()
@@ -312,21 +314,22 @@ class SwallowedCapTest(unittest.TestCase):
 class MisreadCapTest(unittest.TestCase):
     def test_only_words_at_the_cap_are_misreads_of_it(self):
         cap = Box(100, 200, 80, 90)
-        self.assertTrue(_misread_cap(Word("Rl", Box(105, 205, 60, 80), 0.4), cap))
-        self.assertTrue(_misread_cap(Word("REpleti", Box(102, 240, 200, 32), 0.3), cap))  # with the word beside it
-        self.assertFalse(_misread_cap(Word("Quæsumus", Box(110, 700, 200, 40), 0.07), cap))  # far below, in its column
-        self.assertFalse(_misread_cap(Word("Jerosólymis", Box(155, 260, 300, 40), 0.03), cap))  # beside it, touching
+        self.assertTrue(_is_misread_cap(Word("Rl", Box(105, 205, 60, 80), 0.4), cap))
+        self.assertTrue(_is_misread_cap(Word("REpleti", Box(102, 240, 200, 32), 0.3), cap))  # with the word beside it
+        self.assertFalse(_is_misread_cap(Word("Quæsumus", Box(110, 700, 200, 40), 0.07),
+                                         cap))  # far below, in its column
+        self.assertFalse(_is_misread_cap(Word("Jerosólymis", Box(155, 260, 300, 40), 0.03), cap))  # beside it, touching
 
     def test_a_well_read_word_stays(self):
-        self.assertFalse(_misread_cap(Word("Oratio", Box(100, 190, 150, 40), 0.95), Box(100, 200, 80, 90)))
+        self.assertFalse(_is_misread_cap(Word("Oratio", Box(100, 190, 150, 40), 0.95), Box(100, 200, 80, 90)))
 
 
 class InitialTest(unittest.TestCase):
     def test_with_initial(self):
-        self.assertEqual(with_initial("Q", "Uos"), "Quos")
-        self.assertEqual(with_initial("I", "N"), "In")
-        self.assertEqual(with_initial("F", "RATRES"), "FRATRES")
-        self.assertEqual(with_initial("A", "Doráte:"), "Adoráte:")
+        self.assertEqual(prepend_initial("Q", "Uos"), "Quos")
+        self.assertEqual(prepend_initial("I", "N"), "In")
+        self.assertEqual(prepend_initial("F", "RATRES"), "FRATRES")
+        self.assertEqual(prepend_initial("A", "Doráte:"), "Adoráte:")
 
     def test_line_text_reads_whole(self):
         line = Line("l", Box(0, 0, 10, 10), [Word("Uos", Box(0, 0, 5, 5)), Word("tantis,", Box(6, 0, 4, 5))],
@@ -342,7 +345,7 @@ class CropperTest(unittest.TestCase):
             cv2.circle(page, (600, 800), 200, 40, 12)
             cv2.imwrite(str(root / "g.png"), page)
             scan = Page(0, 1200, 1600, 300.0, PageImages("g.png", gray="g.png"))
-            out = OpenCvCropper().crop(scan, (300, 500, 600, 600), root / "r.png", Workspace(root))
+            out = AssetCropper().crop(scan, (300, 500, 600, 600), root / "r.png", Workspace(root))
             crop = cv2.imread(str(out), cv2.IMREAD_GRAYSCALE)
             self.assertGreaterEqual(int(crop[0].min()), 250)
             self.assertLess(int(crop.min()), 80)
@@ -354,7 +357,7 @@ class CropperTest(unittest.TestCase):
             page[500:1100, 300:900] = np.random.default_rng(2).integers(60, 235, (600, 600), np.uint8)
             cv2.imwrite(str(root / "g.png"), page)
             scan = Page(0, 1200, 1600, 300.0, PageImages("g.png", gray="g.png"))
-            out = OpenCvCropper().crop(scan, (250, 450, 700, 700), root / "r.png", Workspace(root))
+            out = AssetCropper().crop(scan, (250, 450, 700, 700), root / "r.png", Workspace(root))
             self.assertTrue(np.array_equal(cv2.imread(str(out), cv2.IMREAD_GRAYSCALE), page[450:1150, 250:950]))
 
     def test_crop(self):
@@ -364,7 +367,7 @@ class CropperTest(unittest.TestCase):
             img[10:30, 20:50] = 0
             cv2.imwrite(str(root / "gray.png"), img)
             page = Page(0, 80, 100, 300.0, PageImages(master="gray.png", gray="gray.png"))
-            out = OpenCvCropper().crop(page, (20, 10, 30, 20), root / "out" / "r.png", Workspace(root))
+            out = AssetCropper().crop(page, (20, 10, 30, 20), root / "out" / "r.png", Workspace(root))
             crop = cv2.imread(str(out), cv2.IMREAD_GRAYSCALE)
             self.assertEqual(crop.shape, (20, 30))
             self.assertEqual(int(crop.max()), 0)

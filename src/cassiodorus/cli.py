@@ -14,205 +14,55 @@ from pathlib import Path
 
 from cassiodorus.shared.core.run_profiles import PROFILES, get_profile
 from cassiodorus.shared.core.memory_guard import guard_memory
-from cassiodorus.shared.core.run_settings import settings
+from cassiodorus.shared.core.run_settings import parse_settings
 from cassiodorus.pipeline import STAGES, run_pipeline
-from cassiodorus.toolkit import default_toolkit, open_resources
+from cassiodorus.toolkit import build_default_toolkit, open_resources
 
 
 log = logging.getLogger("cassiodorus.cli")
 LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
-THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+THREAD_COUNT_VARIABLES = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 
 
-def _cpus() -> int:
-    """CPUs this process may use (fewer than the machine's when pinned with taskset)."""
-    return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
+SETTING_OPTION_HELP = "a setting, section.key=value (core/settings.py), e.g. preprocess.min_rotation=0.15"
 
 
-def _share_threads(workers: int) -> None:
-    """Each worker process gets its share of the CPUs for numerical and OpenMP threads; otherwise every
-    worker's maths uses all of them and the machine is oversubscribed. Set before any pool starts."""
-    share = str(max(1, _cpus() // max(1, workers)))
-    for var in THREAD_VARS:
-        os.environ.setdefault(var, share)
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    _configure_logging(args.verbose)
+    guard_memory()
+    return args.func(args)
 
 
-def _logging(verbosity: int) -> None:
-    """Warnings only by default; -v: progress (stages, pages, the book probe); -vv: every tool call and flag."""
-    level = logging.WARNING if verbosity <= 0 else logging.INFO if verbosity == 1 else logging.DEBUG
-    logging.basicConfig(level=logging.WARNING, format=LOG_FORMAT, datefmt="%H:%M:%S")
-    for handler in logging.getLogger().handlers:
-        handler.setLevel(level)
-    logging.getLogger("cassiodorus").setLevel(level)
+def _build_parser() -> argparse.ArgumentParser:
+    common_options = argparse.ArgumentParser(add_help=False)
+    common_options.add_argument("-v", "--verbose", action="count", default=0,
+                                help="-v: progress of stages and pages; -vv: also every tool call and flag")
+    parser = argparse.ArgumentParser(prog="cassiodorus")
+    subparsers = parser.add_subparsers(dest="command", required=True)
 
+    def add_command(name: str, **parser_options) -> argparse.ArgumentParser:
+        return subparsers.add_parser(name, parents=[common_options], **parser_options)  # every command takes -v
 
-def _log_to(work: Path) -> None:
-    """Keep the run's progress in WORK/run.log as well, whatever -v shows: a run that ends early (killed, or
-    stopped for memory) leaves its last steps there. Runs add to the file."""
-    work.mkdir(parents=True, exist_ok=True)
-    handler = logging.FileHandler(work / "run.log", encoding="utf-8")
-    handler.setLevel(logging.INFO)
-    handler.setFormatter(logging.Formatter(LOG_FORMAT))  # with the date: a run can take days
-    ours = logging.getLogger("cassiodorus")
-    ours.addHandler(handler)
-    ours.setLevel(min(ours.level, logging.INFO))
-
-
-def _missing_ink(work: Path) -> str:
-    """What the last check found missing, by the run's report; "" when nothing is."""
-    path = work / "out" / "report" / "report.json"
-    ink = json.loads(path.read_text()).get("ink") if path.exists() else None
-    if not ink or ink["complete"]:
-        return ""
-    pages = [m["page"] for m in ink["missing"]]
-    return (f"ink of the scan is missing from the finished book on {len(pages)} of {ink['pages']} pages "
-            f"({', '.join(map(str, pages[:10]))}{', ...' if len(pages) > 10 else ''}); see {path}")
-
-
-def _cmd_run(args: argparse.Namespace) -> int:
-    if not Path(args.source).exists():
-        print(f"cassiodorus: no such source: {args.source}", file=sys.stderr)
-        return 2
-    options = dict(kv.split("=", 1) for kv in args.set)
-    try:
-        settings(options)
-    except ValueError as e:
-        print(f"cassiodorus: {e}", file=sys.stderr)
-        return 2
-    _log_to(Path(args.work))
-    log.info("run started: stages %d-%d, settings %s", args.first, args.last, options or "default")
-    try:
-        with open_resources() as resources:
-            outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile),
-                                    default_toolkit(resources, **options), first=args.first, last=args.last,
-                                    force=args.force, workers=args.workers)
-    except BaseException as e:  # Ctrl-C too: the log says how the run ended
-        log.info("run ended: %s: %s", type(e).__name__, e)
-        raise
-    log.info("run finished: %s", ", ".join(f"{o.name} {o.status}" for o in outcomes))
-    for o in outcomes:
-        print(f"{o.number} {o.name:11} {o.status}{': ' + o.detail if o.detail else ''}")
-    if any(o.status == "blocked" for o in outcomes):
-        return 1
-    if outcomes and outcomes[-1].name == "emit" and (missing := _missing_ink(Path(args.work))):
-        print(f"cassiodorus: {missing}", file=sys.stderr)
-        return 3
-    return 0
-
-
-def _cmd_bench(args: argparse.Namespace) -> int:
-    _share_threads(args.workers)  # before numpy is imported
-    from cassiodorus.offline.evaluation.benchmark import run_bench  # imports the tool adapters; keep plain commands fast
-
-    if args.first and (not args.same_as or args.same_as == args.name):
-        print("cassiodorus: bench --from needs --same-as RUN, another run to take the earlier stages from",
-              file=sys.stderr)
-        return 2
-    options = dict(kv.split("=", 1) for kv in args.set)
-    strata = set(args.strata.split(",")) if args.strata else None
-    same_as = Path(args.runs) / args.same_as if args.same_as else None
-    print(run_bench(Path(args.corpus), Path(args.runs) / args.name, args.split, strata, args.books, args.pages,
-                    args.workers, options, same_as, args.list, args.first, args.typeset))
-    return 0
-
-
-def _cmd_lines(args: argparse.Namespace) -> int:
-    _share_threads(args.workers)  # before numpy is imported
-    from cassiodorus.offline.training.training_lines import build_lines
-
-    options = dict(kv.split("=", 1) for kv in args.set)
-    strata = set(args.strata.split(",")) if args.strata else None
-    print(build_lines(Path(args.corpus), Path(args.out), "train", strata, args.pages, args.workers, options))
-    return 0
-
-
-def _cmd_confusions(args: argparse.Namespace) -> int:
-    from cassiodorus.offline.training.count_confusions import learn
-
-    print(learn(Path(args.runs) / args.run, Path(args.corpus), Path(args.out)))
-    return 0
-
-
-def _cmd_train_tess(args: argparse.Namespace) -> int:
-    from cassiodorus.offline.training.train_tesseract import train
-
-    model = train([Path(p) for p in args.lines.split(",")], Path(args.base), args.name, Path(args.models),
-                  args.iterations, args.workers, args.learning_rate, args.typeface, args.max_cer, args.per_book,
-                  args.extend)
-    print(f"wrote {model}; use it with: cassiodorus bench --set tessdata={args.models} ...")
-    return 0
-
-
-def _cmd_compare(args: argparse.Namespace) -> int:
-    from cassiodorus.offline.evaluation.benchmark import compare_runs
-
-    print(compare_runs(Path(args.runs) / args.a, Path(args.runs) / args.b))
-    return 0
-
-
-def _cmd_pack_models(args: argparse.Namespace) -> int:
-    from cassiodorus.offline.release.pack_models import pack_release
-
-    out = pack_release(args.tag, Path(args.out or f"dist/{args.tag}"))
-    print(f"wrote {out} and the manifest (src/cassiodorus/offline/release/manifest.json); then:\n"
-          f"  gh release create {args.tag} {out}/* --title 'Fine-tuned models ({args.tag})' --notes-file {out}/release-notes.md")
-    return 0
-
-
-def _cmd_fetch_models(_args: argparse.Namespace) -> int:
-    from cassiodorus.offline.release.fetch_models import fetch_models
-
-    for line in fetch_models():
-        print(line)
-    return 0
-
-
-def _cmd_stages(_args: argparse.Namespace) -> int:
-    for s in STAGES:
-        print(f"{s.number} {s.name} (v{s.version}): {s.__name__}")
-    return 0
-
-
-def _cmd_profiles(_args: argparse.Namespace) -> int:
-    for p in PROFILES.values():
-        kinds = ", ".join(sorted(k.value for k in p.allowed))
-        print(f"{p.name:12} backends: {kinds}; escalate below {p.escalate_below}, image fallback below "
-              f"{p.fallback_below}, font loop up to {p.max_font_iterations} passes")
-    return 0
-
-
-SET_HELP = "a setting, section.key=value (core/settings.py), e.g. preprocess.min_rotation=0.15"
-
-
-def _parser() -> argparse.ArgumentParser:
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("-v", "--verbose", action="count", default=0,
-                        help="-v: progress of stages and pages; -vv: also every tool call and flag")
-    ap = argparse.ArgumentParser(prog="cassiodorus")
-    sub = ap.add_subparsers(dest="command", required=True)
-
-    def add(name: str, **kw) -> argparse.ArgumentParser:
-        return sub.add_parser(name, parents=[common], **kw)  # every command takes -v
-
-    run = add("run", help="convert one book")
+    run = add_command("run", help="convert one book")
     run.add_argument("source", help="a PDF, a DjVu file, or a folder of page images")
     run.add_argument("--work", required=True, help="working directory for this book")
     run.add_argument("--profile", default="local", choices=sorted(PROFILES))
     run.add_argument("--from", dest="first", type=int, default=0)
     run.add_argument("--to", dest="last", type=int, default=len(STAGES) - 1)
     run.add_argument("--force", action="store_true", help="re-run stages even when cached")
-    run.add_argument("--workers", type=int, default=max(1, _cpus() - 2),
+    run.add_argument("--workers", type=int, default=max(1, _count_usable_cpus() - 2),
                      help="pages read at once (default: the CPUs this process may use, less two)")
-    run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
-    run.set_defaults(func=_cmd_run)
-    bench = add("bench", help="score the pipeline on gold pages of corpus books")
+    run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SETTING_OPTION_HELP)
+    run.set_defaults(func=_run_book)
+    bench = add_command("bench", help="score the pipeline on gold pages of corpus books")
     bench.add_argument("--name", required=True, help="run name: results go to RUNS/NAME")
     bench.add_argument("--split", default="dev", choices=["dev", "test", "train"])
     bench.add_argument("--strata", default="", help="comma-separated strata (default: all)")
     bench.add_argument("--books", type=int, default=0, help="at most this many books (0 = all)")
     bench.add_argument("--pages", type=int, default=12, help="gold pages per book")
-    bench.add_argument("--workers", type=int, default=max(1, _cpus() - 2))
-    bench.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
+    bench.add_argument("--workers", type=int, default=max(1, _count_usable_cpus() - 2))
+    bench.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SETTING_OPTION_HELP)
     bench.add_argument("--same-as", default="", help="score exactly the books of this earlier run")
     bench.add_argument("--from", dest="first", type=int, default=0, metavar="N",
                        help="run only stages N and later, on copies of the --same-as run's work folders")
@@ -223,57 +73,217 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--list", default="milestone1.csv",
                        help="book list in the corpus folder, e.g. samples-latin.csv (default: milestone1.csv)")
     bench.add_argument("--runs", default="runs/bench")
-    bench.set_defaults(func=_cmd_bench)
-    lines = add("lines", help="cut training lines (image + gold text) from train-split books (DTA, Wikisource)")
+    bench.set_defaults(func=_run_benchmark)
+    lines = add_command("lines", help="cut training lines (image + gold text) from train-split books (DTA, Wikisource)")
     lines.add_argument("--out", required=True)
     lines.add_argument("--strata", default="")
     lines.add_argument("--pages", type=int, default=40, help="pages per book")
-    lines.add_argument("--workers", type=int, default=max(1, _cpus() - 2))
-    lines.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SET_HELP)
+    lines.add_argument("--workers", type=int, default=max(1, _count_usable_cpus() - 2))
+    lines.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SETTING_OPTION_HELP)
     lines.add_argument("--corpus", default="corpus")
-    lines.set_defaults(func=_cmd_lines)
-    conf = add("confusions", help="learn which letters are read for which others from a bench run of train books "
+    lines.set_defaults(func=_cut_training_lines)
+    confusions = add_command("confusions",
+                             help="learn which letters are read for which others from a bench run of train books "
                                   "(the word check's table)")
-    conf.add_argument("run", help="the run's name, scored with bench --split train")
-    conf.add_argument("--out", default="src/cassiodorus/stages/font_loop/letter_confusions.py")
-    conf.add_argument("--runs", default="runs/bench")
-    conf.add_argument("--corpus", default="corpus")
-    conf.set_defaults(func=_cmd_confusions)
-    tt = add("train-tess", help="fine-tune a Tesseract model on line pairs from `lines`")
-    tt.add_argument("--lines", required=True, help="output folders of `cassiodorus lines`, comma-separated")
-    tt.add_argument("--max-cer", type=float, default=0.25, help="leave out lines whose OCR and gold disagree more")
-    tt.add_argument("--per-book", type=int, default=0, help="at most this many lines from one book (0 = all)")
-    tt.add_argument("--extend", type=int, default=0, metavar="N",
-                    help="add characters the base model lacks that occur at least N times in the gold")
-    tt.add_argument("--base", required=True, help="float base model, e.g. models/tessdata_best/Fraktur.traineddata")
-    tt.add_argument("--name", required=True, help="name of the new model")
-    tt.add_argument("--models", default="models/tessdata_mixed", help="folder the new model is written to")
-    tt.add_argument("--iterations", type=int, default=10000)
-    tt.add_argument("--learning-rate", type=float, default=0.0001)
-    tt.add_argument("--typeface", default="", help="only lines from books of this typeface (Fraktur, Antiqua; !Fraktur = all others)")
-    tt.add_argument("--workers", type=int, default=max(1, _cpus() - 2))
-    tt.set_defaults(func=_cmd_train_tess)
-    cmp_ = add("compare", help="compare two bench runs per book on the pages both scored")
-    cmp_.add_argument("a")
-    cmp_.add_argument("b")
-    cmp_.add_argument("--runs", default="runs/bench")
-    cmp_.set_defaults(func=_cmd_compare)
-    pack = add("pack-models", help="build a release folder of our fine-tuned models and rewrite the manifest")
-    pack.add_argument("--tag", required=True, help="release tag, e.g. models-v1")
-    pack.add_argument("--out", default="", help="folder to write (default: dist/TAG)")
-    pack.set_defaults(func=_cmd_pack_models)
-    add("fetch-models", help="download our fine-tuned models and the tessdata_best ones; set up models/")\
-        .set_defaults(func=_cmd_fetch_models)
-    add("stages", help="list the stages").set_defaults(func=_cmd_stages)
-    add("profiles", help="list the run profiles").set_defaults(func=_cmd_profiles)
-    return ap
+    confusions.add_argument("run", help="the run's name, scored with bench --split train")
+    confusions.add_argument("--out", default="src/cassiodorus/stages/font_loop/letter_confusions.py")
+    confusions.add_argument("--runs", default="runs/bench")
+    confusions.add_argument("--corpus", default="corpus")
+    confusions.set_defaults(func=_learn_confusions)
+    training = add_command("train-tess", help="fine-tune a Tesseract model on line pairs from `lines`")
+    training.add_argument("--lines", required=True, help="output folders of `cassiodorus lines`, comma-separated")
+    training.add_argument("--max-cer", type=float, default=0.25,
+                          help="leave out lines whose OCR and gold disagree more")
+    training.add_argument("--per-book", type=int, default=0, help="at most this many lines from one book (0 = all)")
+    training.add_argument("--extend", type=int, default=0, metavar="N",
+                          help="add characters the base model lacks that occur at least N times in the gold")
+    training.add_argument("--base", required=True,
+                          help="float base model, e.g. models/tessdata_best/Fraktur.traineddata")
+    training.add_argument("--name", required=True, help="name of the new model")
+    training.add_argument("--models", default="models/tessdata_mixed", help="folder the new model is written to")
+    training.add_argument("--iterations", type=int, default=10000)
+    training.add_argument("--learning-rate", type=float, default=0.0001)
+    training.add_argument("--typeface", default="",
+                          help="only lines from books of this typeface (Fraktur, Antiqua; !Fraktur = all others)")
+    training.add_argument("--workers", type=int, default=max(1, _count_usable_cpus() - 2))
+    training.set_defaults(func=_train_tesseract)
+    comparison = add_command("compare", help="compare two bench runs per book on the pages both scored")
+    comparison.add_argument("a")
+    comparison.add_argument("b")
+    comparison.add_argument("--runs", default="runs/bench")
+    comparison.set_defaults(func=_compare_runs)
+    packing = add_command("pack-models",
+                          help="build a release folder of our fine-tuned models and rewrite the manifest")
+    packing.add_argument("--tag", required=True, help="release tag, e.g. models-v1")
+    packing.add_argument("--out", default="", help="folder to write (default: dist/TAG)")
+    packing.set_defaults(func=_pack_models)
+    add_command("fetch-models", help="download our fine-tuned models and the tessdata_best ones; set up models/")\
+        .set_defaults(func=_fetch_models)
+    add_command("stages", help="list the stages").set_defaults(func=_list_stages)
+    add_command("profiles", help="list the run profiles").set_defaults(func=_list_profiles)
+    return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
-    _logging(args.verbose)
-    guard_memory()
-    return args.func(args)
+def _run_book(args: argparse.Namespace) -> int:
+    if not Path(args.source).exists():
+        print(f"cassiodorus: no such source: {args.source}", file=sys.stderr)
+        return 2
+    options = dict(kv.split("=", 1) for kv in args.set)
+    try:
+        parse_settings(options)
+    except ValueError as e:
+        print(f"cassiodorus: {e}", file=sys.stderr)
+        return 2
+    _add_run_log(Path(args.work))
+    log.info("run started: stages %d-%d, settings %s", args.first, args.last, options or "default")
+    try:
+        with open_resources() as resources:
+            outcomes = run_pipeline(Path(args.source), Path(args.work), get_profile(args.profile),
+                                    build_default_toolkit(resources, **options), first_stage=args.first,
+                                    last_stage=args.last, force=args.force, workers=args.workers)
+    except BaseException as e:  # Ctrl-C too: the log says how the run ended
+        log.info("run ended: %s: %s", type(e).__name__, e)
+        raise
+    log.info("run finished: %s", ", ".join(f"{o.name} {o.status}" for o in outcomes))
+    for outcome in outcomes:
+        print(f"{outcome.number} {outcome.name:11} {outcome.status}{': ' + outcome.detail if outcome.detail else ''}")
+    if any(o.status == "blocked" for o in outcomes):
+        return 1
+    if outcomes and outcomes[-1].name == "emit" and (missing_ink := _describe_missing_ink(Path(args.work))):
+        print(f"cassiodorus: {missing_ink}", file=sys.stderr)
+        return 3
+    return 0
+
+
+def _add_run_log(work_folder: Path) -> None:
+    """Keep the run's progress in WORK/run.log as well, whatever -v shows: a run that ends early (killed, or
+    stopped for memory) leaves its last steps there. Runs add to the file."""
+    work_folder.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(work_folder / "run.log", encoding="utf-8")
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))  # with the date: a run can take days
+    package_logger = logging.getLogger("cassiodorus")
+    package_logger.addHandler(handler)
+    package_logger.setLevel(min(package_logger.level, logging.INFO))
+
+
+def _describe_missing_ink(work_folder: Path) -> str:
+    """What the last check found missing, by the run's report; "" when nothing is."""
+    report_path = work_folder / "out" / "report" / "report.json"
+    ink_report = json.loads(report_path.read_text()).get("ink") if report_path.exists() else None
+    if not ink_report or ink_report["complete"]:
+        return ""
+    missing_pages = [m["page"] for m in ink_report["missing"]]
+    return (
+        f"ink of the scan is missing from the finished book on {len(missing_pages)} of {ink_report['pages']} pages "
+        f"({', '.join(map(str, missing_pages[:10]))}{', ...' if len(missing_pages) > 10 else ''}); see {report_path}"
+    )
+
+
+def _run_benchmark(args: argparse.Namespace) -> int:
+    _share_threads(args.workers)  # before numpy is imported
+    # imports the tool adapters; keep plain commands fast
+    from cassiodorus.offline.evaluation.benchmark import run_benchmark
+
+    if args.first and (not args.same_as or args.same_as == args.name):
+        print("cassiodorus: bench --from needs --same-as RUN, another run to take the earlier stages from",
+              file=sys.stderr)
+        return 2
+    options = dict(kv.split("=", 1) for kv in args.set)
+    strata = set(args.strata.split(",")) if args.strata else None
+    same_as = Path(args.runs) / args.same_as if args.same_as else None
+    print(run_benchmark(Path(args.corpus), Path(args.runs) / args.name, args.split, strata, args.books, args.pages,
+                        args.workers, options, same_as, args.list, args.first, args.typeset))
+    return 0
+
+
+def _cut_training_lines(args: argparse.Namespace) -> int:
+    _share_threads(args.workers)  # before numpy is imported
+    from cassiodorus.offline.training.training_lines import build_lines
+
+    options = dict(kv.split("=", 1) for kv in args.set)
+    strata = set(args.strata.split(",")) if args.strata else None
+    print(build_lines(Path(args.corpus), Path(args.out), "train", strata, args.pages, args.workers, options))
+    return 0
+
+
+def _train_tesseract(args: argparse.Namespace) -> int:
+    from cassiodorus.offline.training.train_tesseract import train
+
+    model = train([Path(p) for p in args.lines.split(",")], Path(args.base), args.name, Path(args.models),
+                  args.iterations, args.workers, args.learning_rate, args.typeface, args.max_cer, args.per_book,
+                  args.extend)
+    print(f"wrote {model}; use it with: cassiodorus bench --set tessdata={args.models} ...")
+    return 0
+
+
+def _pack_models(args: argparse.Namespace) -> int:
+    from cassiodorus.offline.release.pack_models import pack_release
+
+    release_folder = pack_release(args.tag, Path(args.out or f"dist/{args.tag}"))
+    print(
+        f"wrote {release_folder} and the manifest (src/cassiodorus/offline/release/manifest.json); then:\n"
+        f"  gh release create {args.tag} {release_folder}/* --title 'Fine-tuned models ({args.tag})' --notes-file {release_folder}/release-notes.md"
+    )
+    return 0
+
+
+def _fetch_models(_args: argparse.Namespace) -> int:
+    from cassiodorus.offline.release.fetch_models import fetch_models
+
+    for line in fetch_models():
+        print(line)
+    return 0
+
+
+def _list_profiles(_args: argparse.Namespace) -> int:
+    for profile in PROFILES.values():
+        kinds = ", ".join(sorted(k.value for k in profile.allowed))
+        print(f"{profile.name:12} backends: {kinds}; escalate below {profile.escalate_below}, image fallback below "
+              f"{profile.fallback_below}, font loop up to {profile.max_font_iterations} passes")
+    return 0
+
+
+def _configure_logging(verbosity: int) -> None:
+    """Warnings only by default; -v: progress (stages, pages, the book probe); -vv: every tool call and flag."""
+    level = logging.WARNING if verbosity <= 0 else logging.INFO if verbosity == 1 else logging.DEBUG
+    logging.basicConfig(level=logging.WARNING, format=LOG_FORMAT, datefmt="%H:%M:%S")
+    for handler in logging.getLogger().handlers:
+        handler.setLevel(level)
+    logging.getLogger("cassiodorus").setLevel(level)
+
+
+def _share_threads(workers: int) -> None:
+    """Each worker process gets its share of the CPUs for numerical and OpenMP threads; otherwise every
+    worker's maths uses all of them and the machine is oversubscribed. Set before any pool starts."""
+    threads_per_worker = str(max(1, _count_usable_cpus() // max(1, workers)))
+    for variable in THREAD_COUNT_VARIABLES:
+        os.environ.setdefault(variable, threads_per_worker)
+
+
+def _count_usable_cpus() -> int:
+    """CPUs this process may use (fewer than the machine's when pinned with taskset)."""
+    return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
+
+
+def _learn_confusions(args: argparse.Namespace) -> int:
+    from cassiodorus.offline.training.count_confusions import learn_confusions
+
+    print(learn_confusions(Path(args.runs) / args.run, Path(args.corpus), Path(args.out)))
+    return 0
+
+
+def _compare_runs(args: argparse.Namespace) -> int:
+    from cassiodorus.offline.evaluation.benchmark import compare_runs
+
+    print(compare_runs(Path(args.runs) / args.a, Path(args.runs) / args.b))
+    return 0
+
+
+def _list_stages(_args: argparse.Namespace) -> int:
+    for s in STAGES:
+        print(f"{s.number} {s.name} (v{s.version}): {s.__name__}")
+    return 0
 
 
 if __name__ == "__main__":
