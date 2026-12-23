@@ -76,9 +76,11 @@ Handover, 2026-12-23. Read this before picking up work; [pipeline.md](pipeline.m
   - Then what it had shown in the reading was fixed in stages 3 and 6: 132 drop caps of the Missale that had been read as
     letters of the text or swallowed by a vine beside them are caps; the frame's corners, read as "N", "Z" or "C" 844
     times, are decoration; a red "C", "S" or "†" that says who sings in the Passions is a word of its own ("C Respóndit").
-    The dev books read as before (core 0.646%, run `caps-dev`). How the finished Missale looks with it is not yet measured.
-  - Left, by what the check still shows: a letter lost beside a drop cap ("Udica" as "dica", 238), titles read wrongly
-    ("ORDO MINNÆ"), and the handwritten leaves at the end (798–804), which should be pictures.
+    The dev books read as before (core 0.646%, run `caps2-dev`). How the finished Missale looks with it is not yet measured.
+    A title spaced so wide that the cut between the columns fell between two letters is read whole ("ORDO MISSÆ." was
+    "ORDO" and "MINN"; 12 pages).
+  - Left, by what the check still shows: a letter lost beside a drop cap ("Udica" as "dica", 238), and the handwritten
+    leaves at the end (798–804), which should be pictures.
 - **Pictures that were lost** (2026-12-23): the Missale's six full-page engravings and its covers were left out as
   shadows in every run so far, and no check said so; a corner of the printed frame was missing on 34 pages, read as
   letters. Both are fixed (docs/pipeline.md, "Print that nothing holds" and "Printed decoration"). To find such faults,

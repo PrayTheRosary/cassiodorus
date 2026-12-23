@@ -112,6 +112,53 @@ class ColumnsTest(unittest.TestCase):
         parts = split_page_into_parts(ink)
         self.assertEqual([p.box.w == WIDTH for p in parts], [True, False, False, True, False, False])
 
+    def test_a_spaced_title_is_not_cut_where_the_rule_would_run(self):
+        ink = np.zeros((HEIGHT, WIDTH), np.uint8)
+        _text(ink, 120, 680, 400, 1850, seed=1)
+        _text(ink, 720, 1280, 400, 1850, seed=2)
+        ink[400:1850, 699:702] = 1
+        for x in range(320, 1080, 100):  # letters 60 wide and 70 high, the rule's line in the paper between two
+            ink[290:360, x:x + 14] = ink[290:300, x:x + 60] = 1
+        parts = split_page_into_parts(ink)
+        self.assertEqual(len(parts), 3)
+        self.assertTrue(360 <= parts[0].box.bottom == parts[1].box.y <= 400, parts)
+        ink[290:360, 698:712] = 1  # a letter's stem right over the rule looks like a part of it
+        ink[290:300, 698:758] = 1
+        ink[290:360, 720:734] = 0
+        self.assertTrue(360 <= split_page_into_parts(ink)[1].box.y <= 400)
+        ink[225:280, 699:702] = 1  # nor is a stroke over the title a rule between columns
+        ink[240:262, 600:690:8] = ink[240:262, 710:800:8] = 1
+        self.assertEqual([part.box.y for part in split_page_into_parts(ink)][0], 0)
+        self.assertEqual(len(split_page_into_parts(ink)), 3)
+
+    def test_the_columns_go_on_under_a_title_across_them(self):
+        ink = np.zeros((HEIGHT, WIDTH), np.uint8)
+        _title(ink, 300, 1100, 150)
+        for top, foot in ((240, 560), (700, 1850)):  # the first section is too short for columns of its own
+            _text(ink, 120, 680, top, foot, seed=1)
+            _text(ink, 720, 1280, top, foot, seed=2)
+            ink[top - 10:foot + 10, 699:702] = 1
+        for x in range(320, 1080, 100):
+            ink[590:660, x:x + 14] = ink[590:600, x:x + 60] = 1
+        tops = [part.box.y for part in split_page_into_parts(ink)]
+        self.assertEqual(len(tops), 6)  # the running title, two columns, the title, two columns
+        self.assertEqual((tops[1], tops[4]), (tops[2], tops[5]))
+        self.assertTrue(174 <= tops[1] <= 240 and 550 < tops[3] <= 590 and 660 <= tops[4] <= 700, tops)
+        ink[580:670] = 0
+        ink[620:623, 120:1280] = 1  # under a printed line other columns begin
+        self.assertEqual(len(split_page_into_parts(ink)), 3)
+
+    def test_large_letters_beside_the_rule_do_not_end_it(self):
+        ink = _page()
+        cv2.ellipse(ink, (725, 1040), (26, 40), 0, 0, 360, 1, 4)  # a drop cap that touches it
+        for y, *centers in ((640, 650, 750), (900, 550, 635)):  # with the rule between them; in one column
+            ink[y - 50:y + 50, 500:900] = 0
+            for x in centers:
+                cv2.ellipse(ink, (x, y), (30, 40), 0, 0, 360, 1, 4)
+        ink[200:1850, 699:702] = 1
+        self.assertEqual(len(split_page_into_parts(ink)), 3)
+        self.assert_columns(ink, 1)
+
     def test_a_line_over_smaller_type_may_begin_footnotes(self):
         ink = _page()
         ink[200:1850, 699:702] = 1

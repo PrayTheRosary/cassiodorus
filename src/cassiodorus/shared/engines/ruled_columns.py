@@ -37,6 +37,11 @@ MAX_SAME_RULE_DISTANCE_SHARE = 0.012  # share of the page's width within which t
 # share of the page's width, on each side of a rule, in which print that crosses it is looked for
 CROSSING_SEARCH_WIDTH_SHARE = 0.005
 MIN_CROSSED_ROWS_SHARE = 0.3  # share of a line's rows with ink on both sides of a rule at which the line crosses it
+TITLE_SEARCH_WIDTH_SHARE = 0.15  # share of the page's width on each side of a rule looked at for a title's letters
+MIN_TITLE_LETTER_RATIO = 1.8  # times the height of the columns' tall letters that a title's are at least...
+MIN_MAX_TITLE_LETTER_ASPECT_RATIO = 0.2, 2.0  # ...with a width in this range, as a share of their height
+MAX_TITLE_GAP_HEIGHTS = 2.5  # ...at most so many of their own heights apart
+MAX_TITLE_STEP_HEIGHTS = 0.15  # ...and heads and feet within this share of it on one level
 LINE_HEIGHT_SHARE = 1 / 80  # share of the page's height taken for a line there
 # share of the page's width an unbroken piece of a printed line across a rule has at least
 MIN_LEVEL_LINE_PIECE_SHARE = 0.06
@@ -98,15 +103,29 @@ def split_page_into_parts(ink: np.ndarray) -> list[PagePart]:
 
 
 def find_column_rules(ink: np.ndarray) -> list[Rule]:
-    """The rules between columns, each whole: its longest piece, reaching to the columns' ends."""
+    """The rules between columns, each whole: its longest piece, reaching to the columns' ends. A title across the
+    columns parts a rule in two."""
     rules: list[Rule] = []
+    title_rows = np.zeros(ink.shape[0], bool)
     max_distance = MAX_SAME_RULE_DISTANCE_SHARE * ink.shape[1]
     strokes = _find_upright_strokes(ink, max(int(ink.shape[0] * MIN_RULE_PIECE_SHARE), 15))
-    for piece in sorted(find_rules(ink, strokes), key=lambda r: -r.box.h):
-        y = piece.box.y + piece.box.h // 2
-        if not any(abs(piece.middle(y) - r.middle(y)) <= max_distance and r.box.y < y < r.box.bottom for r in rules):
-            rules.append(_extend_rule(ink, _trace_bends(strokes, piece)))
-    return [r for r in rules if r.box.h >= MIN_COLUMN_HEIGHT_SHARE * ink.shape[0]]
+    for stroke_rule in sorted(find_rules(ink, strokes), key=lambda r: -r.box.h):
+        y = stroke_rule.box.y + stroke_rule.box.h // 2
+        if any(_measure_distance(stroke_rule, r, y) <= max_distance and r.box.y < y < r.box.bottom for r in rules):
+            continue
+        rule = _trace_bends(strokes, stroke_rule)
+        rows = _find_title_rows(ink, rule)
+        title_rows |= rows
+        rules += [_extend_rule(ink, piece, rows) for piece in _split_at_titles(rule, rows)
+                  if piece.box.h >= MIN_SECTION_HEIGHT_SHARE * ink.shape[0]]
+
+    def is_one_rule(a: Rule, b: Rule) -> bool:
+        upper, lower = sorted((a, b), key=lambda r: r.box.y)
+        return a is b or (bool(title_rows[upper.box.bottom:lower.box.y].any())
+                          and _measure_distance(a, b, b.box.y + b.box.h // 2) <= max_distance)
+
+    return [r for r in rules
+            if sum(other.box.h for other in rules if is_one_rule(r, other)) >= MIN_COLUMN_HEIGHT_SHARE * ink.shape[0]]
 
 
 def find_rules(ink: np.ndarray, strokes: np.ndarray) -> list[Rule]:
@@ -248,9 +267,19 @@ def _fit_rule(stroke: np.ndarray, box: Box, crowded_share: float) -> Rule:
                 crowded_share)
 
 
-def _extend_rule(ink: np.ndarray, rule: Rule) -> Rule:
-    """The rule as far up and down as no line of print and no printed line crosses it: over its worn parts, and
-    where it stops short of the columns' ends."""
+def _split_at_titles(rule: Rule, title_rows: np.ndarray) -> list[Rule]:
+    """The pieces of a rule above, between and below the titles that cross it: a stroke of a title's letter right over
+    the rule looks like a part of it."""
+    free_rows = rule.box.y + np.flatnonzero(~title_rows[rule.box.y:rule.box.bottom])
+    if len(free_rows) == rule.box.h:
+        return [rule]
+    return [replace(rule, box=Box(rule.box.x, int(rows[0]), rule.box.w, len(rows)))
+            for rows in np.split(free_rows, np.flatnonzero(np.diff(free_rows) > 1) + 1) if len(rows)]
+
+
+def _extend_rule(ink: np.ndarray, rule: Rule, title_rows: np.ndarray) -> Rule:
+    """The rule as far up and down as no line of print, no title and no printed line crosses it: over its worn parts,
+    and where it stops short of the columns' ends."""
     height, width = ink.shape
     side_width, line_height = max(int(CROSSING_SEARCH_WIDTH_SHARE * width), 4), max(int(LINE_HEIGHT_SHARE * height), 5)
     rows, offsets = np.arange(height)[:, None], np.ceil(rule.half_breadth) + np.arange(1, side_width + 1)[None]
@@ -260,13 +289,48 @@ def _extend_rule(ink: np.ndarray, rule: Rule) -> Rule:
         columns = np.clip(np.rint(columns).astype(int), 0, width - 1)
         inked_shares.append(np.convolve(ink[rows, columns].any(axis=1), np.ones(line_height) / line_height, "same"))
     x = np.clip(np.rint(middle).astype(int), 0, width - 1)
-    crossed_rows = np.flatnonzero((inked_shares[0] > MIN_CROSSED_ROWS_SHARE)
-                                  & (inked_shares[1] > MIN_CROSSED_ROWS_SHARE) | (_find_level_lines(ink)[rows,
-                                                                                                         x] > 0)[:, 0])
+    is_in_print = (inked_shares[0] > MIN_CROSSED_ROWS_SHARE) & (inked_shares[1] > MIN_CROSSED_ROWS_SHARE)
+    is_in_level_line = _find_level_lines(ink)[rows, x][:, 0] > 0
+    crossed_rows = np.flatnonzero(is_in_print | is_in_level_line | title_rows)
     above, below = crossed_rows[crossed_rows < rule.box.y], crossed_rows[crossed_rows >= rule.box.bottom]
     top = int(above[-1]) + 1 if above.size else 0
     bottom = int(below[0]) if below.size else height
     return replace(rule, box=Box(rule.box.x, top, rule.box.w, bottom - top))
+
+
+def _measure_distance(a: Rule, b: Rule, y: int) -> float:
+    """How far apart two rules, or the lines they follow, are at a row of the page."""
+    return abs(a.middle(y) - b.middle(y))
+
+
+def _find_title_rows(ink: np.ndarray, rule: Rule) -> np.ndarray:
+    """Which rows of the page hold a title that runs on across a rule's line. A title is set so wide that the line may
+    pass between two of its letters. So two are looked for with the line somewhere across them, that are far taller than
+    the columns' letters, level with each other, near, and have no rule between them."""
+    height, width = ink.shape
+    is_title = np.zeros(height, bool)
+    middle = float(rule.middle(np.array([rule.box.y + rule.box.h // 2]))[0])
+    x0, x1 = (int(middle + side * TITLE_SEARCH_WIDTH_SHARE * width) for side in (-1, 1))
+    x0 = max(x0, 0)
+    letter_heights = _measure_letter_heights(ink[rule.box.y:rule.box.bottom, x0:x1])
+    if letter_heights is None:
+        return is_title
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ink[:, x0:x1], connectivity=8)
+    letters = [Box(x + x0, y, w, h) for x, y, w, h, _ in stats[1:].tolist()
+               if h >= MIN_TITLE_LETTER_RATIO * letter_heights[1]
+               and MIN_MAX_TITLE_LETTER_ASPECT_RATIO[0] * h <= w <= MIN_MAX_TITLE_LETTER_ASPECT_RATIO[1] * h]
+
+    def has_rule_between(left: Box, right: Box) -> bool:
+        gap = ink[left.y:left.bottom, left.right:right.x]
+        return gap.any(axis=1).mean() > MIN_CROSSED_ROWS_SHARE if gap.size else False
+
+    for left in letters:
+        for right in letters:
+            if (left.x < middle < right.right and left.right <= right.x <= left.right + MAX_TITLE_GAP_HEIGHTS * left.h
+                    and max(abs(left.y - right.y), abs(left.bottom - right.bottom)) <= MAX_TITLE_STEP_HEIGHTS * left.h
+                    and not has_rule_between(left, right)):
+                is_title[min(left.y, right.y):max(left.bottom, right.bottom)] = True
+    return is_title
 
 
 def _trace_bends(strokes: np.ndarray, rule: Rule) -> Rule:

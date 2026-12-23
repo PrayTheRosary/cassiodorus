@@ -298,14 +298,17 @@ lines, baselines and text in one pass. This is done around it:
   staff is kept as a picture in a region of its own: chant (4 lines or fewer) or music. On the 60 test pages of the
   Missale, lines that run across the rule between the columns fell from 91 to 5. On 1,150 pages of
   the 70 dev and check books it finds none.
-- **Columns with a printed rule between them are read one by one** (`shared/engines/ruled_columns.py`). Tesseract often reads
-  straight across the rule, so that every line mixes two columns. A long thin vertical stroke with lines of
-  text on both sides divides the page: what stands above it, the columns, what stands below. The rule is followed
+- **Columns with a printed rule between them are read one by one** (`shared/engines/ruled_columns.py`). Tesseract
+  often reads straight across the rule, so that every line mixes two columns. A long thin vertical stroke with lines
+  of text on both sides divides the page: what stands above it, the columns, what stands below. The rule is followed
   over its worn parts until a line of print or a printed line crosses it, and the cut bends with it, since letters
-  stand close by. A printed line across all columns ends them too: under it a newspaper's serial story
-  starts again at the left. Rules close together, or one beside a picture or at a frame, divide nothing, so tables
-  stay whole, also inside a column. Columns with only white space between them are left to Tesseract: a gutter cannot
-  be told from chance by its width alone.
+  stand close by. A title over the columns can be spaced so wide that the cut would pass between two of its letters,
+  and was read in halves ("ORDO", "MINN" for "ORDO MISSÆ."). So the rule also ends where two letters 1.8 times as tall
+  as the columns' tall ones stand level and near each other across its line, with no rule printed between them (titles
+  on 12 of 825 pages of the Missale; none on 937 dev pages). A printed line across all columns ends them too: under it
+  a newspaper's serial story starts again at the left. Rules close together, or one beside a picture or at a frame,
+  divide nothing, so tables stay whole, also inside a column. Columns with only white space between them are left to
+  Tesseract: a gutter cannot be told from chance by its width alone.
 - **Footnotes under a column go behind the other columns** (`shared/engines/footnotes.py`), as the text runs on in the
   next one. A line with smaller type below it is not enough: newspapers have such lines between articles (52 of 113
   lines across columns on dev). The print below must also begin with a footnote mark, a figure, a star or a short raised word.
