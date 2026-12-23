@@ -44,6 +44,8 @@ SPACED, SPACED_LETTERS = 0.03, 6  # em by which a line's letters stand apart to 
 NARROW = 1.06  # times its printed width that a line by itself is wide in its font when it is a narrow cut of it
 SPACED_WORD, WORD_LETTERS = 0.07, 4  # ...and those of a word in a line that is not
 EDGE = 0.35  # em within which lines begin or end at one edge...
+OFF_GRID = 0.12  # leadings by which a line may miss its place in its column by chance
+ALIGNED = 0.2  # em by which two columns may miss a common edge by chance
 AGREED = 0.1  # ...and the share of a column's lines, two at least, that show where it is
 FULL = 0.6  # em from the right edge within which a line is full
 HUNG = 0.3  # share of their distance from the edge by which lines beside a drop cap or a picture differ at most
@@ -271,11 +273,27 @@ def _columns(rows: list[tuple[_Row, bool]]) -> list[_Column]:
     return [column for column, _ in columns]
 
 
+def _runs(rows: list[_Row], leading: float) -> list[list[_Row]]:
+    """The lines in groups that follow each other at this leading."""
+    out = [rows[:1]]
+    for above, below in zip(rows, rows[1:]):
+        if abs(below.y - above.y - leading) < OFF_GRID * leading:
+            out[-1].append(below)
+        else:
+            out.append([below])
+    return out
+
+
 def _leading(rows: list[_Row], other: float) -> float:
-    """How far the lines stand apart: what most of their steps are about; `other` for a single line."""
+    """How far the lines stand apart; `other` for a single line. Taken between lines far from each other, and the middle
+    of many pairs, for the first and last line alone may each be measured a little off."""
     steps = [below.y - above.y for above, below in zip(rows, rows[1:])]
-    usual = statistics.median(steps) if steps else other
-    return round(statistics.fmean([s for s in steps if abs(s - usual) < NEAR * usual] or [usual]), 2)
+    if not steps:
+        return round(other, 2)
+    usual = statistics.median(steps)
+    slopes = [(b.y - a.y) / half for run in _runs(rows, usual) if (half := len(run) // 2)
+              for a, b in zip(run, run[half:])]
+    return round(statistics.median(slopes or [usual]), 2)
 
 
 def _measure(column: _Column) -> None:
@@ -286,6 +304,27 @@ def _measure(column: _Column) -> None:
     if len(rows) < 3 or column.right - column.left < 2 * em:
         column.left, column.right = min(r.left for r in rows), max(r.right for r in rows)
     column.leading = _leading(rows, 1.2 * em)
+
+
+def _even_steps(column: _Column) -> None:
+    """Sets lines that follow each other at the column's leading exactly so far apart, as a whole where they were: the
+    first one's measure alone would place the box."""
+    for run in _runs(column.rows, column.leading):
+        top = statistics.median(row.y - n * column.leading for n, row in enumerate(run))
+        for n, row in enumerate(run):
+            row.y = top + n * column.leading
+
+
+def _share_edges(columns: list[_Column]) -> None:
+    """Columns above each other that nearly share an edge get the same one, that of the longest."""
+    done: list[_Column] = []
+    for column in sorted(columns, key=lambda c: -len(c.rows)):
+        if len(column.rows) > 1:
+            near = ALIGNED * column.size
+            column.left = next((c.left for c in done if abs(c.left - column.left) < near), column.left)
+            column.right = next((c.right for c in done if abs(c.right - column.right) < near), column.right)
+        if len(column.rows) > 2:
+            done.append(column)
 
 
 def _paragraphs(column: _Column) -> list[_Paragraph]:
@@ -481,6 +520,9 @@ def _page_columns(page: Page, regions: list[Region], sizes: dict[tuple[int, str]
     columns = _columns(rows)
     for column in columns:
         _measure(column)
+        _even_steps(column)
+    _share_edges(columns)
+    for column in columns:
         column.paragraphs = _paragraphs(column)
         column.space = _word_space(column)
     return columns

@@ -75,6 +75,36 @@ class BlocksTest(unittest.TestCase):
         self.assertRegex(tex, r"%\n\\cehang\{(24\.9|25\.0|25\.1)\}\{2\}\\cedrop\{-[\d.]+\}\{12\.0\}\{.*d\}nnos ")
         self.assertEqual(tex.count("\\put"), 1)
 
+    def boxes(self, tex: str) -> list[tuple[float, float, float]]:
+        """Of each box its left edge, its first baseline (down from the page's top) and its right edge."""
+        found = re.findall(r"\\put\(([\d.]+),([\d.]+)\)\{[^%\n]*?\\cebox\{([\d.]+)\}", tex)
+        return [(float(x), 2000 / K - float(y), float(x) + float(w)) for x, y, w in found]
+
+    def test_a_first_line_measured_a_little_off_does_not_move_its_column(self):
+        rows = [self.full(n) for n in range(6)]
+        off = line("l0", "annos dominorum mensi", 20, 40.6, 120)
+        (_, there, _), = self.boxes(self.tex(*rows))
+        (_, here, _), = self.boxes(self.tex(off, *rows[1:]))
+        self.assertAlmostEqual(here, there, delta=0.1)
+
+    def test_a_step_that_was_printed_stays(self):
+        rows = [self.full(n) for n in range(3)] + [self.full(n + 0.5) for n in range(3, 6)]
+        self.assertIn("\\vskip6.0bp", self.tex(*rows))
+
+    def test_columns_above_each_other_share_their_edges(self):
+        above = [self.full(n) for n in range(6)]
+        below = [line(f"m{n}", "annos dominorum mensi", 21.2, 200 + 12 * n, 118.9) for n in range(4)]
+        first, second = self.boxes(self.tex(*above, *below))
+        self.assertAlmostEqual(first[0], second[0], delta=0.01)
+        self.assertAlmostEqual(first[2], second[2], delta=0.06)
+
+    def test_a_column_set_in_keeps_its_own_edges(self):
+        above = [self.full(n) for n in range(6)]
+        inset = [line(f"m{n}", "annos dominorum mensi", 26, 200 + 12 * n, 114) for n in range(4)]
+        first, second = self.boxes(self.tex(*above, *inset))
+        self.assertAlmostEqual(second[0] - first[0], 6, delta=0.3)
+        self.assertAlmostEqual(first[2] - second[2], 6, delta=0.3)
+
     def test_most_lines_may_stand_beside_a_picture(self):
         beside = [self.full(n, "nnos matrum mens", 45) for n in range(1, 6)]
         tex = self.tex(line("l0", "mensi", 57, 40), *beside, self.full(6), self.full(7))
