@@ -441,7 +441,8 @@ than 10 lines; pages with fewer than 5 are skipped):
 - **Drop caps**: blobs of a letter's proportions, 1.7 to 9 line heights tall, with two or more rows
   of ink just right of them (found from the ink, since the first word is often lost), the first level
   with the cap's top, a line just above or below starting where the cap does, and no text to the left
-  unless a vertical rule separates it. A fleuron touching the initial below it is cut off at the
+  unless a vertical rule separates it, or a strip of paper that no word crosses in the six lines above and below.
+  A fleuron touching the initial below it is cut off at the
   narrow waist between them.
   A word beside or under an initial is sometimes read with a box that reaches over it ("cum" beside an S), and the
   ink in a well-read word is no decoration, so the initial was lost. Such a word first gets the box of its own letters:
@@ -449,10 +450,22 @@ than 10 lines; pages with fewer than 5 are skipped):
   width in the box, when they are enough for the word. That holds only where the piece then turns out to be a drop
   cap. On every fourth page of the Missale: 12 more initials (1.8%), 25 words cut, none wrongly; on 108 dev and
   training books one word.
+  Tesseract may also read a cap's upper half as letters ("ÆMWBláta" for "Bláta"): a piece with half to four fifths of its
+  ink in words is a cap if it stands like one, unless well-read words hold it in two lines (letters that touch). And a
+  vine or a frame's corner may reach around a cap, so that the two seemed one ornament: if the whole is no cap, each of its
+  pieces is asked, and one that fills a fifth of its box with ink and has a word beside it is one. (A vine's loops fill 16%
+  at most, the Missale's caps 26% at least; beside a corner there is no word.) On 784 pages of the Missale these rules
+  took 145 more pieces for caps, 132 of them rightly, and lost none of the 3,851 found before; ten of the others are parts
+  of large ornaments and stay in the image, in three a letter touches another line's.
 - **Ornaments**: the other blobs, except those inside a line of three or more words and at most 3.6 times as tall as the
   words beside them (handwriting, a primer's capitals; a frame's corner that was read as "C" is 4 to 6 times as tall as
   the title beside it, and on 34 pages of the Missale it was lost to such a letter) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
   and wider than a letter.
+- **Frame corners**: the rings and strokes where the lines of a frame around the page meet read as "N", "Z", "IIN" or "C".
+  A word at such a corner (within 1.5 line heights of where an upright and a level line longer than half the page end
+  together) and not inside the frame is part of it when it lies between two lines of the frame or in strokes that run on
+  beyond it. A folio number there has whole letters and stays. In the Missale that takes 844 words on 784 pages; the 128
+  looked at, and all of three letters or more, are pieces of the frame. No word of the 52 dev books is touched.
 - **Pictures**: ornaments at least 4 line heights both ways with at most one well-read word in them, 2% of the page or
   more from its edges (on dev, pictures hold 0 or 1 such words, framed newspaper notices 16 to 90). A picture takes in the
   dots, lines and frame within a line height of it, up to the next line of text. A drop cap inside one is part of it.
@@ -499,6 +512,8 @@ of the caps as one capital, in the page and alone (psm 10, scaled to 64 pixels, 
 model), count as well; alone they decide only when they name the same letter for two of three prints. "No letter" is an
 answer too: an ornament that stands where an initial does has whole words beside it. Where a design's letter is not
 clear, each of its caps gets the letter that its own word and reads give, if that scores at least 3 and twice the next.
+A reader may have read the cap into the word ("MUnera"). Two capitals and a small letter are no word's own, so the first
+counts as a read of the cap and the rest ("Unera") as the word beside it.
 The letter is stored as the line's `initial`: the line's text, ALTO and the benchmark read the whole word, while the
 LaTeX sets the words as printed beside the cap. The prints of a design with a letter and at least three of them are
 kept with the page (`Page.initials`), for stage 4 to make a font of.
@@ -509,7 +524,8 @@ among them, got a letter (227 before). Still missing:
 
 - a second capital touching the cap ("IN illo": the N goes into the cap's image, and the text keeps
   only "illo");
-- a misread first word ("Nclina" for "Inclina", read as "Nelina").
+- a misread first word ("Nclina" for "Inclina", read as "Nelina");
+- a cap beside a staff of chant with a single line of text under it, since a cap needs two rows beside it.
 
 ### Tables (`first_read/table_grid.py`, `first_read/table_reading.py`, on by default)
 

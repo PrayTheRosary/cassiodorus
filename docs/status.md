@@ -51,8 +51,7 @@ Handover, 2026-12-23. Read this before picking up work; [pipeline.md](pipeline.m
   setting misses the print, polish the font or the type's size.* Stage 7 was rewritten for it (`emit/latex_blocks.py`,
   `emit/latex_words.py`; docs/pipeline.md, "Blocks of text"). The `.tex` file is plain text that can be edited, a tenth as long.
   On 45 dev books (12 pages each) half the words stand within 0.8 pt of their print. What stood wrong was mostly the type's
-  size, not the spacing. Left: a drop cap's letter that is also read into the text ("MUnera", page index 412) pushes its
-  line; two lines of small print beside a heading are set in the heading's line ("Statio", 60).
+  size, not the spacing. Left: two lines of small print beside a heading are set in the heading's line ("Statio", 60).
 - **Selecting text in the PDF** (2026-12-23): in XReader, selected text ran across both columns of the Missale and showed
   empty boxes for letters. Readers built on poppler work out columns from distances, not from the file; the PDF's copies of
   the fonts are fitted to the book so that these come out right (`emit/latex_fonts.py`; docs/pipeline.md, "The text in the PDF").
@@ -74,9 +73,12 @@ Handover, 2026-12-23. Read this before picking up work; [pipeline.md](pipeline.m
   little space; all fixed in `emit/latex_blocks.py`.
   On 116 pages spread over the book, print out of its place fell from 347 pieces to 268 and missing print by 63%; on the
   52 dev books, words not found near their place fell from 1.32% to 1.21% (runs `par0-dev`, `par1-dev`).
-  - Left, by what the check still shows: letters lost beside drop caps ("Udica" as "dica"), titles read wrongly
-    ("ORDO MINNÆ"), corner ornaments read as "N" or "S. A", an initial read into the text and so set small (84), and the
-    handwritten leaves at the end (798–804), which should be pictures.
+  - Then what it had shown in the reading was fixed in stages 3 and 6: 132 drop caps of the Missale that had been read as
+    letters of the text or swallowed by a vine beside them are caps; the frame's corners, read as "N", "Z" or "C" 844
+    times, are decoration; a red "C", "S" or "†" that says who sings in the Passions is a word of its own ("C Respóndit").
+    The dev books read as before (core 0.646%, run `caps-dev`). How the finished Missale looks with it is not yet measured.
+  - Left, by what the check still shows: a letter lost beside a drop cap ("Udica" as "dica", 238), titles read wrongly
+    ("ORDO MINNÆ"), and the handwritten leaves at the end (798–804), which should be pictures.
 - **Pictures that were lost** (2026-12-23): the Missale's six full-page engravings and its covers were left out as
   shadows in every run so far, and no check said so; a corner of the printed frame was missing on 34 pages, read as
   letters. Both are fixed (docs/pipeline.md, "Print that nothing holds" and "Printed decoration"). To find such faults,
