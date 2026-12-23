@@ -315,6 +315,12 @@ draft transcriptions to cross-check against Tesseract and Kraken. The rules:
 - **Rebuilt letters, what is left:** sharpened letters are in (docs/pipeline.md, "The font builder"). They come out 1 to 9%
   lighter than the scan's ink; `typeset.py` compares with the scan's ink cut at half darkness, which is unfair on soft
   scans, so it should blur our page as the scan is before it compares.
+- **Headings need fonts of their own.** Stage 4 puts the Missale's headings, in narrow, wide and hollow cuts, into the two
+  fonts of its text (2026-12-22). Their letters become the text font's own capitals, or its second shapes, which average
+  prints of several cuts: N, M, R, S and U of the second font are smudges, and "FERIA QUINTA" shows it. The narrow
+  capitals ("EADEM DIE", "DIE XXVIII.") recur hundreds of times, enough for a font. The third font (387 words) is the one
+  italic line of the title page with misread scraps, and illegible. Size and width are right since the same day
+  (docs/pipeline.md, stage 7). The frame above the feast of March 25 (page index 458) is read as large letters.
 - **Initials as a typeface of their own** (asked for by the maintainer on 2026-12-22): done. Drop caps are set as text in
   fonts built from their own prints, in red or black as printed (docs/pipeline.md, "The initials' fonts"; test data and
   pictures in `runs/experiments/initials/`, the 40-page sample in `work40/`). Open: text caught with a letter ("I" with

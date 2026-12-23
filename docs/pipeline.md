@@ -886,7 +886,11 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   comes from the ink height of x-height letters (a, c, e, m, n, o, ...): one size per block, the median
   of its lines, so a line without round letters or one touching a drop cap is not set smaller or
   larger than its neighbours; a line keeps its own size only where enough letters show one that
-  clearly differs (a heading inside a block). Sizing by line-box height, as before, set 22% of the
+  clearly differs (a heading inside a block). A line in capitals has none; from five letters on it is measured by its
+  font's capitals instead. Before, "IN COENA DOMINI" was set in the size of the small print under it (6 pt for 17), and
+  "ANNUNTIATIONIS" twice too large: 97 lines of the Missale. Letters of a line in capitals are also set narrower or
+  wider (`\scalebox`) when they are printed less than 0.85 or more than 1.2 times as wide as the font's, as headings
+  in another cut of type are (264 lines); before, narrow ones ran into each other. Sizing by line-box height, as before, set 22% of the
   Missale's lines more than 20% off their page's size. Font, size, language, direction and ink switch
   wherever a word or part of a word does: directions use LuaTeX's `\textdir`, languages use
   polyglossia. French is declared with polyglossia's `autospacing` and `autospaceguillemets` off: it put

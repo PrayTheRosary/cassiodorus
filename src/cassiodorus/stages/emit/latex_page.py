@@ -36,8 +36,11 @@ PLACEHOLDER_FONT = "FreeSerif"
 XHEIGHT_EM = 0.46  # FreeSerif: ink height of x-height letters per em (x 0.45, round letters 0.47)
 XHEIGHT_LETTERS = frozenset("acemnorsuvwxz")
 MIN_XHEIGHT_SAMPLES = 3  # letters a line needs before its x-height counts
-OWN_SIZE_SAMPLES = 8  # letters a line needs before it may differ from its block's size...
+OWN_SIZE_SAMPLES = 8  # letters a line needs before it may differ from its block's size, or...
+OWN_SIZE_CAPITALS = 5  # ...so many when it has no x-height letters, and is measured by its font's...
 OWN_SIZE_CHANGE = 0.2  # ...by more than this share
+STRETCH_SAMPLES = 5  # capitals that a line needs, and no other letters, before they are set narrower or wider than
+STRETCHED = 0.85, 1.2  # their font has them: when they are printed so many times as wide, or beyond
 
 _TEX_ESCAPES = {"\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "$": r"\$", "&": r"\&", "#": r"\#",
                 "^": r"\textasciicircum{}", "_": r"\_", "%": r"\%", "~": r"\textasciitilde{}"}
@@ -97,6 +100,11 @@ class _Bearings:
         pen = BoundsPen(self._glyphs)
         self._glyphs[name].draw(pen)
         return (pen.bounds[3] - pen.bounds[1]) / self._upm if pen.bounds else None
+
+    def width(self, ch: str) -> float | None:
+        """The glyph's ink width in em, or None when the font has no glyph for the character."""
+        sides = self._bounds(ch)
+        return self._hmtx[self._cmap[ord(ch)]][0] / self._upm - sum(sides) if sides else None
 
     def left(self, text: str) -> float:
         b = self._bounds(text[:1]) if text else None
@@ -247,15 +255,19 @@ def _line_sizes(region: Region, dpi: float, font_cmds: dict[str, str] | None = N
     cap is not set smaller or larger than its neighbours. A line keeps its own size only where it has
     letters enough to show one that clearly differs (a heading inside a block). Lines of a block with no
     x-height letters are sized by their letters against their glyphs in a rebuilt font (a line of
-    small capitals), else by their box height."""
+    small capitals), else by their box height. So is a line without x-height letters in a block that has some, where
+    it clearly differs: a heading in capitals above a line of small print."""
     heights = {ln.id: _x_heights(ln) for ln in region.lines}
     medians = [statistics.median(h) for h in heights.values() if len(h) >= MIN_XHEIGHT_SAMPLES]
     block = statistics.median(medians) if medians else None
     sizes = {}
     for ln in region.lines:
         h = heights[ln.id]
+        needed = OWN_SIZE_SAMPLES
+        if len(h) < MIN_XHEIGHT_SAMPLES and block and font_cmds:
+            h, needed = _font_x_heights(ln, font_cmds), OWN_SIZE_CAPITALS
         own = statistics.median(h) if len(h) >= MIN_XHEIGHT_SAMPLES else None
-        if own and (block is None or (len(h) >= OWN_SIZE_SAMPLES and abs(own - block) > OWN_SIZE_CHANGE * block)):
+        if own and (block is None or (len(h) >= needed and abs(own - block) > OWN_SIZE_CHANGE * block)):
             x_height = own
         else:
             x_height = block
@@ -265,6 +277,28 @@ def _line_sizes(region: Region, dpi: float, font_cmds: dict[str, str] | None = N
         size = _bp(x_height, dpi) / XHEIGHT_EM if x_height else _bp(ln.box.h, dpi) * 0.72
         sizes[ln.id] = max(size, 4.0)
     return sizes
+
+
+def _stretch(line: Line, size: float, dpi: float, font_cmds: dict[str, str]) -> float:
+    """How many times as wide as their font has them the letters of a line in capitals are printed: 1 unless they
+    clearly are. A heading in a narrow or wide cut of type is often set in the font of the text."""
+    if any(c.islower() for w in line.words for c in w.text):
+        return 1.0
+    ratios = []
+    for word in line.words:
+        path, _ = _word_fonts(word, font_cmds)
+        if not path or not _one_style(word):
+            continue
+        for g in word.glyphs:
+            text = unicodedata.normalize("NFC", g.text)
+            if g.box.w > 0 and len(text) == 1 and text.isalnum():
+                width = _bearings(path).width((g.variant and alternate(text)) or text)
+                if width and width >= 0.05:
+                    ratios.append(_bp(g.box.w, dpi) / (width * size))
+    if len(ratios) < STRETCH_SAMPLES:
+        return 1.0
+    ratio = statistics.median(ratios)
+    return 1.0 if STRETCHED[0] <= ratio <= STRETCHED[1] else ratio
 
 
 def _word_tex(word: Word, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
@@ -310,6 +344,22 @@ def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, st
     return units
 
 
+def _stretched(word: Word, units: list[tuple[float, str, float | None, str | None]], stretch: float, size: float,
+               dpi: float, font_cmds: dict[str, str]) -> list[tuple[float, str, float | None, str | None]]:
+    """The word's units made so many times as wide, each glyph in the middle of its print."""
+    first, _ = _word_fonts(word, font_cmds)
+    out = []
+    for g, (origin, text, baseline, ink) in zip((g for g in word.glyphs if g.origin is not None), units):
+        char = unicodedata.normalize("NFC", g.text)
+        char = (g.variant and alternate(char)) or char
+        width = _bearings(first).width(char) if len(char) == 1 else None
+        if width:
+            middle = (_bearings(first).left(char) + width / 2) * size * stretch
+            origin = g.box.x + g.box.w / 2 - middle * dpi / 72
+        out.append((origin, f"\\scalebox{{{stretch:.3f}}}[1]{{{text}}}", baseline, ink))
+    return out
+
+
 def _actual_text(text: str) -> str:
     return "FEFF" + text.encode("utf-16-be").hex().upper()
 
@@ -349,8 +399,11 @@ def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles
     base_y = base.y_at(line.box.x) if base else line.box.bottom
     y = _bp(page.height - base_y, dpi)
     parts, x, cursor, past = [], None, words[0].box.x, 0.0
+    stretch = _stretch(line, size, dpi, font_cmds)
     for n, word in enumerate(words):
         units = _placed_units(word, font_cmds)
+        if units and stretch != 1.0:
+            units = _stretched(word, units, stretch, size, dpi, font_cmds)
         rise = _bp(base_y - base.y_at(word.box.x + word.box.w / 2), dpi) if base else 0.0
         if units:  # each letter where its print stands
             if x is None:
