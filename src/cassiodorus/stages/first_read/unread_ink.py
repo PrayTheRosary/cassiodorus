@@ -16,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from cassiodorus.shared.model import TEXT_REGIONS, Box, Page, Region
+from cassiodorus.shared.model import TEXT_REGIONS, Box, Page, Region, Word
 from cassiodorus.shared.model.ink_claims import draw_rules, compute_rule_edge_px, find_area_shown_by_images
 
 MAX_LETTER_GAP_LINE_HEIGHTS = 0.35  # line heights between two letters of a word, at most...
@@ -25,6 +25,7 @@ MIN_COLUMN_INK_PX = 2  # ink pixels of a column that make it a letter's; a singl
 MAX_LETTERS_WIDTH_RATIO = 1.8  # times the width that so many letters usually have, at most
 MAX_LETTER_HEIGHT_LINE_HEIGHTS = 1.3  # of a piece of decoration that may be a letter: times its line's height, or usual
 MIN_LETTER_INK_SQUARE_LINE_HEIGHTS = 0.02  # ink of a full stop, at least, in squares of the usual line height
+MIN_WORD_CONFIDENCE, MIN_LETTERS_OF_WORD = 0.8, 2  # of a word that the decoration in it belongs to
 LAYER_EDGE_PX = 2  # pixels around ink that a layer shows with it
 DECORATION_ID_SUFFIX = "-decoration"  # of the region with a page's decoration
 
@@ -82,6 +83,18 @@ class LooseInk:
         if span is None or span[1] - span[0] < min_width:
             return None
         return span, np.flatnonzero(is_letter & (x >= span[0]) & (x + w <= span[1])).tolist()
+
+    def claim_letters_of_words(self, words: list[Word]) -> None:
+        """Takes the pieces of decoration that lie in a word for its letters: the first reader missed them, and the
+        second one's letters have their places."""
+        x, y, w, h = self._decoration_stats[:, :4].T
+        for word in words:
+            if word.confidence < MIN_WORD_CONFIDENCE or sum(c.isalpha() for c in word.text) < MIN_LETTERS_OF_WORD:
+                continue
+            box = word.box
+            is_inside = ((x >= box.x - 1) & (y >= box.y - 1) & (x + w <= box.right + 1) & (y + h <= box.bottom + 1))
+            is_inside[:1] = False  # the paper
+            self.letters_in_decoration.update(np.flatnonzero(is_inside).tolist())
 
     def draw_decoration(self, piece_idxs: list[int]) -> np.ndarray:
         """Where on the page these pieces of its decoration have ink."""

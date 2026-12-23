@@ -132,13 +132,22 @@ class SecondReadingTest(unittest.TestCase):
         self.assertEqual((xs[0], len(taken)), (258, 4))
         self.assertEqual(fit("hodierna")[1], set())
 
+    def test_decoration_inside_a_word_is_its_letters(self):
+        decoration = np.zeros((100, 300), bool)
+        decoration[20:40, 100:110] = decoration[20:40, 130:138] = True  # in the word
+        decoration[20:60, 118:124] = decoration[20:40, 160:170] = True  # a stem that hangs from it, a leaf after it
+        for text, confidence, count in (("cedente", 0.95, 2), ("cedente", 0.5, 0), ("c", 0.95, 0)):
+            loose = LooseInk(np.zeros_like(decoration), [], decoration, 20)
+            loose.claim_letters_of_words([Word(text, Box(95, 18, 60, 24), confidence)])
+            self.assertEqual(len(loose.letters_in_decoration), count, (text, confidence))
+
     def test_letters_found_among_the_decoration_leave_its_image(self):
         with tempfile.TemporaryDirectory() as folder:
             layer = np.zeros((50, 200, 4), np.uint8)
             layer[10:30, 20:40] = layer[10:30, 100:119] = layer[10:50, 119:130] = (0, 0, 0, 255)
             cv2.imwrite(f"{folder}/layer.png", layer)
             decoration = np.zeros((100, 300), bool)
-            # its ink, of which the image shows a pixel more: two letters, and a stem of the vine that all but touches one
+            # its ink, of which the image shows a pixel more: two letters, and a stem of the vine that nearly touches one
             decoration[21:39, 71:89] = decoration[21:39, 151:168] = decoration[21:60, 169:179] = True
             loose = LooseInk(np.zeros_like(decoration), [], decoration, 20)
             span, piece_idxs = loose.find_decoration_beside(Box(180, 20, 50, 20), 180, True, 20, 20, True, 10)
@@ -298,6 +307,21 @@ class ReadAgainTest(unittest.TestCase):
                                  Workspace(Path(folder)), 1)
             shown = cv2.imread(f"{folder}/layer.png", cv2.IMREAD_UNCHANGED)[..., 3] > 0
         self.assertEqual(book.pages[0].regions[0].lines[0].words[0].box.x, 258)
+        self.assertEqual((int(shown[:150].sum()), int(shown[150:].sum())), (0, 10000))
+
+    def test_letters_that_both_have_leave_the_decoration(self):
+        line = _line(("hodierna", 300))
+        with tempfile.TemporaryDirectory() as folder:
+            bilevel, layer = np.full((400, 500), 255, np.uint8), np.zeros((400, 500, 4), np.uint8)
+            bilevel[102:120, 300:308], layer[102:120, 300:308] = 0, (0, 0, 0, 255)
+            bilevel[200:300, 50:150], layer[200:300, 50:150] = 0, (0, 0, 0, 255)
+            cv2.imwrite(f"{folder}/bilevel.png", bilevel)
+            cv2.imwrite(f"{folder}/layer.png", layer)
+            regions = [Region("r", RegionType.TEXT, line.box, lines=[line]),
+                       Region("p0-decoration", RegionType.FIGURE, Box(0, 0, 500, 400), fallback_image="layer.png")]
+            page = Page(0, 500, 400, 300.0, PageImages("", "", "bilevel.png"), regions=regions)
+            read_again(Book("b", "b", "b", pages=[page]), Reader({line.id: "hodierna"}), Workspace(Path(folder)), 1)
+            shown = cv2.imread(f"{folder}/layer.png", cv2.IMREAD_UNCHANGED)[..., 3] > 0
         self.assertEqual((int(shown[:150].sum()), int(shown[150:].sum())), (0, 10000))
 
     def test_words_of_the_line_beside_are_not_read_twice(self):

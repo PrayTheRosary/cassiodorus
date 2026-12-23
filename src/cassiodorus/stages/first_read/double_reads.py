@@ -12,7 +12,7 @@ from dataclasses import replace
 
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Flag, Line, Page, Region, Word, find_enclosing_box
 
-MIN_SHARED_WIDTH_SHARE = 0.5  # share of the narrower word's width that lies in the other, for them to be at one place...
+MIN_SHARED_WIDTH_SHARE = 0.5  # share of the narrower word's width in the other, for them to be at one place...
 MAX_ROW_OFFSET_SHARE = 0.35  # ...and share of the lower one's height between their middles, at most
 MIN_ALIKE_LETTER_SHARE = 0.6  # share of letters that two reads of one word have in common
 

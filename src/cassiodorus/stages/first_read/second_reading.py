@@ -271,6 +271,8 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, t
         region, _ = label_from_text(replace(region, lines=new_lines))
         new_regions.append(region)
     if loose is not None:
+        loose.claim_letters_of_words([w for r in new_regions if r.type in TEXT_REGIONS and r.fallback_image is None
+                                      for ln in r.lines for w in ln.words])
         for region in filter(is_decoration, page.regions):
             loose.clear_letters_from(region, workspace.root)
     return replace(page, regions=new_regions), len(lines), changed_count, other_count

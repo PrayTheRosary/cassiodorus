@@ -50,7 +50,8 @@ class MisreadTest(unittest.TestCase):
             if pieces:
                 self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
                                  [("ctionem", 180, 290), ("meam", 300, 362)])
-        words, line = _printed(("meam", 300), ("quoniam", 372)), _line(("meam", 300, 62, 0.95), ("quoniam", 372, 110, 0.9))
+        words = _printed(("meam", 300), ("quoniam", 372))
+        line = _line(("meam", 300, 62, 0.95), ("quoniam", 372, 110, 0.9))
         loose = LooseInk(words, [w.box for w in line.words], _printed(("c", 280)), LH)
         text = "ctio meam quoniam"
         self.assertIsNotNone(reread_line(line, text, [0.98] * len(text), (), loose, LH))
