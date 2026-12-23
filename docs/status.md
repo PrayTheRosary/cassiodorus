@@ -42,6 +42,11 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   Sicilian dictionary (Traina) by 394: fête drops some of its accents and misreads the sign ‖ between its senses. On 40
   pages of the Missale 999 of 3,825 lines changed, and ǽ is read for the first time. Open: ℣ and ℟ are read as V. and
   W. by both readers; Vietnamese is left to Tesseract; Greek and Cyrillic have not been tried.
+  Since then fête also reads the blocks that Tesseract was too unsure of (`recognize/alone.py`), such as page numbers and
+  short headings, which stayed pictures: dev core with Pataky 0.668% → 0.657% (runs `tab2-dev`, `cols-dev`; 182 errors
+  fewer on 12 pages, 27 more on 7, most of these for print that is read right but is not in the gold's text). Two
+  mistakes found on the way: words of the line beside were not recognized as such when they had accents, and the first
+  words of a line, read as a block of their own, stood there twice.
 - **Models release** `models-v1` is published on GitHub; a fresh clone sets up `models/` with
   `cassiodorus fetch-models`.
 - **Architecture review (2026-12-21)**, commits 086a7a2908 and 729671fbf9: whole-book stage 4, exact cache

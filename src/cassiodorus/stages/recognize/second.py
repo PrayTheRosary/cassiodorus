@@ -11,6 +11,8 @@ line than it was asked for, or goes on past the line's end. So:
 
 Other words that the second reader left out go, and their print is held by no word: leftovers.py, which runs next, reads
 it again or keeps it as an image.
+
+Blocks that the first reader was too unsure of are asked for too: alone.py says which of them are text.
 """
 
 from __future__ import annotations
@@ -19,12 +21,18 @@ import difflib
 import logging
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from types import MappingProxyType
+
+import cv2
 
 from cassiodorus.shared.core.pages import map_pages
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Flag, Glyph, Line, Page, Region, Word, enclosing
+from cassiodorus.shared.model.measure import book_line_height, page_line_height
 from cassiodorus.shared.text.scripts import graphemes
+from .alone import is_unread, lines_to_ask, read_alone
 from .boundaries import label_from_text
 
 log = logging.getLogger(__name__)
@@ -143,7 +151,8 @@ def _fitted(line: Line, letters: list[str], sure: list[float]) -> list[_Letter |
 
 
 def _bare(word: str) -> str:
-    return "".join(c for c in word.casefold() if c.isalnum())
+    """The word's letters and figures alone, whichever way its accents are coded: one reader writes "ź" as two."""
+    return "".join(c for c in unicodedata.normalize("NFC", word.casefold()) if c.isalnum())
 
 
 def within_entry(text: str, confidences: list[float], own: list[str]) -> tuple[str, list[float]]:
@@ -159,7 +168,7 @@ def within_entry(text: str, confidences: list[float], own: list[str]) -> tuple[s
 
 
 def _backwards(words: list[str]) -> list[str]:
-    return [w[::-1] for w in reversed(words)]
+    return ["".join(reversed(graphemes(w))) for w in reversed(words)]
 
 
 def _same(a: str, b: str, nearly: bool) -> bool:
@@ -195,7 +204,7 @@ def without_neighbours(text: str, confidences: list[float], own: list[str], left
     after = max((_shared(text.split(), own, words, n == 0) for n, words in enumerate(right)), default=0)
     for _ in range(after):
         text = text.rstrip().rsplit(None, 1)[0]
-    before = max((_shared(*(_backwards(w) for w in (text.split(), own, words)), n == 0) for n, words in enumerate(left)),
+    before = max((_shared(*map(_backwards, (text.split(), own, words)), n == 0) for n, words in enumerate(left)),
                  default=0)
     for _ in range(before):
         rest = text.lstrip().split(None, 1)[1]
@@ -290,16 +299,20 @@ def second_reading(line: Line, text: str, confidences: list[float]) -> Line | No
     return replace(line, words=[w for _, w in sorted(out, key=lambda o: o[0])])
 
 
-def _read_page(page: Page, reader, languages: list[str], workspace: Workspace,
-               threads: int) -> tuple[Page, int, int, int]:
+def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, threads: int,
+               doubtful: Mapping[str, Region], line_height: float) -> tuple[Page, int, int, int]:
     """The page read a second time; how many lines were asked for, how many read otherwise, and how many as another
-    line."""
+    line. doubtful: what the first reader read of blocks that the page keeps as images."""
     regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.lines
                and (r.script is None or r.script in SCRIPTS)]
     lines = [ln for r in regions for ln in r.lines if ln.words and not ln.turned]
-    if not lines:
+    unread = {r.id: lines_to_ask(r, doubtful.get(r.id), line_height) for r in page.regions
+              if is_unread(r) and (r.script is None or r.script in SCRIPTS)}
+    more = [ln for asked in unread.values() for ln in asked]
+    if not lines and not more:
         return page, 0, 0, 0
-    raw = reader.read_lines(page, lines, languages, workspace, threads)
+    raw = reader.read_lines(page, lines + more, languages, workspace, threads)
+    image = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE) if more else None
 
     fraktur = {ln.id for r in regions if r.script == "Latf" for ln in r.lines}
     raw = {i: (DOUBLE_HYPHEN.sub("-", text) if i in fraktur else text, sure) for i, (text, sure) in raw.items()}
@@ -310,11 +323,14 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace,
             return []
         return [[w for ln in row for w in ln.text.split()], raw.get(row[nearest].id, ("",))[0].split()]
 
+    alone = {r.id: read_alone(r, doubtful.get(r.id), unread[r.id], raw, image < 128, line_height, second_reading)
+             for r in page.regions if r.id in unread} if more else {}
     entries = {ln.id for r in regions if r.table is not None for ln in r.lines}
+    around = lines + [ln for r in alone.values() if r is not None for ln in r.lines]
     texts = {}
     for line in lines:
         if line.id in raw:
-            left, right = _beside(line, lines)
+            left, right = _beside(line, around)
             own = line.text.split()
             texts[line.id] = without_neighbours(*raw[line.id], own, words(left, -1), words(right, 0))
             if line.id in entries:
@@ -324,7 +340,8 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace,
     out: list[Region] = []
     for region in page.regions:
         if id(region) not in mine:
-            out.append(region)
+            known = alone.get(region.id)
+            out.append(label_from_text(known)[0] if known else region)
             continue
         new = []
         for line in region.lines:
@@ -338,9 +355,11 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace,
     return replace(page, regions=out), len(lines), changed, other
 
 
-def read_again(book: Book, reader, workspace: Workspace, workers: int) -> tuple[Book, list[Flag]]:
+def read_again(book: Book, reader, workspace: Workspace, workers: int,
+               doubtful: Mapping[str, Region] = MappingProxyType({})) -> tuple[Book, list[Flag]]:
     """The book's lines read by a second reader, page after page: it uses all workers for one page. Pages it fails on
-    stay as they were."""
+    stay as they were. doubtful: what the first reader read, too unsure, of blocks kept as images, by region id."""
+    height = book_line_height(book)
     failed: list[Flag] = []
     in_a_row = 0
 
@@ -348,7 +367,8 @@ def read_again(book: Book, reader, workspace: Workspace, workers: int) -> tuple[
         nonlocal in_a_row
         if in_a_row < TRIES:
             try:
-                got = _read_page(page, reader, book.languages, workspace, workers)
+                got = _read_page(page, reader, book.languages, workspace, workers, doubtful,
+                                 page_line_height(page, height))
                 in_a_row = 0
                 return got
             except (RuntimeError, OSError, ValueError) as error:

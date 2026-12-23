@@ -339,11 +339,18 @@ the line. So, after the decoration is out of the text:
 
 - its text is taken when it has 0.7 of its letters in common with Tesseract's; else the line stays as it was;
 - words it adds at a line's end that are the words of the lines beside it go: in a table of contents the page numbers
-  are often lines of their own, and would stand there twice;
+  are often lines of their own, and would stand there twice. The two readers code accents differently (fête writes "ź"
+  as a letter and a sign), so words are compared in one coding;
 - in Fraktur its "=" after a letter is the hyphen, which is printed as two strokes;
 - its letters are fitted to Tesseract's: the same letter keeps its box, letters read for others share theirs, and a
   letter Tesseract lost gets the free space beside its neighbours, or a share of theirs. Stage 4 cuts letters anew from
   the ink, so these places need only be near;
+- blocks that Tesseract was too unsure of, and that would be kept as images, are asked for too (`alone.py`): page
+  numbers between dashes, headings in capitals, short running titles. fête tells print from dirt: a block it reads with
+  a mean confidence of 0.9 is text (0.95 for a single letter), and its words are placed by the widest gaps in the ink. On
+  dev that is 62 of 179 such blocks, and all but two say what is printed; ornaments and the edges of leaves stay below
+  0.8. A strip that cuts through the letters of another block stays an image. The line beside such a block gives up the
+  words that are now the block's;
 - a word that fête left out stays when it stands two line heights from the rest of its line (the page's number beside a
   running title) and was read with 0.5 confidence. Other words it left out go, and the check for print that nothing
   holds, which runs next, reads their ink again or keeps it.

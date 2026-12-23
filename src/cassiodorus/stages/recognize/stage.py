@@ -21,6 +21,7 @@ from cassiodorus.shared.engines.base import for_book
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Flag, Page, Region, RegionType
 from cassiodorus.shared.model.measure import book_line_height
 from cassiodorus.shared.text.scripts import Support, script_info
+from .alone import is_unread
 from .boundaries import label_from_text, misread_scripts, reread_words, with_words
 from .decorate import decorate_page, decoration_flags
 from .doubtful import LEAST, settle
@@ -141,13 +142,20 @@ def _tables(book: Book, router: Router, env: RunEnv, doubtful: dict[str, Region]
     return replace(book, pages=[page for page, _ in done]), table_flags([n for _, n in done])
 
 
-def _second_reading(book: Book, env: RunEnv) -> tuple[Book, list[Flag]]:
+def _second_reading(book: Book, env: RunEnv, doubtful: dict[str, Region],
+                    flags: list[Flag]) -> tuple[Book, list[Flag]]:
+    """The book read again, blocks kept as images too; the flags say which of those are text now."""
     reader = env.tools.second_reader
     if reader is None or not reader.reads(book.languages):
-        return book, []
+        return book, flags
     if not reader.available():
-        return book, [Flag(-1, f"no second reading: {reader.name} is not installed; the text is Tesseract's alone")]
-    return read_again(book, reader, env.workspace, env.workers)
+        return book, [*flags, Flag(-1, f"no second reading: {reader.name} is not installed; the text is Tesseract's "
+                                       "alone")]
+    images = {r.id for page in book.pages for r in page.regions if is_unread(r)}
+    book, more = read_again(book, reader, env.workspace, env.workers, doubtful)
+    kept = {r.id: r.confidence for page in book.pages for r in page.regions if r.id in images and not is_unread(r)}
+    return book, [replace(f, reason=f"read by the second reader alone ({kept[f.region_id]:.2f}): kept as text")
+                  if f.region_id in kept else f for f in flags] + more
 
 
 def _claim(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
@@ -177,8 +185,7 @@ def read_text(book: Book, env: RunEnv) -> Book:
         if env.tools.settings.get("recognize.tables", "1") == "1":  # they need the page's rules
             book, more = _tables(book, router, env, doubtful)
             flags += more
-    book, more = _second_reading(book, env)
-    flags += more
+    book, flags = _second_reading(book, env, doubtful, flags)
     if env.tools.settings.get("recognize.leftovers", "1") == "1":
         book, more = _claim(book, router, env)
         flags += more

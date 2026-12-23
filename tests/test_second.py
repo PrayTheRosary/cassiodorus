@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -128,6 +129,14 @@ class NeighbourTest(unittest.TestCase):
         self.assertEqual(self._kept("No to jedź już, jedź — rzekł, ażebyś mi tylko", "rzeki, ażebysš mi tylko",
                                     left="No to jedź już, jedźr"), "— rzekł, ażebyś mi tylko")
         self.assertEqual(self._kept("from 8 to 88", "from 8", right="87"), "from 8 to 88")
+
+    def test_accents_coded_as_signs_of_their_own(self):
+        """The second reader writes "ź" as z and an accent, the first one as one letter."""
+        said = unicodedata.normalize("NFD", "to jedź już, jedź — rzekł, — ażebyś")
+        self.assertEqual(self._kept(said, "— rzeki, — ażebys", left="— to jedź już, jedź"),
+                         unicodedata.normalize("NFD", "— rzekł, — ażebyś"))
+        self.assertEqual(self._kept(said, "to jedź już, jedź", right="— rzekł, — ażebyś"),
+                         unicodedata.normalize("NFD", "to jedź już, jedź —"))
 
     def test_words_that_only_the_neighbours_second_reading_nearly_has_stay(self):
         text = "from the belly side. 1/2 nat. size. After Versluys and"
