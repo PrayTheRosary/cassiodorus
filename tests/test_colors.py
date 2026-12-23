@@ -109,8 +109,7 @@ class InkTest(unittest.TestCase):
         book = self._find([[[BLACK] * 4, [RED] * 5, [RED] + [BLACK] * 3]] * 8)
         tex = book_to_latex(book, self.root)
         self.assertIn("\\definecolor{ink1}{RGB}", tex)
-        self.assertIn("\\textcolor{ink1}{lllll}", tex)
-        self.assertIn("\\textcolor{ink1}{l}", tex)
+        self.assertIn("\\textcolor{ink1}{lllll l}lll", tex)
         alto = page_to_alto(book, book.pages[0]).getroot()
         styles = {s.get("ID"): s.get("FONTCOLOR") for s in alto.iter(f"{{{NS}}}TextStyle")}
         self.assertEqual(styles["ink1"], "%02X%02X%02X" % book.inks[1].rgb)

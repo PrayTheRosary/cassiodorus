@@ -16,8 +16,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Baseline, Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
                                       Word, ink_baseline)
 from cassiodorus.stages.typography import fontfile, fonts, shapes
-from cassiodorus.stages.emit import latex_page
-from cassiodorus.stages.emit.latex_page import _placed_units, _placed_word_tex, _set_text
+from cassiodorus.stages.emit import words
 from cassiodorus.stages.typography.fontfile import _Spacing, _write_font
 from cassiodorus.stages.typography.outlines import _glyph_bitmap, _parse_svg_paths, _trace
 from cassiodorus.stages.typography.setting import _advance, set_origins
@@ -151,7 +150,7 @@ class _Letters:
 
 
 class OriginTest(unittest.TestCase):
-    """Stage 4 writes each letter's origin; stage 7 sets each letter there."""
+    """Stage 4 writes where each letter begins: its origin."""
 
     def setUp(self):
         self.shapes = {"o": ring("o", 90), "n": ring("n", 80)}
@@ -272,31 +271,13 @@ class OriginTest(unittest.TestCase):
         set_origins([alone], self.shapes, self.spacing)
         self.assertAlmostEqual(alone[0].glyphs[0].origin, 100.0, delta=0.01)
 
-    def test_emit_sets_each_letter_at_its_origin(self):
-        glyphs = [Glyph("c", Box(0, 0, 1, 1), origin=10.0, baseline=50.0),
-                  Glyph("h", Box(0, 0, 1, 1)),  # ch: one ligature
-                  Glyph("e", Box(0, 0, 1, 1), origin=82.0, baseline=49.0)]
-        word = Word("che", Box(0, 0, 100, 30), glyphs=glyphs, style_id="s0")
-        cmds = {"s0": "\\cefontA", "@\\cefontA": "/fonts/s0.otf"}
-        with patch.object(latex_page, "_bearings", lambda path: _Letters("che")):
-            units = _placed_units(word, cmds)
-        self.assertEqual(units, [(10.0, "ch", 50.0, None), (82.0, "e", 49.0, None)])
-        tex = _placed_word_tex(word, units, 72.0, cmds, {}, space=False, rises=[0.0, 1.0])  # 72 dpi: px = bp
-        self.assertIn("\\rlap{ch}\\kern72.00bp\\rlap{\\raisebox{1.00bp}{e}}", tex)
-        spaced = _placed_word_tex(word, units, 72.0, cmds, {}, space=True)
-        self.assertIn("\\rlap{e\\char32 }", spaced)  # a space of its own for the PDF's text
-
     def test_a_letter_the_font_lacks_is_set_in_the_fallback_font(self):
         cmds = {"s0": "\\cefontA", "@\\cefontA": "s0.otf", "!\\cefontA": "\\cefallback"}
-        with patch.object(latex_page, "_bearings", lambda path: _Letters("abc\u00e9")):
-            self.assertEqual(_set_text("ab\u0111\u0111c", "\\cefontA", cmds), "ab{\\cefallback \u0111\u0111}c")
-            self.assertEqual(_set_text("e\u0301a", "\\cefontA", cmds), "e\u0301a")  # the font has the accented letter
-            self.assertEqual(_set_text("ax\u0301", "\\cefontA", cmds), "a{\\cefallback x\u0301}")  # with its accent
-        self.assertEqual(_set_text("\u0111&", "", cmds), "\u0111\\&")  # no rebuilt font: all is FreeSerif
-
-    def test_emit_sets_unmeasured_words_whole(self):
-        word = Word("che", Box(0, 0, 100, 30), glyphs=[Glyph(c, Box(0, 0, 1, 1)) for c in "che"], style_id="s0")
-        self.assertIsNone(_placed_units(word, {"s0": "\\cefontA", "@\\cefontA": "/fonts/s0.otf"}))
+        with patch.object(words, "metrics", lambda path: _Letters("abc\u00e9")):
+            self.assertEqual(words.set_text("ab\u0111\u0111c", "\\cefontA", cmds), "ab{\\cefallback \u0111\u0111}c")
+            self.assertEqual(words.set_text("e\u0301a", "\\cefontA", cmds), "e\u0301a")  # the font has the accented letter
+            self.assertEqual(words.set_text("ax\u0301", "\\cefontA", cmds), "a{\\cefallback x\u0301}")  # with its accent
+        self.assertEqual(words.set_text("\u0111&", "", cmds), "\u0111\\&")  # no rebuilt font: all is FreeSerif
 
 
 class BorrowTest(unittest.TestCase):
