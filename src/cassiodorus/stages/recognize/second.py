@@ -379,7 +379,7 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, t
         if loose is None:
             return None
         others = [t for o in around if o is not line for t in (o.text, raw.get(o.id, ("",))[0])]
-        return reread(line, *whole[line.id], others, image < 128, loose, line_height)
+        return reread(line, *whole[line.id], others, loose, line_height)
 
     changed = other = 0
     mine = {id(r) for r in regions}

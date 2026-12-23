@@ -49,8 +49,7 @@ def _is_anothers(text: str, others: Iterable[str]) -> bool:
     return len(said) >= LONG and any(_alike(said, _bare(other)) >= ALIKE for other in others)
 
 
-def _print_of(line: Line, wide: float, ink: np.ndarray, loose: LooseInk, line_height: float
-              ) -> tuple[Box, np.ndarray] | None:
+def _print_of(line: Line, wide: float, loose: LooseInk, line_height: float) -> tuple[Box, np.ndarray] | None:
     """Where the line's print stands, and its ink alone: in the first reading's words, and loose ink beside them when
     they are less wide than the text needs."""
     boxes = [w.box for w in line.words if w.box.h <= ONE_ROW * line_height]
@@ -64,27 +63,28 @@ def _print_of(line: Line, wide: float, ink: np.ndarray, loose: LooseInk, line_he
                                                   True)):
             own = own.union(Box(more[0], own.y, more[1] - more[0], own.h))
     x, y = max(own.x, 0), max(own.y, 0)
-    own = Box(x, y, min(own.right, ink.shape[1]) - x, min(own.bottom, ink.shape[0]) - y)
+    own = Box(x, y, min(own.right, loose.ink.shape[1]) - x, min(own.bottom, loose.ink.shape[0]) - y)
     if own.w <= 0 or not 0 < own.h <= ONE_ROW * line_height:
         return None
-    mine = np.zeros_like(ink)
+    mine = np.zeros_like(loose.ink)
     for b in boxes:
         mine[max(b.y, 0):b.bottom, max(b.x, 0):b.right] = True
     area = np.s_[own.y:own.bottom, own.x:own.right]
-    page = np.zeros_like(ink)
-    page[area] = loose.free[area] | (mine & ink)[area]
+    page = np.zeros_like(loose.ink)
+    page[area] = loose.free[area] | (mine[area] & loose.ink[area])
     return own, page
 
 
-def reread(line: Line, text: str, confidences: list[float], others: Iterable[str], ink: np.ndarray, loose: LooseInk,
+def reread(line: Line, text: str, confidences: list[float], others: Iterable[str], loose: LooseInk,
            line_height: float) -> Line | None:
     """The line with the second reader's text where it is the better reading of the same print, else None. others: what
-    both readers say of the page's other lines; loose: the ink that no letter of the first reading holds."""
+    both readers say of the page's other lines; loose: the page's print, and which of it no letter of the first reading
+    holds."""
     if (not is_sure([(text, confidences)]) or sum(confidences) < SURE * len(confidences)
             or not _keeps_what_was_sure(line, text) or _is_anothers(text, others)):
         return None
     letter = LETTER * line_height
-    found = _print_of(line, usual_width(text) * letter, ink, loose, line_height)
+    found = _print_of(line, usual_width(text) * letter, loose, line_height)
     if found is None:
         return None
     own, page = found

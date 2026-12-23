@@ -21,10 +21,10 @@ WIDEST = 1.8  # times the width that so many letters usually have, at most
 
 
 class LooseInk:
-    """A page's ink without that in the given boxes."""
+    """A page's print, and that part of it which is not in the given boxes."""
 
     def __init__(self, ink: np.ndarray, held: list[Box]):
-        self.free = ink.copy()
+        self.ink, self.free = ink, ink.copy()
         for b in held:
             self.free[max(b.y, 0):max(b.bottom, 0), max(b.x, 0):max(b.right, 0)] = False
 

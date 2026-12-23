@@ -349,7 +349,7 @@ the line. So, after the decoration is out of the text:
 - its text is taken when it has 0.7 of its letters in common with Tesseract's. Else either fête read another line, or
   Tesseract's reading is useless ("Festa =" for "Festa Januarii.", "xwv" for "xiv"). It is the second when fête is sure
   (0.95), its text has every word of 4 letters or more that Tesseract was sure of, no other line of the page says the
-  same, and it is about as long as the ink there (`misread.py`). On 77 pages of the Missale that is 72 of 243 such
+  same, and it is about as long as the ink there (`misread.py`). On 77 pages of the Missale that is 80 of 243 such
   lines, most of them figures in the calendar's tables; the others stay as they were;
 - words it adds at a line's end that are the words of the lines beside it go: in a table of contents the page numbers
   are often lines of their own, and would stand there twice. The two readers code accents differently (fête writes "ź"
