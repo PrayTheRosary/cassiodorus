@@ -1,0 +1,145 @@
+"""The sizes of type a book is set in, and its headings' founts of capitals."""
+
+from __future__ import annotations
+
+import unittest
+
+import numpy as np
+
+from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.stages.font_loop.type_sizes import find_sizes, set_capitals, set_sizes, measure_small_height
+
+RISE = 1.5  # a capital's height in x-heights
+
+
+def line(name: str, text: str, height: float, y: int, rng: np.random.Generator, wide: float = 0.7) -> Line:
+    """A line whose letters are drawn at an x-height and measured in whole pixels, a little unevenly."""
+    words, x = [], 100
+    for part in text.split():
+        glyphs = []
+        for c in part:
+            tall = height * (RISE if c.isupper() or c in "bdfhklt" else 1.0)
+            h = max(round(tall + rng.normal(0, 0.3)), 1)
+            w = max(round(tall * wide), 1)
+            glyphs.append(Glyph(c, Box(x, y - h, w, h)))
+            x += w + 3
+        words.append(Word(part, Box(glyphs[0].box.x, y - 40, x - glyphs[0].box.x, 50), glyphs=glyphs))
+        x += 12
+    return Line(name, Box(100, y - 40, x - 100, 50), words)
+
+
+def book(pages: list[list[list[Line]]]) -> Book:
+    out = []
+    for n, blocks in enumerate(pages):
+        regions = [Region(f"p{n}-r{k}", RegionType.TEXT, Box(0, 0, 1000, 1000), lines)
+                   for k, lines in enumerate(blocks)]
+        out.append(Page(n, 1800, 2600, 300.0, PageImages("m.png"), regions=regions))
+    return Book("b", "", "", pages=out)
+
+
+class SizesTest(unittest.TestCase):
+    def setUp(self):
+        self.rng = np.random.default_rng(2)
+
+    def block(self, name: str, height: float, count: int,
+              text: str = "nos omnes amamus Dominum benedicimus") -> list[Line]:
+        return [line(f"{name}-{i}", text, height, 100 + 50 * i, self.rng) for i in range(count)]
+
+    def test_text_and_small_print(self):
+        one = book([[self.block(f"a{n}", 23.6, 30), self.block(f"b{n}", 14.0, 20)] for n in range(6)])
+        sizes, of = set_sizes(one)
+        self.assertEqual([round(s.height) for s in sizes], [24, 14])
+        for page in one.pages:
+            for region, size in zip(page.regions, (0, 1)):
+                self.assertEqual({of[id(ln)] for ln in region.lines}, {size})
+                self.assertEqual(len({ln.x_height for ln in region.lines}), 1)  # one height for the size on a page
+                self.assertAlmostEqual(region.lines[0].x_height, (23.6, 14.0)[size], delta=0.25)
+
+    def test_scans_of_different_scale_are_one_size(self):
+        measured = [(float(h), 40) for h in np.random.default_rng(1).normal(27.5, 1.6, 900)]
+        self.assertEqual(len(find_sizes(measured)), 1)
+        self.assertEqual(find_sizes([]), [])
+
+    def test_boxes_as_high_as_the_line_tell_nothing(self):
+        odd = line("odd", "nos Dominum benedicimus", 23.6, 100, self.rng)
+        for word in odd.words:
+            for g in word.glyphs:
+                g.box = Box(g.box.x, 60, g.box.w, 48)
+        self.assertEqual(measure_small_height(odd), (0.0, 0))
+        short = line("short", "tui.", 14.0, 200, self.rng)
+        one = book([[self.block("a", 23.6, 200), [*self.block("b", 14.0, 120), odd, short]]])
+        _, of = set_sizes(one)
+        self.assertEqual((of[id(odd)], of[id(short)]), (1, 1))
+        self.assertAlmostEqual(odd.x_height, 14.0, delta=0.3)
+
+    def boxed(self, text: str, height: float, as_high: dict[int, float], y: int = 5000) -> Line:
+        """A line some of whose letters have a box as high as another letter's."""
+        out = line(text, text, height, y, self.rng)
+        glyphs = [g for w in out.words for g in w.glyphs]
+        for i, h in {**{i: 1.4 for i, g in enumerate(glyphs) if g.text == "i"}, **as_high}.items():
+            glyphs[i].box = Box(glyphs[i].box.x, y - round(h * height), glyphs[i].box.w, round(h * height))
+        return out
+
+    def test_small_letters_with_the_box_of_a_higher_one_do_not_make_their_line_large(self):
+        """The Missale's text is 23.4 pixels high and the type of its Canon 36.7: as high as an accented letter."""
+        accented = self.boxed("sp\u00edcias.", 23.4, {1: 1.5, 2: 1.5, 3: 1.5, 5: 1.4, 6: 1.5, 7: 1.0})
+        whole = self.boxed("cumque", 23.4, {i: 1.6 for i in range(6)})
+        uneven = self.boxed("tuo, dona", 23.4, {0: 2.2, 1: 1.45, 4: 2.2, 6: 1.6})
+        small = self.boxed("Oratio.", 19.1, {1: 1.6})
+        one = book([[self.block("a", 23.4, 200), self.block("b", 36.7, 80), self.block("c", 19.1, 120)],
+                    [[*self.block("d", 23.4, 9), accented, whole, uneven, small]]])
+        sizes, of = set_sizes(one)
+        self.assertEqual([round(s.height) for s in sizes], [23, 19, 37])
+        self.assertEqual([of[id(ln)] for ln in (accented, whole, uneven, small)], [0, 0, 0, 1])
+
+    def test_a_smudged_line_is_of_its_blocks_size_by_its_letters_widths(self):
+        blocks = [self.block("a", 16.5, 90), self.block("b", 19.7, 90)]
+        smudged, real = self.block("s", 16.5, 1)[0], self.block("r", 19.7, 1)[0]
+        for word in smudged.words:
+            for g in word.glyphs:
+                g.box = Box(g.box.x, g.box.y - 3, g.box.w, g.box.h + 3)
+        blocks[0] += [smudged, real]
+        one = book([blocks])
+        sizes, of = set_sizes(one)
+        self.assertEqual(sorted(round(s.height) for s in sizes), [16, 20])
+        self.assertEqual([round(sizes[of[id(ln)]].height) for ln in (smudged, real)], [16, 20])
+        self.assertAlmostEqual(smudged.x_height, 16.5, delta=0.3)
+
+    def test_rows_of_figures_and_two_capitals(self):
+        """They have no small letters: their own height, against the figures and capitals of the text, tells."""
+        rows = [line(f"n{i}", "16. 17. 18.", 14.0, 100 + 50 * i, self.rng) for i in range(3)]
+        rows += [line("AD", "AD", 23.6, 400, self.rng)]
+        for row in rows[:3]:
+            for word in row.words:
+                for g in word.glyphs:
+                    if g.text.isdecimal():
+                        g.box = Box(g.box.x, g.box.y - 6, g.box.w, 20)
+        text = "Nos 1852 Amamus Dominum 30"
+        blocks = [self.block("a", 23.6, 200, text), [*self.block("b", 14.0, 200, text), *rows]]
+        for block, high in zip(blocks, (34, 20)):
+            for ln in block:
+                for word in ln.words:
+                    for g in word.glyphs:
+                        if g.text.isdecimal():
+                            g.box = Box(g.box.x, g.box.bottom - high, g.box.w, high)
+        one = book([blocks])
+        sizes, of = set_sizes(one)
+        self.assertEqual([round(sizes[of[id(ln)]].height) for ln in rows], [14, 14, 14, 24])
+
+    def test_headings_in_capitals(self):
+        text = "Nos Omnes Amamus Dominum Benedicimus Et Servimus"
+        pages = [[self.block(f"a{n}", 23.6, 30, text),
+                  [line(f"own{n}", "DOMINE NOSTER", 23.6, 100, self.rng)],
+                  [line(f"narrow{n}", "EADEM DIE", 30.0, 200, self.rng, wide=0.4)],
+                  [line(f"wide{n}", "SANCTE DOMINE", 30.0, 300, self.rng)]] for n in range(12)]
+        one = book(pages)
+        sizes, of = set_sizes(one)
+        founts = set_capitals(one, sizes, of)
+        kinds = [{founts.get(id(ln)) for page in one.pages for ln in page.regions[k].lines} for k in (1, 2, 3)]
+        self.assertEqual(kinds[0], {None})  # the text's own capitals
+        self.assertEqual((len(kinds[1]), len(kinds[2]), kinds[1] & kinds[2]), (1, 1, set()))
+        self.assertAlmostEqual(one.pages[0].regions[2].lines[0].x_height, 30.0, delta=0.6)
+
+
+if __name__ == "__main__":
+    unittest.main()

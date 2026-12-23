@@ -42,7 +42,7 @@ Further rules:
 | 3 | First read | regions → words with glyph boxes, confidences and scripts | Tesseract; fête as second reader (Kraken instead, as an option); lexicons from Tesseract's models | working |
 | 4 | Font loop | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | OpenCV, potrace, fontTools | all on by default |
 | 5 | Structure | regions and lines → reading order, side notes, page furniture marked (headers, page numbers, line numbers) | rules in `stages/structure/` | order and furniture only |
-| 6 | Assets | figures and fallback regions → cropped images | OpenCV (`stages/assets/opencv.py`) | working |
+| 6 | Assets | figures and fallback regions → cropped images | OpenCV (`stages/assets/crop_assets.py`) | working |
 | 7 | Emit | document model → ALTO 4, LuaLaTeX, tables as CSV, quality report with the ink check | Python's ElementTree (ALTO), OpenCV (ink check); the `.tex` file needs LuaLaTeX | working; text set in the rebuilt fonts, FreeSerif for letters they lack |
 
 ```
@@ -92,7 +92,7 @@ DIR/
 The code under `src/cassiodorus/` is grouped by folder:
 
 ```
-cli.py, pipeline.py, tools.py   the command line, the stages in order, the tools each stage is given
+cli.py, pipeline.py, toolkit.py   the command line, the stages in order, the tools each stage is given
 shared/                         model (the book), core (runs, cache, settings), text, engines (Tesseract,
                                 Kraken): any stage may use them
 stages/                         one package per stage: ingest, preprocess, layout, first_read,
@@ -105,8 +105,8 @@ Stage packages are not numbered: `pipeline.STAGES` holds the order, and `tests/t
 that the stage packages are listed in that order. Packages import each other by absolute name
 (`from cassiodorus.shared.model import Book`), so each import shows which group it reaches into.
 
-Each stage is a function in its package's `stage.py`, and `pipeline.py` calls them in order, each on
-the previous one's result. The `@stage` decorator (`shared/core/run.py`) handles the rest: the cache, the
+Each stage is a function in its package's `<package>_stage.py`, and `pipeline.py` calls them in order, each on
+the previous one's result. The `@stage` decorator (`shared/core/stage_runner.py`) handles the rest: the cache, the
 `--from`/`--to` range, the network guard, timing and logs. A stage never changes the book it is given;
 it returns a new one, built with `dataclasses.replace`. Its tools keep no state between calls: the book
 probe's decisions travel in the book (`Book.decisions`), and a stage binds the readers to them before
@@ -116,15 +116,15 @@ A stage is skipped when its manifest shows the same input (the previous stage's 
 same key. The key holds the stage's version, the profile's values, the code the stage can run, its tools
 and the settings sections it reads.
 
-- **Code** (`shared/core/fingerprint.py`): the modules of its own package, those its tools come from, and
+- **Code** (`shared/core/code_fingerprint.py`): the modules of its own package, those its tools come from, and
   every module these import. Comments and docstrings do not count. So editing the LaTeX writer reruns
-  stage 7 only, and editing `tools.py`, the command line or the runner reruns nothing by itself.
-- **Tools** (`shared/core/identity.py`): the name and every setting of each tool, and the contents of the
+  stage 7 only, and editing `toolkit.py`, the command line or the runner reruns nothing by itself.
+- **Tools** (`shared/core/tool_identity.py`): the name and every setting of each tool, and the contents of the
   model files it may read, so a model trained again under the same name is read with.
 
 A preprocessing setting reruns stage 1, then the later stages only if the pages came out different.
 A stage package imports only shared packages and earlier stages' packages, and `pipeline.py` and
-`tools.py` never import an offline package; `tests/test_imports.py` keeps it so. A cached stage's output is not loaded, only hashed: a run that resumes at stage 7 of the
+`toolkit.py` never import an offline package; `tests/test_imports.py` keeps it so. A cached stage's output is not loaded, only hashed: a run that resumes at stage 7 of the
 Missale does not read its 684 MB stage-3 book. Tesseract's hOCR is cached per page image, model
 and page-segmentation mode, so a rerun that changes only later stages does not read again; a cached read is
 used only while newer than its page image and its model files. Page
@@ -149,16 +149,16 @@ Profiles (`cassiodorus profiles`) decide which backends may run and how cautious
 `local` is the only profile: no remote backend is approved. Under `local`, every stage runs inside a
 network guard.
 
-Tools are wired into slots by `tools.default_toolkit`. Variants for experiments are passed as
-settings, by section (`--set section.key=value` on `run` and `bench`; `shared/core/settings.py` lists them):
+Tools are wired into slots by `toolkit.build_default_toolkit`. Variants for experiments are passed as
+settings, by section (`--set section.key=value` on `run` and `bench`; `shared/core/run_settings.py` lists them):
 for example `first_read.second_reader=kraken`, `first_read.engine=kraken`, `preprocess.target_letter=28`
 or `tesseract.models=script`. The older flat names (`second_reader=kraken`) still work; unknown names
-are refused. Kraken's worker processes belong to a run: `tools.open_resources()` starts them on first
+are refused. Kraken's worker processes belong to a run: `toolkit.open_resources()` starts them on first
 use and stops them when the run ends.
 
 ## Stage 0: Ingest
 
-`stages/ingest/sources.py` turns the source into one master image per page, at native resolution where
+`stages/ingest/page_sources.py` turns the source into one master image per page, at native resolution where
 possible. pikepdf reads the PDF in process: the page count, and the images each page draws with
 their resolution, from the page's content stream. When a page draws exactly one image (at least 500
 pixels wide), `pdfimages` copies it out unchanged; otherwise `pdftoppm` renders the page at 400 dpi.
@@ -170,12 +170,12 @@ DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its o
 Many scans claim a resolution that cannot be true: a default of 72 dpi, which would make the pages 34 inches high, or 600
 dpi and pages as small as playing cards (27 of the 70 dev books). It gives the finished pages their size, and the
 black-and-white copy its window. When the claim would make a page's letters higher than 2.9 mm, or the page
-lower than 4.5 or higher than 24 inches, `stages/preprocess/resolution.py` estimates the resolution from the heights
+lower than 4.5 or higher than 24 inches, `stages/preprocess/scan_resolution.py` estimates the resolution from the heights
 of letters and page, which vary little from book to book, and flags it. On the 43 books with believable claims the
 estimate is 11% off at the median. A large folio cannot be told from its pixels: state its resolution with
 `--set preprocess.dpi=N`.
 
-`stages/preprocess/opencv.py` makes the gray and black-and-white copies that later stages read:
+`stages/preprocess/clean_pages.py` makes the gray and black-and-white copies that later stages read:
 
 1. **Grayscale and scale.** Small print on low-resolution scans is enlarged until letters reach the
    target height (`target_letter`, off by default); Tesseract reads best at about 20-40 pixels.
@@ -221,7 +221,7 @@ estimate is 11% off at the median. A large folio cannot be told from its pixels:
    two columns is not recognized (4 of 59 pages of the Missale), the columns are measured as one, and one of them may
    be moved as a whole by a pixel or two (index 38: 2 px).
 4. **Make the paper white.** Every page is divided by the tone of its paper, so shadows, stains and yellowing go
-   and what is cut from the page has no ground of its own on the finished one (`paper_light`, `flatten`). The tone comes
+   and what is cut from the page has no ground of its own on the finished one (`estimate_paper_tone`, `flatten`). The tone comes
    from a morphological closing at quarter size, which takes the print away. A dark picture would pass for dark
    paper there and be bleached. But light and stains change gradually and a picture starts at an edge: an area darker
    than the paper around it could have become over that distance counts as a picture, and the paper under it is
@@ -255,7 +255,7 @@ to be built.
 
 ## Stage 2: Layout, and the book probe
 
-Before any page is laid out, the **book probe** (`shared/engines/probe.py`)
+Before any page is laid out, the **book probe** (`shared/engines/book_probe.py`)
 decides once for the whole book which Tesseract model to use:
 
 1. Pages at 35%, 50% and 65% of the book are read with Tesseract's Latin and Fraktur script models,
@@ -263,7 +263,7 @@ decides once for the whole book which Tesseract model to use:
 2. The book is Fraktur when the Fraktur read's mean word confidence leads by more than 0.05.
    Function words cannot decide this, since each model reads the other typeface well enough. Only when just one of the
    two reads shows a language is it that one.
-3. Languages come from function-word rates (`shared/text/language.py`), or for Vietnamese from its distinctive
+3. Languages come from function-word rates (`shared/text/language_identification.py`), or for Vietnamese from its distinctive
    letters (ơ ư đ and the stacked tone marks).
 4. If no language is found, the Vietnamese model is tried. It wins only if it finds a language, reads
    more function words, and its confidence beats both the Latin read and 0.5.
@@ -273,7 +273,7 @@ decides once for the whole book which Tesseract model to use:
 
 The result picks the model per book: a language model plus a script model (`deu+Latin_ce`), a
 script model alone (`Latin_vi` for Vietnamese), or Fraktur with `frk` for German. Our fine-tuned
-models (`tools.FINE_TUNED`) are used whenever they are present in `models/tessdata_mixed`.
+models (`toolkit.FINE_TUNED_MODELS_BY_SETTING`) are used whenever they are present in `models/tessdata_mixed`.
 
 A language model is then dropped if it cannot write letters the book uses. Tesseract's `lat` model,
 for one, has no æ, œ or ú, so liturgical Latin read with `lat+Latin` came out as "Ecclesise". The
@@ -289,7 +289,7 @@ process (`--from 3`), reads with the same models.
 Layout itself is one full-page Tesseract run per page (page segmentation mode 3). It gives regions,
 lines, baselines and text in one pass. This is done around it:
 
-- **Staves are taken out first** (`shared/engines/staves.py`). Tesseract reads notes as letters, and a staff that runs
+- **Staves are taken out first** (`shared/engines/music_staves.py`). Tesseract reads notes as letters, and a staff that runs
   up to a rule between columns made it read straight across both. A staff is a set of level lines, one usual distance
   apart, that run the width of a column; worn lines are followed over their gaps, and one too faint to be found counts
   when its place between the others has some ink. Text rows and frames are told apart by what stands on the lines.
@@ -298,7 +298,7 @@ lines, baselines and text in one pass. This is done around it:
   staff is kept as a picture in a region of its own: chant (4 lines or fewer) or music. On the 60 test pages of the
   Missale, lines that run across the rule between the columns fell from 91 to 5. On 1,150 pages of
   the 70 dev and check books it finds none.
-- **Columns with a printed rule between them are read one by one** (`shared/engines/columns.py`). Tesseract often reads
+- **Columns with a printed rule between them are read one by one** (`shared/engines/ruled_columns.py`). Tesseract often reads
   straight across the rule, so that every line mixes two columns. A long thin vertical stroke with lines of
   text on both sides divides the page: what stands above it, the columns, what stands below. The rule is followed
   over its worn parts until a line of print or a printed line crosses it, and the cut bends with it, since letters
@@ -311,7 +311,7 @@ lines, baselines and text in one pass. This is done around it:
   lines across columns on dev). The print below must also begin with a footnote mark, a figure, a star or a short raised word.
   A footnote that goes on from the page before has no mark; it moves when a later line under the same line begins with
   a raised one, and else stays in its column.
-- **Print that was passed over is read again** (`shared/engines/unread.py`). Ink the size of letters outside every
+- **Print that was passed over is read again** (`shared/engines/unread_print.py`). Ink the size of letters outside every
   word shows where Tesseract left some out: beside drop caps, between rules, at the edge of a narrow column. Each such
   area is read by itself, without the read words, drop caps and rules around it. What reads with a confidence of 0.7 or
   more joins its line or block, or makes a block of its own; noise and pictures read at 0.6 or less, and only lines of
@@ -321,7 +321,7 @@ lines, baselines and text in one pass. This is done around it:
   words beside it, and so misread, gives way to them. What is found inside a word that was already read is a leftover of
   its letters.
 
-- **A caption beside other text is read alone** (`shared/engines/captions.py`), and so is that text. Tesseract reads
+- **A caption beside other text is read alone** (`shared/engines/side_captions.py`), and so is that text. Tesseract reads
   straight across from a caption to the text that runs around its picture, or from one caption to the next, and types
   of two sizes in one line are misread as well. The place is known by a white strip that runs down between the two,
   with a picture over the caption: ink of which little was read as words. The text on the other side has to keep the
@@ -336,7 +336,7 @@ cached hOCR file) rather than reading the page again. With
 
 ## Stage 3: First read
 
-For each region, the router (`stages/first_read/router.py`) asks the recognizers its profile allows, in the
+For each region, the router (`stages/first_read/reader_routing.py`) asks the recognizers its profile allows, in the
 order local, rented GPU, API. It moves on only while the best confidence is under the profile's
 retry threshold. A region whose best reading stays under the keep-as-image threshold (0.6) is not
 transcribed: it is cropped as an image and flagged. Regions in a script the pipeline does not yet
@@ -344,7 +344,7 @@ fully support are treated the same way.
 
 Recognizers are unsure of good print too, above all of headings and rubrics in a type they were not trained on. So
 once all pages are read, a region with a confidence of 0.45 or more becomes text after all when at least 80% of
-its letters stand in words that its languages' word lists or the rest of the book know (`stages/first_read/doubtful.py`).
+its letters stand in words that its languages' word lists or the rest of the book know (`stages/first_read/doubtful_blocks.py`).
 On dev 9% of the letters in such regions are wrong, against 29% in all regions between 0.45 and 0.6. Reading them
 again alone, or with Tesseract's stock models, did not help. From 20 letters on, 65% is enough, because speckled print
 spoils some words of every paragraph and chance finds matter less; but then no more than a tenth of the region's lines
@@ -352,7 +352,7 @@ may be mostly unknown words. Staves of music read as letters are such lines, and
 
 Tesseract's hOCR output gives every word its glyph boxes and confidences. In about 3 words of 1,000 the last
 letter's box runs on over the words after it, so it is cut where the next word begins. Because every word carries
-its own script, a script change can happen mid-line (`stages/first_read/boundaries.py`):
+its own script, a script change can happen mid-line (`stages/first_read/script_boundaries.py`):
 
 1. Each word gets a first script estimate from its recognized letters, taking into account letters
    that look alike across scripts (Latin o and Greek ο, for example).
@@ -363,7 +363,7 @@ Without a script tagger (the slot is empty), a Cyrillic word that a Latin-only m
 letters is not caught here; the font loop is meant to catch it, since it will match no Latin
 font well.
 
-**Second reading** (`first_read/second.py`, on by default when fête is installed; `--set second_reader=none` turns it
+**Second reading** (`first_read/second_reading.py`, on by default when fête is installed; `--set second_reader=none` turns it
 off). [Fête](https://zenodo.org/records/24602222) is a transformer that sees the whole page and is asked for the lines
 Tesseract found, one after another, by their boxes. It makes 28% fewer errors than Tesseract on the dev books,
 but knows no letter's place, sometimes reads another line than it was asked for or goes on into the next one, and stops short of print far off in
@@ -372,7 +372,7 @@ the line. So, after the decoration is out of the text:
 - its text is taken when it has 0.7 of its letters in common with Tesseract's. Else either fête read another line, or
   Tesseract's reading is useless ("Festa =" for "Festa Januarii.", "xwv" for "xiv"). It is the second when fête is sure
   (0.95), its text has every word of 4 letters or more that Tesseract was sure of, no other line of the page says the
-  same, and it is about as long as the ink there (`misread.py`). On 77 pages of the Missale that is 80 of 243 such
+  same, and it is about as long as the ink there (`misread_lines.py`). On 77 pages of the Missale that is 80 of 243 such
   lines, most of them figures in the calendar's tables; the others stay as they were;
 - words it adds at a line's end that are the words of the lines beside it go: in a table of contents the page numbers
   are often lines of their own, and would stand there twice. The two readers code accents differently (fête writes "ź"
@@ -382,8 +382,8 @@ the line. So, after the decoration is out of the text:
   letter Tesseract lost gets the free space beside its neighbours, or a share of theirs. Stage 4 cuts letters anew from
   the ink, so these places need only be near. Where Tesseract lost several letters or a whole word, there is no space
   left between its boxes, and the word was squeezed into a few pixels: then its place is the ink beside them that no
-  letter, picture or rule holds (`loose.py`);
-- blocks that Tesseract was too unsure of, and that would be kept as images, are asked for too (`alone.py`): page
+  letter, picture or rule holds (`unread_ink.py`);
+- blocks that Tesseract was too unsure of, and that would be kept as images, are asked for too (`isolated_unread.py`): page
   numbers between dashes, headings in capitals, short running titles. fête tells print from dirt: a block it reads with
   a mean confidence of 0.9 is text (0.95 for a single letter), and its words are placed at gaps in the ink that are wide and
   leave each word about the width that its letters need. On
@@ -395,7 +395,7 @@ the line. So, after the decoration is out of the text:
   holds, which runs next, reads their ink again or keeps it.
 
 Books in Vietnamese are left to Tesseract: fête makes four times its errors there (3.9% → 17.1%). It runs in Kraken's
-environment as one worker process (`shared/engines/fete.py`, `fete_worker.py`), on a discrete graphics card or an
+environment as one worker process (`shared/engines/fete_reader.py`, `fete_worker.py`), on a discrete graphics card or an
 Apple chip's graphics when there is one (3.4 s a page on a Radeon RX 6900 XT; 9.0 s on an M5, where the processor takes
 31.8 s for the same ten dense pages and reads the same text), else on the processor (8 to 9 s a page with 8 threads).
 Runs that need
@@ -419,7 +419,7 @@ it can see, including an integrated one the desktop needs. Each GPU process is s
 `ROCR_VISIBLE_DEVICES` naming only GPUs with at least 2 GB of their own video memory. Without one, Kraken
 runs on the CPU. Run training commands (`ketos train`) the same way, with `ROCR_VISIBLE_DEVICES` set.
 
-### Printed decoration (`first_read/ornaments.py`, `first_read/rules.py`, `first_read/decorate.py`)
+### Printed decoration (`first_read/ornaments.py`, `first_read/rule_measurement.py`, `first_read/page_decoration.py`)
 
 Tesseract's layout sees only text. On a decorated page (a missal's frames, a chapter's initial) it
 reads a frame's edges as "|", "I" or "`", an ornament as a block it cannot read, and a drop cap as a
@@ -430,7 +430,7 @@ than 10 lines; pages with fewer than 5 are skipped):
 
 - **Rules**: long straight strokes, found by morphological opening with long thin kernels (at least
   12% of the page and 6 line heights long, at most 0.6 line heights or 1/80 of their length thick). Each is then measured
-  (`rules.py`): its ends, slope and thickness, step by step along its length. A plain straight one becomes a `Rule` of
+  (`rule_measurement.py`): its ends, slope and thickness, step by step along its length. A plain straight one becomes a `Rule` of
   the page, which is drawn as a line; breaks are mended, a worn end is followed as far as it goes, and a double rule makes
   two. One that swells, waves or has ornaments strung on it is no plain line and stays in the image, and so do the
   strokes of a drawing (but not those inside a frame that runs around the page's text) and shadows: an upright stroke to one side of all text that leans by more than 1.2%, or meets no
@@ -484,14 +484,14 @@ Until 2026-12-22 a word read with confidence under 0.5 was dropped wherever it s
 column: on nine Missale pages, 48 stretches of ink inside text lines had no word, 19 since. A misread ornament
 ("SAEIA") also kept its own ornament out of the layer.
 
-Last, over the book, the drop caps get their letters (`stages/first_read/initials.py`). A printer used the same few
+Last, over the book, the drop caps get their letters (`stages/first_read/find_initials.py`). A printer used the same few
 sets of initials throughout, so the caps are first grouped into **designs** by shape alone: two prints are of one design
 when their pictures (32 pixels tall) correlate by 0.76 on average, and no spot of 5 x 5 pixels differs by more than 0.45
 in its share of ink. The second condition tells E from F and C from G, which share all but one spot. Without it, half of
 the solid letters of five ordinary typefaces fell together; with it, none did, and of 415 initials of the Missale of
 1852 only four stand in a group of another letter.
 
-A design's prints settle its letter together. Each letter A-Z is put before the first words beside them (`with_initial`:
+A design's prints settle its letter together. Each letter A-Z is put before the first words beside them (`prepend_initial`:
 "Q" + "Uos" → "Quos"; the printed capital after a cap is lowered when the rest of the word is in lower case), and scores
 the number of times the book prints the resulting words elsewhere (first words beside caps left out, since Tesseract
 repeats the same misreading at every cap: "N illo" as "Nillo"), plus 3 when the word list has them too. Tesseract's reads
@@ -511,7 +511,7 @@ among them, got a letter (227 before). Still missing:
   only "illo");
 - a misread first word ("Nclina" for "Inclina", read as "Nelina").
 
-### Tables (`first_read/grid.py`, `first_read/tables.py`, on by default)
+### Tables (`first_read/table_grid.py`, `first_read/table_reading.py`, on by default)
 
 Tesseract takes a table's rows for lines and its columns for spaces: figures alone in their column are lost, signs stand
 with the wrong number, a rule is a letter. So tables are found on the page, and each entry is read by itself.
@@ -548,7 +548,7 @@ entry, its row, its column, how many it spans, and its lines. The rules stay the
 their figures are no page or line numbers. ALTO has a `ComposedBlock` of type `table`, with a block for each entry named
 after its row and column. For LaTeX see stage 7. `--set first_read.tables=0` turns all of it off.
 
-### Print that nothing holds (`first_read/leftovers.py`, on by default)
+### Print that nothing holds (`first_read/unclaimed_print.py`, on by default)
 
 Recognition drops print without saying so. On 937 dev pages 0.65% of the ink was in no word and no image: 2,552 pieces
 of a letter's size on 423 pages. Nearly all of it stood inside a block of text whose lines lacked the words: the first
@@ -556,7 +556,7 @@ letter of a word whose box was cut short ("entralprovinzen"), figures in a table
 two others, a paragraph of a newspaper's advertisements. On 40 pages of the Missale of 1852 it was also the large
 ornamented initials, corner flowers and tailpieces that decoration had missed.
 
-After the pages are read and their decoration is known, `shared/model/claims.py` therefore gives every connected piece
+After the pages are read and their decoration is known, `shared/model/ink_claims.py` therefore gives every connected piece
 of ink to a word whose box covers half of it, to an image, or to the specks (under 0.03 square line heights and shorter
 than a line). A piece too tall for a letter that words cover in part is two letters of neighbouring rows that touch, and
 theirs, if no more than 0.7 square line heights of it are bare: on every sixth page of the Missale of 1852 there were 78
@@ -604,16 +604,16 @@ nine training books and the 18 confirmation books none did. It takes 2 s for the
 
 ## Stage 4: Font loop
 
-Status: `stages/font_loop/loop.py` holds the loop's control flow. Two settings choose its parts:
+Status: `stages/font_loop/loop_control.py` holds the loop's control flow. Two settings choose its parts:
 
 - `font_loop.glyphs` (on by default; `--set font_loop.glyphs=0` turns it off): shape clusters and the
-  neighbour corrector (`stages/font_loop/glyphs.py`; results below).
+  neighbour corrector (`stages/font_loop/glyph_clusters.py`; results below).
 - `font_loop.fonts` (on by default since 2026-12-22; `--set font_loop.fonts=0` turns it off): the font
-  builder (`stages/font_loop/fonts.py`, below). It builds one font per style and stage 7 sets the text in them. The finished fonts then check the doubtful words
-  (`stages/font_loop/wordcheck.py`, below; `--set font_loop.check=0` leaves that out).
+  builder (`stages/font_loop/font_builder.py`, below). It builds one font per style and stage 7 sets the text in them. The finished fonts then check the doubtful words
+  (`stages/font_loop/word_check.py`, below; `--set font_loop.check=0` leaves that out).
 
 With the font builder, a book has a roman style and, when at least 20 words call for them, an italic
-and a bold one (`stages/font_loop/styles.py`). A word's slant is the horizontal shear, from -10° to 30°, that makes its
+and a bold one (`stages/font_loop/text_styles.py`). A word's slant is the horizontal shear, from -10° to 30°, that makes its
 ink columns sharpest. Roman and Fraktur words measure 0° (a few -2° to -10°: round letters), italic
 ones 11° to 23°: on the English dev pages, 1,505 of 1,592 words measured 0° and every italic word 9°
 or more; on the French and Fraktur dev pages, 2 of 4,173 words measured 8° or more. Words of 8° or
@@ -628,7 +628,7 @@ Marburg newspaper) stay bold. Small capitals are not told apart yet; the line co
 and re-reading by script are still stand-ins. Stage 7 falls back to FreeSerif Italic or Bold for a
 letter the style's font lacks.
 
-**Sizes** (`stages/font_loop/sizes.py`). Metal type is cut for each size: the Missale's small print has other
+**Sizes** (`stages/font_loop/type_sizes.py`). Metal type is cut for each size: the Missale's small print has other
 proportions than its text, and one font averaged from both fits neither. The lines of a book, counted by the height
 of their small letters, stand in heaps (14, 16.6, 19.7, 23.7 and 37 pixels in the Missale). Heaps with hardly a letter
 between them are sizes, and each has fonts of its own: `s0`, `s1` and `s2` for the commonest, `s0-1`, `s2-1` and so on
@@ -683,7 +683,7 @@ gain, even if some cuts still move (a few hundred shift back and forth on every 
 improving anything). Otherwise it stops at the
 pass limit. After the last pass the finished fonts check the doubtful words once.
 
-### The font builder (`stages/font_loop/fonts.py`)
+### The font builder (`stages/font_loop/font_builder.py`)
 
 One font per style, from every glyph stage 3 and the clusterer labelled with a single letter:
 
@@ -692,7 +692,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    100 px, the baseline a fixed row, the baseline's slope removed. Each line's paper and ink levels
    (90th and 2nd percentile of gray) map to 0 and 1, so a faint page weighs as much as a dark one. At
    most 400 prints per letter, chosen evenly through the book.
-2. **Sort out, align and average.** (`stages/font_loop/agreement.py`) The prints under one label are never all alike:
+2. **Sort out, align and average.** (`stages/font_loop/print_agreement.py`) The prints under one label are never all alike:
    some are other letters read wrongly, marks, or letters cut in the wrong place, and often there are two cuts of type
    or more. Averaged together they give a smudge. So each print is centred on the ink centroid inside its cut and drawn
    on the canvas reduced three times (125 x 106 pixels), where the scan's noise and wear do not pull the alignment
@@ -706,7 +706,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
      0.94) are the letter's second shape. A capital's first shape is the one with more prints in mixed-case words, which
      sets small capitals and the cuts of headings apart from the text's capitals. The second shape becomes a glyph of
      its own (`E.alt`), which the font maps to the private-use character U+F0000 plus the letter's code point
-     (`model.alternate`).
+     (`model.to_alternate_character`).
    - Letters with few prints (60 or fewer) are held against the font's letters that are sure: a "k" that fits the
      book's "h" better than the other k's, or that has no ascender, is left out.
 
@@ -719,7 +719,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    0.001 line ink IoU.
 3. **Sharpen and trace.** The mean is as soft as the scan, and softer where its prints never line up exactly, so no
    single darkness cuts it right: low, a sharp scan's letters come out too fat; high, thin strokes break or vanish on a
-   soft one. The blur is therefore taken out first (`stages/font_loop/sharpen.py`; Richardson and Lucy's method, 20
+   soft one. The blur is therefore taken out first (`stages/font_loop/shape_sharpening.py`; Richardson and Lucy's method, 20
    rounds: the ink that, blurred again, gives the mean) and the letter is cut at half the darkness of solid ink. All
    letters of a font have the scan's blur; it is read from the steepest edges of the commonest. Solid ink is measured
    inside the font's own wide strokes, because each line's darkest pixels, which set its scale, are darker than the ink
@@ -737,7 +737,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    four times and potrace turns it into curves, which become CFF outlines in font units (1000 per em, x-height 460).
    At the canvas's own size potrace follows the pixels: it needed a corner threshold (`alphamax`) of 0.5, which left
    the outlines faceted; enlarged, its default of 1.0 keeps the serifs.
-   The letters are then made even among each other (`stages/font_loop/evening.py`; the rules are in
+   The letters are then made even among each other (`stages/font_loop/letter_evening.py`; the rules are in
    [fonts.md](fonts.md)). A letter of an upright font whose stems lean, by up to 3°, is set upright. Capitals, figures,
    tall letters, short ones and those that hang below the line have a height each, told from where most of them end;
    a flat end within 32 units of its height, or a round within 24, is moved onto it, and the letter between its ends is
@@ -764,7 +764,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    and ſſ raised the line ink IoU from 0.486 to 0.499. (Fraktur ſt and tz are separate in that face.)
 6. **Write.** fontTools writes an OpenType CFF font to `stages/04-font_loop/fonts/<style>-pass<n>.otf`
    with its name, metrics (x-height, cap height), kerning and ligature features.
-7. **Place** (`stages/font_loop/setting.py`). Every print's glyph origin in the font is written to its `Glyph.origin`
+7. **Place** (`stages/font_loop/letter_positions.py`). Every print's glyph origin in the font is written to its `Glyph.origin`
    (a ligature's on its first letter), and the baseline it stands on to `Glyph.baseline`; stage 7 takes the type's size and spacing from them.
    Metal type stands unevenly, by about 0.02 x-heights up and down and along the line. Those differences are printed,
    not mismeasured: the left and the right half of a letter, measured apart, agree on them, and so do its upper and its
@@ -778,7 +778,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
 
    Holding every letter to its word's level and to the advances looked steadier on a poor scan, but cost clean books
    0.03 to 0.09 of line ink IoU (Michelet 0.871 → 0.788).
-8. **Move to the ink** (`stages/font_loop/placing.py`, after the word check). A recognizer cuts pale or touching words
+8. **Move to the ink** (`stages/font_loop/line_placing.py`, after the word check). A recognizer cuts pale or touching words
    in the wrong places, and a letter measured from a wrong cut stands wrongly: "Novembris." in pale red half a letter
    too far left. So each line is set once in the finished fonts and held against the page: every letter slides within
    1.5 x-heights of its place to where it explains the most ink, all letters of the line together, in their order and at
@@ -853,7 +853,7 @@ Each glyph is marked right or wrong by aligning the page's letters with gold.
 
 ### The glyph corrector on the dev books (`glyphs`, on by default)
 
-Built into stage 4 (`stages/font_loop/glyphs.py`) with a stricter rule than the experiment: letters only, no
+Built into stage 4 (`stages/font_loop/glyph_clusters.py`) with a stricter rule than the experiment: letters only, no
 change of case or accent, only a non-word may become a word, never a real word another real word, a
 word printed three times in the book counts as real, and words broken at a line-end hyphen are left
 alone. CER on 40 gold pages per dev book, against the same books without it:
@@ -884,7 +884,7 @@ It was first off by default because of false changes, with two causes:
 The good changes are the ones the scan supports: "Bölkern" to "Völkern", "Nichtung" to "Richtung",
 "gefommen" to "gekommen", "f" to "ſ" in Fraktur, "protundo" to "profundo", "yous" to "vous".
 
-### The initials' fonts (`stages/font_loop/initials.py`, on by default)
+### The initials' fonts (`stages/font_loop/initial_fonts.py`, on by default)
 
 Drop caps are type too: a missal has a few sets of them, used on every page. The prints of each design that stage 3
 found are averaged, traced and written to a font exactly as the text's letters are. Designs of one height (to within 6%)
@@ -901,7 +901,7 @@ a letter; 182 are set as text in three faces, red and black as printed, and the 
 prints has the wrong letter (an I run together with the N beside it, taken for T), but those prints stay images.
 `--set font_loop.initials=0` leaves all drop caps in the image.
 
-### Accents that the readers do not know (`stages/font_loop/marks.py`, on with the glyph corrector)
+### Accents that the readers do not know (`stages/font_loop/accent_marks.py`, on with the glyph corrector)
 
 Both readers are nearly always right about á, é, ó and ú, but Tesseract has no ǽ, and fête misses a third of those in the
 1852 Missale: "quæsumus" stood there 189 times beside 827 "quǽsumus". After the last pass, before the fonts are built,
@@ -927,18 +927,18 @@ the R 1.7% and 0.1%; lone S, N, I and B differ by nothing. 340 of about 363 sign
 and "R." became one; most of the missed ones are a page of small blurred print. It changes nothing in 98 benchmark
 books, none of which has the signs.
 
-### The word check (`stages/font_loop/wordcheck.py`, on when fonts are built)
+### The word check (`stages/font_loop/word_check.py`, on when fonts are built)
 
 The glyph corrector votes on one letter at a time, and cannot turn "rn" into "m" or decide between two real words.
 Once the fonts are built, the word check takes whole words:
 
-1. **Other readings.** `confusions.py` lists the letters recognizers read for others, by script ("c" for "e", "m" for
+1. **Other readings.** `letter_confusions.py` lists the letters recognizers read for others, by script ("c" for "e", "m" for
    "rn", "c" for "c'"). It is counted on train books alone:
    `cassiodorus bench --name NAME --split train --pages 8`, then `cassiodorus confusions NAME`.
 2. **Likely ones.** A reading is tried when the book prints it at least three times as often as the word that was read;
    being in a word list counts as one print. Words read with a confidence of 0.95 or more, single letters, and
    the parts of a word split at a line's end are left alone, and so are numbers. Where the second reader's word took
-   the place of another that Tesseract had read (`Word.first`), that one is tried too, whatever the confidence.
+   the place of another that Tesseract had read (`Word.find_first`), that one is tried too, whatever the confidence.
 3. **The scan decides.** The word's own ink is cut from the page: pieces that run in from the lines above and below,
    from the words beside it or from a rule are left out. Each reading is drawn in the font of the word's style at
    20 pixels per x-height, and its columns are matched with the scan's, a little stretch allowed. The word
@@ -983,7 +983,7 @@ Changes are listed in the stage's `loop.json`, under `words`.
 
 ## Stage 5: Structure
 
-`stages/structure/furniture.py` marks page furniture so it is kept out of the running text. Lines are first grouped
+`stages/structure/page_furniture.py` marks page furniture so it is kept out of the running text. Lines are first grouped
 into rows. A short row set off above the text near where the book's pages usually begin is marked as
 either:
 
@@ -1013,7 +1013,7 @@ a note, the date under a foreword. Before, every such row became a signature mar
 and 11 were text. Dev without Pataky 1.343% → 1.329%, no page worse; the new books 5.743% → 5.732%, one page worse by 7
 errors and one by 1.
 
-**Order.** Layout sometimes reads a block before one that stands above it in the same column. `stages/structure/order.py`
+**Order.** Layout sometimes reads a block before one that stands above it in the same column. `stages/structure/reading_order.py`
 puts such blocks right: of two blocks about equally wide and over each other, the upper one comes first. Blocks side by
 side keep layout's order, and so does a block across two columns: moving those spoiled a newspaper (0.87% → 4.49%). Two
 dev pages and four of the new books' changed, no book got worse (dev 3.453% → 3.447%, Marinetti 1.38% → 0.61%).
@@ -1023,7 +1023,7 @@ the piece is read before or after the whole column. A side note stands outside t
 A block that another one of its column stands between is cut apart too: layout made one block of the first lines of a
 page of Krafft and a speck at its foot, and read it last.
 
-**Columns that go on past a figure** (`stages/structure/columns.py`). Layout reads a page in columns by sections: where a
+**Columns that go on past a figure** (`stages/structure/interrupted_columns.py`). Layout reads a page in columns by sections: where a
 figure or a heading cuts one column, first what stands above it in all columns, then what stands below. Often the text of
 each column just goes on below ("...eine der beiden Teile ein-", figure, "treten muß"). The text says which it is: each
 joint of two blocks is scored (a hyphen before the rest of a word that the word lists know +3, before another small
@@ -1042,7 +1042,7 @@ Of the new books only a page of trade tables changed. Its score got worse (the c
 transcription gives the tables in another order, but 27 of the 28 numbers moved are now on the row they are printed on. The
 other crossed a printed column rule, which this stage does not see yet.
 
-`stages/structure/sidenotes.py` finds **side notes**: narrow regions of letters that stand clear of the text column,
+`stages/structure/side_notes.py` finds **side notes**: narrow regions of letters that stand clear of the text column,
 level with it. They are typed as marginalia and read just before the paragraph they stand beside. Layout had put them
 after all of the page's text; on dev an Italian book of statutes went from 9.41% to 2.70% CER, and the core from
 3.886% to 3.798%. On photographed pages whose lines layout tears apart, a torn-off half of a line can pass for one (the
@@ -1052,13 +1052,13 @@ Paragraphs, headings, footnote links and line-end hyphens are not yet analyzed a
 
 ## Stage 6: Assets
 
-Figures, and regions kept as images, are cropped into `out/images/` (`stages/assets/opencv.py`): from the
-master, turned and scaled as stage 1 did it, when the scan is in color (`stages/assets/color.py`), else from the
+Figures, and regions kept as images, are cropped into `out/images/` (`stages/assets/crop_assets.py`): from the
+master, turned and scaled as stage 1 did it, when the scan is in color (`stages/assets/page_color.py`), else from the
 cleaned grayscale image. The page's paper is made white as in stage 1, channel by channel, wherever the page is
 stained or in shadow, except on a page that shows none (a dark plate to its edges). The decoration layer of stage 3
 keeps its transparency and gets the page's colors.
 
-**Inks** (`stages/assets/inks.py`). Rubrics are red in liturgical books, and the finished book has to show it:
+**Inks** (`stages/assets/ink_colors.py`). Rubrics are red in liturgical books, and the finished book has to show it:
 
 - Each letter's color is measured against the paper of its own line, since scans have color casts and paper
   yellows, and compared by hue and strength (Lab a and b) with the ink most of the book is printed in.
@@ -1080,7 +1080,7 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
 
 ## Stage 7: Emit
 
-- **ALTO 4** (`stages/emit/alto.py`): one XML file per page with regions, lines, words, glyphs, confidences
+- **ALTO 4** (`stages/emit/alto_xml.py`): one XML file per page with regions, lines, words, glyphs, confidences
   and the processing record. ALTO keeps color with the font (`FONTCOLOR`), so a style has one entry per ink.
   The image it names is the cleaned page (`pages/NNNN/gray.png`), which its positions refer to. Until 2026-12-22 it
   named the scan, which stage 1 turns on about 30% of pages: words then lay up to 4.7 mm beside the print.
@@ -1088,7 +1088,7 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   book's letters with their spacing, kerning and ligatures, so LaTeX sets the text as the printer did, and the `.tex` file
   can be read and corrected: no letter, word or line is placed by hand.
 
-  **Blocks of text** (`stages/emit/blocks.py`). A column of lines is one box (`\cebox`) with its measured place and width,
+  **Blocks of text** (`stages/emit/latex_blocks.py`). A column of lines is one box (`\cebox`) with its measured place and width,
   its type size and its leading. In it stands plain text with the book's line breaks (`\cebr`), and TeX justifies the
   lines. How a line stands between the edges that several of the column's lines share says what it is: justified, the last
   of a paragraph, indented (`\ceindent`), beside a drop cap or a picture (`\cehang`, `\cedrop`), centered, set right. A
@@ -1114,7 +1114,7 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   pixel nearer, but lines wobbled, readers of the PDF found torn words, and the Missale's sample pages took ten times as
   much `.tex` that nobody could edit.
 
-  **The baseline** (`shared/model/measure.py`) of a line, which its box and the font builder use, is where the letters
+  **The baseline** (`shared/model/line_measures.py`) of a line, which its box and the font builder use, is where the letters
   stand: a line fitted through the feet of the line's flat-footed letters (i, k, l, m, n, r, u), since Tesseract's baseline
   sits up to 6 px below the ink and tilts by up to ±5 px end to end, differently on every line. Only feet that most of the
   line's letters agree on count: a letter cut with ink of the line below tipped the whole line ("passióne, nobis
@@ -1124,7 +1124,7 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   lines. 96 of 222 English dev lines curve (by 3 px in the middle, median), 137 of 471 French, 8 of 163 Fraktur. In print
   they were straight, and so they are set.
 
-  **Fonts and languages** (`stages/emit/words.py`). Font, size, language, direction and ink switch wherever a word or part
+  **Fonts and languages** (`stages/emit/latex_words.py`). Font, size, language, direction and ink switch wherever a word or part
   of a word does: directions use LuaTeX's `\textdir`, languages use polyglossia. French is declared with polyglossia's
   `autospacing` and `autospaceguillemets` off: it put a space of its own before ; : ! ?. Words are set in the font stage 4
   rebuilt for their style (words without one take the body style's when its script matches); a letter the font lacks, with
@@ -1133,7 +1133,7 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   its own: the whole Missale had passed 15 GB at page 400. Otherwise text is set in FreeSerif, which stays the main font
   either way, since polyglossia checks that it covers every script the book's languages use.
 
-  **The text in the PDF** (`stages/emit/faces.py`). XReader, Evince and other readers built on poppler do not use
+  **The text in the PDF** (`stages/emit/latex_fonts.py`). XReader, Evince and other readers built on poppler do not use
   the order in which a PDF holds its text: they work out words, lines and columns from the letters' places, their
   advances and the font's size. Text given beside the letters (ActualText) does not help: a selected word that has
   it is painted as an empty box. Poppler takes words less than 0.7 to 1 font sizes apart for neighbours in a column, and
@@ -1148,16 +1148,16 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   page's picture sits in a box of no height, so TeX never breaks a page itself and the PDF has exactly one page per
   scan. The `.tex` file is written but not compiled by the pipeline: compile it with `lualatex book.tex` (not
   `luatex`, which is plain TeX without LaTeX).
-- **Tables** (`stages/emit/tabular.py`) are LaTeX tables (`tabular`, with the `array` package) of the printed size:
+- **Tables** (`stages/emit/latex_tables.py`) are LaTeX tables (`tabular`, with the `array` package) of the printed size:
   every column has its measured width and every row its measured height, so an entry can be corrected, added or taken
   out without moving the rest. In its cell an entry stands at its measured place, set like any line; a heading over
   several columns is a `\multicolumn`, one printed sideways is turned. The rules that run along the table's rows and
   columns are the table's, at their measured place, length and thickness and in their ink, and take no room; the page
   draws the others. The commands for this (`\ceat`, `\cerow`, `\celevel`, column types `E` and `U`) are explained at the
   top of the module and are in the preamble only of books with tables. The contents of each table are also written as
-  data (`stages/emit/data.py`): `out/tables/p0012-table0.csv` has a row for each row, as printed, without leaders.
-- **Quality report** (`stages/emit/report.py`): every flag raised along the way, per page and region.
-- **Ink check** (`stages/emit/inkcheck.py`): the last step. It gives every piece of the ink of the black-and-white page
+  data (`stages/emit/table_csv.py`): `out/tables/p0012-table0.csv` has a row for each row, as printed, without leaders.
+- **Quality report** (`stages/emit/quality_report.py`): every flag raised along the way, per page and region.
+- **Ink check** (`stages/emit/ink_check.py`): the last step. It gives every piece of the ink of the black-and-white page
   images to the finished book's words, to its image files (which it opens: an image that was never cut holds nothing),
   to the drop caps that have a font, to the drawn rules, to the dirt stage 3 set aside, or to the specks. What is left is missing from the
   book. The report's `ink` section says whether the book is `complete`, the shares of the ink, and per page how many
@@ -1167,7 +1167,7 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   exit code 3. The check sees the page as stage 1 left it, so it cannot tell when the clean-up there took print away,
   and it does not judge whether words were read right.
 
-**Corrections** (`stages/emit/corrections.py`). Up to here the book model says where things stand on the scan. The LaTeX is
+**Corrections** (`stages/emit/rule_corrections.py`). Up to here the book model says where things stand on the scan. The LaTeX is
 made from a copy in which small faults of the press and the scan are mended, as the Scope section asks. So far these are
 the printed rules. Each is measured again in the gray image, by the darkness across it: in the black-and-white one a
 hairline is two or three pixels thick, and the frame of the 1852 Missale came out twice as heavy as printed. Rules that ran
@@ -1178,12 +1178,12 @@ thickness goes from 0.62 to 0.32 pt; and ends of double rules lie more than half
 It takes 15 s for 825 pages. ALTO and the check of the ink keep the scan's places. Still to come: a list of the corrections in the
 report, and a check of the finished PDF.
 
-**Edges and lines of text** (`stages/emit/blocks.py`). A column's leading is the middle of many pairs of lines far from each
+**Edges and lines of text** (`stages/emit/latex_blocks.py`). A column's leading is the middle of many pairs of lines far from each
 other, and its place is fitted to all its lines, not to the first alone. Columns above each other whose edges differ by less
 than 0.2 em share those of the longest. Lines of columns side by side are not brought to one level: they miss it by 0.3 pt
 in the middle, as far as can be told in the print too.
 
-**Page size and margins** (`stages/emit/margins.py`). Pages lie a little differently on their scans and are cut to slightly
+**Page size and margins** (`stages/emit/page_margins.py`). Pages lie a little differently on their scans and are cut to slightly
 different sizes. In the finished book every page has the book's usual size (a folded plate or a cover that differs by more
 than 8% keeps its own), and all that is on a page moves together to where print usually stands on that side of the book. The
 page's rules, the edges its lines share, its running header, its first and its last line vote on the step; pages with nothing
@@ -1201,19 +1201,19 @@ that grow with the book do not show on a sample.
 
 `cassiodorus bench --from N --same-as RUN` reruns only the later stages on copies of another run's work
 folders, and `--typeset` also compiles the pages and looks for each word of the scan near its place on them
-(`offline/evaluation/typeset.py`): how well its letters fit once laid on their print measures the rebuilt fonts, how far
+(`offline/evaluation/typeset_check.py`): how well its letters fit once laid on their print measures the rebuilt fonts, how far
 they stood from it the setting. Until 2026-12-23 it compared lines where they stood ("line ink IoU" in this file and in
 status.md); figures from before and after do not compare. Experiments on stages 1-3 run faster with
 `--set font_loop.fonts=0`; compare only runs that agree in it, since the word check changes the text.
 
-`python -m cassiodorus.offline.evaluation.typefaces REBUILT.otf REFERENCE.otf` holds a rebuilt font against another font
+`python -m cassiodorus.offline.evaluation.typeface_comparison REBUILT.otf REFERENCE.otf` holds a rebuilt font against another font
 at the same x-height: proportions, stems and hairlines, and letter by letter the outlines (ink shared, weight, shape,
 rounded corners), widths and side bearings, with the letters missing or mistaken. `--work WORK --style s0` also holds
 both against the letters on the book's own pages, and `--picture OUT.png` draws them side by side. The nearest free
 font for a book is in `corpus/typefaces.csv`, but a revival is a redrawing: only a page set in a known font shows
 what the font builder itself changes.
 
-`python -m cassiodorus.offline.evaluation.fontsim FONT.otf --text TEXT.txt --out FOLDER` makes such pages and measures it:
+`python -m cassiodorus.offline.evaluation.font_simulation FONT.otf --text TEXT.txt --out FOLDER` makes such pages and measures it:
 text set in the font, printed and scanned in ten grades (clean, worn, soft, low resolution, black and white, too much ink,
 too little, few pages, many misread letters, red print), labelled with the mistakes stage 3 makes, rebuilt, and every
 letter held against the true one. `--second FONT.otf` sets 28% of the text in another cut. "IoU" is the ink the median
@@ -1241,7 +1241,7 @@ fat; `typefaces` reads the gray page.
 
 `cassiodorus bench` runs stages 0-5 on gold pages of corpus books and scores body text and page
 furniture separately with strict and adjusted character error rates; "perfect" means zero adjusted
-errors. Gold is the text printed on the page, so `offline/evaluation/gold.py` drops what a transcription adds: notes
+errors. Gold is the text printed on the page, so `offline/evaluation/gold_text.py` drops what a transcription adds: notes
 by Wikisource's editors (under the heading "Anmerkungen (Wikisource)"), the part of a footnote printed on the next page
 (German Wikisource marks where it turns), and the DTA's repeats of a footnote at each of its marks and the names its
 editors put over the entries of a lexicon (a heading of nothing but `<supplied>` text). Pages whose

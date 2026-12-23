@@ -1,0 +1,241 @@
+"""The inks a book is printed in, and which of them each word is in.
+
+Each letter's color is measured against the paper of its own line (scans have color casts, paper yellows)
+and compared, by hue and strength alone (Lab a and b), with the ink most of the book is printed in. On 9 pages
+of a missal, 20,571 of 23,097 letters lie within 10 of it, 2,465 at 55 or more (the red ones) and 61 between; of
+about 150,000 letters in 21 one-ink books scanned in color, none reached 30. Letters that stand apart are gathered
+by hue into the book's few other inks, and every word gets exactly one of those, not a shade of its own.
+
+Those letters show which inks the book has; the rest of an ink can be paler. In a breviary of 1888 on yellowed
+paper the thin red letters lie 15 to 40 from the black ones, which stay within 10 of their page's own black. So a
+letter is in an ink from halfway between its page's black and that ink.
+
+A word may change ink once, where a letter does ("Deus" with a red D): more changes than that are noise.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from cassiodorus.shared.core.page_workers import map_pages
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Glyph, Ink, Line, Page, Rule, Word
+from .page_color import load_color_page, scale_to_white
+
+log = logging.getLogger(__name__)
+
+MIN_INK_DISTANCE_LAB = 30.0  # Lab a-b distance from the usual ink at which a letter shows that the book has another
+MAX_SAME_INK_HUE_DEG = 30.0  # degrees of hue within which letters are in the same ink
+# share of the way to an ink from which a letter is in it, if that is less than MIN_INK_DISTANCE_LAB
+MIN_INK_DISTANCE_SHARE = 0.5
+MIN_LETTERS_PER_INK = 20  # letters an ink needs in the whole book, and a page to have a black of its own
+MIN_PAPER_PIXELS = 50  # pixels of paper a line needs to measure its paper by
+RULE_PAPER_MARGIN_PX = 4  # pixels of paper around a rule to measure it by
+CORE_WEIGHT_POWER = 4  # power of a pixel's weight by which it counts for the color
+INK_CHANGE_COST_SHARE = 0.05  # share of a word's ink that a change of ink within it must explain
+
+
+def find_inks(book: Book, workspace: Workspace, workers: int = 1) -> Book:
+    """`book`, its words marked with their inks (in place) and its inks listed; as it was if it has one ink."""
+    pages = [p for p in map_pages(workers, "inks", book.pages, lambda page: _measure_page_letters(page, workspace))
+             if p is not None]
+    if not pages or not sum(len(p.lab_ab) for p in pages):
+        return book
+    usual_ab, inks = _group_inks(np.concatenate([p.lab_ab for p in pages]), np.concatenate([p.rgb for p in pages]))
+    if not inks:
+        log.info("inks: one ink")
+        return book
+    ink_ids = [f"ink{n}" for n in range(len(inks) + 1)]
+    colored_count = sum(_color_words(p, usual_ab, inks, ink_ids) for p in pages)
+    for page in pages:
+        for word in page.words[page.initials:]:
+            word.glyphs[0].ink = word.ink
+        for rule, word in zip(page.rules, page.words[len(page.words) - len(page.rules):]):
+            rule.ink = word.ink
+    book.inks = [Ink(ink_ids[0], (0, 0, 0)), *(Ink(i, ink.rgb) for i, ink in zip(ink_ids[1:], inks))]
+    log.info("inks: %s; %d words not in the usual ink", ", ".join(f"{i.id} #%02x%02x%02x" % i.rgb for i in book.inks),
+             colored_count)
+    return book
+
+
+@dataclass(frozen=True)
+class _OtherInk:
+    """An ink of the book besides the usual one."""
+
+    hue: float  # degrees in Lab a-b, seen from the usual ink
+    strength: float  # its letters' median distance from the usual ink
+    rgb: tuple[int, int, int]
+
+
+@dataclass
+class _PageLetters:
+    """A page's letters: which word each is in, and its ink. One row a letter."""
+
+    words: list[Word]
+    word: np.ndarray  # row in `words`
+    index: np.ndarray  # its place among the word's glyphs
+    weight: np.ndarray  # how much ink it shows
+    lab_ab: np.ndarray  # Lab a and b of its ink on white paper
+    rgb: np.ndarray
+    initials: int  # words from this one on are the page's drop caps, a word each...
+    rules: list[Rule]  # ...and the last ones its rules
+
+
+def _measure_page_letters(page: Page, workspace: Workspace) -> _PageLetters | None:
+    """None when the page is not in color."""
+    image = load_color_page(page, workspace)
+    bilevel = (cv2.imread(str(workspace.to_absolute(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
+               if page.images.bilevel else None)
+    if image is None or bilevel is None or bilevel.shape != image.shape[:2]:
+        return None
+    ink_mask = bilevel < 128
+    words: list[Word] = []
+    rows = []
+    for region in page.regions:
+        if region.type not in TEXT_REGIONS or region.fallback_image is not None:
+            continue
+        for line in region.lines:
+            rows += [(len(words) + w, k, weight, *values)
+                     for w, k, weight, values in _measure_line_letters(line, image, ink_mask)]
+            words += line.words
+    text_word_count = len(words)
+    for initial in page.initials:
+        glyph = initial.letter
+        line = Line("", glyph.box, [Word(glyph.text, glyph.box, glyphs=[glyph])])
+        rows += [(len(words), k, weight, *values)
+                 for _, k, weight, values in _measure_line_letters(line, image, ink_mask)]
+        words += line.words
+    for rule in page.rules:
+        rule_box = rule.box
+        x, y = max(rule_box.x - RULE_PAPER_MARGIN_PX, 0), max(rule_box.y - RULE_PAPER_MARGIN_PX, 0)
+        box = Box(x, y, rule_box.right + RULE_PAPER_MARGIN_PX - x, rule_box.bottom + RULE_PAPER_MARGIN_PX - y)
+        line = Line("", box, [Word("", box, glyphs=[Glyph("", box)])])
+        rows += [(len(words), k, weight, *values)
+                 for _, k, weight, values in _measure_line_letters(line, image, ink_mask)]
+        words += line.words
+    letter_table = np.array(rows, np.float32).reshape(-1, 8)
+    return _PageLetters(words, letter_table[:, 0].astype(np.int64), letter_table[:, 1].astype(np.int64),
+                        letter_table[:, 2], letter_table[:, 3:5],
+                        letter_table[:, 5:8], text_word_count, page.rules)
+
+
+def _measure_line_letters(line: Line, image: np.ndarray,
+                          ink_mask: np.ndarray) -> list[tuple[int, int, float, np.ndarray]]:
+    """(word, glyph, weight, [a, b, r, g, b]) for each letter of a line with ink in its box. A pixel counts by
+    the cube of its darkness in its darkest channel: strokes' cores, not their pale edges. The color itself is that of
+    the darkest pixels alone, as the letters are set in solid ink."""
+    x0, y0 = max(line.box.x, 0), max(line.box.y, 0)
+    crop, mask = image[y0:line.box.bottom, x0:line.box.right], ink_mask[y0:line.box.bottom, x0:line.box.right]
+    paper_pixels = crop[~mask]
+    if len(paper_pixels) < MIN_PAPER_PIXELS or not mask.any():
+        return []
+    white_crop = scale_to_white(crop, np.median(paper_pixels, axis=0))
+    weight = np.where(mask, ((255.0 - white_crop.min(2)) / 255.0) ** 3, 0.0)
+    core_weight = weight ** CORE_WEIGHT_POWER
+    lab = cv2.cvtColor(white_crop / 255.0, cv2.COLOR_BGR2Lab)
+    values = np.dstack((weight, lab[..., 1:] * weight[..., None], core_weight,
+                        white_crop[..., ::-1] * core_weight[..., None]))
+    sums = np.concatenate((np.zeros((1, 7)), np.cumsum(values.sum(0), axis=0)))
+    letters = []
+    for word_idx, word in enumerate(line.words):
+        for glyph_idx, glyph in enumerate(word.glyphs):
+            start, end = np.clip((glyph.box.x - x0, glyph.box.right - x0), 0, len(sums) - 1)
+            total = sums[end] - sums[start]
+            if total[0] > 1.0:
+                letters.append((word_idx, glyph_idx, float(total[0]),
+                                np.concatenate((total[1:3] / total[0], total[4:] / total[3]))))
+    return letters
+
+
+def _group_inks(lab_ab: np.ndarray, rgb: np.ndarray) -> tuple[np.ndarray, list[_OtherInk]]:
+    """The usual ink's a and b, and the other inks, commonest first."""
+    usual_ab = np.median(lab_ab, axis=0)
+    offsets = lab_ab - usual_ab
+    distances = np.hypot(offsets[:, 0], offsets[:, 1])
+    is_far = distances >= MIN_INK_DISTANCE_LAB
+    hues, distances, colors = _compute_hues(offsets[is_far]), distances[is_far], rgb[is_far]
+    inks = []
+    while len(hues) >= MIN_LETTERS_PER_INK:
+        near_counts = [int((_measure_hue_distances(hues, h) <= MAX_SAME_INK_HUE_DEG / 2).sum())
+                       for h in range(-180, 180, 5)]
+        peak_hue = float(range(-180, 180, 5)[int(np.argmax(near_counts))])
+        is_same_ink = _measure_hue_distances(hues, peak_hue) <= MAX_SAME_INK_HUE_DEG
+        if is_same_ink.sum() < MIN_LETTERS_PER_INK:
+            break
+        hue_offsets = (hues[is_same_ink] - peak_hue + 180.0) % 360.0 - 180.0
+        color = np.rint(np.median(colors[is_same_ink], axis=0)).astype(int)
+        inks.append(_OtherInk(peak_hue + float(np.median(hue_offsets)), float(np.median(distances[is_same_ink])),
+                              (int(color[0]), int(color[1]), int(color[2]))))
+        hues, distances, colors = hues[~is_same_ink], distances[~is_same_ink], colors[~is_same_ink]
+    return usual_ab, inks
+
+
+def _color_words(letters: _PageLetters, usual_ab: np.ndarray, inks: list[_OtherInk], ink_ids: list[str]) -> int:
+    """Set the ink of the page's words and letters; how many words are not wholly in the usual ink."""
+    letter_inks = _assign_letter_inks(letters.lab_ab, _find_page_black(letters.lab_ab, usual_ab), inks)
+    colored_count = 0
+    for word_idx in np.unique(letters.word[letter_inks > 0]):
+        rows = np.flatnonzero(letters.word == word_idx)
+        first_ink, change_idx, rest_ink = _choose_word_inks(letter_inks[rows], letters.weight[rows], len(ink_ids))
+        if first_ink == rest_ink == 0:
+            continue
+        word = letters.words[word_idx]
+        main_ink = first_ink if change_idx * 2 > len(rows) else rest_ink
+        word.ink = ink_ids[main_ink] if main_ink else None
+        change_glyph_idx = int(letters.index[rows[change_idx]]) if change_idx < len(rows) else len(word.glyphs)
+        for glyph_idx, glyph in enumerate(word.glyphs):
+            glyph_ink = first_ink if glyph_idx < change_glyph_idx else rest_ink
+            glyph.ink = ink_ids[glyph_ink] if glyph_ink != main_ink else None
+        colored_count += 1
+    return colored_count
+
+
+def _assign_letter_inks(lab_ab: np.ndarray, usual_ab: np.ndarray, inks: list[_OtherInk]) -> np.ndarray:
+    """0 for a letter in the usual ink, n for one in the n-th other ink."""
+    offsets = lab_ab - usual_ab
+    ink_numbers = np.zeros(len(lab_ab), np.int64)
+    if len(lab_ab) and inks:
+        hue_distances = np.stack([_measure_hue_distances(_compute_hues(offsets), ink.hue) for ink in inks], axis=1)
+        nearest = hue_distances.argmin(1)
+        min_distances = np.array([min(MIN_INK_DISTANCE_LAB, ink.strength * MIN_INK_DISTANCE_SHARE)
+                                  for ink in inks])[nearest]
+        is_colored = (np.hypot(offsets[:, 0],
+                               offsets[:, 1]) >= min_distances) & (hue_distances.min(1) <= MAX_SAME_INK_HUE_DEG)
+        ink_numbers[is_colored] = nearest[is_colored] + 1
+    return ink_numbers
+
+
+def _choose_word_inks(inks: np.ndarray, weight: np.ndarray, ink_count: int) -> tuple[int, int, int]:
+    """(ink of the first letters, letters in it, ink of the rest) for a word, which may change ink once: the
+    choice that leaves the least of its ink unexplained. `inks` and `weight` have a row per letter."""
+    by_ink = np.zeros((len(inks), ink_count))
+    by_ink[np.arange(len(inks)), inks] = weight
+    weight_before = np.concatenate((np.zeros((1, ink_count)), np.cumsum(by_ink, axis=0)))
+    ink_totals = weight_before[-1]
+    main_ink = int(ink_totals.argmax())
+    best, best_explained = (main_ink, len(inks), main_ink), ink_totals[main_ink]
+    for change_idx in range(1, len(inks)):
+        weight_after = ink_totals - weight_before[change_idx]
+        explained = weight_before[change_idx].max() + weight_after.max() - INK_CHANGE_COST_SHARE * ink_totals.sum()
+        if explained > best_explained:
+            best = (int(weight_before[change_idx].argmax()), change_idx, int(weight_after.argmax()))
+            best_explained = explained
+    return best
+
+
+def _measure_hue_distances(hues: np.ndarray, hue: float) -> np.ndarray:
+    return np.abs((hues - hue + 180.0) % 360.0 - 180.0)
+
+
+def _compute_hues(lab_ab: np.ndarray) -> np.ndarray:
+    return np.degrees(np.arctan2(lab_ab[:, 1], lab_ab[:, 0]))
+
+
+def _find_page_black(lab_ab: np.ndarray, usual_ab: np.ndarray) -> np.ndarray:
+    """The usual ink's a and b on one page, whose paper and light have a cast of their own."""
+    near = lab_ab[np.hypot(*(lab_ab - usual_ab).T) < MIN_INK_DISTANCE_LAB * MIN_INK_DISTANCE_SHARE]
+    return np.median(near, axis=0) if len(near) >= MIN_LETTERS_PER_INK else usual_ab

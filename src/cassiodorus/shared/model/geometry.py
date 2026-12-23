@@ -31,20 +31,20 @@ class Baseline:
 
     points: tuple[tuple[int, int], ...]
 
-    def y_at(self, x: int) -> float:
-        pts = self.points
-        if len(pts) == 1 or x <= pts[0][0]:
-            return float(pts[0][1])
-        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+    def interpolate_y(self, x: int) -> float:
+        points = self.points
+        if len(points) == 1 or x <= points[0][0]:
+            return float(points[0][1])
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
             if x <= x1:
                 return y0 + (y1 - y0) * (x - x0) / max(x1 - x0, 1)
-        return float(pts[-1][1])
+        return float(points[-1][1])
 
 
-def enclosing(boxes: list[Box]) -> Box:
+def find_enclosing_box(boxes: list[Box]) -> Box:
     if not boxes:
         raise ValueError("no boxes")
-    out = boxes[0]
-    for b in boxes[1:]:
-        out = out.union(b)
-    return out
+    enclosing_box = boxes[0]
+    for box in boxes[1:]:
+        enclosing_box = enclosing_box.union(box)
+    return enclosing_box
