@@ -20,17 +20,20 @@ from __future__ import annotations
 
 import functools
 import itertools
+import math
 import statistics
 import unicodedata
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
-from cassiodorus.shared.model import (TEXT_REGIONS, Book, Direction, Glyph, Line, Page, Region, Rule, TextStyle, Word,
-                                      alternate, ink_baseline)
+from cassiodorus.shared.model import (FURNITURE, TEXT_REGIONS, Book, Direction, Glyph, Line, Page, Region, Rule,
+                                      TextStyle, Word, alternate, ink_baseline)
 from cassiodorus.shared.text.scripts import POLYGLOSSIA, script_info
+from .faces import COLUMNS_APART, LINES_APART, STEP, Faces
 from .runs import style_runs
 from .tabular import PREAMBLE, table_tex
 
@@ -55,7 +58,18 @@ def tex_escape(text: str) -> str:
 # polyglossia options: no space of its own before French ; : ! ? or inside guillemets (the scan's spacing
 # is set word by word)
 LANGUAGE_OPTIONS = {"french": "autospacing=false,autospaceguillemets=false"}
-TIGHT_SPACE = 0.2  # em: a gap between words narrower than this is written into the PDF's text as a space
+SPACE = "\\char32 "  # after each word but a line's last, as a letter of its own, for the PDF's text
+WORD_GAP = 0.16  # font sizes before the next word that a word ends at the latest, for a space to be seen between them
+BESIDE = 15.0  # line heights up or down within which a line of the next column is looked for
+LATER = 0.25  # em: how much later than printed a column's lines may begin for the PDF
+COLUMN, EVEN = 4, 0.5  # lines that begin within so much of an em, for a column
+AHEAD = 1.5  # em: the next column begins at most so far after a line's end...
+BEHIND = 0.5  # ...or before it
+CLOSE_LINES = 20  # lines of a book with a column close beside them before its fonts get a smaller nominal size
+COLUMN_PAGES = 100  # pages looked at for them
+JOINED = 1.03  # how much larger than needed to join the lines of a column that size is
+SMALLEST = 0.5  # the smallest one, as a share of the true size
+CLEAR = 0.03  # em: how much farther apart than needed columns are kept
 
 
 def _bp(px: float, dpi: float) -> float:
@@ -65,6 +79,12 @@ def _bp(px: float, dpi: float) -> float:
 # what a rebuilt font falls back to for characters it lacks, by its style's slant and weight
 FALLBACKS = {(False, False): ("\\cefallback", PLACEHOLDER_FONT), (True, False): ("\\cefallbackit", "FreeSerifItalic"),
              (False, True): ("\\cefallbackbf", "FreeSerifBold"), (True, True): ("\\cefallbackbi", "FreeSerifBoldItalic")}
+
+
+class FontCommands(dict[str, str]):
+    """What _font_commands says of the document's fonts, and the fonts."""
+
+    faces: Faces = Faces()
 
 
 class _Bearings:
@@ -123,26 +143,23 @@ def _bearings(path: str) -> _Bearings:
 
 
 def _fallback(book: Book) -> list[str]:
-    """With rebuilt fonts: the fonts for the characters they lack (_set_text), and \\cetext{hex}{word}, which
-    marks a word set letter by letter with its text (PDF ActualText, UTF-16 in hex), so that the PDF's
-    text is the word's whatever the gaps between its letters."""
+    """With rebuilt fonts: the fonts for the characters they lack (_set_text)."""
     if not any(f.path for f in book.fonts):
         return []
-    return [*(f"\\newfontfamily{cmd}{{{font}}}[Renderer=HarfBuzz]" for cmd, font in FALLBACKS.values()),
-            "\\newcommand\\cetext[2]{\\pdfextension literal page {/Span <</ActualText <#1>>> BDC}#2"
-            "\\pdfextension literal page {EMC}}"]
+    return [f"\\newfontfamily{cmd}{{{font}}}[Renderer=HarfBuzz]" for cmd, font in FALLBACKS.values()]
 
 
-def _font_commands(book: Book, root: Path) -> tuple[list[str], dict[str, str]]:
+def _font_commands(book: Book, root: Path, faces: Faces) -> tuple[list[str], FontCommands]:
     """\\newfontfamily for each rebuilt font; maps style id -> font switch command, and each command
     -> the font file (as "@" + command) and -> the switch to its fallback font (as "!" + command)."""
-    preamble, by_style = [], {}
+    preamble, by_style = [], FontCommands()
+    by_style.faces = faces
     fonts = {f.id: f for f in book.fonts if f.path}
     for i, font in enumerate(fonts.values()):
         path = (root / font.path).resolve()
         cmd = f"\\cefont{chr(ord('A') + i % 26)}{i // 26 or ''}"
         style = next((s for s in book.styles if s.font_id == font.id), None)
-        preamble.append(f"\\newfontfamily{cmd}{{{path.name}}}[Path={path.parent}/]")
+        preamble.append(f"\\newfontfamily{cmd}{{{path.name}}}[{faces.options(path)}]")
         by_style["@" + cmd] = str(path)
         by_style["!" + cmd], _ = FALLBACKS[(style.italic, style.bold) if style else (False, False)]
         for style in book.styles:
@@ -256,9 +273,9 @@ def _line_sizes(region: Region, dpi: float, font_cmds: dict[str, str] | None = N
 
     A block is set at one size, its lines' median, so a line without round letters or one touching a drop
     cap is not set smaller or larger than its neighbours. A line keeps its own size only where it has
-    letters enough to show one that clearly differs (a heading inside a block), or where stage 4 knows its type's size. Lines of a block with no
-    x-height letters are sized by their letters against their glyphs in a rebuilt font (a line of
-    small capitals), else by their box height. So is a line without x-height letters in a block that has some, where
+    letters enough to show one that clearly differs (a heading inside a block), or where stage 4 knows its type's size.
+    Lines of a block with no x-height letters are sized by their letters against their glyphs in a rebuilt font (a line
+    of small capitals), else by their box height. So is a line without x-height letters in a block that has some, where
     it clearly differs: a heading in capitals above a line of small print."""
     heights = {ln.id: _x_heights(ln) for ln in region.lines}
     medians = [statistics.median(h) for h in heights.values() if len(h) >= MIN_XHEIGHT_SAMPLES]
@@ -340,8 +357,7 @@ def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, st
     units: list[tuple[float, str, float | None, str | None]] = []
     for g in glyphs:
         if g.origin is not None:
-            # the font's second shape for the letter (a small capital) is under a private-use character; the
-            # word's text in the PDF is its own (ActualText)
+            # the font's second shape for the letter (a small capital) is under a private-use character
             text = (g.variant and alternate(unicodedata.normalize("NFC", g.text))) or _set_text(g.text, cmd, font_cmds)
             units.append((g.origin, text, g.baseline, g.ink or word.ink))
         else:
@@ -351,7 +367,7 @@ def _placed_units(word: Word, font_cmds: dict[str, str]) -> list[tuple[float, st
 
 def _stretched(word: Word, units: list[tuple[float, str, float | None, str | None]], stretch: float, size: float,
                dpi: float, font_cmds: dict[str, str]) -> list[tuple[float, str, float | None, str | None]]:
-    """The word's units made so many times as wide, each glyph about the middle of where it was measured."""
+    """The word's units moved for letters set so many times as wide, each about the middle of where it was measured."""
     first, _ = _word_fonts(word, font_cmds)
     out = []
     for g, (origin, text, baseline, ink) in zip((g for g in word.glyphs if g.origin is not None), units):
@@ -360,40 +376,71 @@ def _stretched(word: Word, units: list[tuple[float, str, float | None, str | Non
         width = _bearings(first).width(char) if len(char) == 1 else None
         if width:
             origin += (_bearings(first).left(char) + width / 2) * size * (1 - stretch) * dpi / 72
-        out.append((origin, f"\\scalebox{{{stretch:.3f}}}[1]{{{text}}}", baseline, ink))
+        out.append((origin, text, baseline, ink))
     return out
 
 
-def _actual_text(text: str) -> str:
-    return "FEFF" + text.encode("utf-16-be").hex().upper()
+def _linked(word: Word, units: list[tuple[float, str, float | None, str | None]], stretch: float, size: float,
+            dpi: float, font_cmds: dict[str, str], begin: float | None = None, end: float | None = None,
+            ) -> list[tuple[float, str, float | None, str | None]]:
+    """The word's units with each letter as wide as the next one stands after it, so that the PDF's text holds together
+    (Faces); for the PDF, it begins at page x `begin` at the earliest and ends at `end` at the latest."""
+    path, _ = _word_fonts(word, font_cmds)
+    em = size * stretch * dpi / 72
+    letters: list[str] = []  # each unit's letter, or the letters of its ligature
+    for g in word.glyphs:
+        char = unicodedata.normalize("NFC", g.text)
+        if g.origin is None:
+            letters[-1] += char
+        else:
+            letters.append((g.variant and alternate(char)) or char)
+    out = []
+    for i, ((origin, text, baseline, ink), char) in enumerate(zip(units, letters)):
+        if isinstance(font_cmds, FontCommands):
+            lead = math.ceil((begin - origin) / em / STEP) if i == 0 and begin is not None and begin > origin else 0
+            at = origin + lead * STEP * em
+            room = (units[i + 1][0] - at) / em if i + 1 < len(units) else None
+            most = (end - at) / em if room is None and end is not None else None
+            copy = font_cmds.faces.letter(path, char, room, most, lead)
+            if copy != char:
+                origin, text = at, copy
+        out.append((origin, f"\\scalebox{{{stretch:.3f}}}[1]{{{text}}}" if stretch != 1.0 else text, baseline, ink))
+    return out
 
 
 def _placed_word_tex(word: Word, units: list[tuple[float, str, float | None, str | None]], dpi: float,
                      font_cmds: dict[str, str], styles: dict[str, TextStyle], space: bool,
                      rises: list[float] | None = None) -> str:
-    """The word with each unit in a box of no width at its origin, raised by its rise (bp): the pen ends
-    at the last origin. Its text (with a space after when `space`) is marked as the PDF's text for it."""
+    """The word, with a space after it when `space`, each unit in a box of no width at its origin, raised by its rise
+    (bp): the pen ends at the last origin."""
     run = style_runs(word)[0]
     style = styles.get(run.style_id or "")
     cmd = _run_font(word, run.style_id, font_cmds)
     parts, inks = [], {ink for *_, ink in units}
     for i, (origin, text, _, ink) in enumerate(units):
         text = _inked(ink, text) if len(inks) > 1 else text
+        if space and i == len(units) - 1:
+            text += SPACE
         if i:
             parts.append(f"\\kern{_bp(origin - units[i - 1][0], dpi):.2f}bp")
         rise = rises[i] if rises else 0.0
         parts.append(f"\\rlap{{\\raisebox{{{rise:.2f}bp}}{{{text}}}}}" if abs(rise) >= 0.05 else f"\\rlap{{{text}}}")
     tex = _run_tex((cmd, style.size_pt if style else None, _language(word), Direction.LTR), "".join(parts),
                    Direction.LTR)
-    if len(inks) == 1:
-        tex = _inked(inks.pop(), tex)
-    return f"\\cetext{{{_actual_text(word.text + (' ' if space else ''))}}}{{{tex}}}"
+    return _inked(inks.pop(), tex) if len(inks) == 1 else tex
 
 
-def _set_line(page: Page, line: Line, size: float, font_cmds: dict[str, str],
-              styles: dict[str, TextStyle]) -> tuple[float, float, str] | None:
+def _begins(word: Word) -> float:
+    """Page x where a word begins: its first letter's origin, which can stand a little before its ink."""
+    origin = word.glyphs[0].origin if word.glyphs else None
+    return word.box.x if origin is None else min(origin, word.box.x)
+
+
+def _set_line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles: dict[str, TextStyle],
+              bounds: tuple[float | None, float | None] = (None, None)) -> tuple[float, float, str] | None:
     """A line's TeX, and where it begins: page x in bp and its baseline's page y in pixels. Each word stands at its
-    measured left edge, scaled to its measured width. None for a line without words.
+    measured left edge, scaled to its measured width. None for a line without words. For the PDF's text, the line
+    begins and ends within `bounds` (page x).
 
     Words are placed left to right by position whatever the line's direction; a right-to-left word turns
     its own text direction."""
@@ -405,10 +452,16 @@ def _set_line(page: Page, line: Line, size: float, font_cmds: dict[str, str],
     base_y = base.y_at(line.box.x) if base else line.box.bottom
     parts, x, cursor, past = [], None, words[0].box.x, 0.0
     stretch = _stretch(line, size, dpi, font_cmds)
+    tight = WORD_GAP * size * dpi / 72 * (font_cmds.faces.em if isinstance(font_cmds, FontCommands) else 1.0)
     for n, word in enumerate(words):
         units = _placed_units(word, font_cmds)
-        if units and stretch != 1.0:
-            units = _stretched(word, units, stretch, size, dpi, font_cmds)
+        if units:
+            style = styles.get(style_runs(word)[0].style_id or "")
+            own = (style and style.size_pt) or size
+            if stretch != 1.0:
+                units = _stretched(word, units, stretch, size, dpi, font_cmds)
+            end = bounds[1] if n == len(words) - 1 else _begins(words[n + 1]) - tight
+            units = _linked(word, units, stretch, own, dpi, font_cmds, bounds[0] if n == 0 else None, end)
         rise = _bp(base_y - base.y_at(word.box.x + word.box.w / 2), dpi) if base else 0.0
         if units:  # each letter where its print stands
             if x is None:
@@ -417,12 +470,10 @@ def _set_line(page: Page, line: Line, size: float, font_cmds: dict[str, str],
                 gap = _bp(units[0][0] - cursor, dpi) - past
                 if abs(gap) >= 0.01:
                     parts.append(f"\\kern{gap:.2f}bp")
-            # a reader of the PDF sees a space where the gap is wide; a tight one is written into the text
-            tight = n < len(words) - 1 and _bp(words[n + 1].box.x - word.box.right, dpi) < TIGHT_SPACE * size
             # each letter on the baseline its print stands on, else on the line's
             rises = [_bp(base_y - (y if y is not None else (base.y_at(x) if base else base_y)), dpi)
                      for x, _, y, _ in units]
-            parts.append(_placed_word_tex(word, units, dpi, font_cmds, styles, space=tight, rises=rises))
+            parts.append(_placed_word_tex(word, units, dpi, font_cmds, styles, space=n < len(words) - 1, rises=rises))
             cursor, past = units[-1][0], 0.0
             continue
         # with a rebuilt font, a word's ink starts and ends inside its glyphs by their outer side bearings
@@ -438,6 +489,8 @@ def _set_line(page: Page, line: Line, size: float, font_cmds: dict[str, str],
         width = max(_bp(word.box.w, dpi) + left + right, 0.5)
         tex = f"\\cew{{{width:.2f}bp}}{{{_word_tex(word, font_cmds, styles)}}}"
         parts.append(f"\\raisebox{{{rise:.2f}bp}}{{{tex}}}" if abs(rise) >= 0.05 else tex)
+        if n < len(words) - 1:
+            parts.append(f"\\rlap{{{SPACE}}}")
         cursor, past = word.box.x + word.box.w, right
     # the line's own font before its size: LuaLaTeX loads the font that is current at every new size, and
     # FreeSerif takes 10 MB each time (a book of 825 pages has 641 sizes)
@@ -445,9 +498,10 @@ def _set_line(page: Page, line: Line, size: float, font_cmds: dict[str, str],
     return x, base_y, f"{font}\\fontsize{{{size:.2f}bp}}{{{size * 1.2:.2f}bp}}\\selectfont {''.join(parts)}"
 
 
-def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
+def _line(page: Page, line: Line, size: float, font_cmds: dict[str, str], styles: dict[str, TextStyle],
+          bounds: tuple[float | None, float | None] = (None, None)) -> str:
     """One \\put per line at its baseline."""
-    placed = _set_line(page, line, size, font_cmds, styles)
+    placed = _set_line(page, line, size, font_cmds, styles, bounds)
     if placed is None:
         return ""
     x, base_y, tex = placed
@@ -491,10 +545,12 @@ def _table(page: Page, region: Region, font_cmds: dict[str, str],
 def _initial(page: Page, letter: Glyph, font_cmds: dict[str, str], styles: dict[str, TextStyle]) -> str:
     """One \\put for a drop cap, in its font, where its print stands."""
     size, cmd = styles[letter.style_id].size_pt, font_cmds[letter.style_id]
-    text = _inked(letter.ink, alternate(letter.text) if letter.variant else tex_escape(letter.text))
+    char = alternate(letter.text) if letter.variant else letter.text
+    if len(char) == 1 and isinstance(font_cmds, FontCommands):
+        char = font_cmds.faces.letter(font_cmds["@" + cmd], char)
+    text = _inked(letter.ink, tex_escape(char))
     x, y = _bp(letter.origin, page.dpi), _bp(page.height - letter.baseline, page.dpi)
-    return (f"\\put({x:.2f},{y:.2f}){{{cmd}\\fontsize{{{size:.2f}bp}}{{{size:.2f}bp}}\\selectfont "
-            f"\\cetext{{{_actual_text(letter.text)}}}{{{text}}}}}")
+    return (f"\\put({x:.2f},{y:.2f}){{{cmd}\\fontsize{{{size:.2f}bp}}{{{size:.2f}bp}}\\selectfont {text}}}")
 
 
 def _image(page: Page, region: Region, path: str | None, root: Path) -> str:
@@ -512,6 +568,72 @@ def _rule(page: Page, rule: Rule) -> str:
     return f"\\put(0,0){{{_inked(rule.ink, line)}}}"
 
 
+def _body_lines(page: Page) -> list[tuple[Region, Line]]:
+    """The lines of the page's body that are set as text, from left to right."""
+    return [(r, ln) for r in page.regions if r.type in TEXT_REGIONS and r.type not in FURNITURE and r.table is None
+            and r.fallback_image is None for ln in r.lines if not ln.turned and any(w.text for w in ln.words)]
+
+
+def _next_columns(page: Page, sizes: dict[str, float]) -> tuple[list[Line], np.ndarray, np.ndarray, np.ndarray]:
+    """The body's lines, where each begins and ends (page x), and, for each that has another column close beside it,
+    where that begins, else NaN."""
+    lines = [ln for _, ln in _body_lines(page) if ln.id in sizes]
+    left = np.array([min(_begins(w) for w in ln.words if w.text) for ln in lines], np.float64)
+    right = np.array([max(w.box.right for w in ln.words if w.text) for ln in lines], np.float64)
+    middle = np.array([ln.box.y + ln.box.h / 2 for ln in lines])
+    following = np.full(len(lines), np.nan)
+    for n, line in enumerate(lines):
+        em = sizes[line.id] * page.dpi / 72
+        near = (left >= right[n] - BEHIND * em) & (left <= right[n] + AHEAD * em) & (left > (left[n] + right[n]) / 2)
+        beside = near & (np.abs(middle - middle[n]) <= BESIDE * line.box.h)
+        columns = [x for x in np.unique(left[beside]) if ((left >= x) & (left <= x + EVEN * em)).sum() >= COLUMN]
+        if columns:
+            following[n] = columns[0]
+    return lines, left, right, following
+
+
+def _bounds(page: Page, sizes: dict[str, float], nominal: float) -> dict[str, tuple[float | None, float | None]]:
+    """Where lines beside a close column have to begin or end (page x) for readers of the PDF to keep the two apart:
+    what is missing between them is taken from both alike."""
+    lines, left, right, following = _next_columns(page, sizes)
+    begin: dict[str, float] = {}
+    end: dict[str, float] = {}
+    starts = np.unique(following[~np.isnan(following)])
+    while len(starts):
+        start = starts[0]
+        em = max(sizes[lines[n].id] for n in np.flatnonzero(following == start)) * page.dpi / 72
+        before = np.flatnonzero((following >= start) & (following <= start + em))  # one column, a little uneven
+        starts = starts[starts > start + em]
+        apart = (COLUMNS_APART * nominal + CLEAR) * em
+        missing = apart - (start - right[before].max())
+        if missing <= 0:
+            continue
+        first = start + min(missing / 2, LATER * em)
+        end.update({lines[n].id: first - apart for n in before})
+        begin.update({lines[n].id: first for n in np.flatnonzero((left >= start) & (left < first))})
+    return {id_: (begin.get(id_), end.get(id_)) for id_ in begin.keys() | end.keys()}
+
+
+def _nominal_size(book: Book, font_cmds: dict[str, str]) -> float:
+    """The share of its true size that the rebuilt fonts' nominal one gets (Faces): 1 unless the book's columns stand so
+    close together that their words would be taken for neighbours."""
+    gaps, pitches = [], []
+    for page in book.pages[::max(len(book.pages) // COLUMN_PAGES, 1)]:
+        sizes = {id_: size for r in page.regions if r.type in TEXT_REGIONS and r.lines
+                 for id_, size in _line_sizes(r, page.dpi, font_cmds).items()}
+        lines, _, right, following = _next_columns(page, sizes)
+        regions = {ln.id: region.id for region, ln in _body_lines(page)}
+        for n in np.flatnonzero(~np.isnan(following)):
+            line, em = lines[n], sizes[lines[n].id] * page.dpi / 72
+            gaps.append((following[n] - right[n]) / em)
+            if n and regions[lines[n - 1].id] == regions[line.id]:
+                above = lines[n - 1].box
+                pitches.append((line.box.y - above.y + (line.box.h - above.h) / 2) / em)
+    if len(gaps) < CLOSE_LINES or not pitches or statistics.median(gaps) >= COLUMNS_APART + CLEAR:
+        return 1.0
+    return min(max(JOINED * statistics.median(pitches) / LINES_APART, SMALLEST), 1.0)
+
+
 def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], root: Path) -> list[str]:
     w, h = _bp(page.width, page.dpi), _bp(page.height, page.dpi)
     out = [f"% page {page.index + 1}" + (f" (printed {page.label})" if page.label else ""),
@@ -523,6 +645,10 @@ def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], r
               if r.table is not None and r.fallback_image is None}
     in_tables = {n for _, drawn in tables.values() for n in drawn}
     out += [_rule(page, rule) for n, rule in enumerate(page.rules) if n not in in_tables]
+    text = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.id not in tables]
+    sizes = {id_: size for r in text for id_, size in _line_sizes(r, page.dpi, font_cmds).items()}
+    em = font_cmds.faces.em if isinstance(font_cmds, FontCommands) else 1.0
+    bounds = _bounds(page, sizes, em)
     initials: dict[str | None, list[str]] = {}
     for i in page.initials:
         if i.letter.style_id in font_cmds and i.letter.origin is not None and i.letter.baseline is not None:
@@ -534,22 +660,25 @@ def _page(page: Page, font_cmds: dict[str, str], styles: dict[str, TextStyle], r
             out.append(tables[region.id][0])
             held = {i for cell in region.table.cells for i in cell.line_ids}
             rest = [ln for ln in region.lines if ln.id not in held]  # print found in the table later
-            sizes = _line_sizes(replace(region, lines=rest), page.dpi, font_cmds) if rest else {}
-            out += [tex for ln in rest if (tex := _line(page, ln, sizes[ln.id], font_cmds, styles))]
+            late = _line_sizes(replace(region, lines=rest), page.dpi, font_cmds) if rest else {}
+            out += [tex for ln in rest if (tex := _line(page, ln, late[ln.id], font_cmds, styles))]
         else:
-            sizes = _line_sizes(region, page.dpi, font_cmds)
             for line in region.lines:
                 out += initials.pop(line.id, [])  # before the word it begins, as it is read
-                if tex := _line(page, line, sizes[line.id], font_cmds, styles):
+                if tex := _line(page, line, sizes[line.id], font_cmds, styles, bounds.get(line.id, (None, None))):
                     out.append(tex)
     out += [tex for rest in initials.values() for tex in rest]
     out += ["\\end{picture}}\\vss}", "\\newpage"]
     return out
 
 
-def book_to_latex(book: Book, workspace_root: Path) -> str:
-    """One LuaLaTeX document, one output page per scanned page."""
-    fonts, font_cmds = _font_commands(book, workspace_root)
+def book_to_latex(book: Book, workspace_root: Path, fonts_dir: Path | None = None) -> str:
+    """One LuaLaTeX document, one output page per scanned page. The fonts as it uses them are written to `fonts_dir`,
+    a folder beside it; without one it uses the rebuilt fonts as they are."""
+    faces = Faces()
+    if fonts_dir is not None:
+        faces = Faces(fonts_dir, _nominal_size(book, _font_commands(book, workspace_root, faces)[1]))
+    fonts, font_cmds = _font_commands(book, workspace_root, faces)
     styles = {s.id: s for s in book.styles}
     default = POLYGLOSSIA.get(book.languages[0], "english") if book.languages else "english"
     others = sorted(_languages(book) - {default})
@@ -586,4 +715,5 @@ def book_to_latex(book: Book, workspace_root: Path) -> str:
         lines.append(f"\\textwidth={_bp(page.width, page.dpi):.2f}bp \\textheight={_bp(page.height, page.dpi):.2f}bp")
         lines.extend(_page(page, font_cmds, styles, workspace_root))
     lines.append("\\end{document}")
+    faces.write()
     return "\n".join(lines) + "\n"

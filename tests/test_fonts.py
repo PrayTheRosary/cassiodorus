@@ -283,7 +283,8 @@ class OriginTest(unittest.TestCase):
         self.assertEqual(units, [(10.0, "ch", 50.0, None), (82.0, "e", 49.0, None)])
         tex = _placed_word_tex(word, units, 72.0, cmds, {}, space=False, rises=[0.0, 1.0])  # 72 dpi: px = bp
         self.assertIn("\\rlap{ch}\\kern72.00bp\\rlap{\\raisebox{1.00bp}{e}}", tex)
-        self.assertTrue(tex.startswith("\\cetext{FEFF006300680065}"))  # the PDF's text: "che"
+        spaced = _placed_word_tex(word, units, 72.0, cmds, {}, space=True)
+        self.assertIn("\\rlap{e\\char32 }", spaced)  # a space of its own for the PDF's text
 
     def test_a_letter_the_font_lacks_is_set_in_the_fallback_font(self):
         cmds = {"s0": "\\cefontA", "@\\cefontA": "s0.otf", "!\\cefontA": "\\cefallback"}

@@ -1089,16 +1089,29 @@ origin, kerned from the one before and raised onto the word's baseline (`Glyph.b
 uneven setting stand where the scan has them; a letter printed in its font's second shape (`Glyph.variant`,
 a small capital) is set with that glyph's private-use character. A line with no x-height letters
 (small capitals, a heading in capitals) is sized by its letters' heights against their glyphs in
-the rebuilt font, rather than by its box. Its text is marked as the PDF's text for it (ActualText, which
-poppler and Acrobat read), with a space after it where the gap to the next word is under 0.2 em, so
-copying and searching find whole words whatever the gaps between its letters. Other words are
+the rebuilt font, rather than by its box. Other words are
 placed so that their ink, not their first glyph's origin, starts at the measured edge, using the
 font's side bearings, and scaled to their measured width. Otherwise text is set in
 FreeSerif, which stays the main font either way, since polyglossia checks that it covers every
-script the book's languages use. Figures and image fallbacks are
-  placed at their boxes, and rules are drawn as lines under them, in their ink. Each page's picture sits in a box of no height, so TeX never breaks a page
-  itself and the PDF has exactly one page per scan. The `.tex` file is written but not compiled by
-  the pipeline: compile it with `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX).
+script the book's languages use.
+
+  **The text in the PDF** (`stages/emit/faces.py`). XReader, Evince and other readers built on poppler do not use
+  the order in which a PDF holds its text: they work out words, lines and columns from the letters' places, their
+  advances and the font's size. Text given beside the letters (ActualText) does not help: a selected word that has
+  it is painted as an empty box. So `out/latex/fonts/` holds copies of the rebuilt fonts that are fitted to the
+  book. A letter whose neighbour stands nearer or farther than its font has it, as in letterspaced words, is set
+  with a copy of its glyph of that width, and a space stands between words as a letter of its own. Poppler takes
+  words less than 0.7 to 1 font sizes apart for neighbours in a column, and lines up to 1.5 font sizes apart. The
+  Missale's columns stand 0.5 apart and its lines 1.0, so its fonts get two thirds of their true size as their
+  nominal one, with glyphs half again as large (`Scale` in the `.tex` file, whose sizes stay true). What is still
+  missing between the columns is taken from the last letters of the one and the first letters of the other. On 109
+  sampled pages of two columns, 97 can now be selected column by column (about one in 14 before), and 99.8% of the
+  words are copied whole, not 85%. The letters stand where they stood.
+
+  Figures and image fallbacks are placed at their boxes, and rules are drawn as lines under them, in their ink. Each
+  page's picture sits in a box of no height, so TeX never breaks a page itself and the PDF has exactly one page per
+  scan. The `.tex` file is written but not compiled by the pipeline: compile it with `lualatex book.tex` (not
+  `luatex`, which is plain TeX without LaTeX).
 - **Tables** (`stages/emit/tabular.py`) are LaTeX tables (`tabular`, with the `array` package) of the printed size:
   every column has its measured width and every row its measured height, so an entry can be corrected, added or taken
   out without moving the rest. In its cell an entry stands at its measured place, set like any line; a heading over
