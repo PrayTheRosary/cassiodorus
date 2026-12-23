@@ -2,7 +2,10 @@
 
 Cassiodorus turns a scanned book (PDF, DjVu, or a folder of page images) into a page-for-page LuaLaTeX edition, ALTO XML, extracted images and rebuilt fonts, with no human in the loop. This page describes how a book moves through the pipeline, which tool does what at each stage, and what is finished. Licenses of every tool and model are in [dependencies.md](dependencies.md); commands, training and scoring are in the [README](../README.md).
 
-Status, December 2026: every stage runs with real tools. Stage 3 reads every line twice, takes printed decoration out of the text and reads tables entry by entry; stage 4 corrects letters by glyph shape and rebuilds the book's typefaces. On the dev split the adjusted character error rate is 0.51% on Antiqua, 0.48% on Fraktur and 0.66% over all core books; on 18 newer and harder books kept to confirm changes it is 4.6% (runs `cols-dev` and `cols-var`, 2026-12-22).
+Status, December 2026: every stage runs with real tools. Stage 3 reads every line twice, takes printed decoration
+out of the text and reads tables entry by entry; stage 4 corrects letters by glyph shape and rebuilds the book's
+typefaces. On the dev split the adjusted character error rate is 0.50% on Antiqua, 0.48% on Fraktur and 0.65% over all
+core books; on 18 newer and harder books kept to confirm changes it is 4.6% (runs `fin-dev` and `fin-var`, 2026-12-23).
 
 ## Scope
 
@@ -246,8 +249,9 @@ estimate is 11% off at the median. A large folio cannot be told from its pixels:
    local mean and spread come from OpenCV box filters; scikit-image's version gave the same pixels
    but ran slower on several threads than on one.
 
-The master is kept untouched. Spreads (two pages in one image) are not split yet, a page is not
-dewarped beyond its lean and curl, and margins are left as they are on each scan.
+The master is kept untouched. Spreads (two pages in one image) are not split yet, and a page is not
+dewarped beyond its lean and curl. Margins and page sizes are still those of each scan; evening them out (see Scope) is
+to be built.
 
 ## Stage 2: Layout, and the book probe
 
@@ -283,8 +287,17 @@ The probe's choices are kept in the book (`Book.decisions`), so a stage run late
 process (`--from 3`), reads with the same models.
 
 Layout itself is one full-page Tesseract run per page (page segmentation mode 3). It gives regions,
-lines, baselines and text in one pass. Three things are done around it:
+lines, baselines and text in one pass. This is done around it:
 
+- **Staves are taken out first** (`shared/engines/staves.py`). Tesseract reads notes as letters, and a staff that runs
+  up to a rule between columns made it read straight across both. A staff is a set of level lines, one usual distance
+  apart, that run the width of a column; worn lines are followed over their gaps, and one too faint to be found counts
+  when its place between the others has some ink. Text rows and frames are told apart by what stands on the lines.
+  Tesseract gets the page and its columns with the staves painted over; the words under the notes stay, and so does a
+  drop cap that the clef's stem runs into. In stage 3 each
+  staff is kept as a picture in a region of its own: chant (4 lines or fewer) or music. On the 60 test pages of the
+  Missale, lines that run across the rule between the columns fell from 91 to 5. On 1,150 pages of
+  the 70 dev and check books it finds none.
 - **Columns with a printed rule between them are read one by one** (`shared/engines/columns.py`). Tesseract often reads
   straight across the rule, so that every line mixes two columns. A long thin vertical stroke with lines of
   text on both sides divides the page: what stands above it, the columns, what stands below. The rule is followed
@@ -337,7 +350,8 @@ again alone, or with Tesseract's stock models, did not help. From 20 letters on,
 spoils some words of every paragraph and chance finds matter less; but then no more than a tenth of the region's lines
 may be mostly unknown words. Staves of music read as letters are such lines, and must stay pictures.
 
-Tesseract's hOCR output gives every word its glyph boxes and confidences. Because every word carries
+Tesseract's hOCR output gives every word its glyph boxes and confidences. In about 3 words of 1,000 the last
+letter's box runs on over the words after it, so it is cut where the next word begins. Because every word carries
 its own script, a script change can happen mid-line (`stages/recognize/boundaries.py`):
 
 1. Each word gets a first script estimate from its recognized letters, taking into account letters
@@ -355,17 +369,24 @@ Tesseract found, one after another, by their boxes. It makes 28% fewer errors th
 but knows no letter's place, sometimes reads another line than it was asked for or goes on into the next one, and stops short of print far off in
 the line. So, after the decoration is out of the text:
 
-- its text is taken when it has 0.7 of its letters in common with Tesseract's; else the line stays as it was;
+- its text is taken when it has 0.7 of its letters in common with Tesseract's. Else either fête read another line, or
+  Tesseract's reading is useless ("Festa =" for "Festa Januarii.", "xwv" for "xiv"). It is the second when fête is sure
+  (0.95), its text has every word of 4 letters or more that Tesseract was sure of, no other line of the page says the
+  same, and it is about as long as the ink there (`misread.py`). On 77 pages of the Missale that is 80 of 243 such
+  lines, most of them figures in the calendar's tables; the others stay as they were;
 - words it adds at a line's end that are the words of the lines beside it go: in a table of contents the page numbers
   are often lines of their own, and would stand there twice. The two readers code accents differently (fête writes "ź"
   as a letter and a sign), so words are compared in one coding;
 - in Fraktur its "=" after a letter is the hyphen, which is printed as two strokes;
 - its letters are fitted to Tesseract's: the same letter keeps its box, letters read for others share theirs, and a
   letter Tesseract lost gets the free space beside its neighbours, or a share of theirs. Stage 4 cuts letters anew from
-  the ink, so these places need only be near;
+  the ink, so these places need only be near. Where Tesseract lost several letters or a whole word, there is no space
+  left between its boxes, and the word was squeezed into a few pixels: then its place is the ink beside them that no
+  letter, picture or rule holds (`loose.py`);
 - blocks that Tesseract was too unsure of, and that would be kept as images, are asked for too (`alone.py`): page
   numbers between dashes, headings in capitals, short running titles. fête tells print from dirt: a block it reads with
-  a mean confidence of 0.9 is text (0.95 for a single letter), and its words are placed by the widest gaps in the ink. On
+  a mean confidence of 0.9 is text (0.95 for a single letter), and its words are placed at gaps in the ink that are wide and
+  leave each word about the width that its letters need. On
   dev that is 62 of 179 such blocks, and all but two say what is printed; ornaments and the edges of leaves stay below
   0.8. A strip that cuts through the letters of another block stays an image. The line beside such a block gives up the
   words that are now the block's;
@@ -376,9 +397,13 @@ the line. So, after the decoration is out of the text:
 Books in Vietnamese are left to Tesseract: fête makes four times its errors there (3.9% → 17.1%). It runs in Kraken's
 environment as one worker process (`shared/engines/fete.py`, `fete_worker.py`), on a discrete graphics card or an
 Apple chip's graphics when there is one (3.4 s a page on a Radeon RX 6900 XT; 9.0 s on an M5, where the processor takes
-31.8 s for the same ten dense pages and reads the same text), else on the processor (8 to 9 s a page with 8 threads). Runs that need
-the card at the same time wait for each other. A page's read is kept in `pages/NNNN/fete.json`, by the image, the lines
-and the model, so a run that was stopped goes on where it was. Not installed, it is skipped with a flag in the report; a page it fails on keeps
+31.8 s for the same ten dense pages and reads the same text), else on the processor (8 to 9 s a page with 8 threads).
+Runs that need
+the card at the same time wait for each other. Of the time on 31 pages of 70 lines, 2.2 s each, the page's image takes
+0.7 s, finding the lines in it 0.8 s and writing their text 0.6 s; asked for 32 lines at once instead of 128, writing
+takes 1.1 s, for the same text, and half precision is no faster on that card. Each line is read by itself, whichever
+others are asked for, so its text is kept by its box in `pages/NNNN/fete.json`, for that page image and model: a run that
+was stopped goes on where it was, and after a change of layout only the changed lines are read again. Not installed, it is skipped with a flag in the report; a page it fails on keeps
 Tesseract's text, with a flag too.
 
 **Kraken as second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
@@ -418,8 +443,15 @@ than 10 lines; pages with fewer than 5 are skipped):
   with the cap's top, a line just above or below starting where the cap does, and no text to the left
   unless a vertical rule separates it. A fleuron touching the initial below it is cut off at the
   narrow waist between them.
-- **Ornaments**: the other blobs, except those inside a line of three or more words (large
-  handwritten letters) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
+  A word beside or under an initial is sometimes read with a box that reaches over it ("cum" beside an S), and the
+  ink in a well-read word is no decoration, so the initial was lost. Such a word first gets the box of its own letters:
+  those right of a piece of ink at its start that is 1.8 line heights tall or more and stands with two fifths of its
+  width in the box, when they are enough for the word. That holds only where the piece then turns out to be a drop
+  cap. On every fourth page of the Missale: 12 more initials (1.8%), 25 words cut, none wrongly; on 108 dev and
+  training books one word.
+- **Ornaments**: the other blobs, except those inside a line of three or more words and at most 3.6 times as tall as the
+  words beside them (handwriting, a primer's capitals; a frame's corner that was read as "C" is 4 to 6 times as tall as
+  the title beside it, and on 34 pages of the Missale it was lost to such a letter) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
   and wider than a letter.
 - **Pictures**: ornaments at least 4 line heights both ways with at most one well-read word in them, 2% of the page or
   more from its edges (on dev, pictures hold 0 or 1 such words, framed newspaper notices 16 to 90). A picture takes in the
@@ -477,8 +509,7 @@ among them, got a letter (227 before). Still missing:
 
 - a second capital touching the cap ("IN illo": the N goes into the cap's image, and the text keeps
   only "illo");
-- a misread first word ("Nclina" for "Inclina", read as "Nelina");
-- chant staves, which are kept as ornaments.
+- a misread first word ("Nclina" for "Inclina", read as "Nelina").
 
 ### Tables (`recognize/grid.py`, `recognize/tables.py`, on by default)
 
@@ -527,7 +558,10 @@ ornamented initials, corner flowers and tailpieces that decoration had missed.
 
 After the pages are read and their decoration is known, `shared/model/claims.py` therefore gives every connected piece
 of ink to a word whose box covers half of it, to an image, or to the specks (under 0.03 square line heights and shorter
-than a line). `claim_leftovers` deals with what is left, and with words that are stretched over far more letters than
+than a line). A piece too tall for a letter that words cover in part is two letters of neighbouring rows that touch, and
+theirs, if no more than 0.7 square line heights of it are bare: on every sixth page of the Missale of 1852 there were 78
+such pieces, with 0.5 at most, and two initials and ornaments with 1 and more. (Until 2026-12-23 those counted as the
+words' too, and were lost: neither shown nor reported.) `claim_leftovers` deals with what is left, and with words that are stretched over far more letters than
 they say:
 
 1. Pieces of a letter's size are gathered into stretches of a row. Each is cut out, cleared of other rows' ink and read
@@ -537,10 +571,20 @@ they say:
    four letters or more are as many as the pieces printed). They join the line on whose baseline they stand, or make a
    line of their own. The other words of the line stay as they were.
 3. A word that says as much as is printed under it and beside it was read right: only its box grows. So does the box of
-   a word whose letter broke in two, and the boxes of two words whose letters touch across the rows.
+   a word whose letter broke in two, and the boxes of two words whose letters touch across the rows. A letter that a
+   replaced word held and the new one does not goes to the word beside it, if that says as much; it was lost before on
+   five pages of the Missale (the "J" of "Januarii.").
 4. Other ink between the text's sides, or beside decoration, is kept as an image of itself, `pNNNN-leftover`, laid over
-   the page like the decoration: rules, marks, letters that cannot be read.
-5. The rest is no print: shadows of the gutter, the scan's edge, stains paler than half of the text's darkness, a
+   the page like the decoration: rules, marks, letters that cannot be read. When an initial touches a letter beside it
+   (the N of "IN"), that letter is left out of the image, since its word sets it: the bridge between them, a serif, is
+   thin, and the letter stands on its line.
+5. Ink over a twentieth of the page or more is a picture wherever it stands. Without a word on it, it becomes a figure
+   region cut from the scan; on a leaf without any words, a plate or the cover, that is the whole page, so that the thin
+   frame around an engraving and the engraver's name are shown too. Pictures are otherwise only looked for on pages
+   with five lines of text, and until 2026-12-23 the Missale's six engravings were left out as shadows. Around words it is a
+   frame that runs off the scan, and its ink is kept. The largest piece of real dirt on 784 pages covers 2.1% of its
+   page, the smallest such picture 31%.
+6. The rest is no print: shadows of the gutter, the scan's edge, stains paler than half of the text's darkness, a
    scanner's watermark. `PageImages.dirt` names a mask of it, so that nothing is dropped without a trace.
 
 On dev: 148 words read, 517 boxes widened, 1,623 pieces kept as images, 1,227 pieces of dirt; 13,360 → 13,237 errors on
@@ -548,6 +592,15 @@ the core pages (0.982% → 0.973%), 38 pages better, 9 worse by 1 to 4 errors. O
 on, 25,505 → 25,441 (5.556% → 5.542%), 22 pages better and 18 worse, most of these because the gold leaves out print
 that is now read: page numbers, guide words, line numbers. It takes 0.15 s a page. `--set recognize.leftovers=0` turns
 it off. Still open: line numbers that stand close to the text join its lines (Dante's Latin works).
+
+### Daggers (`recognize/daggers.py`)
+
+Neither reader knows the cross that liturgical books print where the priest makes its sign: of the 224 in the 1852
+Missale 187 were read as "+", others as "«" or "**". A plus has its bar in the middle, a dagger above it. When at least
+three of the book's crosses stand free and two thirds of them have a foot 1.25 times as long as their head, its "+" are
+daggers, but for those that stand free and are not, and so is every sign read below 0.6 whose print correlates by 0.76
+with their mean. In the Missale 163 of 166 free crosses were daggers and 187 signs changed; in the 52 dev books, the
+nine training books and the 18 confirmation books none did. It takes 2 s for the Missale's 825 pages.
 
 ## Stage 4: Typography (the font loop)
 
@@ -565,13 +618,33 @@ ink columns sharpest. Roman and Fraktur words measure 0° (a few -2° to -10°: 
 ones 11° to 23°: on the English dev pages, 1,505 of 1,592 words measured 0° and every italic word 9°
 or more; on the French and Fraktur dev pages, 2 of 4,173 words measured 8° or more. Words of 8° or
 more are italic, and so is a short word (under 3 letters) between two italic words. A font's fit
-cannot tell italic from heavily inked roman; slant can. A word is bold when its strokes (twice the
-median distance to the paper along the ink's ridges) are 1.3 times the book's median for their
-x-height: on the Missale, body words measure 0.22 to 0.26 x-height, its bold headings 0.30 to 0.50.
-The Missale's 68 bold words, set in their own font, raised the IoU of the 46 lines holding them from
-0.56 to 0.66, the rest unchanged. Small capitals and sizes are not told apart yet; the line comparer
+cannot tell italic from heavily inked roman; slant can. A word is bold when its strokes (twice its ink over the length of its outline, as a
+share of the x-height) are 1.4 times as wide as is usual for its size of type and its page, if at least 20
+words and 0.2% of the book's are. Before 2026-12-23 the width was taken from the pixels' distance to the paper, which
+comes in steps, and against the book alone: in 9 of 34 dev books 8 to 21% of the words of plain text were "bold", and
+in the 1852 Missale 1,400 of 5,500 lines had single words in a heavier font. By the outline and the page it is at most
+0.4% in books without bold type, while the headings of those with it (Canada, the Catalan ordinances, the
+Marburg newspaper) stay bold. Small capitals are not told apart yet; the line comparer
 and re-reading by script are still stand-ins. Stage 7 falls back to FreeSerif Italic or Bold for a
 letter the style's font lacks.
+
+**Sizes** (`stages/typography/sizes.py`). Metal type is cut for each size: the Missale's small print has other
+proportions than its text, and one font averaged from both fits neither. The lines of a book, counted by the height
+of their small letters, stand in heaps (14, 16.6, 19.7, 23.7 and 37 pixels in the Missale). Heaps with hardly a letter
+between them are sizes, and each has fonts of its own: `s0`, `s1` and `s2` for the commonest, `s0-1`, `s2-1` and so on
+for the next. A book whose scans differ in scale has one wide heap, and so one size. All lines of a size on a page get
+the same x-height (`Line.x_height`), where each had its own measure before, up to 4% off its neighbour's. A smudged or
+pale line that measures as another size than its block's is of the block's when its letters are as wide as those. A line
+of figures or two capitals is measured by them, each figure against its own height, since old-style figures differ. The
+reader often gives a small letter the box of an accented or tall one beside it, or of the whole word; such boxes do not
+count, and a line of few or uneven letters is of the size that most of them are about as high as. (The Missale's
+"spícias." measured 36 pixels for 24, just the height of the Canon's type, and was set 1.5 times too large, as were some
+40 lines in 200 pages.) A
+letter that a style has fewer than 8 prints of borrows some from the nearest size (`TextStyle.kin`).
+
+Headings in capitals are sorted into founts by the height and then the width of their capitals, against the same
+letters in the text: `c0`, `c1` and so on, each with its own font from 60 capitals up. The Missale has nine, among them a
+narrow and a wide one of the same height. A heading in the text's own capitals keeps the text's font.
 
 Each pass of the loop:
 
@@ -615,75 +688,73 @@ pass limit. After the last pass the finished fonts check the doubtful words once
 One font per style, from every glyph stage 3 and the clusterer labelled with a single letter:
 
 1. **Measure.** Each print is warped from the gray page onto a canvas of fixed scale: its line's
-   x-height (the median height of the line's glyph boxes, else its region's or page's) becomes
+   x-height (its type's, above; else the median height of the line's glyph boxes, its region's or page's) becomes
    100 px, the baseline a fixed row, the baseline's slope removed. Each line's paper and ink levels
    (90th and 2nd percentile of gray) map to 0 and 1, so a faint page weighs as much as a dark one. At
    most 400 prints per letter, chosen evenly through the book.
-2. **Align and average.** Prints are centred on the ink centroid inside their cut. The first mean is
-   taken only from prints whose cut has about the usual width for their letter: Tesseract's boxes for
-   thin letters often take in a neighbour or miss part of the letter (a quarter of the Fraktur l's).
-   Every print, not only the averaged sample, is then aligned to the mean by phase correlation (at most
-   0.15 x-height) on the canvas reduced three times (125 x 108 pixels): at full resolution the scan's
-   noise and wear pulled the alignment about; reduced, line ink IoU rose by 0.02 to 0.03 on every book
-   (English dev 0.780 → 0.801, French 0.739 → 0.765, Fraktur 0.750 → 0.784, Missale 0.758 → 0.784,
-   a Vietnamese book 0.441 → 0.557; halving gave 0.803, 0.761 and 0.773, a quarter 0.796, 0.758 and
-   0.775), and stage 4 runs a fifth faster. The canvas is 375 x 320 pixels, sizes the Fourier
-   transform is fast for. Every print is aligned so that the spacing below measures every word from where its letters really are; a
-   print whose cut is unusual is first found in the mean by template matching within half an x-height.
-   Each print is drawn straight onto the reduced canvas for this, which takes less than half the time of drawing
-   it in full and reducing it, and puts 95% of prints within 0.5% of an x-height of the same place (mean line IoU over
-   15 dev books 0.8056 → 0.8060, no book more than 0.003 apart).
-   When a letter's prints form two clear shapes (2-means on small thumbnails, the smaller group at
-   least 10% and well apart), a capital keeps the group seen more in mixed-case words, which sets
-   small capitals apart from capitals; any other letter keeps the larger group. The best 75% of the
-   kept prints by correlation are averaged (with prints aligned on the reduced canvas, 75% rather than
-   85% made Fraktur 0.784 → 0.789 and left the rest within 0.001; 65% did no better, 95% worse). The other group of a single character becomes a second
-   glyph of its own (`E.alt`), averaged from all its prints, which the font maps to the private-use
-   character U+F0000 plus the letter's code point (`model.alternate`); prints left out of the sample
-   join whichever group's thumbnail they are nearer. On Le Cid the 101 lines without lowercase
-   (speaker names in small capitals) went from 0.116 to 0.717 line ink IoU; English dev 0.769 →
-   0.777, Fraktur 0.732 → 0.739, French unchanged. Aligned this way, a single print matches its letter's
-   averaged shape with an IoU of 0.76 to 0.82 (English dev pages).
+2. **Sort out, align and average.** (`stages/typography/agreement.py`) The prints under one label are never all alike:
+   some are other letters read wrongly, marks, or letters cut in the wrong place, and often there are two cuts of type
+   or more. Averaged together they give a smudge. So each print is centred on the ink centroid inside its cut and drawn
+   on the canvas reduced three times (125 x 106 pixels), where the scan's noise and wear do not pull the alignment
+   about, and the prints of a label are compared with each other:
+   - The shape most of them agree on starts from the print that has the most others like it, not from the mean of all. A
+     print belongs to it when their correlation inside the letter's cut (`cv2.matchTemplate`, to a fraction of a pixel)
+     is close to what the others reach: from 0.72 to 0.9, by how well they fit. On most simulated books 99% of the true
+     prints reach 0.87; misread ones have a median of 0.5 to 0.7. A shape of eight prints or fewer is held against the
+     mean of its others each time, so that no print vouches for itself.
+   - Prints left over that agree among themselves (three or more, 8% of the label's, correlation with the first shape under
+     0.94) are the letter's second shape. A capital's first shape is the one with more prints in mixed-case words, which
+     sets small capitals and the cuts of headings apart from the text's capitals. The second shape becomes a glyph of
+     its own (`E.alt`), which the font maps to the private-use character U+F0000 plus the letter's code point
+     (`model.alternate`).
+   - Letters with few prints (60 or fewer) are held against the font's letters that are sure: a "k" that fits the
+     book's "h" better than the other k's, or that has no ascender, is left out.
 
-   The glyphs are taken in reading order and the sample is seeded. Repeated builds measure the same to
-   within 0.001 line ink IoU. (Once, the same code measured 0.644 and later 0.626 on French; the cause
-   was not found, and the numbers in commits before 0767e3cdec may carry that error.) Measured
-   repeatably on the three dev books (English, French, Fraktur), the template search is worth 0.581 → 0.596, 0.612 → 0.627 and
-   0.540 → 0.596; keeping 85% rather than 70% of the prints, 0.596 → 0.621, 0.627 → 0.629 and 0.596 →
-   0.615. Seeding the first mean from all prints, or splitting only capitals, did no better.
+   Every print, not only the sample, is then aligned to its settled shapes, within 5 of the reduced canvas's pixels, or
+   16 to the side when its cut is of an unusual width (Tesseract's boxes for thin letters often take in a neighbour),
+   so that the spacing below measures every word from where its letters really are. The best 75% of the sampled prints
+   that show a shape are averaged at full size.
+
+   The glyphs are taken in reading order and the sample is seeded, so that repeated builds measure the same to within
+   0.001 line ink IoU.
 3. **Sharpen and trace.** The mean is as soft as the scan, and softer where its prints never line up exactly, so no
-   single darkness cuts it right: low, a sharp scan's letters come out too fat; high, thin strokes break or vanish on
-   a soft one. The blur is therefore taken out first (`stages/typography/sharpen.py`; Richardson and Lucy's method, 40
-   rounds: the ink that, blurred again, gives the mean) and the letter is cut at half darkness. All letters of a font
-   have the scan's blur; it is read from the steepest edges of those with 20 prints or more.
-   Tested on pages set in two known fonts (Old Standard with its italic, UnifrakturMaguntia) and made into clean, worn
-   and soft scans, by the ink a letter shares with the font's own (median IoU of its letters):
-
-   | | roman | | | italic | | | Fraktur | |
-   |---|---|---|---|---|---|---|---|---|
-   | | clean | worn | soft | clean | worn | soft | clean | worn |
-   | cut where the mean fits the black-and-white page | 0.835 | 0.700 | 0.723 | 0.769 | 0.668 | 0.696 | 0.874 | 0.816 |
-   | sharpened, cut at half darkness | 0.914 | 0.785 | 0.799 | 0.814 | 0.739 | 0.810 | 0.870 | 0.893 |
-
-   An outline now lies at most 0.006 x-heights too far out or in (0.015 before). The worn pages were made with ink that
-   spread by about 0.014, so there the letters are a little thinner than their print. Reading the darkness of full ink
-   from the letters too, instead of taking each line's own level for it, did better on clean pages and worse on soft
-   ones (mean 0.80 to 0.81, against 0.83).
-   On real books (four German ones, two in Fraktur) the typeset lines were 4 to 25% heavier than the scan's ink and are
-   now 1 to 9% lighter. Where the scan is soft, its ink cut at half darkness is no fair measure: it has the eyes of the
-   letters filled. With each typeset page blurred as its scan is, its lines correlate better with the scan in all four
-   (0.946 → 0.954, 0.928 → 0.940, 0.947 → 0.958, 0.956 → 0.960).
+   single darkness cuts it right: low, a sharp scan's letters come out too fat; high, thin strokes break or vanish on a
+   soft one. The blur is therefore taken out first (`stages/typography/sharpen.py`; Richardson and Lucy's method, 20
+   rounds: the ink that, blurred again, gives the mean) and the letter is cut at half the darkness of solid ink. All
+   letters of a font have the scan's blur; it is read from the steepest edges of the commonest. Solid ink is measured
+   inside the font's own wide strokes, because each line's darkest pixels, which set its scale, are darker than the ink
+   of heavy or red type. It is one level for the whole font: a level of its own for letters that measured paler, many of
+   their prints being red, made the Missale's e, s and t bolder than its u and n. Measured so, a soft scan's solid ink
+   comes out darker than any of its pixels (up to 1.15). On simulated pages that is right, but two real German books
+   lost by it (line ink IoU 0.756 → 0.730 and 0.794 → 0.785), so it is never taken for darker than the line's ink.
+   Beside a letter's cut, and up to 4 reduced pixels inside it, ink counts as the letter's only where three quarters of
+   its prints have it: in heavy type the mean of the letters that stand there left slivers at the cut. Half of the
+   prints beside each neighbour (or beside none, at a word's start) must have it too: the Missale's j mostly follows e
+   and ú, whose strokes stand at the same distance, and it carried a piece of them.
    On the canvas, rows beyond the print's line box (plus 0.05 x-height) are paper: averaged, the lines above and below
    left a faint band, which stage 7 then drew along the baseline of the line above. The glyph is the component with most
    ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. It is enlarged
    four times and potrace turns it into curves, which become CFF outlines in font units (1000 per em, x-height 460).
    At the canvas's own size potrace follows the pixels: it needed a corner threshold (`alphamax`) of 0.5, which left
    the outlines faceted; enlarged, its default of 1.0 keeps the serifs.
+   The letters are then made even among each other (`stages/typography/evening.py`; the rules are in
+   [fonts.md](fonts.md)). A letter of an upright font whose stems lean, by up to 3°, is set upright. Capitals, figures,
+   tall letters, short ones and those that hang below the line have a height each, told from where most of them end;
+   a flat end within 32 units of its height, or a round within 24, is moved onto it, and the letter between its ends is
+   stretched with it. Flat feet by the baseline stand on it, and rounds reach 5 to 22 units past the flat ends. Small
+   bumps in flat ends are pressed to a fifth. Which ends are flat is known for the Latin letters, and measured on the outline
+   for others: worn feet can look round. An accented lowercase letter gets the plain letter's body under its own accent.
+   On books printed and scanned by the simulator, the letters' ends lie half as far from the true font's as before (the
+   median: Old Standard 2.8 → 1.1 units, Theano Didot 2.7 → 1.0, a condensed face 2.2 → 0.6, italic 2.8 → 1.0). A face
+   whose own feet are uneven loses its unevenness: IM Fell, copied from prints of the 17th century, 2.4 → 6.1. Sixteen
+   published fonts pass nearly unchanged: their median letter moves by 0 to 5 units. Fraktur, which stands on points,
+   is left out until that is measured.
 4. **Space.** Every word gives one equation: its measured ink width equals the sum of its letters'
    ink widths plus their side bearings between them. Least squares (with a pull toward equal bearings
    on symmetric letters and toward a tenth of the x-height for rare ones) gives each letter's left
-   and right bearing; the median remainder per letter pair, where large and seen often enough,
-   becomes a kerning pair. The space is the median word gap less the bearings around it.
+   and right bearing. It is solved five times, words that lie far off the last solution counting for less: letters cut
+   in the wrong place had given one face a full stop wider than its own width. The median remainder per letter pair
+   becomes a kerning pair where it is large, though at most 0.3 x-heights, and its prints agree on it. The space is the median word gap less the bearings around it.
 5. **Ligatures.** Letter pairs often cast as one sort (fi, fl, ff, ffi, ffl; Fraktur ch, ck, tz and
    long-s pairs) are averaged first as pairs. A pair whose averaged glyph is one joined piece of ink
    becomes a ligature glyph, which the font's `liga` feature substitutes for its letters (so the text
@@ -691,40 +762,68 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    (German c, nearly always in ch or ck) is built from its prints inside ligatures, clipped to its cut,
    since the font needs it for the substitution to apply. On a 6-page Fraktur book the joined ch, ck
    and ſſ raised the line ink IoU from 0.486 to 0.499. (Fraktur ſt and tz are separate in that face.)
-6. **Write.** fontTools writes an OpenType CFF font to `stages/04-stages/typography/fonts/<style>-pass<n>.otf`
+6. **Write.** fontTools writes an OpenType CFF font to `stages/04-typography/fonts/<style>-pass<n>.otf`
    with its name, metrics (x-height, cap height), kerning and ligature features.
-7. **Place.** Every print's glyph origin in the font, where its alignment puts it on the page, is
-   written to its `Glyph.origin` (a ligature's on its first letter), and the baseline it stands on,
-   its line's moved by its vertical alignment, to `Glyph.baseline`; stage 7 sets each letter there. A letter that stands more than 0.1 em from where the font's advance from each neighbour
-   would put it, one way from the letter before and the other way from the one after, was aligned
-   onto a neighbour (a thin l onto the stem of the i beside it, in 4% of English letter pairs) and gets
-   no origin: stage 7 sets it by the font's advance. A whole word letterspaced wider keeps its origins.
+7. **Place** (`stages/typography/setting.py`). Every print's glyph origin in the font is written to its `Glyph.origin`
+   (a ligature's on its first letter), and the baseline it stands on to `Glyph.baseline`; stage 7 takes the type's size and spacing from them.
+   Metal type stands unevenly, by about 0.02 x-heights up and down and along the line. Those differences are printed,
+   not mismeasured: the left and the right half of a letter, measured apart, agree on them, and so do its upper and its
+   lower. So a letter stands where it measured, unless it measured wrong (a thin l aligned onto the stem of the i beside
+   it), which makes a line dance:
+   - up and down, a letter that lies more than about 0.06 x-heights off the level of its word is brought back to it.
+     Words have heights of their own, red ones being printed by themselves, but share the tilt of their line;
+   - along the line, type does not overlap, but may stand wide, as between the syllables of chant. So the most letters
+     whose gaps are the font's or wider count as measured well, and the others are put between them by the font's
+     advances, plus the word's own letterspacing.
+
+   Holding every letter to its word's level and to the advances looked steadier on a poor scan, but cost clean books
+   0.03 to 0.09 of line ink IoU (Michelet 0.871 → 0.788).
+8. **Move to the ink** (`stages/typography/placing.py`, after the word check). A recognizer cuts pale or touching words
+   in the wrong places, and a letter measured from a wrong cut stands wrongly: "Novembris." in pale red half a letter
+   too far left. So each line is set once in the finished fonts and held against the page: every letter slides within
+   1.5 x-heights of its place to where it explains the most ink, all letters of the line together, in their order and at
+   nearly the font's distances. A word moves only if its letters then explain at least 3% more of their ink; all others
+   keep their measured places, which are finer. A word whose letters explain less than 60% of their ink even so, its cuts
+   being crowded into a part of it, is looked for in its whole box, spread evenly through it and with the font's own
+   distances anywhere in it. Each word is compared at its own height and by its own darkness: red words were printed by
+   themselves, a little above or below the black ones of their line, and are paler. A word whose letters explain less
+   than 85% of their ink where it was measured is also looked for up to 0.9 x-heights higher and lower, and moves there
+   if they then explain at least 10% more. It has to fit worse again beyond that height: what fits better and better up
+   to the last row compared is print of the next line.
+   No letter may move out of its word's box by more than 0.75 x-heights, where other print stands.
+   A line whose letters explain less than 85% of its ink is also set in the book's other sizes of the same
+   type, and takes the one that explains at least 0.03 more: table entries and dates often measure a size too large.
+   A line of fewer than 8 letters tells its size badly, so there it is the other way round: it has the size that most
+   letters around it have, in its block or its column of a table, unless its own explains at least 0.03 more.
+   A line whose few letters told no size gets the one that explains three quarters of its ink ("V. Glória Patri.").
+   Headings in capitals are tried in the same way in each of the book's founts that has their letters, as wide as they
+   are printed; and a letter whose font has two shapes for it takes the one that explains more where it stands ("DOMINICA
+   XXI." with the X of the text's "xxi"). On those 60 pages headings went from 0.667 to 0.678.
+   On 60 pages of the 1852 Missale 1,426 words moved, and the lines' ink IoU went from 0.714 to 0.720 (headings 0.569 →
+   0.590, large type 0.582 → 0.614), 365 lines gaining more than 0.03 and none losing as much. Heights and the sizes of
+   short lines came later: they set 655 words higher or lower, and 122 lines gained more than 0.03 while 2 lost as much
+   (0.778 → 0.780). It takes 15 s there.
+   A word whose letters stand on each other's print, less than 0.4 of the font's distance apart, is then laid out anew
+   with the font's distances where that explains the most ink, when it explains 0.85 of the word's own there: on the 60
+   pages "Postcommunio", "communis" and "Sanctorum" among others, about one word in 2,500.
+   Last, the words of three letters or more with a letter that stands on more paper than ink are listed (`loop.json`,
+   `words_doubted`), and the report names the pages that have the most: the first to look at. On ten dev books 162 of
+   22,260 words were such, 16% of them misread where 1.4% of all are; the others were set in a wrong place. On the 60
+   pages they are 81 of 39,481 ("xwv", "Tais", "osténio"). A misread word whose letters look like the right ones ("lorga"
+   for "Iorga") is not found this way: the list holds 8% of all misread words.
 
 On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes about 55 s
 with one page worker and 22 s with eight (`--workers`): the font builder's passes over the pages run in
-threads, since OpenCV, which does nearly all of their work (phase correlation of each of the 21,000
-prints most of all), runs outside Python; each pass's per-page sums are added in page order, so a
+threads, since OpenCV, which does nearly all of their work, runs outside Python; each pass's per-page sums are added in page order, so a
 build is the same however many workers there are. From 100,000 prints on, centring and aligning run in worker
 processes instead: their many small steps hold Python's lock, and a print took over twice as long to align
-with eight threads as with one. On the 40-page Missale the roman font took 153 s
-on one core, phase correlation 89 s of it. A word set in the font from its letters predicts the measured word's ink width within
-2.8% (median; 7.2% at the 90th percentile). Set by stage 7 at the measured positions, the typeset
-lines cover the scan's ink with a median intersection-over-union of 0.74 per line, and 0.93 counting
-ink within 1 px of the other's as matched (F1); FreeSerif: 0.44. On the English and Fraktur dev
-pages: 0.77 / 0.98 and 0.73 / 0.95 (FreeSerif 0.45 and 0.33); on the Missale (40 pages, local only),
-0.70 / 0.94. Setting each word whole, scaled to its measured width, gave 0.67, 0.67 and 0.65 (English,
-French, Fraktur); each letter at its origin, 0.74, 0.72 and 0.70; each also on its own baseline,
-0.77, 0.74 and 0.70. `runs/fontlab/offsets.py WORK` measures
-this from a compiled `book.pdf`, rasterized with pdftocairo: pdftoppm draws text 1 px higher than
-placed (a rule it draws exactly), which cost every line about 0.03 IoU and showed a baseline error
-that was not there. `runs/fontlab/exp.sh` runs all three books; the numbers above this paragraph were
-measured with pdftoppm and compare only with each other. At 66 px x-height a 1 px shift of a line
-costs 0.07 IoU, so the IoU mostly measures placement to the pixel: with words set whole, moving each
-word by its best whole-pixel shift would have raised the median word's IoU by 0.03 to 0.07, and each
-letter by its own, by another 0.03 to 0.08 (`runs/fontlab/decompose.py`). Known gaps: accented letters with
-few prints are noisy; the hook of f and the right of é are slightly short; a second shape is
-aligned against the mean of both shapes, so it comes out softer than the first; letters Tesseract misread ("[" for I) add stray
-prints.
+with eight threads as with one. The whole 1852 Missale's three text fonts (787 pages, 1.98 million glyphs) take 239 s
+with four workers, 319 s before prints were sorted out by agreement (the correlation inside a letter's cut costs a third
+of a phase correlation). A word set in the font from its letters predicts the measured word's ink width within
+2.8% (median; 7.2% at the 90th percentile). Known gaps: accented letters with
+few prints are noisy; a font has one second shape per letter, so of three cuts under one label (headings beside two sizes of
+text) one is dropped; a style that is no typeface at all (the Missale's s1: handwritten notes and misjudged words)
+still gets a font, of whatever its prints happen to agree on.
 
 ### What the glyph experiments found
 
@@ -802,6 +901,32 @@ a letter; 182 are set as text in three faces, red and black as printed, and the 
 prints has the wrong letter (an I run together with the N beside it, taken for T), but those prints stay images.
 `--set typography.initials=0` leaves all drop caps in the image.
 
+### Accents that the readers do not know (`stages/typography/marks.py`, on with the glyph corrector)
+
+Both readers are nearly always right about á, é, ó and ú, but Tesseract has no ǽ, and fête misses a third of those in the
+1852 Missale: "quæsumus" stood there 189 times beside 827 "quǽsumus". After the last pass, before the fonts are built,
+the strip from 0.95 to 1.95 x-heights above each letter is compared with the mean strips of the typeface's plain and
+accented prints of that letter. On 130 Missale pages the two stand 15 times their spread apart for æ, and 10 to 12
+times for a, e, o and u. Where at least a tenth as many plain letters bear the mark as were read with it, and 2% of the
+plain ones, the readers do not know the letter, and those prints get it. So 147 æ of 2,318 became ǽ on these pages, all
+of the 41 nearest the bar rightly. For a, e, o and u it is 0.1 to 0.3%, and there the ink above is of the line above, a
+rule or dirt. On 98 benchmark books it acted on one at first: 17 r become ř in a Czech book ("Trebíč" → "Třebíč"), all
+rightly. Read again with better boxes, two more had letters changed. In a Polish novel 96 e become é, rightly as far as
+looked at, and its errors fall from 70 to 28. In Pataky's dictionary 85 a became ä, all wrongly: its headwords are larger
+than their lines, and reach into the strip themselves. A letter whose strip is dark right above the x-height, by 0.25 more
+than its typeface's plain letters are, is therefore left alone (2026-12-23).
+Marks below a letter (ç, ț, ę) are not looked for, nor is i, whose dot is in the way.
+
+### ℣ and ℟ (`stages/typography/versicles.py`, on with the glyph corrector)
+
+A versicle and its response are marked by V and R with a stroke through them. Both readers give the bare letter, or W.
+The prints of a V or R that stands alone before a point are laid on the same typeface's capital from the beginnings of
+words. When they add at least 1% to its ink, and lack no more than a quarter of that elsewhere, they are the sign; then
+each print is told from the letter by the stroke's own pixels. On 130 Missale pages the lone V adds 7.2% and lacks 0.1%,
+the R 1.7% and 0.1%; lone S, N, I and B differ by nothing. 340 of about 363 signs are found, and none of the plain "V."
+and "R." became one; most of the missed ones are a page of small blurred print. It changes nothing in 98 benchmark
+books, none of which has the signs.
+
 ### The word check (`stages/typography/wordcheck.py`, on when fonts are built)
 
 The glyph corrector votes on one letter at a time, and cannot turn "rn" into "m" or decide between two real words.
@@ -812,7 +937,8 @@ Once the fonts are built, the word check takes whole words:
    `cassiodorus bench --name NAME --split train --pages 8`, then `cassiodorus confusions NAME`.
 2. **Likely ones.** A reading is tried when the book prints it at least three times as often as the word that was read;
    being in a word list counts as one print. Words read with a confidence of 0.95 or more, single letters, and
-   the parts of a word split at a line's end are left alone, and so are numbers.
+   the parts of a word split at a line's end are left alone, and so are numbers. Where the second reader's word took
+   the place of another that Tesseract had read (`Word.first`), that one is tried too, whatever the confidence.
 3. **The scan decides.** The word's own ink is cut from the page: pieces that run in from the lines above and below,
    from the words beside it or from a rule are left out. Each reading is drawn in the font of the word's style at
    20 pixels per x-height, and its columns are matched with the scan's, a little stretch allowed. The word
@@ -820,6 +946,16 @@ Once the fonts are built, the word check takes whole words:
    prints it, but never when it is farther. A reading that only takes an accent away must be nearer by 20%: that is the
    direction in which old spellings ("cêra") would be modernized. The new letters take the place of the old ones by
    their widths.
+4. **Between the two readers.** Where they differ, fête is right seven times as often, so Tesseract's word returns only
+   for a reason that the two are known to give. It must have been read with a confidence of 0.7 or more. If the words
+   differ in accents alone, or in a figure read as a letter ("1." and "l."), its word must be nearer by 8%; if they
+   differ in other letters, it must stand in a word list where fête's does not ("cloaks" and
+   "eloaks"), and be at most 10% farther. Accents that only Tesseract saw return so, never those that only fête saw.
+
+On 28 training books (8 pages each) the readers differ on 1,090 words of which one is right: fête's 956 times,
+Tesseract's 134. The rule mends 48 of these and breaks 6, about the same on either half of the books; the error rate of
+13 books fell and none rose (all pages 2.707% → 2.692%). On dev, with a doubled letter beside initials gone too,
+0.657% → 0.649%: 21 books better, 4 worse, the most by 0.012 points.
 
 With the fonts built, against the same runs without the check (2026-12-22):
 
@@ -926,6 +1062,8 @@ keeps its transparency and gets the page's colors.
 
 - Each letter's color is measured against the paper of its own line, since scans have color casts and paper
   yellows, and compared by hue and strength (Lab a and b) with the ink most of the book is printed in.
+  An ink's color is that of the letters' darkest pixels, since the fonts are set in solid ink: with the soft edges in
+  the mean the Missale's red came out paler, (222, 60, 62) for (221, 43, 46).
 - Letters 30 or more away from it are gathered by hue into the book's few other inks; an ink needs 20 letters. All
   words in an ink get exactly the same color, and the usual ink is written as black.
 - The rest of an ink can be paler: a letter is in it from halfway between its own page's black and that ink. On a page
@@ -946,50 +1084,70 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   and the processing record. ALTO keeps color with the font (`FONTCOLOR`), so a style has one entry per ink.
   The image it names is the cleaned page (`pages/NNNN/gray.png`), which its positions refer to. Until 2026-12-22 it
   named the scan, which stage 1 turns on about 30% of pages: words then lay up to 4.7 mm beside the print.
-- **LuaLaTeX** (`stages/emit/latex_page.py`): one PDF page per scanned page at the same size. Each line is
-  placed at its measured baseline and each word at its measured left edge, scaled horizontally to its
-  measured width, so words stand where the scan has them and the text stays selectable. The baseline
-  is where the letters stand (`shared/model/measure.py`): a line fitted through the feet of the line's
-  flat-footed letters (i, k, l, m, n, r, u), since Tesseract's baseline sits up to 6 px below the ink
-  and tilts by up to ±5 px end to end, differently on every line; each word is raised or lowered onto
-  it. Where a line has 10 feet or more over most of its width and a quadratic fits them clearly better
-  than a straight line (F > 10), the baseline is that curve: a page that curls into the gutter bends
-  its lines. 96 of 222 English dev lines curve (by 3 px in the middle, median), 137 of 471 French, 8
-  of 163 Fraktur; line ink IoU rose from 0.648 to 0.667 and 0.653 to 0.674 (Fraktur unchanged).
-  The font builder uses the same baseline. The font size
-  comes from the ink height of x-height letters (a, c, e, m, n, o, ...): one size per block, the median
-  of its lines, so a line without round letters or one touching a drop cap is not set smaller or
-  larger than its neighbours; a line keeps its own size only where enough letters show one that
-  clearly differs (a heading inside a block). A line in capitals has none; from five letters on it is measured by its
-  font's capitals instead. Before, "IN COENA DOMINI" was set in the size of the small print under it (6 pt for 17), and
-  "ANNUNTIATIONIS" twice too large: 97 lines of the Missale. Letters of a line in capitals are also set narrower or
-  wider (`\scalebox`) when they are printed less than 0.85 or more than 1.2 times as wide as the font's, as headings
-  in another cut of type are (264 lines); before, narrow ones ran into each other. Sizing by line-box height, as before, set 22% of the
-  Missale's lines more than 20% off their page's size. Font, size, language, direction and ink switch
-  wherever a word or part of a word does: directions use LuaTeX's `\textdir`, languages use
-  polyglossia. French is declared with polyglossia's `autospacing` and `autospaceguillemets` off: it put
-  a thin space of its own before ; : ! ? (24 px on the French dev book), on top of the scan's (line ink
-  IoU 0.765 → 0.768, Le Cid 0.822 → 0.828, Poincaré 0.843 → 0.848). Words are set in the font
-stage 4 rebuilt for their style (words without one take the body style's when its script matches); a letter the font lacks, with its accents,
-is switched to FreeSerif (Italic, Bold). LuaLaTeX loads the current font afresh at every new size, and FreeSerif
-takes 10 MB each time, so each line names its rebuilt font before its size, and no font carries a fallback of its
-own: the whole Missale (825 pages, 641 sizes) compiles in 1.5 GB and 9 minutes, where it had passed 15 GB
-at page 400. A word whose letters stage 4 placed
-(`Glyph.origin`) is set letter by letter: each letter, or ligature, in a box of no width at its
-origin, kerned from the one before and raised onto its own baseline (`Glyph.baseline`), so that letterspacing, uneven setting and letters cut from worn
-sorts stand where the scan has them; a letter printed in its font's second shape (`Glyph.variant`,
-a small capital) is set with that glyph's private-use character. A line with no x-height letters
-(small capitals, a heading in capitals) is sized by its letters' heights against their glyphs in
-the rebuilt font, rather than by its box. Its text is marked as the PDF's text for it (ActualText, which
-poppler and Acrobat read), with a space after it where the gap to the next word is under 0.2 em, so
-copying and searching find whole words whatever the gaps between its letters. Other words are
-placed so that their ink, not their first glyph's origin, starts at the measured edge, using the
-font's side bearings, and scaled to their measured width. Otherwise text is set in
-FreeSerif, which stays the main font either way, since polyglossia checks that it covers every
-script the book's languages use. Figures and image fallbacks are
-  placed at their boxes, and rules are drawn as lines under them, in their ink. Each page's picture sits in a box of no height, so TeX never breaks a page
-  itself and the PDF has exactly one page per scan. The `.tex` file is written but not compiled by
-  the pipeline: compile it with `lualatex book.tex` (not `luatex`, which is plain TeX without LaTeX).
+- **LuaLaTeX** (`stages/emit/latex_page.py`): one PDF page per scanned page at the same size. The rebuilt fonts carry the
+  book's letters with their spacing, kerning and ligatures, so LaTeX sets the text as the printer did, and the `.tex` file
+  can be read and corrected: no letter, word or line is placed by hand.
+
+  **Blocks of text** (`stages/emit/blocks.py`). A column of lines is one box (`\cebox`) with its measured place and width,
+  its type size and its leading. In it stands plain text with the book's line breaks (`\cebr`), and TeX justifies the
+  lines. How a line stands between the edges that several of the column's lines share says what it is: justified, the last
+  of a paragraph, indented (`\ceindent`), beside a drop cap or a picture (`\cehang`, `\cedrop`), centered, set right. A
+  step to the next line more than 1.3 times the leading begins a paragraph, and `\vskip` makes up what the leading does
+  not. A gap after a sentence is a double space where the printer made it one (`\cegap`: it stretches with the line's
+  other spaces), one three times as wide as the others an `\hfill`; in lines that are not justified, words stand as far
+  apart as in the book (verse is often set wide), and clearly wider gaps are kept (`\hspace`), so that the syllables of a
+  chant stand under their notes. Words printed with their letters apart have a wider face of their font,
+  capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. A line that would not
+  fit even with narrow spaces is scaled to its width (`\cefit`), as is all text in a font that was not rebuilt.
+
+  *The type's size* comes from how far the letters of its words stand from each other, compared with the font: on 115
+  pages of the 1852 Missale the height of the letters gave 10.1 to 10.5 pt for lines of one type, their distances a steady
+  10.3, and with that size letters stand a third nearer to their print within a word (0.22 pt in the middle, 0.31 before).
+  Spacing every pair of letters anew gained almost nothing more. Lines within 6% of one size are of one type, which is the
+  same in the whole book; a page that was photographed from nearer or farther is scaled as a whole (five of 12 pages of
+  one dev book by about 4%). Where the words do not tell, the size comes from the ink height of x-height letters (a, c, e, m,
+  n, o, ...): one per block, the median of its lines, and a line keeps its own only where enough letters show one that
+  clearly differs. A line in capitals has none; from five letters on it is measured by its font's capitals.
+
+  *How near this comes to the print:* over 45 dev books (12 pages each) half the words stand within 0.8 pt of their print
+  sideways, and in the middle book 98% within 5 pt. Until 2026-12-23 every letter was set at its measured place: pixel for
+  pixel nearer, but lines wobbled, readers of the PDF found torn words, and the Missale's sample pages took ten times as
+  much `.tex` that nobody could edit.
+
+  **The baseline** (`shared/model/measure.py`) of a line, which its box and the font builder use, is where the letters
+  stand: a line fitted through the feet of the line's flat-footed letters (i, k, l, m, n, r, u), since Tesseract's baseline
+  sits up to 6 px below the ink and tilts by up to ±5 px end to end, differently on every line. Only feet that most of the
+  line's letters agree on count: a letter cut with ink of the line below tipped the whole line ("passióne, nobis
+  profíciant" in the Missale). A slope that is neither level nor Tesseract's has to hold 8 more letters for each x-height
+  by which it tips the line's ends. Where a line has 10 feet or more over most of its width and a quadratic fits them
+  clearly better than a straight line (F > 10), the baseline is that curve: a page that curls into the gutter bends its
+  lines. 96 of 222 English dev lines curve (by 3 px in the middle, median), 137 of 471 French, 8 of 163 Fraktur. In print
+  they were straight, and so they are set.
+
+  **Fonts and languages** (`stages/emit/words.py`). Font, size, language, direction and ink switch wherever a word or part
+  of a word does: directions use LuaTeX's `\textdir`, languages use polyglossia. French is declared with polyglossia's
+  `autospacing` and `autospaceguillemets` off: it put a space of its own before ; : ! ?. Words are set in the font stage 4
+  rebuilt for their style (words without one take the body style's when its script matches); a letter the font lacks, with
+  its accents, is switched to FreeSerif (Italic, Bold). LuaLaTeX loads the current font afresh at every new size, and
+  FreeSerif takes 10 MB each time, so each box names its rebuilt font before its size, and no font carries a fallback of
+  its own: the whole Missale had passed 15 GB at page 400. Otherwise text is set in FreeSerif, which stays the main font
+  either way, since polyglossia checks that it covers every script the book's languages use.
+
+  **The text in the PDF** (`stages/emit/faces.py`). XReader, Evince and other readers built on poppler do not use
+  the order in which a PDF holds its text: they work out words, lines and columns from the letters' places, their
+  advances and the font's size. Text given beside the letters (ActualText) does not help: a selected word that has
+  it is painted as an empty box. Poppler takes words less than 0.7 to 1 font sizes apart for neighbours in a column, and
+  lines up to 1.5 font sizes apart. The Missale's columns stand 0.5 apart and its lines 1.0, so the copies of its fonts in
+  `out/latex/fonts/` get two thirds of their true size as their nominal one, with glyphs half again as large (`Scale` in
+  the `.tex` file, whose sizes stay true). What is still missing between the columns is the paper beside the first and the
+  last letter of each line: in such a book these have forms that leave it out, which a few lines of Lua (`margins.lua`)
+  put there when TeX has broken the lines. The letters stand where they stood. A letter printed in its font's second shape
+  (`Glyph.variant`, a small capital) has a character that the PDF gives as the letter it is.
+
+  Figures and image fallbacks are placed at their boxes, and rules are drawn as lines under them, in their ink. Each
+  page's picture sits in a box of no height, so TeX never breaks a page itself and the PDF has exactly one page per
+  scan. The `.tex` file is written but not compiled by the pipeline: compile it with `lualatex book.tex` (not
+  `luatex`, which is plain TeX without LaTeX).
 - **Tables** (`stages/emit/tabular.py`) are LaTeX tables (`tabular`, with the `array` package) of the printed size:
   every column has its measured width and every row its measured height, so an entry can be corrected, added or taken
   out without moving the rest. In its cell an entry stands at its measured place, set like any line; a heading over
@@ -1009,6 +1167,17 @@ script the book's languages use. Figures and image fallbacks are
   exit code 3. The check sees the page as stage 1 left it, so it cannot tell when the clean-up there took print away,
   and it does not judge whether words were read right.
 
+**Corrections** (`stages/emit/corrections.py`). Up to here the book model says where things stand on the scan. The LaTeX is
+made from a copy in which small faults of the press and the scan are mended, as the Scope section asks. So far these are
+the printed rules. Each is measured again in the gray image, by the darkness across it: in the black-and-white one a
+hairline is two or three pixels thick, and the frame of the 1852 Missale came out twice as heavy as printed. Rules that ran
+together there become two again, pieces of a worn rule are joined, those within 1.5° of level or upright are made so,
+corners are closed, the two halves of a double rule end together, and thicknesses that lie close together are made one.
+Of the Missale's 19,201 rules 10,667 were off level by more than 0.25 pt, by 5 pt at most, and none is now; the usual
+thickness goes from 0.62 to 0.32 pt; and ends of double rules lie more than half a point apart in 13% instead of 72%.
+It takes 15 s for 825 pages. ALTO and the check of the ink keep the scan's places. Still to come: page sizes and margins, the
+left edges and leading of text, a list of the corrections in the report, and a check of the finished PDF.
+
 ## Measuring
 
 Every `cassiodorus run` writes each stage's time and peak memory to `run.log` in its work folder. Run a
@@ -1016,8 +1185,10 @@ change to stages 3-7 on a whole book as well as on the benchmark's 12-40 page sa
 that grow with the book do not show on a sample.
 
 `cassiodorus bench --from N --same-as RUN` reruns only the later stages on copies of another run's work
-folders, and `--typeset` also compiles the pages and scores each text line's ink against the scan's
-(`offline/evaluation/typeset.py`), which measures the rebuilt fonts. Experiments on stages 1-3 run faster with
+folders, and `--typeset` also compiles the pages and looks for each word of the scan near its place on them
+(`offline/evaluation/typeset.py`): how well its letters fit once laid on their print measures the rebuilt fonts, how far
+they stood from it the setting. Until 2026-12-23 it compared lines where they stood ("line ink IoU" in this file and in
+status.md); figures from before and after do not compare. Experiments on stages 1-3 run faster with
 `--set typography.fonts=0`; compare only runs that agree in it, since the word check changes the text.
 
 `python -m cassiodorus.offline.evaluation.typefaces REBUILT.otf REFERENCE.otf` holds a rebuilt font against another font
@@ -1025,9 +1196,33 @@ at the same x-height: proportions, stems and hairlines, and letter by letter the
 rounded corners), widths and side bearings, with the letters missing or mistaken. `--work WORK --style s0` also holds
 both against the letters on the book's own pages, and `--picture OUT.png` draws them side by side. The nearest free
 font for a book is in `corpus/typefaces.csv`, but a revival is a redrawing: only a page set in a known font shows
-what the font builder itself changes. `--typeset` scores against the black-and-white page, where sharp gray scans get
+what the font builder itself changes.
+
+`python -m cassiodorus.offline.evaluation.fontsim FONT.otf --text TEXT.txt --out FOLDER` makes such pages and measures it:
+text set in the font, printed and scanned in ten grades (clean, worn, soft, low resolution, black and white, too much ink,
+too little, few pages, many misread letters, red print), labelled with the mistakes stage 3 makes, rebuilt, and every
+letter held against the true one. `--second FONT.otf` sets 28% of the text in another cut. "IoU" is the ink the median
+letter shares with the true one, "worst" the worst tenth's, "whole" the share of prints set with as many pieces of ink and
+of paper as the true letter. A change to the font builder should gain there and on real books: simulated soft scans once
+asked for thinner letters than real ones have.
+
+Since prints are sorted out by agreement and cut at solid ink (2026-12-23), over 13 kinds of book each (the ten grades
+and three with several cuts):
+
+| Letters of | median IoU | worst tenth | whole |
+|---|---|---|---|
+| 7 fonts it was developed on | 0.879 → 0.911 | 0.584 → 0.730 | 0.61 → 0.70 |
+| 6 fonts it was never tuned on | 0.879 → 0.918 | 0.576 → 0.742 | 0.62 → 0.73 |
+
+Line ink IoU on six dev books: Drude 0.714 → 0.756, Keller 0.757 → 0.792, *Church and State* 0.832 → 0.864, Darien 0.774 →
+0.793, Marinetti 0.793 → 0.842, Colón 0.817 → 0.860; and on six more that no choice was made on: Kafka 0.754 → 0.763, Mayer
+0.733 → 0.767, Pataky (Fraktur) 0.650 → 0.705, Le Cid 0.824 → 0.869, Garibaldi 0.809 → 0.844, Nam Kỳ 0.583 → 0.615. In the
+1852 Missale, words of the main font against the gray page cut at half darkness: 0.845 → 0.878, the worst tenth 0.672 →
+0.768.
+
+`--typeset` scores against the black-and-white page, where sharp gray scans get
 up to a quarter more ink than half way between paper and ink (Kafka 1925: 24%), so there it prefers a font that is too
-fat; this comparison reads the gray page.
+fat; `typefaces` reads the gray page.
 
 `cassiodorus bench` runs stages 0-5 on gold pages of corpus books and scores body text and page
 furniture separately with strict and adjusted character error rates; "perfect" means zero adjusted

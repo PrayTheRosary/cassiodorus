@@ -10,6 +10,7 @@ from cassiodorus.shared.model import Baseline, Box, Glyph, Line, RegionType, Wor
 
 XHTML = "{http://www.w3.org/1999/xhtml}"
 LINE_CLASSES = {"ocr_line", "ocr_header", "ocr_caption", "ocr_textfloat"}
+INTO = 0.1  # line heights that a word's last letter may reach into the next word, as slanted letters do
 
 
 def _title(el: ET.Element) -> dict[str, list[str]]:
@@ -46,12 +47,27 @@ def _word(el: ET.Element, dx: int, dy: int) -> Word | None:
     return Word(text, _box(t["bbox"], dx, dy), float(t.get("x_wconf", ["0"])[0]) / 100, glyphs=glyphs)
 
 
+def _apart(words: list[Word], height: int) -> list[Word]:
+    """A line's words, each ending where the next begins: now and then Tesseract's box for a word's last letter runs
+    on over the words after it, to the end of the line."""
+    out = []
+    for word, after in zip(words, [*words[1:], None]):
+        if after is not None and word.glyphs:
+            last, end = word.glyphs[-1].box, after.box.x
+            if last.x < end < last.right - INTO * height:
+                glyphs = [*word.glyphs[:-1], replace(word.glyphs[-1], box=replace(last, w=end - last.x))]
+                word = replace(word, glyphs=glyphs, box=replace(word.box, w=max(end - word.box.x, 1)))
+        out.append(word)
+    return out
+
+
 def _line(el: ET.Element, line_id: str, dx: int, dy: int) -> Line | None:
     t = _title(el)
     words = [w for w in (_word(s, dx, dy) for s in el if "ocrx_word" in _classes(s)) if w]
     if not words or "bbox" not in t:
         return None
     box = _box(t["bbox"], dx, dy)
+    words = _apart(words, box.h)
     baseline = None
     if "baseline" in t:
         slope, offset = float(t["baseline"][0]), float(t["baseline"][1])

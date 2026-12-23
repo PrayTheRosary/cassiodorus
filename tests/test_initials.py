@@ -8,7 +8,7 @@ from collections import Counter
 import cv2
 import numpy as np
 
-from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
 from cassiodorus.stages.recognize.initials import (Cap, cap_letter, cap_picture, design_letter, designs, fold,
                                                    letter_caps)
 
@@ -93,6 +93,27 @@ class BookTest(unittest.TestCase):
         self.assertEqual([(i.letter.text, i.line_id) for i in got.pages[0].initials],
                          [("D", f"l{i}") for i in range(4)])  # the single O stays a picture
         self.assertEqual(len({i.letter.cluster_id for i in got.pages[0].initials}), 1)
+
+    def test_a_letter_read_from_the_initial_too_goes(self):
+        rng = np.random.default_rng(3)
+        cases = [("PReces", "Reces", "Preces"), ("PRæsta,", "Ræsta,", "Præsta,"),  # not printed elsewhere: two capitals
+                 ("Pax", "ax", "Pax"), ("Reces", "Reces", "Preces"), ("Porro", "orro", "Porro"),
+                 ("Papa", "Papa", "Ppapa"),  # not known either way: it stays
+                 *[("Reces", "Reces", "Preces"), ("Ax", "Ax", "Pax")] * 4]
+        text = [Word(w, Box(300, 0, 50, 20)) for w in ["preces"] * 9 + ["pax"] * 5 + ["porro"] * 5]
+        lines = [Line(f"l{i}", Box(200, 100 * i, 400, 40),
+                      [Word(read, Box(200, 100 * i, 10 * len(read), 30),
+                            glyphs=[Glyph(c, Box(200 + 10 * k, 100 * i, 10, 30)) for k, c in enumerate(read)])])
+                 for i, (read, _, _) in enumerate(cases)]
+        region = Region("r", RegionType.TEXT, Box(0, 0, 800, 900), lines=[*lines, Line("t", Box(0, 800, 800, 40), text)])
+        book = Book("b", "b", "b", pages=[Page(7, 800, 900, 300.0, PageImages("", "", ""), regions=[region])])
+        caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", ("P",), 2.2, cap_picture(_print("P", rng)))
+                for i in range(len(cases))]
+        got = letter_caps(book, caps, LEXICONS)[0].pages[0].regions[0].lines[:-1]
+        self.assertEqual([ln.initial for ln in got], ["P"] * len(cases))
+        self.assertEqual([(ln.words[0].text, ln.text) for ln in got], [case[1:] for case in cases])
+        self.assertEqual("".join(g.text for g in got[0].words[0].glyphs), "Reces")
+        self.assertEqual(got[0].words[0].glyphs[0].box, Box(200, 0, 20, 30))  # its ink was the next letter's
 
 
 if __name__ == "__main__":

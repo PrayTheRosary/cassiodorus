@@ -15,14 +15,15 @@ from PIL import Image, ImageDraw, ImageFont
 
 from cassiodorus.offline.training import confusions as learning
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import (Book, Box, Font, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
-                                      Word, enclosing)
+from cassiodorus.shared.model import (Book, Box, Font, Glyph, Line, Page, PageImages, Reading, Region, RegionType,
+                                      TextStyle, Word, enclosing)
 from cassiodorus.stages.typography import wordcheck
 from cassiodorus.stages.typography.confusions import TABLE, confusions
 from cassiodorus.stages.typography.glyphs import glyph_parts
 from cassiodorus.stages.typography.loop import (ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts,
                                                 run_font_loop)
-from cassiodorus.stages.typography.wordcheck import FontWordCheck, Readings, choose, set_word
+from cassiodorus.stages.typography.wordcheck import (FontWordCheck, Readings, choose, is_asked, prefers_first,
+                                                         set_word)
 
 EM = 60  # pixels
 XHEIGHT = -ImageFont.load_default(200).getbbox("x", anchor="ls")[1] / 200  # of the tests' font; rebuilt ones have 0.46
@@ -106,6 +107,34 @@ class ChoiceTest(unittest.TestCase):
         self.assertEqual(choose(0.7, ("tut", "tat", "tot"), [0.40, 0.30, 0.31], [(2, 3.0), (200, 300.0)]), 1)
 
 
+class FirstReaderTest(unittest.TestCase):
+    """The first reader's word against the second's: distances begin with the second's."""
+
+    def prefers(self, first: str, second: str, nearer: float, listed=()) -> bool:
+        return prefers_first(first, second, [0.2, 0.2 * (1 - nearer)], lambda w: w in listed)
+
+    def test_an_accent_or_a_figure_that_the_ink_shows(self):
+        for first, second in (("venç", "venc"), ("l'éther", "l'êther"), ("Łut,", "Lut,"), ("1.", "l."), ("4", "A")):
+            self.assertTrue(self.prefers(first, second, 0.2), first)
+            self.assertFalse(self.prefers(first, second, 0.02), first)
+        self.assertFalse(self.prefers("venc", "venç", 0.2))  # the first reader loses accents more often still
+
+    def test_other_letters_need_the_word_lists(self):
+        listed = {"cloaks", "the", "tie"}
+        self.assertTrue(self.prefers("cloaks,", "eloaks,", -0.05, listed))
+        self.assertFalse(self.prefers("cloaks,", "eloaks,", -0.3, listed))
+        self.assertFalse(self.prefers("tie", "the", 0.3, listed))
+        self.assertFalse(self.prefers("npon", "npou", 0.3, listed))
+        self.assertFalse(self.prefers("end.", "end,", 0.5, {"end"}))
+
+    def test_only_a_sure_and_whole_word_is_asked_about(self):
+        glyphs = [Glyph(c, Box(10 * i, 0, 10, 20)) for i, c in enumerate("eloaks")]
+        word = Word("eloaks", Box(0, 0, 60, 20), glyphs=glyphs)
+        self.assertTrue(is_asked(Reading("cloaks", 0.9), word))
+        for text, confidence in (("cloaks", 0.5), ("clo aks", 0.9), ("oaks", 0.9)):
+            self.assertFalse(is_asked(Reading(text, confidence), word), text)
+
+
 class SetWordTest(unittest.TestCase):
     def setUp(self):
         self.font = ImageFont.load_default(EM)
@@ -142,8 +171,10 @@ class SetWordTest(unittest.TestCase):
 
 
 class CheckTest(unittest.TestCase):
-    def run_check(self, printed: list[str], read: list[str], confidence: float = 0.7, pages: int = 1, workers: int = 1):
-        """A page printed with some words and read as others; returns the text after the check, and the checker."""
+    def run_check(self, printed: list[str], read: list[str], confidence: float = 0.7, pages: int = 1, workers: int = 1,
+                  first: dict[int, str] | None = None):
+        """A page printed with some words and read as others, some of them otherwise by the first reader; returns the
+        text after the check, and the checker."""
         with tempfile.TemporaryDirectory() as folder:
             path = _font_file(folder)
             font = ImageFont.truetype(path, EM)
@@ -156,6 +187,8 @@ class CheckTest(unittest.TestCase):
                     for p, r in zip(printed[k:k + 8], read[k:k + 8]):
                         draw.text((x, baseline), p, font=font, fill=30, anchor="ls")
                         found.append(_word(r, x, baseline, font, confidence if p != r else 0.99))
+                        if (n_word := k + len(found) - 1) in (first or {}):
+                            found[-1].first = Reading(first[n_word], 0.9)
                         x += font.getlength(p) + 25
                     lines.append(Line(f"l{k}", enclosing([w.box for w in found]), found))
                 noise = np.random.default_rng(n).normal(0, 6, (image.height, image.width))
@@ -175,6 +208,13 @@ class CheckTest(unittest.TestCase):
         after, checker = self.run_check(text, ["ct", *text[1:]])
         self.assertEqual(after, text)
         self.assertEqual(checker.changes, [(0, "ct", "et")])
+
+    def test_the_first_readers_word_returns_where_the_ink_is_for_it(self):
+        text = ["et", "le", "1852", "et", "la", "reine", "et", "1849"]
+        read = ["et", "le", "I8S2", *text[3:]]
+        after, checker = self.run_check(text, read, 0.99, first={2: "1852", 5: "re1ne", 7: "18A9"})
+        self.assertEqual(after, text)
+        self.assertEqual(checker.changes, [(0, "I8S2", "1852")])
 
     def test_ink_of_other_lines_and_words_is_left_out(self):
         ink = np.zeros((60, 100), np.float32)

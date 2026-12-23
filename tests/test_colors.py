@@ -23,7 +23,7 @@ PAPER, BLACK, RED = (190, 220, 232), (45, 50, 55), (50, 45, 190)  # BGR: yellowe
 
 
 def _draw(root: Path, lines: list[list[list[tuple[int, int, int]]]], gray: bool = False,
-          ) -> tuple[Workspace, Page]:
+          blur: int = 3) -> tuple[Workspace, Page]:
     """A page of block letters: lines of words of letters' colors."""
     image = np.full((900, 1000, 3), PAPER, np.uint8)
     out = []
@@ -39,7 +39,7 @@ def _draw(root: Path, lines: list[list[list[tuple[int, int, int]]]], gray: bool 
             made.append(Word("l" * len(letters), Box(glyphs[0].box.x, y, 20 * len(letters), 40), glyphs=glyphs))
             x += 20
         out.append(Line(f"l{n}", Box(60, y, x - 80, 40), made))
-    image = cv2.GaussianBlur(image, (3, 3), 0)
+    image = cv2.GaussianBlur(image, (blur, blur), 0)
     if gray:
         image = cv2.cvtColor(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
     ws = Workspace(root)
@@ -77,6 +77,13 @@ class InkTest(unittest.TestCase):
                ["r", "b", "b", "b"]]
         self.assertEqual(_inks(book), one * 3)
 
+    def test_the_color_is_that_of_the_strokes_cores(self):
+        plain, rubric = [BLACK] * 4, [RED] * 5
+        book = self._find([[plain, rubric, plain]] * 6, blur=7)
+        solid = [round(255 * ink / paper) for ink, paper in zip(RED[::-1], PAPER[::-1])]
+        for ours, theirs in zip(book.inks[1].rgb, solid):
+            self.assertAlmostEqual(ours, theirs, delta=10)
+
     def test_thin_red_letters_are_paler_than_the_ink_they_are_in(self):
         red, pale, dull = (66, 62, 160), (62, 62, 122), (52, 52, 68)  # 42, 26 and 7 from BLACK as they are measured
         plain = [BLACK] * 8
@@ -102,8 +109,7 @@ class InkTest(unittest.TestCase):
         book = self._find([[[BLACK] * 4, [RED] * 5, [RED] + [BLACK] * 3]] * 8)
         tex = book_to_latex(book, self.root)
         self.assertIn("\\definecolor{ink1}{RGB}", tex)
-        self.assertIn("\\textcolor{ink1}{lllll}", tex)
-        self.assertIn("\\textcolor{ink1}{l}", tex)
+        self.assertIn("\\textcolor{ink1}{lllll l}lll", tex)
         alto = page_to_alto(book, book.pages[0]).getroot()
         styles = {s.get("ID"): s.get("FONTCOLOR") for s in alto.iter(f"{{{NS}}}TextStyle")}
         self.assertEqual(styles["ink1"], "%02X%02X%02X" % book.inks[1].rgb)

@@ -91,6 +91,15 @@ class PlaceTest(unittest.TestCase):
         line = Line("l", Box(100, 105, 40, 35), [])
         self.assertIsNone(line_alone(line, *_sure("Encyklopedia"), _ink([(100, 140)]), LH))
 
+    def test_words_that_stand_close_keep_their_widths(self):
+        """"neque secúndum" with a gap between two letters as wide as the space: no word is left without ink."""
+        letters = [(100 + 14 * n, 111 + 14 * n) for n in range(5)] + [(176 + 14 * n, 187 + 14 * n) for n in range(4)]
+        letters += [(240 + 14 * n, 251 + 14 * n) for n in range(4)]
+        ink = _ink(letters)
+        line = line_alone(Line("l", Box(95, 105, 220, 35), []), *_sure("neque secundno"), ink, LH)
+        self.assertEqual([(w.text, w.box.x, w.box.right) for w in line.words],
+                         [("neque", 100, 167), ("secundno", 176, 293)])
+
 
 class BlockTest(unittest.TestCase):
     def _read(self, ink: np.ndarray, confidence: float = 0.97) -> tuple[Region, _Reader]:

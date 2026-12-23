@@ -13,6 +13,7 @@ import json
 import os
 import sys
 
+LINES = 128  # read at once; their number changes no text, only the time: 32 took a fifth longer
 ROWS = 2 ** 27  # scores of an attention held at once: all of a page's 17,000 places against each other take 8 GB
 
 
@@ -39,7 +40,7 @@ def _load(model: str, device: str, threads: int):
         "accelerator": "gpu", "device": [int(device.partition(":")[2] or 0)]}
     net.prepare_for_inference(FeteRecognitionInferenceConfig(
         **where, precision="32-true", prompt_mode="boxes", add_lang_token=True, decoder_head="ar",
-        bidi_reordering=False, batch_size=32))
+        bidi_reordering=False, batch_size=LINES))
     return net
 
 

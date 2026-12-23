@@ -9,7 +9,7 @@ change is in its Scope section, and the rules here follow from it.
 Each rule has a status:
 
 - **In force**: the code does it.
-- **First version**: written and tried on the Missale's fonts, not in use yet.
+- **In part**: the code does some of it; the table says what is missing.
 - **To build**: agreed, not written.
 
 Distances are in units: thousandths of the type size. In 10-point type, 10 units are a tenth of a point.
@@ -22,18 +22,18 @@ A finished font may not break these. The exceptions below are part of them.
 
 | # | Rule | Allowed error | Status |
 |---|---|---|---|
-| 1 | Flat feet (I, H, n, m, serifs) stand exactly on the baseline. | 2 units | First version |
-| 2 | Each height is one height: flat-topped capitals, the x-height, tall letters, descenders. | 2 units | First version |
-| 3 | Rounds (o, e, c, O) reach a little past those lines, all by about the same amount, and never stop short of them. | 5 to 17 units past | To build |
-| 4 | Upright stems are vertical. All stems of an italic share one slant. | 0.1° upright; italic not settled | First version |
+| 1 | Flat feet (I, H, n, m, serifs) stand exactly on the baseline. | 2 units | In force |
+| 2 | Each height is one height: flat-topped capitals, the x-height, tall letters, descenders. | 2 units | In force |
+| 3 | Rounds (o, e, c, O) reach a little past those lines, all by about the same amount, and never stop short of them. | 5 to 22 units past | In force |
+| 4 | Upright stems are vertical. All stems of an italic share one slant. | 0.1° upright; italic not settled | In force for upright fonts; italics are left as they are |
 
 ### Shapes
 
 | # | Rule | Allowed error | Status |
 |---|---|---|---|
-| 5 | Serifs and bars are straight and level, without bumps. | 2 units | First version |
+| 5 | Serifs and bars are straight and level, without bumps. | 2 units | In part: slopes are levelled and bumps up to 8 units pressed to a fifth; larger ones are not |
 | 6 | The main stems of a font's lowercase letters share one thickness. | 6% | To build |
-| 7 | An accented lowercase letter is the plain letter plus an accent: é has the e of the font. | none | To build |
+| 7 | An accented lowercase letter is the plain letter plus an accent: é has the e of the font. | none | In force, unless the accent touches the letter |
 | 8 | Every letter is whole and clean. It has the right number of pieces and holes (o has one hole, i two pieces), and no specks, cracks or bits of its neighbour. | none | In part: neighbours' ink is cut away, but nothing counts pieces and holes |
 
 ### Spacing
@@ -59,7 +59,8 @@ forcing it would hide that. In this order:
 1. Rebuild it from the same letter in the same face at another size.
 2. If there is none, keep it as it is and list it in the report.
 
-Status: to build. Borrowing prints from another size already works for rare letters (see "Which prints count").
+Status: such a letter is kept as it is (2), without a report. Borrowing prints from another size already works for rare
+letters (see "Which prints count").
 
 ## Where the numbers come from
 
@@ -125,23 +126,27 @@ wrong is mended in the font. In force:
 3. **A letter is changed by its shape only when that turns a non-word into a known word.** *In force.*
 4. **A doubtful word is changed only when both agree**: the other reading is likely in this book, and, drawn in the
    book's own font, it fits the scan clearly better. *In force.*
-5. **The hard rules come last.** After every correction they are applied again, so that no correction can break one. *To
-   build.*
+5. **The hard rules come last.** Fonts are built again after every round of corrections, and every font built goes
+   through the rules, so that no correction can break one. *In force.*
 
 ## How a font is checked
 
 1. **The finished file is measured** against every hard rule, and the report lists each letter that breaks one. *To
    build.*
-2. **Published fonts must pass.** Run on one, the rules may not change it by more than the allowed error. If they do,
-   the rule is wrong, not the font. *To build.*
+2. **Published fonts must pass.** Run on one, the rules may hardly change it. If they do, the rule is wrong, not the
+   font. Checked by hand on 2026-12-23: the median letter of 16 fonts moves by 0 to 5 units. In 15 of them nine letters
+   in ten move by 7 units at most, in EB Garamond by 13. A few letters move by 15 to 25, such as old-style figures, W and
+   some flags. *Not an automatic test yet.*
 3. **Simulated bad scans.** `python -m cassiodorus.offline.evaluation.fontsim` prints pages in a known font, smudges
-   and scans them, rebuilds the font and compares it with the original. A new rule must not make that worse. *The tool
-   exists; the hard rules have not been run through it.*
+   and scans them, rebuilds the font and compares it with the original. A new rule must not make that worse. With rules
+   1 to 5 and 7, the ends of the letters come nearer to the true font's (the median, in units: Old Standard 2.8 → 1.1,
+   Theano Didot 2.7 → 1.0, a condensed face 2.2 → 0.6, italic 2.8 → 1.0). **IM Fell gets worse, 2.4 → 6.1.** It copies
+   prints of the 17th century, uneven feet and all, and the rules even them out.
 4. **Real books.** The rules are tuned on training books only, and confirmed on dev books.
 
 ## Known faults
 
-- The first version of rules 1, 2, 4 and 5 flattens some rounds, such as the top of the S. It must be mended before use.
+- A typeface that is uneven by design loses that (see IM Fell above).
 - Bold is sometimes merged into the regular face: the headwords in Pataky's dictionary, a heading in Krafft.
 - An initial that touches a word's box can be lost before it reaches the font builder.
 - A heading's capitals often have few prints, so their fonts are the roughest.

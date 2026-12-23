@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import shutil
+from collections import Counter
 from dataclasses import asdict
 
 from cassiodorus.shared.core.run import MissingTool, RunEnv, stage, with_flags
@@ -17,9 +18,9 @@ from cassiodorus.shared.model import Book, Flag, WordRef
 from cassiodorus.stages.recognize.boundaries import reread_words
 from cassiodorus.stages.recognize.router import Router
 from cassiodorus.stages.recognize.stage import readers
-from .loop import LabelPolicy, run_font_loop
+from .loop import LabelPolicy, Placement, run_font_loop
 
-
+WORST_PAGES = 10  # pages named in the report for their doubtful words
 
 def _reread_in_place(router: Router, book: Book, refs: list[WordRef], workspace: Workspace) -> tuple[int, list[str]]:
     """Read the named words again with a recognizer for their (new) script, replacing them in `book`, the
@@ -40,6 +41,16 @@ def _reread_in_place(router: Router, book: Book, refs: list[WordRef], workspace:
         changed += n
         notes += more
     return changed, notes
+
+
+def _doubt_flags(placement: Placement) -> list[Flag]:
+    """The pages with the most words that do not look like their print: the first to look at."""
+    if not placement.doubted:
+        return []
+    pages = Counter(page for page, _, _ in placement.doubted).most_common(WORST_PAGES)
+    return [Flag(-1, f"{len(placement.doubted)} of {placement.words} words hold a letter unlike the print it stands on "
+                     "(typography/loop.json, words_doubted): misread, or set in the wrong place; most are on pages "
+                     + ", ".join(f"{page} ({n})" for page, n in pages))]
 
 
 @stage(4, "typography", "2", slots=("typography", "recognizers", "judge"),
@@ -65,11 +76,14 @@ def rebuild_fonts(book: Book, env: RunEnv) -> Book:
     if parts.initials is not None and work.styles and any(page.initials for page in work.pages):
         placed = parts.initials(work, env.workspace)
         known = sum(len(page.initials) for page in work.pages)
-        loop_flags.append(Flag(-1, f"initials: {placed} of {known} drop caps of known letter set in fonts of their own"))
+        loop_flags.append(Flag(-1, f"initials: {placed} of {known} drop caps of known letter set in their own fonts"))
     out = env.workspace.stage_dir(4, "typography") / "loop.json"
     out.write_text(json.dumps({"stopped_because": report.stopped_because,
                                "passes": [asdict(p) for p in report.passes],
                                "corrections": getattr(parts.corrector, "changes", []),
-                               "words": getattr(parts.words, "changes", [])},
+                               "letters_learned": report.letters_learned,
+                               "words": getattr(parts.words, "changes", []),
+                               "words_moved": report.placement.moved,
+                               "words_doubted": report.placement.doubted},
                               indent=1, ensure_ascii=False))
-    return with_flags(work, *loop_flags)
+    return with_flags(work, *loop_flags, *_doubt_flags(report.placement))

@@ -101,6 +101,13 @@ class Glyph:
 
 
 @dataclass
+class Reading:
+    """What another reader read in a word's place."""
+    text: str
+    confidence: float
+
+
+@dataclass
 class Word:
     text: str
     box: Box
@@ -110,6 +117,8 @@ class Word:
     script: str | None = None  # ISO 15924, Latf for Fraktur; None = the line's script
     language: str | None = None  # BCP 47 ("ru", "la"); None = not known
     ink: str | None = None  # one of Book.inks; None = the ink most of the book is printed in
+    # the first reader's word, where the second reader's differs and took its place (stages/recognize/second.py)
+    first: Reading | None = None
 
 
 @dataclass
@@ -125,6 +134,9 @@ class Line:
     # leave out (the cap is in the page's decoration, and in Page.initials once its letter is known)
     initial: str = ""
     turned: int = 0  # degrees it is printed turned by, against the clock: 90 for a heading that reads upwards
+    # set by stage 4: the x-height of the type it is printed in, in page pixels, finer than one and the same for all
+    # lines of a size on a page; for a line in capitals, the one that goes with their height. None = not known
+    x_height: float | None = None
 
     @property
     def text(self) -> str:
@@ -277,6 +289,8 @@ class TextStyle:
     italic: bool = False
     bold: bool = False
     small_caps: bool = False
+    # styles whose letters stand in for those this one has hardly any of, the nearest in size first
+    kin: list[str] = field(default_factory=list)
 
 
 @dataclass

@@ -11,7 +11,7 @@ import numpy as np
 
 from cassiodorus.offline.evaluation.bench import (ArchiveScan, _copy_base, _page_image, compare_runs, find_books,
                                                   run_bench)
-from cassiodorus.offline.evaluation.typeset import line_overlap, line_score
+from cassiodorus.offline.evaluation.typeset import word_place, word_score
 from cassiodorus.shared.model import Box
 
 
@@ -91,14 +91,21 @@ class CompareTest(unittest.TestCase):
         self.assertNotIn("c failed", out)  # scored in neither
 
 
-class LineOverlapTest(unittest.TestCase):
-    def test_same_ink_and_ink_one_pixel_off(self):
-        ink = np.zeros((20, 20), bool)
-        ink[5:15, 5:9] = True
-        self.assertEqual(line_overlap(ink, ink), (1.0, 1.0))
-        iou, f1 = line_overlap(ink, np.roll(ink, 1, axis=1))
-        self.assertAlmostEqual(iou, 0.6)
-        self.assertAlmostEqual(f1, 1.0)
+class WordScoreTest(unittest.TestCase):
+    def test_a_word_beside_its_print_is_found_there(self):
+        ink = np.zeros((20, 30), bool)
+        ink[5:15, 5:9] = ink[12:15, 9:22] = True
+        around = np.zeros((40, 70), bool)  # reaches 20 pixels aside and 10 up and down
+        around[7:27, 26:56] = ink
+        iou, *place = word_place(ink, around)
+        self.assertAlmostEqual(iou, 1.0, places=5)
+        self.assertEqual(place, [6, -3])
+
+    def test_of_two_places_that_fit_alike_the_nearer_one_is_meant(self):
+        ink = np.ones((10, 4), bool)
+        around = np.zeros((30, 44), bool)
+        around[10:20, 4:8] = around[10:20, 25:29] = True
+        self.assertEqual(word_place(ink, around)[1:], (5, 0))
 
     def test_letters_as_fat_as_the_black_and_white_page_are_told_from_the_print(self):
         gray, fat = np.full((60, 200), 250, np.uint8), np.full((60, 200), 255, np.uint8)
@@ -107,10 +114,11 @@ class LineOverlapTest(unittest.TestCase):
             gray[20:40, x - 1:x + 5], fat[20:40, x - 1:x + 5] = 160, 0  # a gray edge, black on that page
             gray[20:40, x:x + 4], right[20:40, x:x + 4] = 20, 0
         box = Box(18, 20, 164, 20)
-        iou, _, iou_gray, weight = line_score(fat, gray, fat, box)
-        self.assertEqual((iou, weight), (1.0, 1.5))
+        iou, iou_gray, weight, *place = word_score(fat, gray, fat, box, 135, (30, 5))
+        self.assertAlmostEqual(iou, 1.0, places=5)
+        self.assertEqual((weight, place), (1.5, [0, 0]))
         self.assertAlmostEqual(iou_gray, 2 / 3)
-        self.assertEqual(line_score(fat, gray, right, box)[2:], (1.0, 1.0))
+        self.assertEqual(word_score(fat, gray, right, box, 135, (30, 5))[1:3], (1.0, 1.0))
 
 
 if __name__ == "__main__":

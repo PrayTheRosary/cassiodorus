@@ -5,8 +5,8 @@ typography loop revisits every one of these decisions. Blocks read with little c
 their words are known (doubtful.py). Then printed decoration (rules, frames,
 ornaments, drop caps) is taken out of the text into an image layer per page (decorate.py; off with
 `--set decoration=0`). Tables are read entry by entry (tables.py; off with `--set recognize.tables=0`). Then a second
-reader reads the lines again (second.py). Last, print that neither a word nor an image holds is read, or kept as an
-image (leftovers.py; off with `--set recognize.leftovers=0`).
+reader reads the lines again (second.py). Print that neither a word nor an image holds is read, or kept as an
+image (leftovers.py; off with `--set recognize.leftovers=0`). Last, crosses are told from plus signs (daggers.py).
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from cassiodorus.shared.model.measure import book_line_height
 from cassiodorus.shared.text.scripts import Support, script_info
 from .alone import is_unread
 from .boundaries import label_from_text, misread_scripts, reread_words, with_words
+from .daggers import read_daggers
 from .decorate import decorate_page, decoration_flags
 from .doubtful import LEAST, settle
 from .initials import Cap, letter_caps
@@ -189,6 +190,7 @@ def read_text(book: Book, env: RunEnv) -> Book:
     if env.tools.settings.get("recognize.leftovers", "1") == "1":
         book, more = _claim(book, router, env)
         flags += more
+    book = read_daggers(book, env.workspace, env.workers)
     if decorated:  # once every word beside a drop cap is read
         book, more = _letter(book, caps, dropped)
         flags += more

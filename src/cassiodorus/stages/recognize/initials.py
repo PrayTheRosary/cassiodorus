@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 import cv2
 import numpy as np
 
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Glyph, Initial, with_initial
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Glyph, Initial, Line, enclosing, with_initial
 
 HEIGHT, WIDTH = 32, 64  # of an initial's picture, its height scaled to HEIGHT
 SOFT = 0.4  # pixels its edges are blurred by, so that a ragged edge is a small difference
@@ -270,6 +270,23 @@ def _letters(caps: list[Cap], beside: list[str], counts: Counter,
     return letters, named
 
 
+def _without_doubled(line: Line, letter: str, counts: Counter, lexicons: list[frozenset[str]]) -> Line:
+    """The line without its initial's letter at the head of its first word, where a reader saw the initial too and read
+    it into the line ("PReces" beside a P)."""
+    word = line.words[0]
+    m = LEADING_LETTERS.match(word.text)
+    if m is None or len(m.group()) < 2 or fold(m.group()[0]) != fold(letter) or len(word.glyphs) < 2 \
+            or word.glyphs[0].text != word.text[0]:
+        return line
+    once, twice = (_score(w, counts, lexicons) for w in (m.group(), with_initial(letter, m.group())))
+    # an initial is followed by one capital, seldom by two
+    if once < twice or (once == twice and not m.group()[:2].isupper()):
+        return line
+    first, second, *rest = word.glyphs
+    second = replace(second, box=enclosing([first.box, second.box]))  # the letter had no ink of its own
+    return replace(line, words=[replace(word, text=word.text[1:], glyphs=[second, *rest]), *line.words[1:]])
+
+
 def letter_caps(book: Book, caps: list[Cap], lexicons: list[frozenset[str]]) -> tuple[Book, int]:
     """The book with each drop cap's letter set on the line beside it, and the designs' prints on their pages; how many
     letters were set."""
@@ -283,7 +300,8 @@ def letter_caps(book: Book, caps: list[Cap], lexicons: list[frozenset[str]]) -> 
                 i = wanted.get((page.index, line.id))
                 if i is not None and line.words:
                     beside[i] = line.words[0].text
-    letters, named = _letters(caps, beside, _counts(book, set(wanted)), lexicons)
+    counts = _counts(book, set(wanted))
+    letters, named = _letters(caps, beside, counts, lexicons)
     touched = {c.page for c in caps}
     prints: dict[int, list[Initial]] = {}
     for i, design in sorted(named.items()):
@@ -298,7 +316,8 @@ def letter_caps(book: Book, caps: list[Cap], lexicons: list[frozenset[str]]) -> 
                 for line in region.lines:
                     i = wanted.get((page.index, line.id))
                     if i is not None and line.words and letters[i]:
-                        line, done = replace(line, initial=letters[i]), done + 1
+                        line = replace(_without_doubled(line, letters[i], counts, lexicons), initial=letters[i])
+                        done += 1
                     lines.append(line)
                 regions.append(replace(region, lines=lines))
             page = replace(page, regions=regions, initials=prints.get(page.index, []))
