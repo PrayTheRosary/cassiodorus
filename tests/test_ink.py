@@ -258,8 +258,8 @@ class LeftoversTest(unittest.TestCase):
         got, done = drawn.claim(Reader(), replace(drawn.page(), regions=[scrap]))
         self.assertEqual([(r.id, r.type, r.fallback_image) for r in got.regions],
                          [("p0000-plate0", RegionType.FIGURE, None)])
-        self.assertEqual(got.regions[0].box, Box(120, 150, W - 240, (H - 300 - 1) // 10 * 10 + 4))
-        self.assertEqual((done.plates, done.dirt), (1, 1))
+        self.assertEqual(got.regions[0].box, Box(0, 0, W, H))  # with whatever is printed around it
+        self.assertEqual((done.plates, done.dirt), (1, 0))
         self.assertIn("picture", " ".join(f.reason for f in leftover_flags([got], [done]) if f.page == 0))
 
     def test_a_frame_that_runs_off_the_scan_is_shown_around_the_text(self):

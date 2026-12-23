@@ -524,10 +524,13 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
         free[held] = False
         done.boxes += len(held)
     kept = free & (dark & between | _beside_decoration(pieces, size))
+    words = text_words(page)
     for n, (box, parts) in enumerate(_plates(pieces, free & ~kept)):
-        if any(_meet(w.box, box) for w in text_words(page)):  # a frame around the text: only its ink is shown
+        if any(_meet(w.box, box) for w in words):  # a frame around the text: only its ink is shown
             kept |= parts
             continue
+        if not words:  # a leaf of its own: whole, with the thin frame and the engraver's name, which are often paler
+            box = Box(0, 0, page.width, page.height)
         done.plates += 1
         plate = Region(f"p{page.index:04d}-plate{n}", RegionType.FIGURE, box,
                        provenance=[Provenance("recognize", "leftovers")])
@@ -535,6 +538,8 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
         x, y, w, h = pieces.stats[:, :4].T
         free &= ~parts & ~((x >= box.x) & (y >= box.y) & (x + w <= box.right) & (y + h <= box.bottom))
         kept &= free
+        if not words:
+            break
     if kept.any():
         shown = ink_region(page, np.where(kept[pieces.labels], 255, 0).astype(np.uint8), workspace, "leftover",
                            "print that could not be read, rules and marks")

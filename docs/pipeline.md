@@ -543,7 +543,8 @@ they say:
 4. Other ink between the text's sides, or beside decoration, is kept as an image of itself, `pNNNN-leftover`, laid over
    the page like the decoration: rules, marks, letters that cannot be read.
 5. Ink over a twentieth of the page or more is a picture wherever it stands. Without a word on it, it becomes a figure
-   region cut from the scan: a plate on a leaf of its own, or the cover. Pictures are otherwise only looked for on pages
+   region cut from the scan; on a leaf without any words, a plate or the cover, that is the whole page, so that the thin
+   frame around an engraving and the engraver's name are shown too. Pictures are otherwise only looked for on pages
    with five lines of text, and until 2026-12-23 the Missale's six engravings were left out as shadows. Around words it is a
    frame that runs off the scan, and its ink is kept. The largest piece of real dirt on 784 pages covers 2.1% of its
    page, the smallest such picture 31%.
