@@ -20,7 +20,7 @@ from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Baseline, Book, Box, Line, Page
 from .agreement import LIKE_SHAPE, NEAR, REACH, Agreement, agree, alone, columns, extent, fit, looks_like
-from .sharpen import own_ink, sharpen, usual_blur, usual_ink
+from .sharpen import sharpen, usual_blur, usual_ink
 
 log = logging.getLogger(__name__)
 
@@ -549,7 +549,7 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
     for key, mean in finals.items():
         ps, part = prints[key[0] if _is_alt(key) else key], mean[:, around[key]]
         letter = np.zeros_like(mean)
-        letter[:, around[key]] = sharpen(part, blur, own_ink(part, blur, ink))
+        letter[:, around[key]] = sharpen(part, blur, ink)
         own = found[key[0] if _is_alt(key) else key].own[int(_is_alt(key))].astype(np.float32)
         own = cv2.resize(own, (width, height), interpolation=cv2.INTER_LINEAR) >= 0.5
         groups = (sum(p.group == 0 for p in ps), sum(p.group == 1 for p in ps))

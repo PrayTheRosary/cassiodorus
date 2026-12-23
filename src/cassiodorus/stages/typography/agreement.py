@@ -255,7 +255,7 @@ def agree(crops: np.ndarray, spans: np.ndarray, trusted: np.ndarray, prefer: np.
         rest = np.setdiff1d(rest, members)
     found.sort(key=lambda f: -len(f[0]))
     if prefer is not None:
-        found.sort(key=lambda f: -prefer[f[0]].mean() - 1e-3 * len(f[0]))
+        found.sort(key=lambda f: -int(prefer[f[0]].sum()))
         found[1:] = sorted(found[1:], key=lambda f: -len(f[0]))
     del found[2:]
     group = np.full(n, -1)

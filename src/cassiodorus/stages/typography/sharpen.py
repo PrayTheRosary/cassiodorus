@@ -12,6 +12,9 @@ among black 0.6. It is measured where a letter has strokes so wide that the blur
 mean is as dark as solid ink, but for the little that the letter's own shape, once found, says the blur has taken. No
 ink is darker than solid, which keeps the sharpening from making thin strokes thinner still.
 
+All letters of a font are cut at one level. Some measure paler than others where many of their prints are red, but with
+a level of their own they came out bolder than their neighbours (e, s and t beside u and n in the 1852 Missale).
+
 On a soft scan of light type no pixel is as dark as solid ink would be, and the measure gives up to 1.15. Simulated
 pages bear that out, but real ones do not: there it made the strokes thinner than the page's own (two German books, line
 ink IoU 0.730 against 0.756 and 0.785 against 0.794), so solid ink is never taken for darker than a line's darkest
@@ -36,7 +39,6 @@ SOLID = 0.85  # share of solid ink's darkness that the blur leaves where a lette
 FEW_PIXELS = 60  # of such darkness: a letter with fewer has no stroke wide enough
 FULL = 0.5, 1.0  # what solid ink may measure, against the darkest pixels of its line
 TURNS = 3  # of measuring solid ink, each with the letters' shapes that the last one gives
-PALER = 0.12  # share by which a letter's own ink is paler or darker than the font's for that to be its color
 
 
 def blur_of(mean: np.ndarray) -> float:
@@ -87,11 +89,3 @@ def usual_ink(means: list[np.ndarray], blur: float) -> float:
             break
         full = float(np.clip(np.median(found), *FULL))
     return full
-
-
-def own_ink(mean: np.ndarray, blur: float, usual: float) -> float:
-    """How dark solid ink is in one letter: the font's usual ink, unless this letter's is clearly another."""
-    full = usual
-    for _ in range(TURNS - 1):
-        full = float(np.clip(solid_ink(mean, blur, full) or usual, *FULL))
-    return full if abs(full / usual - 1) > PALER else usual

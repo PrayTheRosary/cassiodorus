@@ -10,12 +10,18 @@ held against the type it was printed from.
     book = simulate(cuts, text, GRADES["worn"], 1, folder)
     scores = score(book, build(book, folder / "font.otf"))
 
+or, for every grade and a table of the scores (with a second font: two cuts under one style, as in a book with small
+print; text in the language and spelling the fonts are made for, a few pages of it):
+
+    python -m cassiodorus.offline.evaluation.fontsim FONT.otf [--second FONT.otf] --text TEXT.txt --out FOLDER
+
 The truth of a letter is its font's outline, moved out by the grade's average ink spread: what the page shows apart from
 wear, noise and blur. A letter's score is the mean over its true prints of what the rebuilt glyph chosen for that print
 shares with the cut it was printed from, so that averaging two cuts into one costs as much as it does on the page."""
 
 from __future__ import annotations
 
+import argparse
 import functools
 import unicodedata
 from collections import defaultdict
@@ -459,3 +465,34 @@ def summary(scores: list[LetterScore]) -> dict[str, float]:
 def altered(name: str, **changes) -> Grade:
     """One of GRADES with some of it changed."""
     return replace(GRADES[name], **changes)
+
+
+def benchmark(fonts: list[Path], text: str, folder: Path, grades: list[str], seed: int = 1) -> dict[str, dict]:
+    """The scores of a book set in the font, or in the two fonts, by grade; pages and rebuilt fonts stay in `folder`."""
+    cuts = [Cut(fonts[0])] if len(fonts) == 1 else [Cut(fonts[0], 0.72), Cut(fonts[1], 0.28, 0.78)]
+    found = {}
+    for grade in grades:
+        book = simulate(cuts, text, GRADES[grade], seed, folder / grade)
+        found[grade] = summary(score(book, build(book, folder / grade / "font.otf")))
+    return found
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("font", type=Path)
+    parser.add_argument("--second", type=Path, help="a second font, for 28%% of the text, smaller")
+    parser.add_argument("--text", type=Path, required=True, help="a text file to set, of a few thousand letters")
+    parser.add_argument("--out", type=Path, required=True, help="folder for the pages and the rebuilt fonts")
+    parser.add_argument("--grades", default=",".join(GRADES), help="which grades, with commas between them")
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args(argv)
+    fonts = [args.font] + ([args.second] if args.second else [])
+    found = benchmark(fonts, args.text.read_text(encoding="utf-8"), args.out, args.grades.split(","), args.seed)
+    print(f"{'grade':10s}{'letters':>8s}{'IoU':>8s}{'worst':>8s}{'rough':>8s}{'weight':>9s}{'whole':>7s}")
+    for grade, row in found.items():
+        print(f"{grade:10s}{row['letters']:8d}{row['iou']:8.3f}{row['worst']:8.3f}{row['rough']:8.4f}"
+              f"{row['weight']:+9.4f}{row['whole']:7.2f}")
+
+
+if __name__ == "__main__":
+    main()

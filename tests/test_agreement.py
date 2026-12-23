@@ -56,6 +56,9 @@ class AgreeTest(unittest.TestCase):
         prints = [drawn("round", seed=i) for i in range(8)] + [drawn("square", seed=20 + i) for i in range(5)]
         found = sorted_out(prints, prefer=np.array([False] * 8 + [True] * 5))
         self.assertEqual(found.group.tolist(), [1] * 8 + [0] * 5)
+        # a heading's five capitals, all in mixed words, do not outweigh the running text's six of eight
+        found = sorted_out(prints, prefer=np.array([False] * 2 + [True] * 11))
+        self.assertEqual(found.group.tolist(), [0] * 8 + [1] * 5)
 
     def test_one_shape_unevenly_placed_stays_one(self):
         rng = np.random.default_rng(3)

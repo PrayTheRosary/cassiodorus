@@ -4,12 +4,14 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 
 from cassiodorus.offline.evaluation import fontsim
-from cassiodorus.offline.evaluation.fontsim import Cut, Grade, altered, build, match, score, simulate, summary
+from cassiodorus.offline.evaluation.fontsim import (Cut, Grade, altered, benchmark, build, match, score, simulate,
+                                                      summary)
 
 FONTS = Path("/usr/share/texlive/texmf-dist/fonts/opentype/public/oldstandard")
 ROMAN, BOLD = FONTS / "OldStandard-Regular.otf", FONTS / "OldStandard-Bold.otf"
@@ -56,6 +58,14 @@ class SimulateTest(unittest.TestCase):
             made = simulate([Cut(ROMAN, 0.7), Cut(BOLD, 0.3, 0.8)], TEXT, Grade(letters=1500), 1, Path(folder))
         share = np.mean([t.cut for t in made.truth])
         self.assertAlmostEqual(share, 0.3, delta=0.08)
+
+    def test_the_benchmark_scores_every_grade_asked_for(self):
+        small = {"tiny": altered("clean", letters=300)}
+        with tempfile.TemporaryDirectory() as folder, patch.dict(fontsim.GRADES, small):
+            found = benchmark([ROMAN, BOLD], TEXT, Path(folder), ["tiny"])
+            self.assertTrue((Path(folder) / "tiny" / "font.otf").exists())
+        self.assertEqual(list(found), ["tiny"])
+        self.assertGreater(found["tiny"]["iou"], 0.6)
 
 
 if __name__ == "__main__":
