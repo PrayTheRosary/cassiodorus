@@ -1,6 +1,6 @@
 # Status and next steps
 
-Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.md) has the details.
+Handover, 2026-12-23. Read this before picking up work; [pipeline.md](pipeline.md) has the details.
 
 ## Where things stand
 
@@ -20,6 +20,73 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
 
   The large gain came from re-cutting glyph boundaries in pass 1 (`stages/font_loop/glyphs.py`,
   `FIRST_RECUTS`).
+- **Level lines, whole letters, one font per size** (2026-12-23), after the maintainer found the 1852 Missale's text
+  wobbling and its fonts smudged. Measured on 60 of its pages, 5,592 lines (docs/pipeline.md, stages 2 to 4 and "The font
+  builder"):
+  - *Lines:* a line is held level when letters' boxes reach into the next one (41 lines were tilted by more than an
+    x-height, now 5). A letter keeps the small unevenness it was printed with (about 0.02 x-heights; metal type is
+    uneven), and only one that was measured wrongly is brought back to its word: 2.6% of letters stood more than 0.06
+    x-heights off, now 0.4%.
+  - *Columns:* what looked like broken columns were pages of chant: staves were read as text across the divider. Staves
+    of music are now found first and drawn as pictures with their notes (91 lines crossed a divider, now 5).
+  - *Letters:* a letter is averaged only from prints that agree, and cut at solid ink; every size of type and every fount
+    of heading capitals has a font of its own. `offline/evaluation/fontsim.py` prints, scans and mislabels pages in known
+    fonts to measure this: the median rebuilt letter shares 0.918 of its ink with the true one (0.879 before), the worst
+    tenth 0.742 (0.576), over 6 fonts it was not tuned on.
+  - *Places:* every line is set in the finished fonts and held against the page, and words move to where they explain its
+    ink, along the line and up or down; this also finds the type size, a heading's fount and which of a letter's two
+    shapes was printed. A short table entry has its column's size.
+  - *Neighbours:* the j carried a piece of the e or ú that mostly stands before it. Ink beside a letter must now be there
+    whatever letter stands next to it.
+  - *False bold:* single words of plain text no longer come out in a heavier font (1,404 lines of 5,500 had one).
+  - Line ink IoU on the 60 pages: 0.714 → 0.780.
+  - Dev: line ink IoU 0.6663 → 0.7150, better on all 46 books with rebuilt fonts; core CER 0.657% → 0.649%, 21 books
+    better and 4 worse, the most by 0.012 points (runs `ref-dev`, `fin-dev`).
+  - *Sizes:* where the reader boxed several letters of a small line as tall as their accented neighbours, the line was set
+    in the type of the Canon, half as large again ("spícias.", page index 199); 36 lines on 200 pages.
+  - *Letters over the next word:* Tesseract's box for a word's last letter sometimes runs on to the end of the line, and
+    the word was spread over it (once in 900 words). It ends where the next word begins now (`engines/hocr.py`).
+- **Text boxes** (2026-12-23), a design rule of the maintainer: *letters, words and lines are never placed by hand. The
+  rebuilt font carries spacing, kerning and ligatures; blocks of text are native LaTeX boxes that TeX justifies. If plain
+  setting misses the print, polish the font or the type's size.* Stage 7 was rewritten for it (`emit/blocks.py`,
+  `emit/words.py`; docs/pipeline.md, "Blocks of text"). The `.tex` file is plain text that can be edited, a tenth as long.
+  On 45 dev books (12 pages each) half the words stand within 0.8 pt of their print. What stood wrong was mostly the type's
+  size, not the spacing. Left: a drop cap's letter that is also read into the text ("MUnera", page index 412) pushes its
+  line; two lines of small print beside a heading are set in the heading's line ("Statio", 60).
+- **Selecting text in the PDF** (2026-12-23): in XReader, selected text ran across both columns of the Missale and showed
+  empty boxes for letters. Readers built on poppler work out columns from distances, not from the file; the PDF's copies of
+  the fonts are fitted to the book so that these come out right (`emit/faces.py`; docs/pipeline.md, "The text in the PDF").
+  On the whole Missale (825 pages, run `missale-steady`) 716 of 749 pages of two columns select column by column; 33 still
+  run together, mostly by one line that is wider than its column. 99.9% of the words come out whole.
+- **Lined up as the printer meant it** (2026-12-23; "Scope" in docs/pipeline.md): a corrections step just before the LaTeX
+  (docs/pipeline.md, stage 7).
+  - *Rules* are level, joined and as thin as printed: 10,667 of the Missale's 19,201 were off level by more than a quarter
+    point, now none; the ends of its double rules stood more than half a point apart in 72% of cases, now 13%.
+  - *Pages* have one size and even margins: 823 of 825 pages, moved by 2.0 pt across and 1.2 pt down (median), 20 at most.
+    Judged by things that had no part in finding the moves, on 62 sides of dev books the right edge of the text now
+    spreads by 0.96 pt (2.64 before), and the running title by 0.54 pt (1.78).
+  - *Columns:* blocks that begin at almost the same place begin at the same place, and lines keep one distance.
+  - Left: the same moves applied to the scan, so that the finished PDF can be checked against it; a section of the report
+    that lists the corrections, the largest first.
+- **Pictures that were lost** (2026-12-23): the Missale's six full-page engravings and its covers were left out as
+  shadows in every run so far, and no check said so; a corner of the printed frame was missing on 34 pages, read as
+  letters. Both are fixed (docs/pipeline.md, "Print that nothing holds" and "Printed decoration"). To find such faults,
+  compare finished pages with their scans tile by tile: ink on one side and none on the other.
+- **Crosses** (2026-12-23): the Missale's 224 crosses were read as "+" (187), "«" or "**"; they are daggers now
+  (`first_read/daggers.py`).
+- **ǽ** (2026-12-23): Tesseract has no ǽ and fête misses a third of the Missale's. The strip above the letter, compared
+  with the typeface's own æ and ǽ, now tells them (`font_loop/marks.py`; docs/pipeline.md, "Accents that the readers do
+  not know").
+- **℣ and ℟** (2026-12-23): both readers give V and R. Laid on the capitals of the running text, the lone ones show their
+  stroke (`font_loop/versicles.py`; docs/pipeline.md, "℣ and ℟"): 1,781 ℣ and 329 ℟ in the Missale.
+- **Red as printed** (2026-12-23): an ink's color is taken from the middle of its strokes, not from their pale edges.
+- **Fonts between the two readers** (2026-12-23): where fête and Tesseract differ, the rebuilt font is asked which word is
+  printed (docs/pipeline.md, "The word check"). On 28 training books it mends 48 words and breaks 6.
+- **Ink as a check on the text** (measured 2026-12-23 on ten dev books, 22,260 words): of the 1% of words whose letters
+  explain least of their ink, 13% are misread, ten times the usual share; they hold 9% of all misread words. Most misread
+  words fit their ink all but perfectly ("lorga" for "Iorga"), so this finds places to look at, not corrections. Words with
+  a letter that stands on more paper than ink are listed in `font_loop/loop.json` (`words_doubted`), and the report
+  names the pages with the most.
 - **Glyph corrector**: on by default since 2026-12-19 (`--set glyphs=0` turns it off). Dev core CER
   4.421% → 4.404%.
 - **Word check** (2026-12-22): once the fonts are built, doubtful words are set in them and held against the scan
@@ -27,9 +94,11 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   5.838%, 2,381 words changed on the Missale. It runs whenever fonts are built. Next for it:
   a second round over the changed words ("hoec" → "hoe" → "hoc"), readings with two errors, more lost apostrophes, and
   whether fonts rebuilt from the corrected text are worth another pass.
-- **Baseline** (2026-12-22, runs `cols-dev` and `cols-var`): dev core 0.657% (9,725 errors on 836 pages; 0.633% without
-  Pataky), the 18 books kept for confirmation 4.613% (21,175 errors on 213 pages). Compare new runs with these. The 18
-  are not quite untouched: three early changes came from looking at their errors ("Next steps", 2).
+- **Baseline** (2026-12-23, runs `even-dev` and `fin-var`): dev core 0.646% on 836 pages (0.649% before the fixes of sizes
+  and of letters over the next word, run `fin-dev`), the 18 books kept for confirmation 4.596% on 213 pages before those
+  fixes, none of them worse than the day before (0.657% and 4.614%, runs `cols-dev` and `cols-var`). Compare new runs with
+  these. The 18 are not quite untouched: three early changes came from looking at their errors ("Next
+  steps", 2).
 - **How it got there** (2026-12-22, run `tab2-dev`): dev core without Pataky, 796 pages, everything on: 0.644% (8,771 errors);
   with Pataky 0.668%. Before tables, run `fr-dev`: 0.652% (8,869) and 0.675%; 16 pages got better and 3 worse. The 18 books
   kept for confirmation: 4.843% → 4.812% (22,230 → 22,088, runs `fete-var` and `tab-var`; 11 pages better, 2 worse by 4
@@ -43,7 +112,7 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   takes 190 more away: page numbers beside a table of contents were read twice). The 18 books it was not tuned on:
   5.478% → 4.842% (25,147 → 22,227, runs `one-var`, `fete-var`); two of them got worse, a Czech one by 7 errors and the
   Sicilian dictionary (Traina) by 394: fête drops some of its accents and misreads the sign ‖ between its senses. On 40
-  pages of the Missale 999 of 3,825 lines changed, and ǽ is read for the first time. Open: ℣ and ℟ are read as V. and
+  pages of the Missale 999 of 3,825 lines changed, and ǽ is read for the first time. ℣ and ℟ are read as V. and
   W. by both readers; Vietnamese is left to Tesseract; Greek and Cyrillic have not been tried.
   Since then fête also reads the blocks that Tesseract was too unsure of (`first_read/alone.py`), such as page numbers and
   short headings, which stayed pictures: dev core with Pataky 0.668% → 0.657% (runs `tab2-dev`, `cols-dev`; 182 errors
@@ -63,7 +132,8 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
     books; `bookcheck.sh` and `full.sh` run other books and the Missale.
   - CER of later stages only: `cassiodorus bench --name NEW --same-as OLD --from 4` reruns stages 4 on, on
     copies of OLD's work folders. The baseline is named above.
-  - Fonts: the same with `--typeset` gives line ink IoU per book.
+  - Fonts and setting: the same with `--typeset` gives per book how well words fit their print and how far they stand from
+    it (until 2026-12-23: line ink IoU).
 
 ## Large books
 
@@ -95,8 +165,9 @@ Both runs shared the machine with benchmarks, so the times are rough.
   than 0.001.
 - Don't run a full recognition benchmark beside a whole-book run: the memory guard stopped the Missale that way.
 
-The second reading is by far the slowest step: about 4 s a page on the graphics card, 54 of the 61 minutes of stage 3
-on the whole Missale (2026-12-22, benchmarks beside it for part of the time). `--set second_reader=none` leaves it out.
+The second reading is by far the slowest step: about 2.2 s a page on the graphics card since it reads 128 lines at a time
+(2026-12-23; 2.7 s before, with the same text), so half an hour for the whole Missale. `--set second_reader=none` leaves
+it out.
 Its answers are kept per page and used again where the page image and the lines are the same.
 
 Without it, and with rebuilt fonts, the whole Missale takes 31 minutes from PDF to LaTeX (2026-12-22, 8 workers,
@@ -111,10 +182,14 @@ nothing beside it; `runs/missale-final`):
 | 5 to 7, structure, assets, emit | 239 s | 7.1 GB |
 | `lualatex book.tex` | 339 s | 1.0 GB |
 
+The run of 2026-12-23 (`runs/missale-steady`, second reading on, its answers kept from an earlier run, benchmarks beside
+it): layout 125 s, first_read 660 s and 3.2 GB, font_loop 1,577 s and 7.7 GB, assets 406 s and 5.4 GB, emit 125 s and
+5.3 GB.
+
 Against the run of the night before: pages of 5.2 x 8.6 inches instead of 25 x 42, 497 pictures wider than 100 px
 instead of 763 (the difference is text now), and a running title on 667 pages instead of 564 (12 lost theirs, 115
 gained one).
-What shows most now is first words missing beside drop caps, and ǽ set as æ or left out (step 6). The PDF
+The PDF
 has 1 GB, nearly all of it the grain of the scan in rules and drop caps, kept without loss: about 1.3 MB per page.
 Coarser colors or JPEG would shrink it; how much grain to give up is a question for the maintainer.
 
@@ -202,7 +277,8 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    Missale's PDF pages were 25 x 42 inches). Stage 1 now estimates the resolution of such books (27 of the 70 dev books).
    An estimate cannot tell a folio from an octavo: state the Missale's own with `--set preprocess.dpi=N`, where N is
    the page image's height in pixels divided by the printed page's height in inches.
-6. **Fine-tune `lat` on Church Latin (task #21).** Needed: ǽ, ℣ and ℟, plus æ, œ and the acutes.
+6. **Fine-tune `lat` on Church Latin (task #21).** Less pressing since stage 4 tells ǽ, ℣ and ℟ by their shapes; æ, œ and
+   the acutes would still gain.
    - Orthography rules are in the memory note *church-latin-orthography*. Never normalize spelling.
    - Wikisource has few proofread Church Latin books; more sources are needed.
 7. **Text in the original's colors** (asked for by the maintainer, 2026-12-21; matters most in Catholic liturgical
@@ -345,16 +421,16 @@ draft transcriptions to cross-check against Tesseract and Kraken. The rules:
   holds (docs/pipeline.md, "Print that nothing holds") and stage 7 checks the finished book ("Ink check"; exit code 3
   when ink is missing). Open: line numbers close to the text join its lines; dotted leaders are specks; the check starts
   from the page as stage 1 left it, so a second check of stage 1's own clearing against the untouched scan is missing.
-- **Margins of finished pages:** measured, not built, waits for the maintainer (`runs/experiments/margins/notes.md`).
-- **Rebuilt letters, what is left:** sharpened letters are in (docs/pipeline.md, "The font builder"). They come out 1 to 9%
-  lighter than the scan's ink; `typeset.py` compares with the scan's ink cut at half darkness, which is unfair on soft
-  scans, so it should blur our page as the scan is before it compares.
-- **Headings need fonts of their own.** Stage 4 puts the Missale's headings, in narrow, wide and hollow cuts, into the two
-  fonts of its text (2026-12-22). Their letters become the text font's own capitals, or its second shapes, which average
-  prints of several cuts: N, M, R, S and U of the second font are smudges, and "FERIA QUINTA" shows it. The narrow
-  capitals ("EADEM DIE", "DIE XXVIII.") recur hundreds of times, enough for a font. The third font (387 words) is the one
-  italic line of the title page with misread scraps, and illegible. Size and width are right since the same day
-  (docs/pipeline.md, stage 7). The frame above the feast of March 25 (page index 458) is read as large letters.
+- **Rebuilt letters, what is left:** letters with few prints have wavy edges; a font has one second shape per letter, so
+  of three cuts under one label one is lost; a style that is no typeface (handwritten notes, misjudged words) still gets a
+  font. `typeset.py` compares with the scan's ink cut at half darkness, which is unfair on soft scans, so it should blur
+  our page as the scan is before it compares.
+- **Seen on the Missale, still open** (page indexes): several rows of a heading read as one line, so that the others are
+  lost, on 288, 389, 513 ("DIE VI.") and 549 (4 of 72,050 lines); "Æc" beside an initial H read as "Ac" (412); a small
+  initial I lost (38, "1. IN Missa"); an initial put to the wrong line ("S Introitus."). The first word beside an initial
+  is the least sure one: the readers see it without its first letter.
+- **Headings:** each fount of capitals has its own font since 2026-12-23. The frame above the feast of March 25 (page
+  index 458) is read as large letters, and pages 785 to 789, a supplement in another typeface, are set in the book's own.
 - **Initials as a typeface of their own** (asked for by the maintainer on 2026-12-22): done. Drop caps are set as text in
   fonts built from their own prints, in red or black as printed (docs/pipeline.md, "The initials' fonts"; test data and
   pictures in `runs/experiments/initials/`, the 40-page sample in `work40/`). Open: text caught with a letter ("I" with
