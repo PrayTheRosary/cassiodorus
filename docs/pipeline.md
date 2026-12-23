@@ -39,8 +39,8 @@ Further rules:
 | 0 | Ingest | source file → one master image per page | Poppler (`pdfimages`, `pdftoppm`, `pdfinfo`), DjVuLibre (`ddjvu`, `djvused`, `djvudump`), Pillow | working |
 | 1 | Preprocess | master → gray and black-and-white page images, leveled and evened out | OpenCV, NumPy | working; no spread split, and no dewarping beyond lean and curl |
 | 2 | Layout | page images → regions and lines; book probe picks typeface, language and model | Tesseract (or Kraken with `engine=kraken`) | working |
-| 3 | Recognize | regions → words with glyph boxes, confidences and scripts | Tesseract; fête as second reader (Kraken instead, as an option); lexicons from Tesseract's models | working |
-| 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | OpenCV, potrace, fontTools | all on by default |
+| 3 | First read | regions → words with glyph boxes, confidences and scripts | Tesseract; fête as second reader (Kraken instead, as an option); lexicons from Tesseract's models | working |
+| 4 | Font loop | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | OpenCV, potrace, fontTools | all on by default |
 | 5 | Structure | regions and lines → reading order, side notes, page furniture marked (headers, page numbers, line numbers) | rules in `stages/structure/` | order and furniture only |
 | 6 | Assets | figures and fallback regions → cropped images | OpenCV (`stages/assets/opencv.py`) | working |
 | 7 | Emit | document model → ALTO 4, LuaLaTeX, tables as CSV, quality report with the ink check | Python's ElementTree (ALTO), OpenCV (ink check); the `.tex` file needs LuaLaTeX | working; text set in the rebuilt fonts, FreeSerif for letters they lack |
@@ -52,8 +52,8 @@ source.pdf / .djvu / images
  pages/NNNN/master.tif ──1 preprocess──▶ gray.png, bilevel.png
         │  2 layout (book probe first: typeface, language, Tesseract model)
         ▼
- regions + lines ──3 recognize──▶ words, glyph boxes, scripts
-        │  4 typography (font loop: styles ⇄ glyph clusters ⇄ fonts ⇄ re-set and compare)
+ regions + lines ──3 first_read─▶ words, glyph boxes, scripts
+        │  4 font_loop (styles ⇄ glyph clusters ⇄ fonts ⇄ re-set and compare)
         ▼
  styled, corrected text ──5 structure──▶ order, furniture ──6 assets──▶ crops
         │  7 emit
@@ -68,7 +68,7 @@ as `stages/NN-name/book.json` after each stage. A book holds pages; a page holds
 heading, footnote, figure, table, furniture, line numbers); a text region holds lines; a line holds
 words; a word holds glyphs. Every level carries its box on the page, and words and glyphs carry a
 confidence. Words also carry a script (ISO 15924, with Latf for Fraktur), a language and a text style;
-glyphs carry the cluster they belong to once the typography loop has run. A book printed in more than one ink
+glyphs carry the cluster they belong to once the font loop has run. A book printed in more than one ink
 lists its inks, and words and glyphs name theirs. Coordinates refer to the preprocessed page, not the
 master; a page's `rotation` and size say how to get from one to the other.
 
@@ -95,8 +95,8 @@ The code under `src/cassiodorus/` is grouped by folder:
 cli.py, pipeline.py, tools.py   the command line, the stages in order, the tools each stage is given
 shared/                         model (the book), core (runs, cache, settings), text, engines (Tesseract,
                                 Kraken): any stage may use them
-stages/                         one package per stage: ingest, preprocess, layout, recognize,
-                                typography, structure, assets, emit
+stages/                         one package per stage: ingest, preprocess, layout, first_read,
+                                font_loop, structure, assets, emit
 offline/                        evaluation (benchmarks, gold text, scoring) and training: run from the
                                 command line, never by the pipeline
 ```
@@ -151,7 +151,7 @@ network guard.
 
 Tools are wired into slots by `tools.default_toolkit`. Variants for experiments are passed as
 settings, by section (`--set section.key=value` on `run` and `bench`; `shared/core/settings.py` lists them):
-for example `recognize.second_reader=kraken`, `recognize.engine=kraken`, `preprocess.target_letter=28`
+for example `first_read.second_reader=kraken`, `first_read.engine=kraken`, `preprocess.target_letter=28`
 or `tesseract.models=script`. The older flat names (`second_reader=kraken`) still work; unknown names
 are refused. Kraken's worker processes belong to a run: `tools.open_resources()` starts them on first
 use and stops them when the run ends.
@@ -334,9 +334,9 @@ Stage 3 takes the lines of each region from that read (the
 cached hOCR file) rather than reading the page again. With
 `engine=kraken`, Kraken's baseline segmenter does layout instead; the probe still picks the typeface.
 
-## Stage 3: Recognize
+## Stage 3: First read
 
-For each region, the router (`stages/recognize/router.py`) asks the recognizers its profile allows, in the
+For each region, the router (`stages/first_read/router.py`) asks the recognizers its profile allows, in the
 order local, rented GPU, API. It moves on only while the best confidence is under the profile's
 retry threshold. A region whose best reading stays under the keep-as-image threshold (0.6) is not
 transcribed: it is cropped as an image and flagged. Regions in a script the pipeline does not yet
@@ -344,7 +344,7 @@ fully support are treated the same way.
 
 Recognizers are unsure of good print too, above all of headings and rubrics in a type they were not trained on. So
 once all pages are read, a region with a confidence of 0.45 or more becomes text after all when at least 80% of
-its letters stand in words that its languages' word lists or the rest of the book know (`stages/recognize/doubtful.py`).
+its letters stand in words that its languages' word lists or the rest of the book know (`stages/first_read/doubtful.py`).
 On dev 9% of the letters in such regions are wrong, against 29% in all regions between 0.45 and 0.6. Reading them
 again alone, or with Tesseract's stock models, did not help. From 20 letters on, 65% is enough, because speckled print
 spoils some words of every paragraph and chance finds matter less; but then no more than a tenth of the region's lines
@@ -352,7 +352,7 @@ may be mostly unknown words. Staves of music read as letters are such lines, and
 
 Tesseract's hOCR output gives every word its glyph boxes and confidences. In about 3 words of 1,000 the last
 letter's box runs on over the words after it, so it is cut where the next word begins. Because every word carries
-its own script, a script change can happen mid-line (`stages/recognize/boundaries.py`):
+its own script, a script change can happen mid-line (`stages/first_read/boundaries.py`):
 
 1. Each word gets a first script estimate from its recognized letters, taking into account letters
    that look alike across scripts (Latin o and Greek ο, for example).
@@ -360,10 +360,10 @@ its own script, a script change can happen mid-line (`stages/recognize/boundarie
    that does.
 
 Without a script tagger (the slot is empty), a Cyrillic word that a Latin-only model read as Latin
-letters is not caught here; the typography loop is meant to catch it, since it will match no Latin
+letters is not caught here; the font loop is meant to catch it, since it will match no Latin
 font well.
 
-**Second reading** (`recognize/second.py`, on by default when fête is installed; `--set second_reader=none` turns it
+**Second reading** (`first_read/second.py`, on by default when fête is installed; `--set second_reader=none` turns it
 off). [Fête](https://zenodo.org/records/24602222) is a transformer that sees the whole page and is asked for the lines
 Tesseract found, one after another, by their boxes. It makes 28% fewer errors than Tesseract on the dev books,
 but knows no letter's place, sometimes reads another line than it was asked for or goes on into the next one, and stops short of print far off in
@@ -419,7 +419,7 @@ it can see, including an integrated one the desktop needs. Each GPU process is s
 `ROCR_VISIBLE_DEVICES` naming only GPUs with at least 2 GB of their own video memory. Without one, Kraken
 runs on the CPU. Run training commands (`ketos train`) the same way, with `ROCR_VISIBLE_DEVICES` set.
 
-### Printed decoration (`recognize/ornaments.py`, `recognize/rules.py`, `recognize/decorate.py`)
+### Printed decoration (`first_read/ornaments.py`, `first_read/rules.py`, `first_read/decorate.py`)
 
 Tesseract's layout sees only text. On a decorated page (a missal's frames, a chapter's initial) it
 reads a frame's edges as "|", "I" or "`", an ornament as a block it cannot read, and a drop cap as a
@@ -484,7 +484,7 @@ Until 2026-12-22 a word read with confidence under 0.5 was dropped wherever it s
 column: on nine Missale pages, 48 stretches of ink inside text lines had no word, 19 since. A misread ornament
 ("SAEIA") also kept its own ornament out of the layer.
 
-Last, over the book, the drop caps get their letters (`stages/recognize/initials.py`). A printer used the same few
+Last, over the book, the drop caps get their letters (`stages/first_read/initials.py`). A printer used the same few
 sets of initials throughout, so the caps are first grouped into **designs** by shape alone: two prints are of one design
 when their pictures (32 pixels tall) correlate by 0.76 on average, and no spot of 5 x 5 pixels differs by more than 0.45
 in its share of ink. The second condition tells E from F and C from G, which share all but one spot. Without it, half of
@@ -511,7 +511,7 @@ among them, got a letter (227 before). Still missing:
   only "illo");
 - a misread first word ("Nclina" for "Inclina", read as "Nelina").
 
-### Tables (`recognize/grid.py`, `recognize/tables.py`, on by default)
+### Tables (`first_read/grid.py`, `first_read/tables.py`, on by default)
 
 Tesseract takes a table's rows for lines and its columns for spaces: figures alone in their column are lost, signs stand
 with the wrong number, a rule is a letter. So tables are found on the page, and each entry is read by itself.
@@ -546,9 +546,9 @@ measure that knows no columns, are 95% of the entries; without tables 88%, and b
 **In the document model** a table is a region with lines, and a `Table`: the edges of its columns and rows and, for each
 entry, its row, its column, how many it spans, and its lines. The rules stay the page's. Stage 5 leaves tables whole:
 their figures are no page or line numbers. ALTO has a `ComposedBlock` of type `table`, with a block for each entry named
-after its row and column. For LaTeX see stage 7. `--set recognize.tables=0` turns all of it off.
+after its row and column. For LaTeX see stage 7. `--set first_read.tables=0` turns all of it off.
 
-### Print that nothing holds (`recognize/leftovers.py`, on by default)
+### Print that nothing holds (`first_read/leftovers.py`, on by default)
 
 Recognition drops print without saying so. On 937 dev pages 0.65% of the ink was in no word and no image: 2,552 pieces
 of a letter's size on 423 pages. Nearly all of it stood inside a block of text whose lines lacked the words: the first
@@ -590,10 +590,10 @@ they say:
 On dev: 148 words read, 517 boxes widened, 1,623 pieces kept as images, 1,227 pieces of dirt; 13,360 → 13,237 errors on
 the core pages (0.982% → 0.973%), 38 pages better, 9 worse by 1 to 4 errors. On the 18 new books, which it was not tuned
 on, 25,505 → 25,441 (5.556% → 5.542%), 22 pages better and 18 worse, most of these because the gold leaves out print
-that is now read: page numbers, guide words, line numbers. It takes 0.15 s a page. `--set recognize.leftovers=0` turns
+that is now read: page numbers, guide words, line numbers. It takes 0.15 s a page. `--set first_read.leftovers=0` turns
 it off. Still open: line numbers that stand close to the text join its lines (Dante's Latin works).
 
-### Daggers (`recognize/daggers.py`)
+### Daggers (`first_read/daggers.py`)
 
 Neither reader knows the cross that liturgical books print where the priest makes its sign: of the 224 in the 1852
 Missale 187 were read as "+", others as "«" or "**". A plus has its bar in the middle, a dagger above it. When at least
@@ -602,18 +602,18 @@ daggers, but for those that stand free and are not, and so is every sign read be
 with their mean. In the Missale 163 of 166 free crosses were daggers and 187 signs changed; in the 52 dev books, the
 nine training books and the 18 confirmation books none did. It takes 2 s for the Missale's 825 pages.
 
-## Stage 4: Typography (the font loop)
+## Stage 4: Font loop
 
-Status: `stages/typography/loop.py` holds the loop's control flow. Two settings choose its parts:
+Status: `stages/font_loop/loop.py` holds the loop's control flow. Two settings choose its parts:
 
-- `typography.glyphs` (on by default; `--set typography.glyphs=0` turns it off): shape clusters and the
-  neighbour corrector (`stages/typography/glyphs.py`; results below).
-- `typography.fonts` (on by default since 2026-12-22; `--set typography.fonts=0` turns it off): the font
-  builder (`stages/typography/fonts.py`, below). It builds one font per style and stage 7 sets the text in them. The finished fonts then check the doubtful words
-  (`stages/typography/wordcheck.py`, below; `--set typography.check=0` leaves that out).
+- `font_loop.glyphs` (on by default; `--set font_loop.glyphs=0` turns it off): shape clusters and the
+  neighbour corrector (`stages/font_loop/glyphs.py`; results below).
+- `font_loop.fonts` (on by default since 2026-12-22; `--set font_loop.fonts=0` turns it off): the font
+  builder (`stages/font_loop/fonts.py`, below). It builds one font per style and stage 7 sets the text in them. The finished fonts then check the doubtful words
+  (`stages/font_loop/wordcheck.py`, below; `--set font_loop.check=0` leaves that out).
 
 With the font builder, a book has a roman style and, when at least 20 words call for them, an italic
-and a bold one (`stages/typography/styles.py`). A word's slant is the horizontal shear, from -10° to 30°, that makes its
+and a bold one (`stages/font_loop/styles.py`). A word's slant is the horizontal shear, from -10° to 30°, that makes its
 ink columns sharpest. Roman and Fraktur words measure 0° (a few -2° to -10°: round letters), italic
 ones 11° to 23°: on the English dev pages, 1,505 of 1,592 words measured 0° and every italic word 9°
 or more; on the French and Fraktur dev pages, 2 of 4,173 words measured 8° or more. Words of 8° or
@@ -628,7 +628,7 @@ Marburg newspaper) stay bold. Small capitals are not told apart yet; the line co
 and re-reading by script are still stand-ins. Stage 7 falls back to FreeSerif Italic or Bold for a
 letter the style's font lacks.
 
-**Sizes** (`stages/typography/sizes.py`). Metal type is cut for each size: the Missale's small print has other
+**Sizes** (`stages/font_loop/sizes.py`). Metal type is cut for each size: the Missale's small print has other
 proportions than its text, and one font averaged from both fits neither. The lines of a book, counted by the height
 of their small letters, stand in heaps (14, 16.6, 19.7, 23.7 and 37 pixels in the Missale). Heaps with hardly a letter
 between them are sizes, and each has fonts of its own: `s0`, `s1` and `s2` for the commonest, `s0-1`, `s2-1` and so on
@@ -672,7 +672,7 @@ Each pass of the loop:
 4. **Builds one OpenType font per style** from the clusters: merged shapes, outlines traced with
    potrace, metrics, kerning and mark anchors, written with fontTools.
    Today's parts go by the clusters and never read the fonts of the pass before, so the fonts are built once,
-   after the last pass (`TypographyParts.fonts_each_pass`); the document is the same as with a build in each.
+   after the last pass (`FontLoopParts.fonts_each_pass`); the document is the same as with a build in each.
 5. **Re-sets every line** in the rebuilt fonts at its measured position and compares it with the scan.
 6. **Corrects glyphs** whose image fits another cluster better than its label (a "c" that is
    really an "e").
@@ -683,7 +683,7 @@ gain, even if some cuts still move (a few hundred shift back and forth on every 
 improving anything). Otherwise it stops at the
 pass limit. After the last pass the finished fonts check the doubtful words once.
 
-### The font builder (`stages/typography/fonts.py`)
+### The font builder (`stages/font_loop/fonts.py`)
 
 One font per style, from every glyph stage 3 and the clusterer labelled with a single letter:
 
@@ -692,7 +692,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    100 px, the baseline a fixed row, the baseline's slope removed. Each line's paper and ink levels
    (90th and 2nd percentile of gray) map to 0 and 1, so a faint page weighs as much as a dark one. At
    most 400 prints per letter, chosen evenly through the book.
-2. **Sort out, align and average.** (`stages/typography/agreement.py`) The prints under one label are never all alike:
+2. **Sort out, align and average.** (`stages/font_loop/agreement.py`) The prints under one label are never all alike:
    some are other letters read wrongly, marks, or letters cut in the wrong place, and often there are two cuts of type
    or more. Averaged together they give a smudge. So each print is centred on the ink centroid inside its cut and drawn
    on the canvas reduced three times (125 x 106 pixels), where the scan's noise and wear do not pull the alignment
@@ -719,7 +719,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    0.001 line ink IoU.
 3. **Sharpen and trace.** The mean is as soft as the scan, and softer where its prints never line up exactly, so no
    single darkness cuts it right: low, a sharp scan's letters come out too fat; high, thin strokes break or vanish on a
-   soft one. The blur is therefore taken out first (`stages/typography/sharpen.py`; Richardson and Lucy's method, 20
+   soft one. The blur is therefore taken out first (`stages/font_loop/sharpen.py`; Richardson and Lucy's method, 20
    rounds: the ink that, blurred again, gives the mean) and the letter is cut at half the darkness of solid ink. All
    letters of a font have the scan's blur; it is read from the steepest edges of the commonest. Solid ink is measured
    inside the font's own wide strokes, because each line's darkest pixels, which set its scale, are darker than the ink
@@ -737,7 +737,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    four times and potrace turns it into curves, which become CFF outlines in font units (1000 per em, x-height 460).
    At the canvas's own size potrace follows the pixels: it needed a corner threshold (`alphamax`) of 0.5, which left
    the outlines faceted; enlarged, its default of 1.0 keeps the serifs.
-   The letters are then made even among each other (`stages/typography/evening.py`; the rules are in
+   The letters are then made even among each other (`stages/font_loop/evening.py`; the rules are in
    [fonts.md](fonts.md)). A letter of an upright font whose stems lean, by up to 3°, is set upright. Capitals, figures,
    tall letters, short ones and those that hang below the line have a height each, told from where most of them end;
    a flat end within 32 units of its height, or a round within 24, is moved onto it, and the letter between its ends is
@@ -762,9 +762,9 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    (German c, nearly always in ch or ck) is built from its prints inside ligatures, clipped to its cut,
    since the font needs it for the substitution to apply. On a 6-page Fraktur book the joined ch, ck
    and ſſ raised the line ink IoU from 0.486 to 0.499. (Fraktur ſt and tz are separate in that face.)
-6. **Write.** fontTools writes an OpenType CFF font to `stages/04-typography/fonts/<style>-pass<n>.otf`
+6. **Write.** fontTools writes an OpenType CFF font to `stages/04-font_loop/fonts/<style>-pass<n>.otf`
    with its name, metrics (x-height, cap height), kerning and ligature features.
-7. **Place** (`stages/typography/setting.py`). Every print's glyph origin in the font is written to its `Glyph.origin`
+7. **Place** (`stages/font_loop/setting.py`). Every print's glyph origin in the font is written to its `Glyph.origin`
    (a ligature's on its first letter), and the baseline it stands on to `Glyph.baseline`; stage 7 takes the type's size and spacing from them.
    Metal type stands unevenly, by about 0.02 x-heights up and down and along the line. Those differences are printed,
    not mismeasured: the left and the right half of a letter, measured apart, agree on them, and so do its upper and its
@@ -778,7 +778,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
 
    Holding every letter to its word's level and to the advances looked steadier on a poor scan, but cost clean books
    0.03 to 0.09 of line ink IoU (Michelet 0.871 → 0.788).
-8. **Move to the ink** (`stages/typography/placing.py`, after the word check). A recognizer cuts pale or touching words
+8. **Move to the ink** (`stages/font_loop/placing.py`, after the word check). A recognizer cuts pale or touching words
    in the wrong places, and a letter measured from a wrong cut stands wrongly: "Novembris." in pale red half a letter
    too far left. So each line is set once in the finished fonts and held against the page: every letter slides within
    1.5 x-heights of its place to where it explains the most ink, all letters of the line together, in their order and at
@@ -853,7 +853,7 @@ Each glyph is marked right or wrong by aligning the page's letters with gold.
 
 ### The glyph corrector on the dev books (`glyphs`, on by default)
 
-Built into stage 4 (`stages/typography/glyphs.py`) with a stricter rule than the experiment: letters only, no
+Built into stage 4 (`stages/font_loop/glyphs.py`) with a stricter rule than the experiment: letters only, no
 change of case or accent, only a non-word may become a word, never a real word another real word, a
 word printed three times in the book counts as real, and words broken at a line-end hyphen are left
 alone. CER on 40 gold pages per dev book, against the same books without it:
@@ -884,7 +884,7 @@ It was first off by default because of false changes, with two causes:
 The good changes are the ones the scan supports: "Bölkern" to "Völkern", "Nichtung" to "Richtung",
 "gefommen" to "gekommen", "f" to "ſ" in Fraktur, "protundo" to "profundo", "yous" to "vous".
 
-### The initials' fonts (`stages/typography/initials.py`, on by default)
+### The initials' fonts (`stages/font_loop/initials.py`, on by default)
 
 Drop caps are type too: a missal has a few sets of them, used on every page. The prints of each design that stage 3
 found are averaged, traced and written to a font exactly as the text's letters are. Designs of one height (to within 6%)
@@ -899,9 +899,9 @@ decoration image, as printed:
 On 40 pages of the Missale of 1852, 281 drop caps and ornaments in their place were found, 197 of them prints of 20 designs with
 a letter; 182 are set as text in three faces, red and black as printed, and the fonts take 3 seconds to build. One design of three
 prints has the wrong letter (an I run together with the N beside it, taken for T), but those prints stay images.
-`--set typography.initials=0` leaves all drop caps in the image.
+`--set font_loop.initials=0` leaves all drop caps in the image.
 
-### Accents that the readers do not know (`stages/typography/marks.py`, on with the glyph corrector)
+### Accents that the readers do not know (`stages/font_loop/marks.py`, on with the glyph corrector)
 
 Both readers are nearly always right about á, é, ó and ú, but Tesseract has no ǽ, and fête misses a third of those in the
 1852 Missale: "quæsumus" stood there 189 times beside 827 "quǽsumus". After the last pass, before the fonts are built,
@@ -917,7 +917,7 @@ than their lines, and reach into the strip themselves. A letter whose strip is d
 than its typeface's plain letters are, is therefore left alone (2026-12-23).
 Marks below a letter (ç, ț, ę) are not looked for, nor is i, whose dot is in the way.
 
-### ℣ and ℟ (`stages/typography/versicles.py`, on with the glyph corrector)
+### ℣ and ℟ (`stages/font_loop/versicles.py`, on with the glyph corrector)
 
 A versicle and its response are marked by V and R with a stroke through them. Both readers give the bare letter, or W.
 The prints of a V or R that stands alone before a point are laid on the same typeface's capital from the beginnings of
@@ -927,7 +927,7 @@ the R 1.7% and 0.1%; lone S, N, I and B differ by nothing. 340 of about 363 sign
 and "R." became one; most of the missed ones are a page of small blurred print. It changes nothing in 98 benchmark
 books, none of which has the signs.
 
-### The word check (`stages/typography/wordcheck.py`, on when fonts are built)
+### The word check (`stages/font_loop/wordcheck.py`, on when fonts are built)
 
 The glyph corrector votes on one letter at a time, and cannot turn "rn" into "m" or decide between two real words.
 Once the fonts are built, the word check takes whole words:
@@ -1204,7 +1204,7 @@ folders, and `--typeset` also compiles the pages and looks for each word of the 
 (`offline/evaluation/typeset.py`): how well its letters fit once laid on their print measures the rebuilt fonts, how far
 they stood from it the setting. Until 2026-12-23 it compared lines where they stood ("line ink IoU" in this file and in
 status.md); figures from before and after do not compare. Experiments on stages 1-3 run faster with
-`--set typography.fonts=0`; compare only runs that agree in it, since the word check changes the text.
+`--set font_loop.fonts=0`; compare only runs that agree in it, since the word check changes the text.
 
 `python -m cassiodorus.offline.evaluation.typefaces REBUILT.otf REFERENCE.otf` holds a rebuilt font against another font
 at the same x-height: proportions, stems and hairlines, and letter by letter the outlines (ink shared, weight, shape,

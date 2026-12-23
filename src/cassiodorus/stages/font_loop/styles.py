@@ -182,7 +182,7 @@ class SlantStyles:
             return Labels(self.styles, 0, [])
         sizes, size_of = set_sizes(book)
         founts = set_capitals(book, sizes, size_of)
-        log.info("typography: type of %s pixels, %d founts of capitals for headings",
+        log.info("font loop: type of %s pixels, %d founts of capitals for headings",
                  ", ".join(f"{s.height:.1f}" for s in sizes) or "unknown", len(set(founts.values())))
         slants, weights = _measure(book, workspace, self.workers)
         words = _text_words(book)
@@ -208,7 +208,7 @@ class SlantStyles:
             if len(ids) >= least[style.id]:
                 styles.append(style)
                 found.update(dict.fromkeys(ids, style.id))
-            log.info("typography: %d %s words%s", len(ids), "italic" if style.italic else "bold",
+            log.info("font loop: %d %s words%s", len(ids), "italic" if style.italic else "bold",
                      "" if len(ids) >= least[style.id] else f", under {least[style.id]:.0f}: no style")
         slanted = list(styles)
         for k in range(1, len(sizes)):

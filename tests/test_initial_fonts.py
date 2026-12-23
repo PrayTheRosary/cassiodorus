@@ -16,7 +16,7 @@ from cassiodorus.stages.assets.inks import find_inks
 from cassiodorus.stages.assets.opencv import OpenCvCropper
 from cassiodorus.stages.assets.stage import _crop_region
 from cassiodorus.stages.emit.latex_page import book_to_latex
-from cassiodorus.stages.typography.initials import _alone, _designs, _faces, build_initials
+from cassiodorus.stages.font_loop.initials import _alone, _designs, _faces, build_initials
 
 RED = (50, 45, 190)  # BGR
 

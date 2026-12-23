@@ -1,11 +1,11 @@
-"""Which of a letter's prints show the same shape (typography/agreement.py), on drawn shapes."""
+"""Which of a letter's prints show the same shape (font_loop/agreement.py), on drawn shapes."""
 
 import unittest
 
 import cv2
 import numpy as np
 
-from cassiodorus.stages.typography.agreement import agree, alone, fit, looks_like
+from cassiodorus.stages.font_loop.agreement import agree, alone, fit, looks_like
 
 SIZE = 106, 125  # rows, columns: the reduced canvas
 CUT = 45.0, 80.0

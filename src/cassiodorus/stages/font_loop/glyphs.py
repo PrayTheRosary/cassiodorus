@@ -37,7 +37,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.models import LANGUAGE_MODELS
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, Line, Page, TextStyle
 from cassiodorus.shared.text.lexicon import known, lexicon, words
-from .loop import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts
+from .loop import ClusterChanges, LabelPolicy, Labels, LineMatch, FontLoopParts
 
 log = logging.getLogger(__name__)
 
@@ -817,12 +817,12 @@ class ClusterFit:
 
 
 def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1, check: bool = True,
-                initials: bool = False) -> TypographyParts:
+                initials: bool = False) -> FontLoopParts:
     """Stage 4 parts for one book run: shape clusters; the neighbour corrector when `correct`; when
-    `fonts`, roman, italic and bold styles told from the words' pixels (typography/styles.py) and fonts
-    traced from the clusters (typography/fonts.py), and, when `check`, doubtful words held against the scan
-    in them (typography/wordcheck.py) and the letters moved to their ink (typography/placing.py); else one style
-    and placeholder fonts. When `initials`, the drop caps get fonts of their own (typography/initials.py). `workers`
+    `fonts`, roman, italic and bold styles told from the words' pixels (font_loop/styles.py) and fonts
+    traced from the clusters (font_loop/fonts.py), and, when `check`, doubtful words held against the scan
+    in them (font_loop/wordcheck.py) and the letters moved to their ink (font_loop/placing.py); else one style
+    and placeholder fonts. When `initials`, the drop caps get fonts of their own (font_loop/initials.py). `workers`
     pages or batches of glyphs are worked on at once."""
     from .fonts import TracedFonts
     from .initials import build_initials
@@ -833,7 +833,7 @@ def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1, che
     from .wordcheck import FontWordCheck
 
     clusterer = ShapeClusterer(workers)
-    return TypographyParts(SlantStyles(workers) if fonts else OneStyle(), clusterer,
+    return FontLoopParts(SlantStyles(workers) if fonts else OneStyle(), clusterer,
                            TracedFonts(clusterer, workers) if fonts else PlaceholderFonts(),
                            ClusterFit(clusterer), NeighbourCorrector(clusterer) if correct else NoCorrections(),
                            fonts_each_pass=False,  # all of them go by the clusters

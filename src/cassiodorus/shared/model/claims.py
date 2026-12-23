@@ -1,7 +1,7 @@
 """Who holds the ink of a page: its words, its images, the lines drawn for its rules, or nobody.
 
 A finished page shows what its words say, what its images show and its drawn rules. Print that is in none of them is
-lost without a trace, so stage 3 looks for ink that nothing holds (recognize/leftovers.py) and stage 7 counts it once
+lost without a trace, so stage 3 looks for ink that nothing holds (first_read/leftovers.py) and stage 7 counts it once
 more on the finished book (emit/inkcheck.py). Both ask here. Ink is taken in connected pieces: a letter, a rule, an
 ornament's part.
 Where an image shows only part of a piece, the rest is one of its own.

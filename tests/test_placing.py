@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Book, Box, Cell, Font, Glyph, Line, Page, PageImages, Region, RegionType, Table,
                                       TextStyle, Word, enclosing)
-from cassiodorus.stages.typography import placing
+from cassiodorus.stages.font_loop import placing
 
 EM = 60  # pixels
 XHEIGHT = -ImageFont.load_default(200).getbbox("x", anchor="ls")[1] / 200  # of the tests' font; rebuilt ones have 0.46

@@ -221,9 +221,9 @@ class TracedFonts:
         glyphs = self.clusterer.glyphs()
         if glyphs is None:
             return Font(f"placeholder-{style.id}", "placeholder", iteration=iteration)
-        path = workspace.stage_dir(4, "typography") / "fonts" / f"{style.id}-pass{iteration}.otf"
+        path = workspace.stage_dir(4, "font_loop") / "fonts" / f"{style.id}-pass{iteration}.otf"
         count, _, _ = build_font(book, glyphs, style, path, workspace, workers=self.workers)
-        log.info("typography: font %s, %d glyphs", path.name, count)
+        log.info("font loop: font %s, %d glyphs", path.name, count)
         scripts = Counter(w.script for p in book.pages for r in p.regions for ln in r.lines for w in ln.words
                           if w.script and w.style_id in (None, style.id))
         return Font(f"{style.id}-pass{iteration}", "Cassiodorus", style.id,

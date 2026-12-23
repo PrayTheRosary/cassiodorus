@@ -3,7 +3,7 @@
 A real book has no known true shape for its letters. Here text is set in a font file, pressed, worn and scanned as badly
 as a Grade says, and the book model is filled in as stage 3 would leave it, with as many mistakes as the grade asks for:
 wrong labels, cuts in the wrong place, prints that are no letters, and several cuts of type under one label. The font
-builder (stages/typography/fonts.py) then works on it without any recognition, in seconds, and every letter it builds is
+builder (stages/font_loop/fonts.py) then works on it without any recognition, in seconds, and every letter it builds is
 held against the type it was printed from.
 
     cuts = [Cut(Path("body.otf"), 0.8), Cut(Path("small.otf"), 0.2, size=0.7)]
@@ -38,8 +38,8 @@ from PIL import Image, ImageDraw, ImageFont
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Baseline, Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
                                       Word, alternate)
-from cassiodorus.stages.typography.fonts import build_font
-from cassiodorus.stages.typography.shapes import XHEIGHT_EM, XHEIGHT_LETTERS, _line_xheights
+from cassiodorus.stages.font_loop.fonts import build_font
+from cassiodorus.stages.font_loop.shapes import XHEIGHT_EM, XHEIGHT_LETTERS, _line_xheights
 from .typefaces import _outline, _signed_distance
 
 FINE = 100  # pixels per x-height, at least, at which lines are set and pressed

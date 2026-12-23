@@ -8,9 +8,9 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.typography import styles
-from cassiodorus.stages.typography.loop import LabelPolicy
-from cassiodorus.stages.typography.styles import _bold_words, word_slant, word_stroke
+from cassiodorus.stages.font_loop import styles
+from cassiodorus.stages.font_loop.loop import LabelPolicy
+from cassiodorus.stages.font_loop.styles import _bold_words, word_slant, word_stroke
 
 
 def _strokes(angle: float) -> np.ndarray:

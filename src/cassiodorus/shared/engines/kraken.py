@@ -177,7 +177,7 @@ class KrakenRecognizer:
     def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead:
         _, lines = self.layout.page_blocks(page, workspace).get(region.id, (None, []))
         model = Path(self.layout._alto(page, workspace)).stem.removeprefix("kraken-")
-        return RegionRead(region.id, _mean_confidence(lines), Provenance("recognize", self.name, model=model),
+        return RegionRead(region.id, _mean_confidence(lines), Provenance("first_read", self.name, model=model),
                           lines=lines)
 
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
@@ -269,7 +269,7 @@ class SecondReader:
             merged, taken = merge_words(ln, other, lexicons) if other is not None else (ln, 0)
             chosen.append(merged)
             switched += taken
-        provenance = Provenance("recognize", self.name, model=f"{self.primary.model}+{self._model(script)} "
+        provenance = Provenance("first_read", self.name, model=f"{self.primary.model}+{self._model(script)} "
                                 f"({switched} words from kraken)")
         return RegionRead(region.id, first.confidence, provenance, lines=chosen)
 

@@ -176,6 +176,6 @@ def read_daggers(book: Book, workspace: Workspace, workers: int = 1) -> Book:
         return book
     dagger = _mean(daggers)
     done = map_pages(workers, "daggers", book.pages, lambda p: _with_daggers(p, dagger, workspace, height))
-    log.info("recognize: %d of %d crosses that stand free are daggers; %d signs read as one", len(daggers),
+    log.info("first read: %d of %d crosses that stand free are daggers; %d signs read as one", len(daggers),
              len(crosses), sum(n for _, n in done))
     return replace(book, pages=[page for page, _ in done])

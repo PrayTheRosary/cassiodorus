@@ -108,7 +108,7 @@ binding and stay separate programs.
 
 | Font | Source | License | Used for |
 | --- | --- | --- | --- |
-| FreeSerif (GNU FreeFont) | TeX Live; also `fonts-freefont-otf` 20211204 | GPL-3.0-or-later with the font exception (embedding in documents does not make them GPL) | main font of the LaTeX output: letters that the rebuilt fonts lack, and all text with `typography.fonts=0` |
+| FreeSerif (GNU FreeFont) | TeX Live; also `fonts-freefont-otf` 20211204 | GPL-3.0-or-later with the font exception (embedding in documents does not make them GPL) | main font of the LaTeX output: letters that the rebuilt fonts lack, and all text with `font_loop.fonts=0` |
 
 Fonts that rebuilt fonts are compared with (`offline/evaluation/typefaces.py`, `corpus/typefaces.csv`). None is part of
 the project or needed to run it; those from the Google Fonts repository are loaded from a downloaded file.

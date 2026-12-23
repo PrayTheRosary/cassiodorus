@@ -1,7 +1,8 @@
 """Run settings: the toolkit's options, by section, as `--set section.key=value` gives them.
 
 A stage's cache key holds only the sections it reads, so changing a setting reruns the stages it can
-change and no others. The old flat names (`tesseract_image=bilevel`) are still accepted.
+change and no others. Old names are still accepted: the flat ones (`tesseract_image=bilevel`) and those of
+sections that stages were once called by (`typography.fonts=0`).
 """
 
 from __future__ import annotations
@@ -11,10 +12,10 @@ from dataclasses import dataclass
 SECTIONS: dict[str, tuple[str, ...]] = {
     "preprocess": ("dpi", "target_letter", "min_rotation", "flatten_spread"),
     "tesseract": ("image", "models", "fraktur", "latin", "frk", "tessdata"),
-    "recognize": ("engine", "second_reader", "decoration", "tables", "leftovers"),
+    "first_read": ("engine", "second_reader", "decoration", "tables", "leftovers"),
     "kraken": ("device", "latn", "latf"),
     "fete": ("device",),
-    "typography": ("glyphs", "fonts", "check", "initials"),
+    "font_loop": ("glyphs", "fonts", "check", "initials"),
 }
 FLAT = {
     "target_letter": "preprocess.target_letter", "min_rotation": "preprocess.min_rotation",
@@ -22,19 +23,21 @@ FLAT = {
     "tesseract_image": "tesseract.image", "tesseract_models": "tesseract.models",
     "tesseract_fraktur": "tesseract.fraktur", "tesseract_latin": "tesseract.latin", "tesseract_frk": "tesseract.frk",
     "tessdata": "tesseract.tessdata",
-    "engine": "recognize.engine", "second_reader": "recognize.second_reader", "decoration": "recognize.decoration",
+    "engine": "first_read.engine", "second_reader": "first_read.second_reader", "decoration": "first_read.decoration",
     "kraken_device": "kraken.device", "kraken_latn": "kraken.latn", "kraken_latf": "kraken.latf",
-    "glyphs": "typography.glyphs",
+    "glyphs": "font_loop.glyphs",
 }
+RENAMED = {"recognize": "first_read", "typography": "font_loop"}
 
 
 def _full_name(name: str) -> str:
     full = FLAT.get(name, name)
     section, _, key = full.partition(".")
+    section = RENAMED.get(section, section)
     if key not in SECTIONS.get(section, ()):
         known = ", ".join(f"{s}.{k}" for s, keys in SECTIONS.items() for k in keys)
         raise ValueError(f"unknown setting {name!r}; known: {known}")
-    return full
+    return f"{section}.{key}"
 
 
 @dataclass(frozen=True)

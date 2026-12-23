@@ -79,7 +79,7 @@ class FakeRecognizer:
         else:
             lines = [make_line(f"{region.id}-l0", ["Ancient", "pre-"], 200, 300, LineEnd.WORD_BREAK),
                      make_line(f"{region.id}-l1", ["ſervation", "&", "ẞ", "résumé"], 200, 400)]
-        return RegionRead(region.id, self.confidence, Provenance("recognize", self.name), lines=lines)
+        return RegionRead(region.id, self.confidence, Provenance("first_read", self.name), lines=lines)
 
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
         self.reread_calls.append((script, [w.text for w in words]))

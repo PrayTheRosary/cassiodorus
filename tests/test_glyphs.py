@@ -17,8 +17,8 @@ import numpy as np
 from cassiodorus.shared.core import gpu, memguard
 from cassiodorus.shared.core.netguard import NetworkBlocked, no_network
 from cassiodorus.shared.core.processes import process_pool
-from cassiodorus.stages.typography import glyphs
-from cassiodorus.stages.typography.glyphs import _ink_rows, _neighbours, _peers, _word_edges, _worth_changing
+from cassiodorus.stages.font_loop import glyphs
+from cassiodorus.stages.font_loop.glyphs import _ink_rows, _neighbours, _peers, _word_edges, _worth_changing
 from cassiodorus.shared.model import Box
 
 LEXICON = [frozenset({"vous", "toujours", "garçons", "inden", "indem", "ausschuss"})]

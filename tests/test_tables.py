@@ -17,12 +17,12 @@ from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Ink, Line, Page, P
 from cassiodorus.stages.emit.alto import NS, page_to_alto
 from cassiodorus.stages.emit.data import write_tables
 from cassiodorus.stages.emit.latex_page import book_to_latex
-from cassiodorus.stages.recognize.decorate import find_decoration
-from cassiodorus.stages.recognize.grid import (Grid, _are_aligned, _are_figures, _number_rows, _of_the_head, _rows,
+from cassiodorus.stages.first_read.decorate import find_decoration
+from cassiodorus.stages.first_read.grid import (Grid, _are_aligned, _are_figures, _number_rows, _of_the_head, _rows,
                                                _with_dashes, _without_crossed, _without_frame, _without_sparse,
                                                find_tables, print_in, without_letters)
-from cassiodorus.stages.recognize.rules import printed_rules
-from cassiodorus.stages.recognize.tables import _parts, _short_rules, _with_dash, read_tables
+from cassiodorus.stages.first_read.rules import printed_rules
+from cassiodorus.stages.first_read.tables import _parts, _short_rules, _with_dash, read_tables
 from cassiodorus.stages.structure.furniture import mark_furniture
 from cassiodorus.stages.structure.order import cut_apart, order_columns
 

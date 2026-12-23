@@ -430,7 +430,7 @@ class TesseractRecognizer:
         return replace(self, decisions=decisions)
 
     def _provenance(self) -> Provenance:
-        return Provenance("recognize", self.name, model=self.model, version=tesseract_version())
+        return Provenance("first_read", self.name, model=self.model, version=tesseract_version())
 
     def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead:
         cached = None

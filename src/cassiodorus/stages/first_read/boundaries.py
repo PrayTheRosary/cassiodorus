@@ -1,7 +1,7 @@
 """Script boundaries: which writing system, and which form of Latin, each word is in.
 
-Stage 3 makes the first estimate, so each word reaches a recognizer for its script. The typography
-loop re-decides every word on every pass with the rebuilt fonts as evidence (typography/) and sends
+Stage 3 makes the first estimate, so each word reaches a recognizer for its script. The font
+loop re-decides every word on every pass with the rebuilt fonts as evidence (font_loop/) and sends
 the words whose script changed back here to be read again.
 
 Without a script tagger, the first estimate comes from the recognized characters alone. That catches

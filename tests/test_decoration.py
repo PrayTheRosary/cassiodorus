@@ -13,9 +13,9 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, with_initial
 from cassiodorus.stages.assets.opencv import OpenCvCropper
-from cassiodorus.stages.recognize.decorate import (_beside, _filled, _layer, _letters, _misread_cap, _picture_regions,
+from cassiodorus.stages.first_read.decorate import (_beside, _filled, _layer, _letters, _misread_cap, _picture_regions,
                                                    _shading, decorate_page)
-from cassiodorus.stages.recognize.ornaments import Decoration, find_decoration
+from cassiodorus.stages.first_read.ornaments import Decoration, find_decoration
 
 LH = 40  # line height of the synthetic page
 
@@ -232,7 +232,7 @@ class BesideTest(unittest.TestCase):
         def read(page, region, workspace, at_least):
             line = Line("l", region.box, [Word("Dominica", region.box, confidence)])
             return SimpleNamespace(read=SimpleNamespace(lines=[line], confidence=confidence,
-                                                        provenance=Provenance("recognize", "fake")))
+                                                        provenance=Provenance("first_read", "fake")))
 
         return _beside(SimpleNamespace(read=read), self.page, self.region, self.free, LH, None)
 

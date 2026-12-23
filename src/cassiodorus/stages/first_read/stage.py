@@ -1,12 +1,12 @@
-"""Stage 3, recognize: first reading of every region, and the first estimate of each word's script.
+"""Stage 3, first read: the text of every region, and the first estimate of each word's script.
 
 Words labelled with a script their recognizer does not read are read again by one that does. The
-typography loop revisits every one of these decisions. Blocks read with little confidence stay text only when
+font loop revisits every one of these decisions. Blocks read with little confidence stay text only when
 their words are known (doubtful.py). Then printed decoration (rules, frames,
 ornaments, drop caps) is taken out of the text into an image layer per page (decorate.py; off with
-`--set decoration=0`). Tables are read entry by entry (tables.py; off with `--set recognize.tables=0`). Then a second
+`--set decoration=0`). Tables are read entry by entry (tables.py; off with `--set first_read.tables=0`). Then a second
 reader reads the lines again (second.py). Print that neither a word nor an image holds is read, or kept as an
-image (leftovers.py; off with `--set recognize.leftovers=0`). Last, crosses are told from plus signs (daggers.py).
+image (leftovers.py; off with `--set first_read.leftovers=0`). Last, crosses are told from plus signs (daggers.py).
 """
 
 from __future__ import annotations
@@ -168,26 +168,26 @@ def _claim(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
     return replace(book, pages=pages), leftover_flags(pages, [d for _, d in done])
 
 
-@stage(3, "recognize", "7", slots=("recognizers", "second_reader", "script_tagger", "judge"),
-       reads=("tesseract", "recognize", "kraken", "fete"))
+@stage(3, "first_read", "7", slots=("recognizers", "second_reader", "script_tagger", "judge"),
+       reads=("tesseract", "first_read", "kraken", "fete"))
 def read_text(book: Book, env: RunEnv) -> Book:
     router = readers(book, env)
     tagger = env.tools.script_tagger
-    read = map_pages(env.workers, "recognize", book.pages, lambda page: _read_page(router, tagger, page, env.workspace))
+    read = map_pages(env.workers, "first_read", book.pages, lambda page: _read_page(router, tagger, page, env.workspace))
     flags = [f for _, page_flags, _ in read for f in page_flags]  # in page order, whatever order pages finished in
     if tagger is None:
         flags.append(Flag(-1, "no script tagger chosen: first script estimate from recognized text only"))
     book = replace(book, pages=[page for page, _, _ in read])
     doubtful = {i: region for _, _, unsure in read for i, region in unsure.items()}
     book, flags = _settle(book, doubtful, flags)
-    decorated, caps, dropped = env.tools.settings.get("recognize.decoration", "1") == "1", [], 0
+    decorated, caps, dropped = env.tools.settings.get("first_read.decoration", "1") == "1", [], 0
     if decorated:
         book, caps, dropped = _decorate(book, router, env)
-        if env.tools.settings.get("recognize.tables", "1") == "1":  # they need the page's rules
+        if env.tools.settings.get("first_read.tables", "1") == "1":  # they need the page's rules
             book, more = _tables(book, router, env, doubtful)
             flags += more
     book, flags = _second_reading(book, env, doubtful, flags)
-    if env.tools.settings.get("recognize.leftovers", "1") == "1":
+    if env.tools.settings.get("first_read.leftovers", "1") == "1":
         book, more = _claim(book, router, env)
         flags += more
     book = read_daggers(book, env.workspace, env.workers)

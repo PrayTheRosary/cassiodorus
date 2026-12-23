@@ -7,8 +7,8 @@ import unittest
 import numpy as np
 
 from cassiodorus.shared.model import Box, Line, Word
-from cassiodorus.stages.recognize.loose import LooseInk
-from cassiodorus.stages.recognize.misread import reread
+from cassiodorus.stages.first_read.loose import LooseInk
+from cassiodorus.stages.first_read.misread import reread
 
 LH = 40.0  # line heights; a usual letter is 16 pixels wide
 

@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.typography.sizes import find_sizes, set_capitals, set_sizes, small_height
+from cassiodorus.stages.font_loop.sizes import find_sizes, set_capitals, set_sizes, small_height
 
 RISE = 1.5  # a capital's height in x-heights
 

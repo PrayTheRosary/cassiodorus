@@ -589,7 +589,7 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
             box = Box(0, 0, page.width, page.height)
         done.plates += 1
         plate = Region(f"p{page.index:04d}-plate{n}", RegionType.FIGURE, box,
-                       provenance=[Provenance("recognize", "leftovers")])
+                       provenance=[Provenance("first_read", "leftovers")])
         page = replace(page, regions=[*(r for r in page.regions if box.union(r.box) != box), plate])
         x, y, w, h = pieces.stats[:, :4].T
         free &= ~parts & ~((x >= box.x) & (y >= box.y) & (x + w <= box.right) & (y + h <= box.bottom))

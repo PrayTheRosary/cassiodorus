@@ -12,7 +12,7 @@ from dataclasses import replace
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from cassiodorus.stages.recognize.router import Router
+from cassiodorus.stages.first_read.router import Router
 from cassiodorus.shared.core.config import BackendKind, get_profile
 from cassiodorus.stages.emit import book_to_latex, page_to_alto, tex_escape
 from cassiodorus.offline.evaluation.scoring import cer, wer
@@ -23,9 +23,9 @@ from cassiodorus.shared.core.netguard import NetworkBlocked, no_network
 from cassiodorus.pipeline import run_pipeline
 from cassiodorus.shared.text.scripts import graphemes, mixed_scripts, text_script, to_script
 from cassiodorus.shared.core.run import RunEnv
-from cassiodorus.stages.recognize.stage import read_text
+from cassiodorus.stages.first_read.stage import read_text
 from cassiodorus.tools import Toolkit
-from cassiodorus.stages.typography.loop import ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts, run_font_loop
+from cassiodorus.stages.font_loop.loop import ClusterChanges, LabelPolicy, Labels, LineMatch, FontLoopParts, run_font_loop
 from cassiodorus.shared.core.workspace import Workspace
 
 from fakes import FakeCropper, FakeExtractor, FakeLayout, FakeRecognizer, FakeTagger, make_line
@@ -161,7 +161,7 @@ class ScriptedCorrector:
 class FontLoopTest(unittest.TestCase):
     def loop(self, scores, corrections, labeler=None, reread=None, glyphs=None, fonts_each_pass=True):
         comparer = ScriptedComparer(scores)
-        parts = TypographyParts(labeler or Labeler(), glyphs or Glyphs(), Builder(), comparer,
+        parts = FontLoopParts(labeler or Labeler(), glyphs or Glyphs(), Builder(), comparer,
                                 ScriptedCorrector(comparer, corrections), fonts_each_pass)
         book = sample_book()
         return book, run_font_loop(book, Workspace(Path(tempfile.mkdtemp())), parts, 10, 0.002, POLICY, reread)
@@ -463,6 +463,14 @@ class PipelineTest(unittest.TestCase):
             outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
         self.assertEqual([o.status for o in outcomes], ["cached"] * 7 + ["ran"])
 
+    def test_a_section_is_known_by_its_stages_old_name(self):
+        from cassiodorus.shared.core.settings import settings
+
+        chosen = settings({"typography.fonts": "0", "recognize.tables": "0", "engine": "kraken"})
+        self.assertEqual(chosen.as_dict(), {"font_loop.fonts": "0", "first_read.tables": "0",
+                                            "first_read.engine": "kraken"})
+        self.assertEqual(chosen.get("font_loop.fonts"), "0")
+
     def test_settings_by_section_and_by_old_name(self):
         from cassiodorus.shared.core.settings import settings
 
@@ -486,13 +494,13 @@ class PipelineTest(unittest.TestCase):
     def test_a_missing_font_program_blocks_cleanly(self):
         tmp = Path(tempfile.mkdtemp())
         (tmp / "in.pdf").write_bytes(b"%PDF-1.4 stand-in")
-        parts = TypographyParts(Labeler(), Glyphs(), Builder(), ScriptedComparer([1.0]), None,
+        parts = FontLoopParts(Labeler(), Glyphs(), Builder(), ScriptedComparer([1.0]), None,
                                 programs=("no-such-program",))
         tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], cropper=FakeCropper(),
                         recognizers=[FakeRecognizer("local", BackendKind.LOCAL, 0.95)],
-                        typography=lambda workers: parts)
+                        font_loop=lambda workers: parts)
         outcomes = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools)
-        self.assertEqual((outcomes[-1].status, outcomes[-1].name), ("blocked", "typography"))
+        self.assertEqual((outcomes[-1].status, outcomes[-1].name), ("blocked", "font_loop"))
         self.assertIn("no-such-program", outcomes[-1].detail)
 
 

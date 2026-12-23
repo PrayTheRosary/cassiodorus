@@ -9,12 +9,12 @@ potrace, fontTools), and the text is scored against gold transcriptions with `ca
 adjusted character error rate is 0.65%, on 18 newer and harder books kept to confirm changes 4.6% (December 2026).
 Stage 4 corrects misread letters by glyph shape by default (`--set glyphs=0` turns
 it off), rebuilds the book's typefaces and holds doubtful words, set in those fonts, against the scan
-(`--set typography.fonts=0` turns both off, for quicker runs with the text in FreeSerif). Stage 3 takes printed
+(`--set font_loop.fonts=0` turns both off, for quicker runs with the text in FreeSerif). Stage 3 takes printed
 decoration (frames, ornaments, drop caps) out of the text into an image layer and puts each drop cap's
 letter back into its word (`--set decoration=0` turns it off); drop caps that a book uses again and again
-become text in fonts of their own (`--set typography.initials=0` leaves them as images). Tables are read entry by entry
-and set as LaTeX tables of their printed size (`--set recognize.tables=0` turns it off). Print that no word and no
-image holds is read again or kept as an image (`--set recognize.leftovers=0` turns it off), and the last stage checks
+become text in fonts of their own (`--set font_loop.initials=0` leaves them as images). Tables are read entry by entry
+and set as LaTeX tables of their printed size (`--set first_read.tables=0` turns it off). Print that no word and no
+image holds is read again or kept as an image (`--set first_read.leftovers=0` turns it off), and the last stage checks
 that all of the scan's ink is in the finished book. The judge is still an empty slot (see
 "Open items").
 
@@ -61,14 +61,14 @@ uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--bo
     # --set options: preprocess.dpi=N (the scans' true resolution, where what they claim is wrong),
     #   target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
     #   tesseract_models=script|lang|lang+script, engine=kraken, glyphs=0 (no glyph corrector),
-    #   typography.fonts=0 (neither rebuilt typefaces nor the check of doubtful words in them),
-    #   typography.check=0 (without the word check)
+    #   font_loop.fonts=0 (neither rebuilt typefaces nor the check of doubtful words in them),
+    #   font_loop.check=0 (without the word check)
 uv run cassiodorus lines --out corpus/lines/NAME [--pages 40]
     # training lines (crop + gold text) from train-split DTA and Wikisource books, aligned to the OCR lines
 uv run cassiodorus train-tess --lines corpus/lines/NAME --base models/tessdata_best/Fraktur.traineddata --name NEW
     # fine-tunes a Tesseract float model on those lines; writes models/tessdata_mixed/NEW.traineddata
 uv run cassiodorus confusions RUN    # which letters are read for others, from a bench run of train books:
-    # rewrites the word check's table, stages/typography/confusions.py
+    # rewrites the word check's table, stages/font_loop/confusions.py
 uv run cassiodorus stages            # the eight stages
 uv run cassiodorus profiles          # the run profiles (local)
 PYTHONPATH=src:tests .venv/bin/python -m unittest discover -s tests
@@ -197,8 +197,8 @@ the dev split and score the test split only at checkpoints.
 | `src/cassiodorus/stages/ingest/` | Stage 0: page images from a PDF (Poppler), DjVu (DjVuLibre) or image folder |
 | `src/cassiodorus/stages/preprocess/` | Stage 1: scaling, deskewing, evening out the lighting, black-and-white copy (OpenCV) |
 | `src/cassiodorus/stages/layout/` | Stage 2: the book probe's decisions, then regions and reading order |
-| `src/cassiodorus/stages/recognize/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script), the second reading, blocks read with doubt, printed decoration and rules, staves of music, tables, print that nothing holds |
-| `src/cassiodorus/stages/typography/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts), the glyph clusterer and corrector (`glyphs.py`), the font builder (`fonts.py` over `shapes.py`, `outlines.py`, `fontfile.py`), the word check (`wordcheck.py`), the move of every line to its ink (`placing.py`) and signs told by their shape (`marks.py`, `versicles.py`) |
+| `src/cassiodorus/stages/first_read/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script), the second reading, blocks read with doubt, printed decoration and rules, staves of music, tables, print that nothing holds |
+| `src/cassiodorus/stages/font_loop/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts), the glyph clusterer and corrector (`glyphs.py`), the font builder (`fonts.py` over `shapes.py`, `outlines.py`, `fontfile.py`), the word check (`wordcheck.py`), the move of every line to its ink (`placing.py`) and signs told by their shape (`marks.py`, `versicles.py`) |
 | `src/cassiodorus/stages/structure/` | Stage 5 rules: reading order (torn lines, columns that go on past a figure, side notes) and page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
 | `src/cassiodorus/stages/assets/` | Stage 6: crops of figures and of regions kept as images |
 | `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX: text as justified boxes of plain text (`blocks.py`), its tables, and the fonts fitted to it (`faces.py`), the tables as CSV, the check that no ink is missing, quality report |

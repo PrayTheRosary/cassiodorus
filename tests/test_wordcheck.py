@@ -17,12 +17,12 @@ from cassiodorus.offline.training import confusions as learning
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Book, Box, Font, Glyph, Line, Page, PageImages, Reading, Region, RegionType,
                                       TextStyle, Word, enclosing)
-from cassiodorus.stages.typography import wordcheck
-from cassiodorus.stages.typography.confusions import TABLE, confusions
-from cassiodorus.stages.typography.glyphs import glyph_parts
-from cassiodorus.stages.typography.loop import (ClusterChanges, LabelPolicy, Labels, LineMatch, TypographyParts,
+from cassiodorus.stages.font_loop import wordcheck
+from cassiodorus.stages.font_loop.confusions import TABLE, confusions
+from cassiodorus.stages.font_loop.glyphs import glyph_parts
+from cassiodorus.stages.font_loop.loop import (ClusterChanges, LabelPolicy, Labels, LineMatch, FontLoopParts,
                                                 run_font_loop)
-from cassiodorus.stages.typography.wordcheck import (FontWordCheck, Readings, choose, is_asked, prefers_first,
+from cassiodorus.stages.font_loop.wordcheck import (FontWordCheck, Readings, choose, is_asked, prefers_first,
                                                          set_word)
 
 EM = 60  # pixels
@@ -274,7 +274,7 @@ class WiringTest(unittest.TestCase):
             Region("r", RegionType.TEXT, Box(0, 0, 10, 10), [line])])])
         for each_pass in (True, False):
             checked.clear()
-            parts = TypographyParts(
+            parts = FontLoopParts(
                 labeler=SimpleNamespace(assign=lambda *a: Labels([TextStyle("s0")], 0, [])),
                 glyphs=SimpleNamespace(refine=lambda *a: ClusterChanges(1, moved=1)),
                 fonts=SimpleNamespace(build=build),

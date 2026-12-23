@@ -20,7 +20,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.base import Judge, LayoutAnalyzer, PageReader, Recognizer
 from cassiodorus.stages.ingest.sources import ExtractedPage
 from cassiodorus.shared.model import Book, Box, Page, Region
-from cassiodorus.stages.typography.loop import TypographyParts
+from cassiodorus.stages.font_loop.loop import FontLoopParts
 
 
 class PageExtractor(Protocol):
@@ -45,7 +45,7 @@ class Preprocessor(Protocol):
 class ScriptTagger(Protocol):
     """Stage 3: first estimate of each word's script and typeface (Latn, Latf, Grek, Cyrl, Hebr) from pixels.
 
-    Only a first estimate: the typography loop re-decides every word with the rebuilt fonts as evidence.
+    Only a first estimate: the font loop re-decides every word with the rebuilt fonts as evidence.
     """
 
     name: str
@@ -90,7 +90,7 @@ class Toolkit:
     recognizers: list[Recognizer] = field(default_factory=list)
     second_reader: PageReader | None = None
     judge: Judge | None = None
-    typography: Callable[..., TypographyParts] | None = None  # fresh font-loop parts for each run (workers=)
+    font_loop: Callable[..., FontLoopParts] | None = None  # fresh font-loop parts for each run (workers=)
     structure: StructureAnalyzer | None = None
     cropper: Cropper | None = None
     settings: Settings = Settings()
@@ -158,7 +158,7 @@ def _with_fine_tuned(chosen: Settings) -> Settings:
 def default_toolkit(resources: Resources | None = None, **options: str) -> Toolkit:
     """The approved tools wired into their slots: Poppler/DjVuLibre, OpenCV, Tesseract (Latin, then Fraktur).
 
-    Empty slots (script tagger, judge, and typography when its settings are off) degrade as each stage describes.
+    Empty slots (script tagger, judge, and font_loop when its settings are off) degrade as each stage describes.
     Options (strings, for benchmark variants; core/settings.py names them by section, as in
     tesseract.image, and accepts these older flat names): tesseract_image = gray | bilevel;
     tesseract_models = script | lang | lang+script (see engines.models.book_model);
@@ -174,24 +174,24 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
     tessdata = folder of Tesseract models to use instead of the system ones;
     engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface);
     second_reader = fete | kraken | none (default fete, when it is installed): fête reads every line again, and its
-      text is taken where it reads the same line (engines/fete.py, recognize/second.py); fete.device = auto | cpu |
+      text is taken where it reads the same line (engines/fete.py, first_read/second.py); fete.device = auto | cpu |
       cuda:0 | mps (auto: a discrete graphics card or an Apple chip's graphics, else the processor);
     second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading
       (dictionary words, text/lexicon.py) is kept; kraken_device = cuda:0 | cpu; kraken_latn, kraken_latf =
       model files under models/kraken/ in place of the defaults (engines/kraken.py KRAKEN_MODELS);
     glyphs = 1|0 (default 1): stage 4 cuts and clusters glyphs by shape and corrects letters its nearest
-      neighbours by shape agree are another letter, where that makes a dictionary word (typography/glyphs.py);
-    typography.fonts = 1|0 (default 1): stage 4 rebuilds the book's typefaces from its glyphs (typography/fonts.py) and
-      holds doubtful words against the scan in them (typography.check = 0: not), and stage 7 sets the text in them;
+      neighbours by shape agree are another letter, where that makes a dictionary word (font_loop/glyphs.py);
+    font_loop.fonts = 1|0 (default 1): stage 4 rebuilds the book's typefaces from its glyphs (font_loop/fonts.py) and
+      holds doubtful words against the scan in them (font_loop.check = 0: not), and stage 7 sets the text in them;
       0: the text is set in FreeSerif, and stage 4 takes a fraction of the time;
-    typography.initials = 1|0 (default 1): stage 4 builds fonts from the book's drop caps and stage 7 sets them as text
-      (typography/initials.py); 0: they stay in the page's decoration, as an image;
+    font_loop.initials = 1|0 (default 1): stage 4 builds fonts from the book's drop caps and stage 7 sets them as text
+      (font_loop/initials.py); 0: they stay in the page's decoration, as an image;
     decoration = 1|0 (default 1): stage 3 takes rules, frames, ornaments and drop caps out of the text
-      into an image layer per page, and puts each drop cap's letter back (recognize/decorate.py);
-    recognize.tables = 1|0 (default 1): stage 3 reads tables entry by entry and the book gets them as tables
-      (recognize/tables.py); it needs recognize.decoration;
-    recognize.leftovers = 1|0 (default 1): stage 3 looks for print that neither a word nor an image holds and reads
-      it, or keeps it as an image (recognize/leftovers.py);
+      into an image layer per page, and puts each drop cap's letter back (first_read/decorate.py);
+    first_read.tables = 1|0 (default 1): stage 3 reads tables entry by entry and the book gets them as tables
+      (first_read/tables.py); it needs first_read.decoration;
+    first_read.leftovers = 1|0 (default 1): stage 3 looks for print that neither a word nor an image holds and reads
+      it, or keeps it as an image (first_read/leftovers.py);
     resources: from open_resources(); without them there is no second reader.
     """
     from cassiodorus.stages.preprocess.opencv import FLATTEN_SPREAD, MIN_ROTATION, OpenCvPreprocessor
@@ -206,14 +206,14 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
                              fraktur=get("tesseract.fraktur", "Fraktur"), latin=get("tesseract.latin", "Latin"),
                              frk=get("tesseract.frk", "1") == "1", tessdata=get("tesseract.tessdata", ""))
     scripts = ("Latn", "Latf", "Grek", "Cyrl", "Hebr")
-    if get("recognize.engine") == "kraken":
+    if get("first_read.engine") == "kraken":
         from cassiodorus.shared.engines.kraken import KrakenLayout, KrakenRecognizer
 
         kraken = KrakenLayout(config, get("kraken.device", "cuda:0"))
         layout, recognizers = [kraken], [KrakenRecognizer(kraken, s) for s in scripts]
     else:
         layout, recognizers = [TesseractLayout(config)], [TesseractRecognizer(config, s) for s in scripts]
-        if get("recognize.second_reader") == "kraken":
+        if get("first_read.second_reader") == "kraken":
             from cassiodorus.shared.engines.kraken import SecondReader
 
             device = get("kraken.device", "cuda:0")
@@ -222,18 +222,18 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
             recognizers = [SecondReader(r, device, models, pool=pool) if r.script in ("Latn", "Latf") else r
                            for r in recognizers]
     second = None
-    if get("recognize.second_reader", "fete") == "fete" and resources is not None:
+    if get("first_read.second_reader", "fete") == "fete" and resources is not None:
         from cassiodorus.shared.engines.fete import FeteReader
 
         second = FeteReader(get("fete.device", "auto"), resources.fete)
-    typography = None
-    correct, fonts = get("typography.glyphs", "1") == "1", get("typography.fonts", "1") == "1"
-    check = get("typography.check", "1") == "1"  # the word check reads the fonts: without them it does nothing
+    font_loop = None
+    correct, fonts = get("font_loop.glyphs", "1") == "1", get("font_loop.fonts", "1") == "1"
+    check = get("font_loop.check", "1") == "1"  # the word check reads the fonts: without them it does nothing
     if correct or fonts:
-        from cassiodorus.stages.typography.glyphs import glyph_parts
+        from cassiodorus.stages.font_loop.glyphs import glyph_parts
 
-        typography = functools.partial(glyph_parts, correct=correct, fonts=fonts, check=check,
-                                       initials=get("typography.initials", "1") == "1")
+        font_loop = functools.partial(glyph_parts, correct=correct, fonts=fonts, check=check,
+                                       initials=get("font_loop.initials", "1") == "1")
     return Toolkit(
         page_extractor=SourceExtractor(),
         preprocessor=OpenCvPreprocessor(float(get("preprocess.target_letter", 0)),
@@ -243,7 +243,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
         recognizers=recognizers,
         second_reader=second,
         structure=FurnitureRules(),
-        typography=typography,
+        font_loop=font_loop,
         cropper=OpenCvCropper(),
         settings=chosen,
     )

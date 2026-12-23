@@ -88,7 +88,7 @@ class Glyph:
     text: str  # one grapheme cluster: base letter plus its combining marks
     box: Box
     confidence: float = 1.0
-    cluster_id: str | None = None  # set by the typography loop: which glyph shape this is
+    cluster_id: str | None = None  # set by the font loop: which glyph shape this is
     style_id: str | None = None  # only when it differs from its word's style: a change inside a word
     # set by the font builder: page x (pixel edges) of the glyph's origin in its rebuilt font, where its
     # print stands; None for a letter set as part of the ligature before it, or not measured
@@ -117,7 +117,7 @@ class Word:
     script: str | None = None  # ISO 15924, Latf for Fraktur; None = the line's script
     language: str | None = None  # BCP 47 ("ru", "la"); None = not known
     ink: str | None = None  # one of Book.inks; None = the ink most of the book is printed in
-    # the first reader's word, where the second reader's differs and took its place (stages/recognize/second.py)
+    # the first reader's word, where the second reader's differs and took its place (stages/first_read/second.py)
     first: Reading | None = None
 
 
@@ -309,7 +309,7 @@ class Font:
     scripts: list[str] = field(default_factory=list)
     path: str | None = None  # built OpenType file, relative to the workspace root
     glyph_count: int = 0
-    iteration: int = 0  # typography-loop pass that produced it
+    iteration: int = 0  # font-loop pass that produced it
 
 
 @dataclass

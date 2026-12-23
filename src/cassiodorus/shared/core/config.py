@@ -19,8 +19,8 @@ class Profile:
     escalate_below: float  # a read under this confidence is retried on the next allowed backend
     fallback_below: float  # the best read under this keeps the region as an image, flagged
     max_font_iterations: int
-    font_loop_min_gain: float  # stop the typography loop when the mean page match improves less than this
-    # Word relabelling inside the typography loop. Starting guesses, to be tuned on the dev split.
+    font_loop_min_gain: float  # stop the font loop when the mean page match improves less than this
+    # Word relabelling inside the font loop. Starting guesses, to be tuned on the dev split.
     relabel_margin: float  # a word changes style or script only when another one matches better by this much
     min_style_support: int  # a style needs glyphs from at least this many words before it can claim a word
 

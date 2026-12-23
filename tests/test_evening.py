@@ -4,8 +4,8 @@ import math
 import unittest
 
 from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, TextStyle, Word, alternate
-from cassiodorus.stages.typography.evening import even_letters, share_bodies
-from cassiodorus.stages.typography.fonts import _broken_script
+from cassiodorus.stages.font_loop.evening import even_letters, share_bodies
+from cassiodorus.stages.font_loop.fonts import _broken_script
 
 CAPITAL, SHORT, TALL, FIGURE = 700, 450, 730, 660
 K = 0.5523  # a quarter circle's control points

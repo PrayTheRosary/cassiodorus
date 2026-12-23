@@ -1,10 +1,10 @@
-"""Blocks read with little confidence (stages/recognize/doubtful.py)."""
+"""Blocks read with little confidence (stages/first_read/doubtful.py)."""
 
 import unittest
 from dataclasses import replace
 
 from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.recognize.doubtful import is_text, settle
+from cassiodorus.stages.first_read.doubtful import is_text, settle
 
 BOX = Box(0, 0, 100, 20)
 
