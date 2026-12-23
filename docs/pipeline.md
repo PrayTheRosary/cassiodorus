@@ -328,7 +328,8 @@ again alone, or with Tesseract's stock models, did not help. From 20 letters on,
 spoils some words of every paragraph and chance finds matter less; but then no more than a tenth of the region's lines
 may be mostly unknown words. Staves of music read as letters are such lines, and must stay pictures.
 
-Tesseract's hOCR output gives every word its glyph boxes and confidences. Because every word carries
+Tesseract's hOCR output gives every word its glyph boxes and confidences. In about 3 words of 1,000 the last
+letter's box runs on over the words after it, so it is cut where the next word begins. Because every word carries
 its own script, a script change can happen mid-line (`stages/recognize/boundaries.py`):
 
 1. Each word gets a first script estimate from its recognized letters, taking into account letters
