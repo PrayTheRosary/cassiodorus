@@ -178,6 +178,18 @@ class LeftoversTest(unittest.TestCase):
         got, done = drawn.claim(Reader())  # the others were read: nothing is missing
         self.assertEqual((_texts(got)[4], done.crowded), ("lorem ipsum dolor amet", []))
 
+    def test_a_letter_the_new_word_does_not_cover_is_not_lost(self):
+        """A word over far more print than it says is read anew, and the new word's box is a letter short."""
+        rows = [*ROWS[:5], [("lorem", 100), ("ipsum", 300), ("consectetur", 500)], *ROWS[6:]]
+        drawn = _Page(self, rows)
+        line, new = drawn.lines[5], _word("consectetur", 500, 5)
+        line.words = [*line.words[:2], Word("do", new.box, 0.4)]
+        short = replace_box(new, Box(520, new.box.y, new.box.w - 20, new.box.h))
+        got, _ = drawn.claim(Reader({5: [short]}))
+        self.assertEqual(_texts(got)[5], "lorem ipsum consectetur")
+        self.assertEqual(got.regions[0].lines[5].words[2].box.x, 500)
+        self._all_held(drawn, got)
+
     def test_words_nobody_read_join_their_line_or_make_one(self):
         drawn = _Page(self, ROWS)
         drawn.lines[4].words.pop()  # the end of a line

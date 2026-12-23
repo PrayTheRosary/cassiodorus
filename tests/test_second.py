@@ -17,6 +17,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines import fete
 from cassiodorus.shared.engines.worker import JsonWorker
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.stages.recognize.loose import LooseInk
 from cassiodorus.stages.recognize.second import read_again, second_reading, within_entry, without_neighbours
 
 ECHO = """import json, sys
@@ -71,6 +72,34 @@ class SecondReadingTest(unittest.TestCase):
         self.assertEqual([g.box.x for g in glyphs], sorted(g.box.x for g in glyphs))
         self.assertTrue(all(g.box.w >= 5 for g in glyphs))
         self.assertEqual(got.words[0].box, Box(0, 100, 70, 30))
+
+    def _on_ink(self, line: Line, text: str, *ink: tuple[int, int]) -> Line:
+        """The line read as text, on a page with ink from and to these columns outside its letters."""
+        page = np.zeros((200, 500), bool)
+        for a, b in ink:
+            page[105:125, a:b] = True
+        held = [g.box for w in line.words for g in w.glyphs]
+        return second_reading(line, text, [0.99] * len(text), LooseInk(page, held))
+
+    def test_letters_the_line_lacked_stand_on_their_ink(self):
+        got = self._on_ink(_line(("ícibus", 100), ("nostris", 180)), "supplícibus nostris",
+                           (20, 28), (48, 57), (59, 68), (70, 79), (81, 90), (92, 99))
+        self.assertEqual(got.text, "supplícibus nostris")
+        word = got.words[0]
+        self.assertEqual((word.box.x, word.box.right), (48, 160))  # not the ink farther off
+        self.assertTrue(all(g.box.w >= 9 for g in word.glyphs[1:]))
+        got = self._on_ink(_line(("ab", 0), ("cdefg", 60)), "ab cdefghi", (112, 120), (123, 130), (180, 190))
+        self.assertEqual((got.words[1].box.x, got.words[1].box.right), (60, 130))
+
+    def test_a_letter_read_for_several_takes_the_ink_beside_it(self):
+        got = self._on_ink(_line(("xscibus", 100), ("nostris", 180)), "Praescibus nostris",
+                           (60, 68), (71, 80), (82, 99))
+        self.assertEqual((got.text, got.words[0].box.x), ("Praescibus nostris", 60))
+
+    def test_letters_between_two_words_stand_on_their_ink(self):
+        got = self._on_ink(_line(("ab", 0), ("cd", 100)), "ab ef cd", (50, 58), (62, 70))
+        self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
+                         [("ab", 0, 20), ("ef", 50, 70), ("cd", 100, 120)])
 
     def test_words_are_parted_and_joined(self):
         got = _read(_line(("DieDiener", 0), ("wa", 100), ("ren", 121)), "Die Diener waren")

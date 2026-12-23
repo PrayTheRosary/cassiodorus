@@ -85,7 +85,7 @@ def text_words(page: Page) -> list[Word]:
             for line in r.lines for w in line.words if w.text.strip()]
 
 
-def _shown(page: Page, root: Path, shape: tuple[int, int], finished: bool) -> np.ndarray:
+def shown_by_images(page: Page, root: Path, shape: tuple[int, int], finished: bool) -> np.ndarray:
     """What of the page its images show. While it is not finished, an image that is still to be cut counts."""
     out = np.zeros(shape, bool)
     for region in page.regions:
@@ -147,7 +147,7 @@ def page_pieces(page: Page, root: Path, line_height: float, finished: bool = Fal
         said[max(b.y, 0):b.bottom, max(b.x, 0):b.right] = True
     drawn = np.zeros(ink.shape, np.uint8)
     draw_rules(drawn, page.rules, rule_edge(line_height))
-    shown = _shown(page, root, ink.shape, finished) | (drawn > 0)
+    shown = shown_by_images(page, root, ink.shape, finished) | (drawn > 0)
 
     labels, stats, centres = _parted(labels, stats, centres, said, shown, line_height)
     count = len(stats)

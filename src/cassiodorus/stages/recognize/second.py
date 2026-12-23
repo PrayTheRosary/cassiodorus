@@ -3,11 +3,12 @@
 The second reader sees the whole page and errs less, but it knows no letter's place, and now and then it reads another
 line than it was asked for, or goes on past the line's end. So:
 
-- its text is taken when it is ALIKE the first reading; a line it reads as something else stays as it was;
+- its text is taken when it is ALIKE the first reading; a line it reads as something else stays as it was, unless the
+  first reading is the one that is wrong (misread.py);
 - words it adds at a line's end that are the next line's beside it, such as the page numbers of a table of contents, go;
 - its letters are fitted to the first reading's: the same letter keeps its box, letters read for others share theirs,
-  and a letter the first reading lacked gets the free space beside its neighbours, or a share of theirs. Stage 4 finds
-  the letters' exact edges in the ink.
+  and a letter the first reading lacked gets the ink beside its neighbours that no letter holds (loose.py), else the
+  free space there, or a share of theirs. Stage 4 finds the letters' exact edges in the ink.
 
 Other words that the second reader left out go, and their print is held by no word: leftovers.py, which runs next, reads
 it again or keeps it as an image.
@@ -34,6 +35,8 @@ from cassiodorus.shared.model.measure import book_line_height, page_line_height
 from cassiodorus.shared.text.scripts import graphemes
 from .alone import is_unread, lines_to_ask, read_alone
 from .boundaries import label_from_text
+from .loose import LooseInk, loose_ink
+from .misread import reread
 
 log = logging.getLogger(__name__)
 ALIKE = 0.7  # share of letters the two readings have in common for the second to be taken
@@ -46,6 +49,8 @@ SIGNS = "+†—–-="
 DOUBLE_HYPHEN = re.compile(r"(?<=[^\W\d_])=")  # what it makes of Fraktur's hyphen
 KEPT = 0.5  # ...and the confidence with which it was read, for it to stay when the second reader leaves it out
 TRIES = 3  # pages in a row that the second reader may fail on before it is asked no more
+ENOUGH = 0.7  # width of a box, in usual letters, that a letter read for fewer others needs
+THIN = 0.4  # width of loose ink, in usual letters, that a letter needs to be put on it
 ROOM = 0.25  # line heights of free space that a letter needs to stand in it
 
 
@@ -97,9 +102,34 @@ def _split(box: Box, count: int) -> list[Box]:
     return [Box(a, box.y, max(b - a, 1), box.h) for a, b in zip(edges, edges[1:])]
 
 
-def _put_between(texts: list[_Letter], before: _Letter | None, after: _Letter | None, line: Line) -> None:
-    """Gives letters the first reading lacked their boxes: in the free space between the letters on both sides, or, when
-    that is too narrow, in an even share of all their space."""
+def _loose_beside(count: int, own: Box | None, before: _Letter | None, after: _Letter | None, line: Line,
+                  loose: LooseInk, spaces: int) -> tuple[int, int] | None:
+    """From where to where so many letters may stand, for which the first reading had only its own box or none: that
+    and the loose ink between the letters on both sides, or, at the line's end, the loose ink that goes on there."""
+    widths = sorted(g.box.w for w in line.words for g in w.glyphs) or [line.box.h // 2]
+    usual = widths[len(widths) // 2]
+    if own is not None and own.w >= ENOUGH * usual * count:
+        return own.x, own.right
+    if before and after:
+        found = loose.between(line.box, before.box.right, after.box.x)
+    else:
+        edge = own or (before or after).box
+        found = loose.beside(line.box, edge.right if before else edge.x, not before,
+                             usual * count + line.box.h * spaces / 2 - (own.w if own else 0), line.box.h, spaces > 0)
+    if own is not None:
+        return (min(own.x, found[0]), max(own.right, found[1])) if found else (own.x, own.right)
+    return found if found and found[1] - found[0] >= THIN * usual * count else None
+
+
+def _put_between(texts: list[_Letter], before: _Letter | None, after: _Letter | None, line: Line,
+                 loose: LooseInk | None = None, spaces: int = 0) -> None:
+    """Gives letters the first reading lacked their boxes: on loose ink there, else in the free space between the
+    letters on both sides, or, when that is too narrow, in an even share of all their space."""
+    if loose is not None and (found := _loose_beside(len(texts), None, before, after, line, loose, spaces)):
+        rows = enclosing([a.box for a in (before, after) if a])
+        for a, box in zip(texts, _split(Box(found[0], rows.y, found[1] - found[0], rows.h), len(texts))):
+            a.box = box
+        return
     beside = [a for a in (before, after) if a]
     around = enclosing([a.box for a in beside])
     left = before.box.right if before else line.box.x
@@ -115,7 +145,7 @@ def _put_between(texts: list[_Letter], before: _Letter | None, after: _Letter | 
         a.box = Box(box.x, a.box.y, box.w, a.box.h) if a in beside else box
 
 
-def _fitted(line: Line, letters: list[str], sure: list[float]) -> list[_Letter | None]:
+def _fitted(line: Line, letters: list[str], sure: list[float], loose: LooseInk | None) -> list[_Letter | None]:
     """The second reading's letters in the first one's places; None for a space."""
     first: list[_Letter | None] = []
     for a in _letters(line):
@@ -141,11 +171,15 @@ def _fitted(line: Line, letters: list[str], sure: list[float]) -> list[_Letter |
         if old and inked:
             boxes = [a.box for a in old]
             if len(old) != len(inked):
-                boxes = _split(enclosing(boxes), len(inked))
+                own = enclosing(boxes)
+                if loose is not None and len(inked) > len(old) and (before or after):
+                    x, right = _loose_beside(len(inked), own, before, after, line, loose, len(new) - len(inked))
+                    own = Box(x, own.y, right - x, own.h)
+                boxes = _split(own, len(inked))
             for k, (a, box) in enumerate(zip(inked, boxes)):
                 a.box, a.word = box, old[k * len(old) // len(inked)].word
         elif inked:
-            _put_between(inked, before, after, line)
+            _put_between(inked, before, after, line, loose, len(new) - len(inked))
         placed += new
     return placed
 
@@ -265,15 +299,16 @@ def _without_signs(text: str) -> str:
     return " ".join(w for w in text.split() if any(c.isalnum() for c in w)) or text
 
 
-def second_reading(line: Line, text: str, confidences: list[float]) -> Line | None:
-    """The line with the second reader's text in the first one's places; None when it reads as another line."""
+def second_reading(line: Line, text: str, confidences: list[float], loose: LooseInk | None = None) -> Line | None:
+    """The line with the second reader's text in the first one's places; None when it reads as another line. loose: the
+    page's ink that no letter of the first reading holds."""
     letters, sure = _clean(text, confidences)
     said, now = " ".join("".join(graphemes(w.text)) for w in line.words), "".join(letters)
     pairs = (said, now), (_without_signs(said), _without_signs(now))  # leaders are read with more or fewer dots
     if not letters or max(difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() for a, b in pairs) < ALIKE:
         return None
     words: list[list[_Letter]] = [[]]
-    for a in _fitted(line, letters, sure):
+    for a in _fitted(line, letters, sure, loose):
         if a:
             words[-1].append(a)
         else:
@@ -312,10 +347,12 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, t
     if not lines and not more:
         return page, 0, 0, 0
     raw = reader.read_lines(page, lines + more, languages, workspace, threads)
-    image = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE) if more else None
+    image = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE) if page.images.bilevel else None
+    loose = loose_ink(page, image < 128, workspace.root, line_height) if image is not None else None
 
     fraktur = {ln.id for r in regions if r.script == "Latf" for ln in r.lines}
-    raw = {i: (DOUBLE_HYPHEN.sub("-", text) if i in fraktur else text, sure) for i, (text, sure) in raw.items()}
+    raw = {i: ((DOUBLE_HYPHEN.sub("-", text) if i in fraktur else text).translate(HYPHENS), sure)
+           for i, (text, sure) in raw.items()}
 
     def words(row: list[Line], nearest: int) -> list[list[str]]:
         """The words of the lines on one side, and those of the nearest alone in the second reading."""
@@ -323,18 +360,27 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, t
             return []
         return [[w for ln in row for w in ln.text.split()], raw.get(row[nearest].id, ("",))[0].split()]
 
-    alone = {r.id: read_alone(r, doubtful.get(r.id), unread[r.id], raw, image < 128, line_height, second_reading)
-             for r in page.regions if r.id in unread} if more else {}
+    alone = {r.id: read_alone(r, doubtful.get(r.id), unread[r.id], raw, image < 128, loose.free, line_height,
+                              second_reading)
+             for r in page.regions if r.id in unread} if more and image is not None else {}
     entries = {ln.id for r in regions if r.table is not None for ln in r.lines}
     around = lines + [ln for r in alone.values() if r is not None for ln in r.lines]
-    texts = {}
+    texts, whole = {}, {}  # without the words of the lines beside each; whole: an entry's not cut by its first reading
     for line in lines:
         if line.id in raw:
             left, right = _beside(line, around)
             own = line.text.split()
-            texts[line.id] = without_neighbours(*raw[line.id], own, words(left, -1), words(right, 0))
+            texts[line.id] = whole[line.id] = without_neighbours(*raw[line.id], own, words(left, -1), words(right, 0))
             if line.id in entries:
                 texts[line.id] = within_entry(*texts[line.id], own)
+
+    def put_right(line: Line) -> Line | None:
+        """A line that the second reader reads as something else, when that is what is printed there."""
+        if loose is None:
+            return None
+        others = [t for o in around if o is not line for t in (o.text, raw.get(o.id, ("",))[0])]
+        return reread(line, *whole[line.id], others, image < 128, loose, line_height)
+
     changed = other = 0
     mine = {id(r) for r in regions}
     out: list[Region] = []
@@ -345,7 +391,9 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, t
             continue
         new = []
         for line in region.lines:
-            read = second_reading(line, *texts[line.id]) if line.id in texts and line.words else line
+            read = line
+            if line.id in texts and line.words:
+                read = second_reading(line, *texts[line.id], loose) or put_right(line)
             other += read is None
             read = read or line
             changed += read.text != line.text

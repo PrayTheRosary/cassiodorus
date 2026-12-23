@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -185,14 +186,19 @@ def _replaced(row: _Stretch, near: list[Word], new: list[Word]) -> list[Word]:
     return sorted(out, key=lambda w: w.box.x)
 
 
+def _says_all(word: Word, box: Box, pieces: Pieces, size: float) -> bool:
+    """Whether a word has at least as many letters as are printed in a box."""
+    x, y = pieces.centres[pieces.letters(size)].T
+    printed = (x >= box.x) & (x < box.right) & (y >= box.y) & (y < box.bottom)
+    return len(_letters([word])) >= np.count_nonzero(printed)
+
+
 def _widened(row: _Stretch, near: list[Word], pieces: Pieces, size: float) -> tuple[Word, Word] | None:
     """The word next to the stretch, as it was and with its box over the stretch, when it says all that is printed in
     both."""
     word = min(near, key=lambda w: _gap(w.box, row.box))
     grown = word.box.union(row.box)
-    x, y = pieces.centres[pieces.letters(size)].T
-    printed = (x >= grown.x) & (x < grown.right) & (y >= grown.y) & (y < grown.bottom)
-    return (word, replace(word, box=grown)) if len(_letters([word])) >= np.count_nonzero(printed) else None
+    return (word, replace(word, box=grown)) if _says_all(word, grown, pieces, size) else None
 
 
 def _shared(a: str, b: str) -> int:
@@ -360,6 +366,33 @@ def _with_wider_boxes(page: Page, pieces: Pieces, left: np.ndarray, size: float)
         for r in page.regions]), held
 
 
+def _with_lost_letters(page: Page, before: Pieces, root: Path, size: float) -> tuple[Page, Pieces, np.ndarray]:
+    """The page after words were replaced: a letter that the words before held and the new ones do not goes to the word
+    beside it, if that says as much. Also the pieces of its ink as they are held now, and those still free."""
+    pieces = page_pieces(page, root, size)
+    was_held = before.text if len(before.text) == len(pieces.text) else np.zeros(len(pieces.text), bool)
+    letters = pieces.letters(size)
+    free = pieces.free(size)
+    grown: dict[int, Box] = {}  # id(word) -> its box now
+    lines = [line for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None for line in r.lines]
+    for i in np.flatnonzero(free & was_held & letters):
+        box = _box(pieces, i)
+        near = [w for line in lines for w in line.words
+                if _gap(w.box, box) <= TOUCH * size and _row_share(w.box, box) >= SAME_ROW]
+        if near:
+            word = min(near, key=lambda w: _gap(grown.get(id(w), w.box), box))
+            wide = grown.get(id(word), word.box).union(box)
+            if _says_all(word, wide, pieces, size):
+                grown[id(word)] = wide
+    if grown:
+        page = replace(page, regions=[replace(r, lines=[
+            replace(line, words=[replace(w, box=grown.get(id(w), w.box)) for w in line.words]) for line in r.lines])
+            for r in page.regions])
+        pieces = page_pieces(page, root, size)
+        free = pieces.free(size)
+    return page, pieces, free
+
+
 def _read_rows(page: Page, pieces: Pieces, rows: list[_Stretch], gray: np.ndarray, between: np.ndarray, size: float,
                read: ReadAlone) -> tuple[Page, Leftovers, list[int]]:
     """The page with what the stretches say, and the pieces that words hold now."""
@@ -455,7 +488,9 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
         entries = _entries(texts)
         rows = [r for r in rows if r.line is None or r.line.id not in entries]
         page, done, held = _read_rows(page, pieces, rows, gray, between, size, read)
-        free[held] = False
+        if held:
+            page, pieces, free = _with_lost_letters(page, pieces, workspace.root, size)
+            between, dark = _between(pieces, _sides(page), size), _dark(pieces, gray)
         page, held = _with_wider_boxes(page, pieces, free & dark, size)
         free[held] = False
         done.boxes += len(held)
