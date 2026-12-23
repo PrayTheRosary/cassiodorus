@@ -14,8 +14,9 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, prepend_initial
 from cassiodorus.stages.assets.crop_assets import AssetCropper
 from cassiodorus.stages.first_read.page_decoration import (_build_layer, _build_picture_regions, _fill_broad_strokes,
-                                                           _find_first_row, _find_letter_areas, _find_shading,
-                                                           _is_misread_cap, _read_letters_beside, decorate_page)
+                                                           _find_first_row, _find_letter_areas, _find_line_above,
+                                                           _find_shading, _is_misread_cap, _read_letters_beside,
+                                                           decorate_page)
 from cassiodorus.stages.first_read.ornaments import (Decoration, _find_frame_corners, _is_read_out_of_corner,
                                                      find_decoration, find_strokes)
 
@@ -109,6 +110,17 @@ class DecorationTest(unittest.TestCase):
             line = Line("l", Box(x, 205, 400, 32), [Word("Unera", Box(x, 205, 110, 32), 0.9)])
             region = Region("r", RegionType.TEXT, line.box, lines=[line])
             self.assertEqual(_find_first_row([region], cap, LH), found)
+
+    def test_the_line_a_little_above_a_cap(self):
+        cap = Box(100, 200, 80, 90)
+        lines = [Line(name, Box(190, y, 400, 32), [Word("Edérunt", Box(190, y, 110, 32), 0.9)])
+                 for name, y in (("heading", 145), ("first", 172), ("second", 217))]
+        region = Region("r", RegionType.TEXT, Box(100, 145, 500, 104), lines=lines)
+        self.assertEqual(_find_line_above([region], cap, LH), "first")
+        region.lines = [lines[0], lines[2]]
+        self.assertNotEqual(_find_line_above([region], cap, LH), "heading")
+        region.lines = [lines[0]]
+        self.assertIsNone(_find_line_above([region], cap, LH))
 
     def test_an_ornament_read_as_a_word_is_still_shown_with_its_ends(self):
         img, words = _page()

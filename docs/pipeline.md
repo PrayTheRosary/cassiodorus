@@ -517,6 +517,12 @@ answer too: an ornament that stands where an initial does has whole words beside
 clear, each of its caps gets the letter that its own word and reads give, if that scores at least 3 and twice the next.
 A reader may have read the cap into the word ("MUnera"). Two capitals and a small letter are no word's own, so the first
 counts as a read of the cap and the rest ("Unera") as the word beside it.
+The same words then settle two things more. An ornate cap can begin lower than the middle of its first line; where a line
+a little higher makes a word with the letter ("S" + "Edérunt") and the cap's own line makes none ("S" + "advérsum") or is
+missing, the higher line is its first. On the Missale 28 caps moved, 23 of which had no line, all rightly. And the
+capital after a cap may touch it and go with it into its image: where the word beside a cap makes no word with it
+("J" + "dica") and one capital alone between them does ("Judica"), that capital is put back; so is an I read as l
+("D" + "lléctus"). Ten were restored, nine rightly.
 The letter is stored as the line's `initial`: the line's text, ALTO and the benchmark read the whole word, while the
 LaTeX sets the words as printed beside the cap. The prints of a design with a letter and at least three of them are
 kept with the page (`Page.initials`), for stage 4 to make a font of.
@@ -525,8 +531,8 @@ On 150 pages of the Missale, 350 initials of known letter, 313 of them with a li
 30 left open. With every cap judged by itself, 194 were right and 11 wrong. On 60 other pages 285 of 393 caps, ornaments
 among them, got a letter (227 before). Still missing:
 
-- a second capital touching the cap ("IN illo": the N goes into the cap's image, and the text keeps
-  only "illo");
+- a second capital touching the cap that is all of its word ("IN illo": the N goes into the cap's image, and the text
+  keeps only "illo");
 - a misread first word ("Nclina" for "Inclina", read as "Nelina");
 - a cap beside a staff of chant with a single line of text under it, since a cap needs two rows beside it.
 

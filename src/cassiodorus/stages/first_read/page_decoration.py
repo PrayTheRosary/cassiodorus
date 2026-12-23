@@ -50,6 +50,7 @@ MIN_LETTER_HEIGHT_LINE_HEIGHTS = 0.3  # line heights: pieces of ink lower than t
 MIN_WORD_START_IN_CAP_SHARE = 0.2
 CAP_READING_HEIGHT_PX = 64  # a cap is read alone at this height in pixels, which Tesseract reads best
 MAX_CAP_FOOT_SHARE = 0.35  # share of a drop cap's width over which the next letter may stand
+MAX_FIRST_LINE_RISE_LINE_HEIGHTS = 0.4  # line heights above a cap that the middle of its first line may stand
 BESIDE_ID_TAG = "-beside"  # in the id of a region made of the letters beside decoration
 PAPER_BRIGHTNESS_PERCENTILE = 90  # percentile of a page's brightness that is its paper
 # share of the paper's brightness that what is around a printed word has at least...
@@ -169,7 +170,8 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
         page_read = hints.get(cap, (0, ""))[1]
         reads = tuple(r for r in [page_read, *_read_cap(bilevel, cap, list(models))] if r)
         caps.append(Cap(page.index, cap, line_id, reads, cap.h / line_height,
-                        make_cap_picture(decoration.mask[cap.y:cap.bottom, cap.x:cap.right] > 0)))
+                        make_cap_picture(decoration.mask[cap.y:cap.bottom, cap.x:cap.right] > 0),
+                        _find_line_above(regions, cap, line_height)))
     pictures = _build_picture_regions(replace(page, regions=regions), decoration, workspace)
     if len(pictures) < len(decoration.pictures):
         decoration.pictures.clear()  # no image to cut them from: their ink stays in the layer
@@ -333,6 +335,14 @@ def _read_letters_beside(router, page: Page, region: Region, free_ink: np.ndarra
             part, _ = label_from_text(part)
         parts.append(part)
     return parts
+
+
+def _find_line_above(regions: list[Region], cap: Box, line_height: float) -> str | None:
+    """The line whose middle is a little above a drop cap, a heading or the cap's first line; without one, None or the
+    line of its first row."""
+    raised_cap = Box(cap.x, cap.y - round(MAX_FIRST_LINE_RISE_LINE_HEIGHTS * line_height), cap.w, cap.h)
+    row = _find_first_row(regions, raised_cap, line_height)
+    return regions[row[0]].lines[row[1]].id if row is not None else None
 
 
 def _find_first_row(regions: list[Region], cap: Box, line_height: float) -> tuple[int, int] | None:
