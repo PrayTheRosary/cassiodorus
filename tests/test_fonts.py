@@ -315,6 +315,24 @@ class InkBaselineTest(unittest.TestCase):
         self.assertAlmostEqual(base.y_at(0), 106)  # the g's descender is no foot
         self.assertAlmostEqual(base.y_at(1000), 106)
 
+    def test_letters_cut_with_ink_of_the_next_line_do_not_tip_the_line(self):
+        # the last five letters' boxes reach into the line below, one more than the other
+        feet = [("n", x, 100) for x in range(0, 700, 50)] + [("n", 700 + 50 * i, 112 + 3 * i) for i in range(5)]
+        base = ink_baseline(self.line(feet))
+        self.assertAlmostEqual(base.y_at(0), 100, delta=0.5)
+        self.assertAlmostEqual(base.y_at(1000), 100, delta=0.5)
+
+    def test_two_far_groups_at_different_heights_do_not_tip_the_line(self):
+        feet = [("n", x, 100) for x in (0, 30, 60, 90)] + [("n", x, 118) for x in (900, 930, 960)]
+        base = ink_baseline(self.line(feet, engine_y=100))
+        self.assertAlmostEqual(base.y_at(0), 100, delta=0.5)
+        self.assertAlmostEqual(base.y_at(1000), 100, delta=0.5)
+
+    def test_outliers_make_no_curve(self):
+        feet = [("n", x, 100 + (18 if 400 <= x < 600 else 0)) for x in range(0, 1000, 50)]
+        base = ink_baseline(self.line(feet))
+        self.assertAlmostEqual(base.y_at(500), 100, delta=1.0)
+
     def test_nothing_to_go_by(self):
         self.assertIsNone(ink_baseline(self.line([("g", 100, 125)], engine_y=None)))
 

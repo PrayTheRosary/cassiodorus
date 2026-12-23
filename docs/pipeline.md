@@ -933,7 +933,11 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   is where the letters stand (`shared/model/measure.py`): a line fitted through the feet of the line's
   flat-footed letters (i, k, l, m, n, r, u), since Tesseract's baseline sits up to 6 px below the ink
   and tilts by up to ±5 px end to end, differently on every line; each word is raised or lowered onto
-  it. Where a line has 10 feet or more over most of its width and a quadratic fits them clearly better
+  it. Only feet that most of the line's letters agree on count: a letter cut with ink of the line below
+  tipped the whole line ("passióne, nobis profíciant" in the Missale). A slope that is neither level nor
+  Tesseract's has to hold 8 more letters for each x-height by which it tips the line's ends. Of the 571
+  lines this moved on every fifth page of the Missale, 451 lie better on the scan's ink and 35 worse; lines
+  tilted by more than an x-height fell from 41 to 5 (of 14,447). Where a line has 10 feet or more over most of its width and a quadratic fits them clearly better
   than a straight line (F > 10), the baseline is that curve: a page that curls into the gutter bends
   its lines. 96 of 222 English dev lines curve (by 3 px in the middle, median), 137 of 471 French, 8
   of 163 Fraktur; line ink IoU rose from 0.648 to 0.667 and 0.653 to 0.674 (Fraktur unchanged).
