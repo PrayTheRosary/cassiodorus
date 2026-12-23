@@ -1,5 +1,8 @@
 # Latin-script samples: what they show (2026-12-18)
 
+> A record of that day, not of today: the books have not been run again since. Columns, side notes, verse numbers, dirty
+> scans, tables and the second reading have all been worked on since then ([status.md](status.md)).
+
 The dev set (milestone1.csv) is mostly single-column prose. To find what it misses, two sets of books with
 harder layouts were run through the pipeline as it stood at 76f076c890:
 

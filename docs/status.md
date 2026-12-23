@@ -27,7 +27,10 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   5.838%, 2,381 words changed on the Missale. It runs whenever fonts are built. Next for it:
   a second round over the changed words ("hoec" → "hoe" → "hoc"), readings with two errors, more lost apostrophes, and
   whether fonts rebuilt from the corrected text are worth another pass.
-- **Baseline** (2026-12-22, run `tab2-dev`): dev core without Pataky, 796 pages, everything on: 0.644% (8,771 errors);
+- **Baseline** (2026-12-22, runs `cols-dev` and `cols-var`): dev core 0.657% (9,725 errors on 836 pages; 0.633% without
+  Pataky), the 18 books kept for confirmation 4.613% (21,175 errors on 213 pages). Compare new runs with these. The 18
+  are not quite untouched: three early changes came from looking at their errors ("Next steps", 2).
+- **How it got there** (2026-12-22, run `tab2-dev`): dev core without Pataky, 796 pages, everything on: 0.644% (8,771 errors);
   with Pataky 0.668%. Before tables, run `fr-dev`: 0.652% (8,869) and 0.675%; 16 pages got better and 3 worse. The 18 books
   kept for confirmation: 4.843% → 4.812% (22,230 → 22,088, runs `fete-var` and `tab-var`; 11 pages better, 2 worse by 4
   errors together). The scorer no longer counts leaders (dots up to a page number), which the transcriptions leave
@@ -59,7 +62,7 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   - Fonts: the lab scripts in `runs/fontlab/` (git-ignored). `exp.sh NAME SED` runs the three dev
     books; `bookcheck.sh` and `full.sh` run other books and the Missale.
   - CER of later stages only: `cassiodorus bench --name NEW --same-as OLD --from 4` reruns stages 4 on, on
-    copies of OLD's work folders. The baseline is `runs/bench/st2-dev`.
+    copies of OLD's work folders. The baseline is named above.
   - Fonts: the same with `--typeset` gives line ink IoU per book.
 
 ## Large books
@@ -92,7 +95,11 @@ Both runs shared the machine with benchmarks, so the times are rough.
   than 0.001.
 - Don't run a full recognition benchmark beside a whole-book run: the memory guard stopped the Missale that way.
 
-With rebuilt fonts the whole Missale takes 31 minutes from PDF to LaTeX (2026-12-22, 8 workers,
+The second reading is by far the slowest step: about 4 s a page on the graphics card, 54 of the 61 minutes of stage 3
+on the whole Missale (2026-12-22, benchmarks beside it for part of the time). `--set second_reader=none` leaves it out.
+Its answers are kept per page and used again where the page image and the lines are the same.
+
+Without it, and with rebuilt fonts, the whole Missale takes 31 minutes from PDF to LaTeX (2026-12-22, 8 workers,
 nothing beside it; `runs/missale-final`):
 
 | Stage | Time | Peak memory |
@@ -131,9 +138,9 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    scanner bed becomes paper (a Vietnamese schoolbook: nothing read → 7.5%), columns with a printed rule between them
    are read one by one, and print that Tesseract passed over is read again. What remains there:
    - four pages of printed tables hold a fifth of the errors (Sarawak Gazette pages 16, 18 and 20, Auckland page 71).
-     Reading tables is a decision about scope for the maintainer;
+     Tables are read since 2026-12-22, but these are mostly not found yet (the plan below, step 4);
    - phonetic text (*Glossaire des patois*, pages 70 and 83) that no model we have can read;
-   - footnotes that go on from the page before have no mark, and stay in their column (Dalgado, pages 140 and 221);
+   - footnotes that go on from the page before have no mark; since 2026-12-22 they move with the page's others;
    - the Estonian index (pages 95 and 104), a blurred scan with narrow columns, loses more than with simpler rules;
    - columns with only white space between them, when Tesseract mixes them (*Diccionario Isleño*, page 74).
    Columns that a figure cuts are read on as wholes when their text goes on (2026-12-22, `structure/columns.py`): four
@@ -144,7 +151,8 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
    they are no longer scored (pipeline.md, "Measuring"). Core CER 4.405% on 850 pages is 3.894% on the 838 left.
    Since then the gold also leaves out editors' notes and repeated footnotes: the same output scores 3.651% → 3.534%.
    Columns and print passed over (step 2) took it from 3.538% on the same pages to 3.473%.
-   **The baselines are now `runs/bench/st2-dev` (836 pages, core 3.426%) and `runs/bench/st2-var` (the new books,
+   What follows is the history of the baselines; today's are at the top of this page.
+   **The baselines then were `runs/bench/st2-dev` (836 pages, core 3.426%) and `runs/bench/st2-var` (the new books,
    213 pages, 5.745%)**, both with fonts and the word check. Without fonts they are `db3-dev` (3.473%) and `db3-var`
    (5.867%, scored while the gold of Auckland page 71 still held wiki code, 0.1 points of it). Compare only runs
    scored by the same rules, and look for "Left out" under the table: a book that failed in one run is not in its
@@ -187,8 +195,9 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
      how to tell it from dirt.
 
    The lab scripts are in `runs/ornaments/` (`probe.py`, `sheet.py`, `trial.py`).
-5. **Missale setting problems (task #23):** with rebuilt fonts the book is set in its own bold type. Left to
-   check: single lines at the wrong size and letter-spaced headings.
+5. **Missale setting problems (task #23):** with rebuilt fonts the book is set in its own bold type. Lines
+   in capitals have their printed size and width since 2026-12-22. Left: fonts of their own for headings ("Unfinished
+   work" below), and letter-spaced headings.
    The page size was wrong in many books, because their scans claim an impossible resolution (72, 400 or 600 dpi: the
    Missale's PDF pages were 25 x 42 inches). Stage 1 now estimates the resolution of such books (27 of the 70 dev books).
    An estimate cannot tell a folio from an octavo: state the Missale's own with `--set preprocess.dpi=N`, where N is
@@ -218,8 +227,8 @@ The aim now is continuous improvement on dev, and new books so that we do not ov
 9. **Container image** (Docker or Podman) and a devcontainer. Proposed to the user; not yet approved.
 10. **Font builder, remaining issues:**
    - spurious alternates;
-   - lines with no x-height letters;
-   - display headings;
+   - lines in small capitals or with few letters (lines in capitals are sized since 2026-12-22);
+   - display headings ("Unfinished work" below);
    - Vietnamese thin print.
 
 ## Plan: rules, dividers and tables (2026-12-22)
@@ -273,9 +282,9 @@ In this order, each step of use without the next:
 
 - **#6 dictionaries**: 64% of all dev errors were one book, Pataky, and came from its scan: its compression swapped
   letters in the image. Read from another scan of the same printing (archive.org `bub_gb_4ikPAAAAYAAJ`), and without the
-  names its editors added to the transcription, it is at 1.9% instead of 26.7%.
-- **#7 newspapers**: Marburger Zeitung is at 0.87% (7.8% when the issue was written).
-- **#8 tables**: Krafft is at 3.3% (8.3%), the Documenti at 2.7% (9.4%): side notes and page numbers of contents, not
+  names its editors added to the transcription, it was at 1.9% instead of 26.7%; now 0.93%.
+- **#7 newspapers**: Marburger Zeitung is at 0.35% (7.8% when the issue was written).
+- **#8 tables**: Krafft is at 1.8% (8.3%), the Documenti at 2.2% (9.4%): side notes and page numbers of contents, not
   tables, were most of it. The worst tables are now in the Sarawak Gazette, for the plan above.
 - **#4 Greek**: whole pages read with the installed `ell`, 6 pages a book: 8.2%, 10.4%, 11.3% and 36.8% (the
   constitution of Crete). `grc` is not installed.
@@ -283,7 +292,7 @@ In this order, each step of use without the next:
   probe has to choose the model.
 - **#2 shared missal**: the Missale of 1852 (archive.org `10496511bsb`) is free to use. `corpus/download.py` fetches page
   images from archive.org now, but only for books of the DTA that `corpus/scans.csv` lists; #3 needs it for whole books.
-- **#9 Vietnamese**: 13.3% (16.1%), without new training.
+- **#9 Vietnamese**: 4.6% (16.1%), without new training; the second Vietnamese book, of the new ones, is at 7.4%.
 - **#10 corrector speed**: its search was made faster on 2026-12-21 ("Large books"). #1 has not been looked at.
 
 ## What other projects do (survey, 2026-12-22)
@@ -293,7 +302,7 @@ dependency. The rest needs the maintainer's approval.
 
 | Stage | Project (license) | What it has that we lack | Verdict |
 |---|---|---|---|
-| 3 | [fête](https://zenodo.org/records/24602222) (Apache-2.0, 250 MB), a model for Kraken 7.3, which we have | reads each line with the whole page in view, tolerates badly cut lines, 33 languages with Greek, Russian and Ukrainian. Its reported error rates mix handwriting and print, and test pages are not kept apart from training | **try first**, as second reader and for #4 and #5; needs approval as a model |
+| 3 | [fête](https://zenodo.org/records/24602222) (Apache-2.0, 250 MB), a model for Kraken 7.3, which we have | reads each line with the whole page in view, tolerates badly cut lines, 33 languages with Greek, Russian and Ukrainian. Its reported error rates mix handwriting and print, and test pages are not kept apart from training | **in use** since 2026-12-22 as second reader; not yet tried for #4 and #5 |
 | 3 | [AT-ST](https://arxiv.org/abs/2104.13037) | trains a second model on the lines the first one read with most confidence: up to 38% fewer errors on print | idea, with the Tesseract training we have; try on one long book |
 | 3, 4 | [shape redundancy](https://arxiv.org/abs/2508.14557) (code without a license) | corrects letters by the book's own shapes only. Helps a weak reader (33.2% → 32.0%) and *harms* a good one (6.1% → 6.6%), but flags a good one's errors better than chance | a shape may flag a letter, but something else (a known word) should agree before it is changed, as our word check asks |
 | 4 | [img2bez](https://github.com/fontgarden/img2bez) (Apache-2.0 or MIT, Rust) | outlines as a type designer draws them: points at the extremes, straight stems, few points; made for clean images | idea: do it on our averaged letters, after potrace; compare with the known typefaces |
@@ -313,7 +322,7 @@ typefaces and sets its pages again with them.
 ## Working economically
 
 Agent sessions pay for their whole context on every call, so:
-- one session per topic; read parts of files, not whole ones (pipeline.md is 43 KB);
+- one session per topic; read parts of files, not whole ones (pipeline.md is 86 KB);
 - let scripts summarize errors and logs into about 20 lines;
 - try an idea on the affected books with `bench --from`, then run all of dev once per batch of ideas;
 - start long jobs in the background and wait once, rather than checking on them;

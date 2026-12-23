@@ -6,23 +6,23 @@ how a book moves through the pipeline, which tool does what at each stage, and w
 Licenses of every tool and model are in [dependencies.md](dependencies.md); commands, training and
 scoring are in the [README](../README.md).
 
-Status, December 2026: every stage runs with real tools. Stage 4 corrects letters by glyph shape and,
-with a setting, rebuilds the book's typefaces; stage 3 takes printed decoration out of the text. On the
-dev split the adjusted character error rate is about 0.5% on clean Antiqua, 2.5% on Fraktur and 4.6%
-over all milestone-1 books.
+Status, December 2026: every stage runs with real tools. Stage 3 reads every line twice, takes printed decoration
+out of the text and reads tables entry by entry; stage 4 corrects letters by glyph shape and rebuilds the book's
+typefaces. On the dev split the adjusted character error rate is 0.51% on Antiqua, 0.48% on Fraktur and 0.66% over all
+core books; on 18 newer and harder books kept to confirm changes it is 4.6% (runs `cols-dev` and `cols-var`, 2026-12-22).
 
 ## At a glance
 
 | # | Stage | Input → output | Tools | State |
 | --- | --- | --- | --- | --- |
 | 0 | Ingest | source file → one master image per page | Poppler (`pdfimages`, `pdftoppm`, `pdfinfo`), DjVuLibre (`ddjvu`, `djvused`, `djvudump`), Pillow | working |
-| 1 | Preprocess | master → gray and black-and-white page images, deskewed | OpenCV, NumPy, scikit-image | working; no spread split, dewarp or edge crop yet |
+| 1 | Preprocess | master → gray and black-and-white page images, leveled and evened out | OpenCV, NumPy | working; no spread split, and no dewarping beyond lean and curl |
 | 2 | Layout | page images → regions and lines; book probe picks typeface, language and model | Tesseract (or Kraken with `engine=kraken`) | working |
-| 3 | Recognize | regions → words with glyph boxes, confidences and scripts | Tesseract; Kraken as optional second reader; lexicons from Tesseract's models | working |
+| 3 | Recognize | regions → words with glyph boxes, confidences and scripts | Tesseract; fête as second reader (Kraken instead, as an option); lexicons from Tesseract's models | working |
 | 4 | Typography | words and glyphs → text styles, glyph clusters, rebuilt fonts, corrected labels | OpenCV, potrace, fontTools | all on by default |
-| 5 | Structure | regions and lines → page furniture marked (headers, page numbers, line numbers) | rules in `stages/structure/furniture.py` | furniture only |
+| 5 | Structure | regions and lines → reading order, side notes, page furniture marked (headers, page numbers, line numbers) | rules in `stages/structure/` | order and furniture only |
 | 6 | Assets | figures and fallback regions → cropped images | OpenCV (`stages/assets/opencv.py`) | working |
-| 7 | Emit | document model → ALTO 4, LuaLaTeX, quality report | Python's ElementTree (ALTO), LuaLaTeX with polyglossia and FreeSerif (output only) | working; text set in the rebuilt fonts |
+| 7 | Emit | document model → ALTO 4, LuaLaTeX, tables as CSV, quality report with the ink check | Python's ElementTree (ALTO), OpenCV (ink check); the `.tex` file needs LuaLaTeX | working; text set in the rebuilt fonts, FreeSerif for letters they lack |
 
 ```
 source.pdf / .djvu / images
@@ -34,7 +34,7 @@ source.pdf / .djvu / images
  regions + lines ──3 recognize──▶ words, glyph boxes, scripts
         │  4 typography (font loop: styles ⇄ glyph clusters ⇄ fonts ⇄ re-set and compare)
         ▼
- styled, corrected text ──5 structure──▶ furniture marked ──6 assets──▶ crops
+ styled, corrected text ──5 structure──▶ order, furniture ──6 assets──▶ crops
         │  7 emit
         ▼
  out/alto/*.xml   out/latex/book.tex   out/images/   out/fonts/   out/tables/*.csv   out/report/report.json
@@ -893,7 +893,7 @@ after all of the page's text; on dev an Italian book of statutes went from 9.41%
 3.886% to 3.798%. On photographed pages whose lines layout tears apart, a torn-off half of a line can pass for one (the
 Vietnamese dev book: 16.1% → 16.4%).
 
-Paragraphs, headings, footnote links and line-end hyphens are not yet analyzed.
+Paragraphs, headings, footnote links and line-end hyphens are not yet analyzed as structure.
 
 ## Stage 6: Assets
 

@@ -1,7 +1,7 @@
 # Call graph
 
-Who calls whom in `src/cassiodorus`, as of 2fddc7a26b. It was drawn from a static parse of the source (474
-resolved call edges) and pruned to the calls that carry the work. Data classes and logging are left out.
+Who calls whom in `src/cassiodorus`, as of cab7f71a44 (2026-12-22). It was drawn from a static parse of the source and
+pruned to the calls that carry the work. Data classes and logging are left out.
 
 - **Solid arrows** are direct calls.
 - **Dotted arrows** go through a toolkit slot: the stage calls whatever `tools.default_toolkit` put in
@@ -21,6 +21,8 @@ flowchart TD
   main --> cmdcmp["cli._cmd_compare"]:::entry
   main --> cmdlines["cli._cmd_lines"]:::entry
   main --> cmdtrain["cli._cmd_train_tess"]:::entry
+  main --> cmdconf["cli._cmd_confusions"]:::entry --> learn["offline.training.confusions.learn"]
+  main --> cmdfetch["cli._cmd_fetch_models"]:::entry --> fetch["offline.release.fetch.fetch_models"]
   cmdrun --> toolkit["tools.default_toolkit"]
   cmdrun --> resources["tools.open_resources"]
   cmdrun --> runp
@@ -28,9 +30,10 @@ flowchart TD
   runbench --> findbooks["bench.find_books"]
   runbench --> benchbook["bench.bench_book"]
   runbench --> summarize["bench.summarize"]
-  benchbook --> toolkit
-  benchbook --> resources
-  benchbook --> runp
+  benchbook --> sample["bench.run_sample"]
+  sample --> toolkit
+  sample --> resources
+  sample --> runp
   benchbook --> score["scoring.score_page"]
   cmdcmp --> compare["bench.compare_runs"]
   cmdlines --> buildlines["offline.training.lines.build_lines"]
@@ -58,8 +61,11 @@ flowchart TD
 
   %% ---------- stage 1 ----------
   s1 --> mappages["shared.core.pages.map_pages"]
+  s1 --> soundres["resolution.sound_resolutions → estimate_dpi"]
   s1 -.->|"preprocessor"| process["OpenCvPreprocessor.process"]
-  process --> skew["estimate_skew"] & rotate["rotate"] & flatten["uneven / flatten"]
+  process --> clearing["clear_label / clear_bed / clear_facing_page / clear_edges"]
+  process --> flatten["uneven / flatten"]
+  process --> skew["estimate_skew / estimate_lean / estimate_curl"] & rotate["straighten"]
   process --> lheight["letter_height"] & sauvola["sauvola"] & wchanged["_write_if_changed"]
 
   %% ---------- stage 2 ----------
@@ -73,6 +79,8 @@ flowchart TD
   probebook --> complete["complete_models → missing_letters, model_alphabet"]
   s2 -.->|"layout: analyze"| lanalyze["TesseractLayout.analyze"] --> pblocks["TesseractConfig.page_blocks"]
   lanalyze --> bmodels["book_models / book_script"]
+  pblocks --> parts["_parts → columns.page_parts"] & unread["_unread → unread.unread_areas"]
+  pblocks --> beside["_beside → captions.captions_beside"]
   pblocks --> hocr["TesseractConfig.hocr"]
   ptext --> hocr
   pblocks --> parse["hocr.parse_hocr"]
@@ -84,6 +92,15 @@ flowchart TD
   readers --> forbook
   s3 --> mappages
   s3 --> readpage["_read_page"] --> readregion["_read_region"]
+  s3 --> tables["_tables → tables.read_tables"] --> grid["grid.find_tables"]
+  s3 --> settle["_settle → doubtful.settle"]
+  s3 --> decorate["_decorate → decorate.decorate_page"] --> ornaments["ornaments.find_decoration"] & rules["rules.printed_rules"]
+  s3 --> letter["_letter → initials.letter_caps"]
+  s3 --> again["_second_reading → second.read_again → _read_page"]
+  s3 --> claim["_claim → leftovers.claim_leftovers"] --> pieces["shared.model.claims.page_pieces"]
+  again -.->|"second_reader (fête, when installed)"| fete["FeteReader.read_lines"] --> fpool[["fête worker (GPU)"]]:::ext
+  again --> merge2["second.second_reading"]
+  again --> alone["alone.lines_to_ask / read_alone"]
   readregion --> rread["Router.read"]
   readregion --> fallback["_fall_back (image fallback)"]
   readregion --> lft["boundaries.label_from_text"]
@@ -105,28 +122,41 @@ flowchart TD
   s4 --> readers
   s4 --> loop["stages.typography.loop.run_font_loop"]
   s4 --> inplace["_reread_in_place"] --> reread
-  s4 -.->|"typography (glyphs, on by default)"| gparts["glyphs.glyph_parts"]
-  loop -.->|"labeler"| assign["OneStyle.assign"]
+  s4 -.->|"typography"| gparts["glyphs.glyph_parts"]
+  loop -.->|"labeler"| assign["SlantStyles.assign"]
   loop -.->|"glyphs"| refine["ShapeClusterer.refine"]
-  loop -.->|"fonts"| build["PlaceholderFonts.build"]
+  loop -.->|"fonts"| build["TracedFonts.build"] --> buildfont["fonts.build_font"]
   loop -.->|"comparer"| cmpfit["ClusterFit.compare"]
   loop -.->|"corrector"| correct["NeighbourCorrector.correct"]
+  loop -.->|"words"| wcheck["FontWordCheck.check"]
+  s4 -.->|"initials"| initials["initials.build_initials → _build"]
   refine --> cuts["_initial_cuts / _recut / _measure / _prototypes"]
   correct --> nbrs["_asked / _neighbours / _worth_changing"] --> lexicon
+  buildfont --> trace["outlines._trace"] & wfont["fontfile._write_font (fontTools)"]
+  initials --> trace & wfont
+  trace --> potrace[["potrace"]]:::ext
 
   %% ---------- stage 5 ----------
   s5 -.->|"structure"| furn["FurnitureRules.analyze"]
   furn --> booktop["book_top"] & caps["_capital_headers"]
   furn --> markf["mark_furniture"]
+  furn --> order["columns.join_columns / order.order_columns / cut_apart / join_split_lines"]
+  furn --> notes["sidenotes.place_side_notes"]
   markf --> flines["_furniture_lines"] & mnums["_margin_numbers"] & splitln["_split_line_numbers"]
 
   %% ---------- stage 6 ----------
+  s6 --> inks["inks.find_inks"]
   s6 --> cropregion["_crop_region"]
-  cropregion -.->|"cropper (empty by default)"| cropper["cropper.crop"]
+  cropregion -.->|"cropper"| cropper["OpenCvCropper.crop / clear / color_layer"] --> colorpage["color.color_page"]
 
   %% ---------- stage 7 ----------
-  s7 --> latex["latex_page.book_to_latex"] --> lpage["_page → _line → _word_tex"] --> runs["stages.emit.runs.style_runs"]
+  s7 --> latex["latex_page.book_to_latex"] --> lpage["_page"]
+  lpage --> lline["_line → _set_line"] --> wordtex["_placed_word_tex"] --> runs["stages.emit.runs.style_runs"]
+  lpage --> ltable["_table → tabular.table_tex"]
+  lpage --> linit["_initial"] & lrule["_rule"] & limage["_image"]
   s7 --> alto["alto.page_to_alto"] --> aregion["_region → _line"] --> runs
+  s7 --> csv["data.write_tables"]
+  s7 --> ink["inkcheck.check_ink → _check_page"] --> pieces
   s7 --> report["report.build_report"]
 
   %% ---------- the decorator around every stage ----------
@@ -150,7 +180,9 @@ flowchart TD
 - **Kraken engine.** With `stages.recognize.engine=kraken`, the layout slot holds `KrakenLayout` (its `probe`
   still calls `probe.probe_book`) and the recognizers are `KrakenRecognizer`. Otherwise the shape of
   the chart is the same.
-- **Empty slots.** The script tagger and judge slots are empty by default. The typography slot
-  is filled by default (`typography.glyphs`, on unless set to 0); with `typography.glyphs=0` and fonts
-  off, stage 4 flags "typography skipped" and returns. With fonts on, `FontWordCheck` runs after the last pass
-  (`typography.check`, on unless set to 0).
+- **Settings that change the chart.** With `typography.fonts=0`, stage 4 has one style (`OneStyle`), placeholder fonts and
+  no word check; with the glyph corrector off too (`typography.glyphs=0`), it flags "typography skipped" and returns.
+  `recognize.tables=0`, `recognize.decoration=0` and `recognize.leftovers=0` leave out those steps of stage 3.
+- **Second reader.** `second_reader=kraken` puts `kraken.SecondReader` into the recognizers instead of fête, and
+  `second_reader=none` leaves both out.
+- **Empty slots.** The script tagger and judge slots are empty.

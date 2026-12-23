@@ -4,9 +4,10 @@ Cassiodorus is a program intended to vertically integrate and automate all steps
 a raw scanned book into an OCRed and typeset document that can be stored and consumed more efficiently while 
 not losing any of the visual integrity of a well-designed typeset.
 
-Status: first working pipeline. Stages 0-5 run with real tools (Poppler, DjVuLibre, OpenCV,
-Tesseract; Kraken as an option), scored against gold transcriptions with
-`cassiodorus bench`. Stage 4 corrects misread letters by glyph shape by default (`--set glyphs=0` turns
+Status: first working pipeline. All eight stages run with real tools (Poppler, DjVuLibre, OpenCV, Tesseract, fête,
+potrace, fontTools), and the text is scored against gold transcriptions with `cassiodorus bench`. On the dev books the
+adjusted character error rate is 0.66%, on 18 newer and harder books kept to confirm changes 4.6% (December 2026).
+Stage 4 corrects misread letters by glyph shape by default (`--set glyphs=0` turns
 it off), rebuilds the book's typefaces and holds doubtful words, set in those fonts, against the scan
 (`--set typography.fonts=0` turns both off, for quicker runs with the text in FreeSerif). Stage 3 takes printed
 decoration (frames, ornaments, drop caps) out of the text into an image layer and puts each drop cap's
@@ -73,7 +74,7 @@ PYTHONPATH=src:tests .venv/bin/python -m unittest discover -s tests
 ```
 
 System programs used (installed with apt): `tesseract-ocr` with the `script-latn` and `script-frak`
-models, `poppler-utils`, `djvulibre-bin`, `potrace`, `fontforge`, LuaLaTeX from TeX Live.
+models, `poppler-utils`, `djvulibre-bin`, `potrace`, and LuaLaTeX from TeX Live to compile the finished book.
 Python packages are in `pyproject.toml` (`uv sync`).
 
 ## Models
@@ -195,11 +196,11 @@ the dev split and score the test split only at checkpoints.
 | `src/cassiodorus/stages/ingest/` | Stage 0: page images from a PDF (Poppler), DjVu (DjVuLibre) or image folder |
 | `src/cassiodorus/stages/preprocess/` | Stage 1: scaling, deskewing, evening out the lighting, black-and-white copy (OpenCV) |
 | `src/cassiodorus/stages/layout/` | Stage 2: the book probe's decisions, then regions and reading order |
-| `src/cassiodorus/stages/recognize/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script), printed decoration, print that nothing holds |
+| `src/cassiodorus/stages/recognize/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script), the second reading, blocks read with doubt, printed decoration and rules, tables, print that nothing holds |
 | `src/cassiodorus/stages/typography/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts), the glyph clusterer and corrector (`glyphs.py`), and the font builder (`fonts.py` over `shapes.py`, `outlines.py`, `fontfile.py`) |
-| `src/cassiodorus/stages/structure/` | Stage 5 rules: page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
+| `src/cassiodorus/stages/structure/` | Stage 5 rules: reading order (torn lines, columns that go on past a figure, side notes) and page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
 | `src/cassiodorus/stages/assets/` | Stage 6: crops of figures and of regions kept as images |
-| `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX, the check that no ink is missing, quality report |
+| `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX with its tables, the tables as CSV, the check that no ink is missing, quality report |
 | `src/cassiodorus/tools.py` | Tool slots (`Toolkit`), their interfaces, `default_toolkit` (the approved tools) and `open_resources` |
 | `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the typeset pages' ink against the scan, rebuilt fonts against reference fonts, the benchmark runner |
 | `src/cassiodorus/offline/training/` | Training lines from gold pages; Tesseract fine-tuning |
@@ -215,5 +216,7 @@ the dev split and score the test split only at checkpoints.
   among Tesseract's alternative letters to make dictionary words.
 - Layout sometimes merges two lines on low-resolution scans and keeps only one.
 - Fraktur quotation marks (» «) are often read as a space or as ".
-- Preprocessing does not yet split spreads, dewarp or crop page edges.
+- Preprocessing does not split spreads, and it does not crop page edges but paints what lies beyond them as paper. It
+  levels lines that lean or curl into the gutter, but no page that is warped differently at the top and the bottom.
+- Many tables are still missed, and paragraphs, headings and footnote links are not analyzed.
 - The judge slot is empty.
