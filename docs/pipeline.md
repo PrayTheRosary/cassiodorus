@@ -563,6 +563,15 @@ on, 25,505 → 25,441 (5.556% → 5.542%), 22 pages better and 18 worse, most of
 that is now read: page numbers, guide words, line numbers. It takes 0.15 s a page. `--set recognize.leftovers=0` turns
 it off. Still open: line numbers that stand close to the text join its lines (Dante's Latin works).
 
+### Daggers (`recognize/daggers.py`)
+
+Neither reader knows the cross that liturgical books print where the priest makes its sign: of the 224 in the 1852
+Missale 187 were read as "+", others as "«" or "**". A plus has its bar in the middle, a dagger above it. When at least
+three of the book's crosses stand free and two thirds of them have a foot 1.25 times as long as their head, its "+" are
+daggers, but for those that stand free and are not, and so is every sign read below 0.6 whose print correlates by 0.76
+with their mean. In the Missale 163 of 166 free crosses were daggers and 187 signs changed; in the 52 dev books, the
+nine training books and the 18 confirmation books none did. It takes 2 s for the Missale's 825 pages.
+
 ## Stage 4: Typography (the font loop)
 
 Status: `stages/typography/loop.py` holds the loop's control flow. Two settings choose its parts:
