@@ -6,6 +6,7 @@ import json
 import tempfile
 import unicodedata
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -277,7 +278,7 @@ class ReadAgainTest(unittest.TestCase):
 
 
 class FeteReaderTest(unittest.TestCase):
-    def test_a_page_is_read_once(self):
+    def test_a_line_is_read_once(self):
         asked = []
 
         class Worker:
@@ -298,8 +299,13 @@ class FeteReaderTest(unittest.TestCase):
                 for languages in (["de", "la"], ["de"], ["xx"]):
                     got = reader.read_lines(page, [_line(("avail", 0))], languages, ws)
                     self.assertEqual(got, {"l0": ("avait", [0.9] * 5)})
-        self.assertEqual([job["language"] for job in asked], ["deu", "und"])
+                # the layout has changed: one line is new, and the other has another name
+                same, new = replace(_line(("avail", 0)), id="l7"), replace(_line(("les", 100)), id="l8")
+                got = reader.read_lines(page, [new, same], ["xx"], ws)
+                self.assertEqual(got, {i: ("avait", [0.9] * 5) for i in ("l7", "l8")})
+        self.assertEqual([job["language"] for job in asked], ["deu", "und", "und"])
         self.assertEqual(asked[0]["lines"], [{"id": "l0", "box": [0, 100, 50, 130]}])
+        self.assertEqual([ln["id"] for ln in asked[2]["lines"]], ["l8"])
 
     def test_languages_it_reads_badly_are_left_to_the_first_reader(self):
         reader = fete.FeteReader()

@@ -374,8 +374,11 @@ the line. So, after the decoration is out of the text:
 Books in Vietnamese are left to Tesseract: fête makes four times its errors there (3.9% → 17.1%). It runs in Kraken's
 environment as one worker process (`shared/engines/fete.py`, `fete_worker.py`), on a discrete graphics card when there
 is one (3.4 s a page on a Radeon RX 6900 XT), else on the processor (8 to 9 s a page with 8 threads). Runs that need
-the card at the same time wait for each other. A page's read is kept in `pages/NNNN/fete.json`, by the image, the lines
-and the model, so a run that was stopped goes on where it was. Not installed, it is skipped with a flag in the report; a page it fails on keeps
+the card at the same time wait for each other. Of the time on 31 pages of 70 lines, 2.2 s each, the page's image takes
+0.7 s, finding the lines in it 0.8 s and writing their text 0.6 s; asked for 32 lines at once instead of 128, writing
+takes 1.1 s, for the same text, and half precision is no faster on that card. Each line is read by itself, whichever
+others are asked for, so its text is kept by its box in `pages/NNNN/fete.json`, for that page image and model: a run that
+was stopped goes on where it was, and after a change of layout only the changed lines are read again. Not installed, it is skipped with a flag in the report; a page it fails on keeps
 Tesseract's text, with a flag too.
 
 **Kraken as second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
