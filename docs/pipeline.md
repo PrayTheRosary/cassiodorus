@@ -1,15 +1,33 @@
 # The Cassiodorus pipeline
 
-Cassiodorus turns a scanned book (PDF, DjVu, or a folder of page images) into a page-for-page LuaLaTeX
-edition, ALTO XML, extracted images and rebuilt fonts, with no human in the loop. This page describes
-how a book moves through the pipeline, which tool does what at each stage, and what is finished.
-Licenses of every tool and model are in [dependencies.md](dependencies.md); commands, training and
-scoring are in the [README](../README.md).
+Cassiodorus turns a scanned book (PDF, DjVu, or a folder of page images) into a page-for-page LuaLaTeX edition, ALTO XML, extracted images and rebuilt fonts, with no human in the loop. This page describes how a book moves through the pipeline, which tool does what at each stage, and what is finished. Licenses of every tool and model are in [dependencies.md](dependencies.md); commands, training and scoring are in the [README](../README.md).
 
-Status, December 2026: every stage runs with real tools. Stage 3 reads every line twice, takes printed decoration
-out of the text and reads tables entry by entry; stage 4 corrects letters by glyph shape and rebuilds the book's
-typefaces. On the dev split the adjusted character error rate is 0.51% on Antiqua, 0.48% on Fraktur and 0.66% over all
-core books; on 18 newer and harder books kept to confirm changes it is 4.6% (runs `cols-dev` and `cols-var`, 2026-12-22).
+Status, December 2026: every stage runs with real tools. Stage 3 reads every line twice, takes printed decoration out of the text and reads tables entry by entry; stage 4 corrects letters by glyph shape and rebuilds the book's typefaces. On the dev split the adjusted character error rate is 0.51% on Antiqua, 0.48% on Fraktur and 0.66% over all core books; on 18 newer and harder books kept to confirm changes it is 4.6% (runs `cols-dev` and `cols-var`, 2026-12-22).
+
+## Scope
+
+Cassiodorus's pipeline is meant to produce an identical version of the originally intended typeset of a book using LuaLaTeX.  Errors are introduced into scanned PDFs of books in two different places: the scanning process, and the original typesetting. While this pipeline intends to reverse all effects of scanning, certain changes may be made to the original typeset.
+
+1. Page color is always set to white, regardless of the original page color of a book.
+2. Wobbly lines, including red and black text misalignments (which are very common) are corrected.
+3. Very specific spacing of characters will be approximated to the extent that LaTeX text boxes can. I believe that LaTeX text boxes can meaningfully represent the breadth of typesetting decisions with regards to spacing, and beyond that do not consider any further subtleties (if they exist) to matter.
+4. Smudging and uneven inking are corrected.
+5. Subtle variations in text color are not guaranteed to be retained. For example, we cannot guarantee that gray and black text will be distinguished from each other.
+6. Printed rules (eg in tables, column dividers, borders) will be represented as even lines rather than as pictures.
+7. Dirt will be removed.
+8. Margin sizing and overall page sizing will be evened out.
+
+With respect to fidelity to the original books, we intend to guarantee:
+1. All used font faces will be faithfully reproduced - if a different font is used for a piece of text, that will be reproduced.
+2. Each line of text in the book will correspond 1-1 with a line of text in the output book - and each line will have the same text.
+3. Color (excluding subtle variations as mentioned above) will be matched.
+4. Overall positioning of letters on the page, as much as they can be while keeping chunks of text in single LaTeX text boxes.
+5. Textual mistakes made by the typesetters will be retained.
+6. Borders and ornamentation will not be removed.
+
+Further rules:
+1. For more 'restrained' initial letters, these will be kept as text. For more fancy initial letters, these may be rendered as images.
+2. Handwriting will be rendered as images since hand-writing is added after the fact to a book and is an artifact of a specific physical book rather than the intent of the typesetters.
 
 ## At a glance
 
