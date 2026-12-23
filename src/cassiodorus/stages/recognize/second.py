@@ -433,6 +433,9 @@ def read_again(book: Book, reader, workspace: Workspace, workers: int,
     finally:
         reader.close()
     lines, changed, other = (sum(d[i] for d in done) for i in (1, 2, 3))
+    if failed:
+        log.warning("second reading: %d of %d pages have none, and are as the first reader read them", len(failed),
+                    len(book.pages))
     return replace(book, pages=[page for page, *_ in done]), [
         Flag(-1, f"second reading ({reader.name}): {changed} of {lines} lines read otherwise and taken, {other} read "
                  "as something else and left"), *failed]
