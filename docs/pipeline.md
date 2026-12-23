@@ -278,7 +278,8 @@ lines, baselines and text in one pass. Three things are done around it:
 - **Footnotes under a column go behind the other columns** (`shared/engines/footnotes.py`), as the text runs on in the
   next one. A line with smaller type below it is not enough: newspapers have such lines between articles (52 of 113
   lines across columns on dev). The print below must also begin with a footnote mark, a figure, a star or a short raised word.
-  Footnotes that go on from the page before have no mark and stay in their column.
+  A footnote that goes on from the page before has no mark; it moves when a later line under the same line begins with
+  a raised one, and else stays in its column.
 - **Print that was passed over is read again** (`shared/engines/unread.py`). Ink the size of letters outside every
   word shows where Tesseract left some out: beside drop caps, between rules, at the edge of a narrow column. Each such
   area is read by itself, without the read words, drop caps and rules around it. What reads with a confidence of 0.7 or
