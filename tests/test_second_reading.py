@@ -20,6 +20,8 @@ from cassiodorus.shared.engines.helper_process import JsonWorker
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
 from cassiodorus.stages.first_read.unread_ink import LooseInk
 from cassiodorus.stages.first_read.second_reading import (
+    _is_whole_words,
+    _match_letters,
     read_again,
     fit_second_reading,
     trim_to_entry,
@@ -106,6 +108,26 @@ class SecondReadingTest(unittest.TestCase):
         got = self._on_ink(_line(("ab", 0), ("cd", 100)), "ab ef cd", (50, 58), (62, 70))
         self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
                          [("ab", 0, 20), ("ef", 50, 70), ("cd", 100, 120)])
+
+    def test_added_words_are_kept_whole(self):
+        for first, second, added in (("Psal. Deus", "Psal. 71. Deus", "71."), ("in aa bb", "in ab aa bb", "ab"),
+                                     ("sint", "sintnt", "nt"), ("mea eo", "mea ea eo", "ea"),
+                                     ("ab cd ef", "abxyz cd ef", "xyz"), ("ab cd ef gh", "ab cd exyzf gh", "xyz")):
+            operations = _match_letters(list(first), list(second))
+            self.assertEqual([second[j0:j1].strip() for operation, _, _, j0, j1 in operations if operation != "equal"],
+                             [added])
+            self.assertEqual("".join(second[j0:j1] for *_, j0, j1 in operations), second)
+            self.assertTrue(all(first[i0:i1] == second[j0:j1] for operation, i0, i1, j0, j1 in operations
+                                if operation == "equal"), operations)
+            self.assertEqual([(a[2], a[4]) for a in operations[:-1]], [(b[1], b[3]) for b in operations[1:]])
+        places = (2, 6), (3, 7), (2, 5), (4, 7)
+        self.assertEqual([_is_whole_words(list("ab cde fg"), start, end) for start, end in places],
+                         [True, True, False, False])
+
+    def test_a_number_between_two_words_stands_on_its_ink(self):
+        got = self._on_ink(_line(("Psal.", 100), ("Deus", 220)), "Psal. 71. Deus", (160, 170), (173, 183), (186, 189))
+        self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
+                         [("Psal.", 100, 150), ("71.", 160, 189), ("Deus", 220, 260)])
 
     def test_letters_the_line_lacked_are_found_among_the_decoration(self):
         line = _line(("hodierna", 300))

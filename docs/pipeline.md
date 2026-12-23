@@ -389,7 +389,8 @@ the line. So, after the decoration is out of the text:
   Tesseract did not read is in the image of the decoration, and the word was on the page twice. So where two letters or
   more have no place, pieces of the decoration that go on from the line and are as tall as its letters are theirs, and
   leave the image. A single one may be the drop cap's letter. So do pieces that lie in a word whose letters all have
-  places: about one letter a page of the Missale was set as text over its own image;
+  places: about one letter a page of the Missale was set as text over its own image. A word that was added is kept whole
+  in the comparison: "Psal. 71." has the full stop of "Psal." first, or there would be no room for the number;
 - blocks that Tesseract was too unsure of, and that would be kept as images, are asked for too (`isolated_unread.py`): page
   numbers between dashes, headings in capitals, short running titles. fête tells print from dirt: a block it reads with
   a mean confidence of 0.9 is text (0.95 for a single letter), and its words are placed at gaps in the ink that are wide and

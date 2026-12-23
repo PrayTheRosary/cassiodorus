@@ -308,8 +308,7 @@ def _fit_letters(line: Line, letters: list[str], letter_confidences: list[float]
             first_letters.append(None)
         first_letters.append(letter)
     placed_letters: list[_Letter | None] = []
-    matcher = difflib.SequenceMatcher(None, [a.text if a else " " for a in first_letters], letters, autojunk=False)
-    for operation, i0, i1, j0, j1 in matcher.get_opcodes():
+    for operation, i0, i1, j0, j1 in _match_letters([a.text if a else " " for a in first_letters], letters):
         if operation == "equal":
             for letter, confidence in zip(first_letters[i0:i1], letter_confidences[j0:j1]):
                 if letter:
@@ -338,6 +337,41 @@ def _fit_letters(line: Line, letters: list[str], letter_confidences: list[float]
             _put_between(inked_letters, before, after, line, loose, len(new_letters) - len(inked_letters))
         placed_letters += new_letters
     return placed_letters
+
+
+def _match_letters(first_letters: list[str], letters: list[str]) -> list[tuple[str, int, int, int, int]]:
+    """How the first reading becomes the second, as difflib's operations, with words that were added kept whole: "Psal."
+    has the first full stop of "Psal. 71.", not the last, between which and its "l" there is no room for the number."""
+    operations = [list(o) for o in difflib.SequenceMatcher(None, first_letters, letters, autojunk=False).get_opcodes()]
+    for before, added, after in zip(operations, operations[1:], operations[2:]):
+        if (before[0], added[0], after[0]) != ("equal", "insert", "equal"):
+            continue
+        _, first_idx, _, start, end = added
+        for shift in _list_shifts(letters, before, added, after):
+            if _is_whole_words(letters, start + shift, end + shift):
+                before[2] = added[1] = added[2] = after[1] = first_idx + shift
+                before[4] = added[3] = start + shift
+                added[4] = after[3] = end + shift
+                break
+    return [tuple(operation) for operation in operations]
+
+
+def _list_shifts(letters: list[str], before: list, added: list, after: list) -> list[int]:
+    """By how many letters an addition can move and leave the text the same, nearest first; some letter of the matched
+    ones on both sides stays."""
+    _, _, _, start, end = added
+    rightward = leftward = 0
+    while rightward < after[4] - after[3] - 1 and letters[start + rightward] == letters[end + rightward]:
+        rightward += 1
+    while leftward < before[4] - before[3] - 1 and letters[start - leftward - 1] == letters[end - leftward - 1]:
+        leftward += 1
+    return sorted(range(-leftward, rightward + 1), key=abs)
+
+
+def _is_whole_words(letters: list[str], start: int, end: int) -> bool:
+    """Whether these letters are words with the space before or after them."""
+    return ((letters[start] == " " and letters[end:end + 1] in ([" "], []))
+            or (letters[end - 1] == " " and (start == 0 or letters[start - 1] == " ")))
 
 
 def _list_letters(line: Line) -> list[_Letter]:
