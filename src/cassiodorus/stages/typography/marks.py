@@ -5,7 +5,10 @@ missed one ("quæsumus" for "quǽsumus") nothing in the text says so: an æ is a
 Above its plain letters stands paper, above its accented ones the accent, and the two means part a book's prints by
 over ten times their own spread. So the strips of each letter's prints are compared with both means. Where many plain
 letters bear the mark, for each that was read with it, the readers do not know the letter, and those prints get it.
-Where few do, the letter is known, and what stands above those few is ink of the line above, a rule or dirt."""
+Where few do, the letter is known, and what stands above those few is ink of the line above, a rule or dirt.
+
+A letter larger than the rest of its line (a dictionary's headword) reaches into its strip itself, which looks much like
+a mark. Its strip's foot is dark, where the others have paper, and it is left alone."""
 
 from __future__ import annotations
 
@@ -37,6 +40,7 @@ PLAINLY = 0.5, 0.7  # how far from the middle (0) to the marked mean (1) a strip
 # its correlation with that mean
 LIKELY = 0.25, 0.3  # ...and one that does where the readers do not know the letter: the line above may reach in
 UNKNOWN = 0.1, 0.02  # plain prints that bear the mark for each read with it, and among the plain ones, at least
+FOOT, OWN_TOP = 2, 0.25  # rows at a strip's foot, and how much darker than most a letter's are that reaches into them
 MIN_XH = 8  # pixels: smaller print shows too little
 MIN_CONTRAST = 40  # gray levels between a line's paper and its ink
 
@@ -88,6 +92,12 @@ def _strips(gray: np.ndarray, glyphs: list, xheights: dict[int, float],
                                borderMode=cv2.BORDER_REPLICATE)
         found[i] = np.clip((paper - strip.astype(np.float32).ravel()) / (paper - ink), 0, 1)
     return found
+
+
+def _foot(strips: np.ndarray) -> np.ndarray:
+    """How dark strips are right above their letters' x-height."""
+    middle = slice(COLUMNS // 2 - XH // 4 - 1, COLUMNS // 2 + XH // 4 + 1)
+    return strips.reshape(-1, ROWS, COLUMNS)[:, -FOOT:, middle].mean(axis=(1, 2))
 
 
 def _spread(values: np.ndarray) -> tuple[float, float]:
@@ -171,6 +181,10 @@ class MarkReader:
 
         for face, plain, letter in pairs:
             unmarked, marked = sample((face, plain)), sample((face, letter))
+            if not len(unmarked) or not len(marked):
+                continue
+            most = float(np.median(_foot(unmarked))) + OWN_TOP
+            unmarked, marked = (strips[_foot(strips) <= most] for strips in (unmarked, marked))
             mark = _tell_apart(unmarked, marked)
             if mark is None:
                 continue
@@ -179,7 +193,7 @@ class MarkReader:
                 continue
 
             def bearing(mine: list, strips: np.ndarray) -> list:
-                return [g for g, on in zip(mine, mark.is_on(strips, LIKELY)) if on]
+                return [g for g, on in zip(mine, mark.is_on(strips, LIKELY) & (_foot(strips) <= most)) if on]
 
             found = self._look(book, workspace, prints[face, plain], xheights, bearing)
             done = [g for g in found if self.set_letter(book, g, letter)]

@@ -910,7 +910,11 @@ accented prints of that letter. On 130 Missale pages the two stand 15 times thei
 times for a, e, o and u. Where at least a tenth as many plain letters bear the mark as were read with it, and 2% of the
 plain ones, the readers do not know the letter, and those prints get it. So 147 æ of 2,318 became ǽ on these pages, all
 of the 41 nearest the bar rightly. For a, e, o and u it is 0.1 to 0.3%, and there the ink above is of the line above, a
-rule or dirt. On 98 benchmark books it acts on one: 17 r become ř in a Czech book ("Trebíč" → "Třebíč"), all rightly.
+rule or dirt. On 98 benchmark books it acted on one at first: 17 r become ř in a Czech book ("Trebíč" → "Třebíč"), all
+rightly. Read again with better boxes, two more had letters changed. In a Polish novel 96 e become é, rightly as far as
+looked at, and its errors fall from 70 to 28. In Pataky's dictionary 85 a became ä, all wrongly: its headwords are larger
+than their lines, and reach into the strip themselves. A letter whose strip is dark right above the x-height, by 0.25 more
+than its typeface's plain letters are, is therefore left alone (2026-12-23).
 Marks below a letter (ç, ț, ę) are not looked for, nor is i, whose dot is in the way.
 
 ### ℣ and ℟ (`stages/typography/versicles.py`, on with the glyph corrector)
