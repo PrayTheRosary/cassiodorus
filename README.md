@@ -6,7 +6,7 @@ not losing any of the visual integrity of a well-designed typeset.
 
 Status: first working pipeline. All eight stages run with real tools (Poppler, DjVuLibre, OpenCV, Tesseract, fête,
 potrace, fontTools), and the text is scored against gold transcriptions with `cassiodorus bench`. On the dev books the
-adjusted character error rate is 0.66%, on 18 newer and harder books kept to confirm changes 4.6% (December 2026).
+adjusted character error rate is 0.65%, on 18 newer and harder books kept to confirm changes 4.6% (December 2026).
 Stage 4 corrects misread letters by glyph shape by default (`--set glyphs=0` turns
 it off), rebuilds the book's typefaces and holds doubtful words, set in those fonts, against the scan
 (`--set typography.fonts=0` turns both off, for quicker runs with the text in FreeSerif). Stage 3 takes printed
@@ -55,8 +55,8 @@ uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--bo
     # scores the pipeline on gold pages of downloaded corpus books; results in runs/bench/RUN/
     # --same-as RUN: exactly RUN's books, to compare variants while downloads continue
     # --from N: only stages N and later, on copies of the --same-as run's work folders (quick experiments)
-    # --typeset: also compile the LaTeX and score each line's ink against the scan (IoU), which
-    #   measures the rebuilt fonts
+    # --typeset: also compile the LaTeX and look for each word of the scan near its place: how well its letters
+    #   fit measures the rebuilt fonts, how far it stands from its print the setting
     # --set options: preprocess.dpi=N (the scans' true resolution, where what they claim is wrong),
     #   target_letter=PX (upscale small print), tessdata=DIR (other Tesseract models),
     #   tesseract_models=script|lang|lang+script, engine=kraken, glyphs=0 (no glyph corrector),
@@ -196,13 +196,13 @@ the dev split and score the test split only at checkpoints.
 | `src/cassiodorus/stages/ingest/` | Stage 0: page images from a PDF (Poppler), DjVu (DjVuLibre) or image folder |
 | `src/cassiodorus/stages/preprocess/` | Stage 1: scaling, deskewing, evening out the lighting, black-and-white copy (OpenCV) |
 | `src/cassiodorus/stages/layout/` | Stage 2: the book probe's decisions, then regions and reading order |
-| `src/cassiodorus/stages/recognize/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script), the second reading, blocks read with doubt, printed decoration and rules, tables, print that nothing holds |
-| `src/cassiodorus/stages/typography/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts), the glyph clusterer and corrector (`glyphs.py`), and the font builder (`fonts.py` over `shapes.py`, `outlines.py`, `fontfile.py`) |
+| `src/cassiodorus/stages/recognize/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script), the second reading, blocks read with doubt, printed decoration and rules, staves of music, tables, print that nothing holds |
+| `src/cassiodorus/stages/typography/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts), the glyph clusterer and corrector (`glyphs.py`), the font builder (`fonts.py` over `shapes.py`, `outlines.py`, `fontfile.py`), the word check (`wordcheck.py`), the move of every line to its ink (`placing.py`) and signs told by their shape (`marks.py`, `versicles.py`) |
 | `src/cassiodorus/stages/structure/` | Stage 5 rules: reading order (torn lines, columns that go on past a figure, side notes) and page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
 | `src/cassiodorus/stages/assets/` | Stage 6: crops of figures and of regions kept as images |
-| `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX with its tables, the tables as CSV, the check that no ink is missing, quality report |
+| `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX: text as justified boxes of plain text (`blocks.py`), its tables, and the fonts fitted to it (`faces.py`), the tables as CSV, the check that no ink is missing, quality report |
 | `src/cassiodorus/tools.py` | Tool slots (`Toolkit`), their interfaces, `default_toolkit` (the approved tools) and `open_resources` |
-| `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the typeset pages' ink against the scan, rebuilt fonts against reference fonts, the benchmark runner |
+| `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the typeset pages' ink against the scan, rebuilt fonts against reference fonts and on simulated bad scans of known fonts (`fontsim.py`), the benchmark runner |
 | `src/cassiodorus/offline/training/` | Training lines from gold pages; Tesseract fine-tuning |
 | `corpus/` | Catalog, selection and download scripts for the gold-standard corpus |
 

@@ -336,7 +336,7 @@ def _typeset_result(book: BenchBook, final, out: Path) -> dict:
 def bench_book(book: BenchBook, run_dir: Path, options: dict[str, str], first: int = 0,
                base_run: Path | None = None, typeset: bool = False) -> list[dict]:
     """Run one book's gold pages through the pipeline (from stage `first` on base_run's results, when
-    given) and score them: one result dict per page, and one for the book's typeset lines if `typeset`."""
+    given) and score them: one result dict per page, and one for the book's typeset words if `typeset`."""
     out = run_dir / "books" / book.key
     started = time.monotonic()
     base = base_run / "books" / book.key if base_run else None
@@ -431,13 +431,13 @@ def summarize(results: list[dict]) -> str:
     if furn:
         s = total([PageScore(**r["furniture"]) for r in furn])
         lines += ["", f"Furniture (pages whose gold records it: {len(furn)}): adjusted CER {_rate(s.errors, s.chars)}"]
-    typeset = [r for r in results if r.get("typeset", {}).get("lines")]
+    typeset = [r for r in results if r.get("typeset", {}).get("words")]
     if typeset:
-        kinds = ("iou", "f1", "iou_gray", "weight")
-        lines += ["", "Typeset lines against the scan's ink (medians per book; gray: against the gray page's ink; "
-                  "weight: our ink over that):", "",
-                  "| book | lines | IoU | F1 at 1 px | IoU gray | weight |", "|---|---|---|---|---|---|"]
-        lines += [f"| {r['book']} | {r['typeset']['lines']} | "
+        kinds = ("iou", "iou_gray", "weight", "aside", "above", "lost")
+        lines += ["", "Typeset words laid on the scan's ink (medians per book; gray: against the gray page's ink; "
+                  "weight: our ink over that), how far they stand from it in points, and the share not found near it:", "",
+                  "| book | words | IoU | IoU gray | weight | aside | above | lost |", "|---|---|---|---|---|---|---|---|"]
+        lines += [f"| {r['book']} | {r['typeset']['words']} | "
                   + " | ".join(f"{r['typeset'].get(k, 0):.3f}" for k in kinds) + " |" for r in typeset]
         lines.append("| **mean of books** | | "
                      + " | ".join(f"{np.mean([r['typeset'].get(k, 0) for r in typeset]):.3f}" for k in kinds) + " |")

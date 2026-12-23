@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import re
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from cassiodorus.shared.model import (Book, Box, Font, Glyph, Initial, Line, Page, PageImages, Region, RegionType,
@@ -163,6 +165,20 @@ class BlocksTest(unittest.TestCase):
         sizes = type_sizes(book, FontCommands(book, self.root, Faces()), styles)
         for size in sizes.values():
             self.assertAlmostEqual(size, SIZE, delta=0.05)
+
+    def test_a_page_photographed_from_nearer_has_larger_type(self):
+        book = self.book(*(self.full(n) for n in range(8)))
+        near = copy.deepcopy(book.pages[0])
+        near.index = 2
+        for ln in near.regions[0].lines:
+            for g in (g for w in ln.words for g in w.glyphs):
+                g.origin *= 1.04
+            ln.x_height *= 1.04
+        book.pages += [replace(copy.deepcopy(book.pages[0]), index=1), near]
+        styles = {s.id: s for s in book.styles}
+        sizes = type_sizes(book, FontCommands(book, self.root, Faces()), styles)
+        for (page, _), size in sizes.items():
+            self.assertAlmostEqual(size, SIZE * (1.04 if page == 2 else 1.0), delta=0.05)
 
     @unittest.skipUnless(TOOLS, "needs lualatex and poppler")
     def test_lines_end_where_the_books_do(self):

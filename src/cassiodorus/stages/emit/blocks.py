@@ -37,6 +37,7 @@ from .words import (FontCommands, bp, inked, language, line_sizes, metrics, one_
 TOLD = 4.0  # em of letters that a line needs for their width to tell its size...
 NEAR = 0.08  # ...and by how much of it that may differ from the size its letters' height tells
 ONE_TYPE = 0.06  # share by which sizes differ at most in lines of one type
+SCALED, SCALE_LINES = 0.01, 5  # share by which a page's type differs to be scaled as a whole, and the lines that tell
 PEAK = 0.015  # share within which the lines that agree on a type's size are counted
 SPACE, LEAST_SPACE = 0.3, 0.13  # em between words, and at least in a full line
 SPACED, SPACED_LETTERS = 0.03, 6  # em by which a line's letters stand apart to be letterspaced, and how many tell...
@@ -170,8 +171,9 @@ def _of_one_type(sizes: np.ndarray) -> np.ndarray:
 
 
 def type_sizes(book: Book, font_cmds: FontCommands, styles: dict[str, TextStyle]) -> dict[tuple[int, str], float]:
-    """The type size of every line of text (bp), by page index and line."""
-    keys, sizes = [], []
+    """The type size of every line of text (bp), by page index and line. A page that was photographed from nearer or
+    farther than the others has larger or smaller type, all of it by the same share."""
+    keys, sizes, telling = [], [], []
     for page in book.pages:
         for region in page.regions:
             if region.type not in TEXT_REGIONS or not region.lines or region.fallback_image is not None:
@@ -183,9 +185,18 @@ def type_sizes(book: Book, font_cmds: FontCommands, styles: dict[str, TextStyle]
                 em = sum(s[1] for s in steps)
                 if em >= TOLD and abs((told := sum(s[0] for s in steps) / em) / size - 1) <= NEAR:
                     size = told
+                telling.append(size if em >= TOLD else np.nan)
                 keys.append((page.index, line.id))
                 sizes.append(size)
-    return dict(zip(keys, _of_one_type(np.array(sizes)).tolist())) if sizes else {}
+    if not sizes:
+        return {}
+    pages, found, scale = np.array([index for index, _ in keys]), np.array(sizes), np.ones(len(sizes))
+    ratios = np.array(telling) / _of_one_type(found)
+    for index in np.unique(pages):
+        known = ratios[(pages == index) & ~np.isnan(ratios)]
+        if len(known) >= SCALE_LINES and abs(np.median(known) - 1) > SCALED:
+            scale[pages == index] = np.median(known)
+    return dict(zip(keys, np.round(_of_one_type(found / scale) * scale, 2).tolist()))
 
 
 def _apart(steps: list[tuple[float, float]], size: float) -> float:

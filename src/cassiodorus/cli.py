@@ -217,8 +217,8 @@ def _parser() -> argparse.ArgumentParser:
     bench.add_argument("--from", dest="first", type=int, default=0, metavar="N",
                        help="run only stages N and later, on copies of the --same-as run's work folders")
     bench.add_argument("--typeset", action="store_true",
-                       help="also typeset the pages (stages 6-7, LuaLaTeX) and score their ink against the scan, "
-                            "which measures the rebuilt fonts")
+                       help="also typeset the pages (stages 6-7, LuaLaTeX) and hold their words against the "
+                            "scan, which measures the rebuilt fonts and the setting")
     bench.add_argument("--corpus", default="corpus")
     bench.add_argument("--list", default="milestone1.csv",
                        help="book list in the corpus folder, e.g. samples-latin.csv (default: milestone1.csv)")
