@@ -880,6 +880,16 @@ of the 41 nearest the bar rightly. For a, e, o and u it is 0.1 to 0.3%, and ther
 rule or dirt. On 98 benchmark books it acts on one: 17 r become ř in a Czech book ("Trebíč" → "Třebíč"), all rightly.
 Marks below a letter (ç, ț, ę) are not looked for, nor is i, whose dot is in the way.
 
+### ℣ and ℟ (`stages/typography/versicles.py`, on with the glyph corrector)
+
+A versicle and its response are marked by V and R with a stroke through them. Both readers give the bare letter, or W.
+The prints of a V or R that stands alone before a point are laid on the same typeface's capital from the beginnings of
+words. When they add at least 1% to its ink, and lack no more than a quarter of that elsewhere, they are the sign; then
+each print is told from the letter by the stroke's own pixels. On 130 Missale pages the lone V adds 7.2% and lacks 0.1%,
+the R 1.7% and 0.1%; lone S, N, I and B differ by nothing. 340 of about 363 signs are found, and none of the plain "V."
+and "R." became one; most of the missed ones are a page of small blurred print. It changes nothing in 98 benchmark
+books, none of which has the signs.
+
 ### The word check (`stages/typography/wordcheck.py`, on when fonts are built)
 
 The glyph corrector votes on one letter at a time, and cannot turn "rn" into "m" or decide between two real words.

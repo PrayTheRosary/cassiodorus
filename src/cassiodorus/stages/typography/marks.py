@@ -112,6 +112,21 @@ def _tell_apart(plain: np.ndarray, marked: np.ndarray) -> _Mark | None:
     return mark if (high - low) / np.hypot(below, above) >= APART else None
 
 
+def on_pages(book: Book, workspace: Workspace, wanted: list, workers: int,
+             see: Callable[[np.ndarray, list], list]) -> list:
+    """What `see` finds, page by page, for these letters, given the page's gray image and those of them on it."""
+    by_page: dict[int, list] = defaultdict(list)
+    for g in wanted:
+        by_page[g.page].append(g)
+
+    def look(page: Page) -> list:
+        gray = cv2.imread(str(workspace.abs(page.images.gray or page.images.master)), cv2.IMREAD_GRAYSCALE)
+        return [] if gray is None else see(gray, by_page[page.index])
+
+    with ThreadPoolExecutor(max(workers, 1)) as pool:
+        return [found for part in pool.map(look, [p for p in book.pages if p.index in by_page]) for found in part]
+
+
 class MarkReader:
     """Gives letters the accents that the readers do not know. `glyphs`: the book's cut glyphs, each with its page,
     line, bounds and label; `set_letter`: gives one another letter, and says whether it could."""
@@ -124,21 +139,12 @@ class MarkReader:
     def _look(self, book: Book, workspace: Workspace, wanted: list, xheights: dict[int, float],
               judge: Callable[[list, np.ndarray], list]) -> list:
         """What `judge` finds, page by page, for these letters and their strips."""
-        by_page: dict[int, list] = defaultdict(list)
-        for g in wanted:
-            by_page[g.page].append(g)
-
-        def look(page: Page) -> list:
-            mine = by_page[page.index]
-            gray = cv2.imread(str(workspace.abs(page.images.gray or page.images.master)), cv2.IMREAD_GRAYSCALE)
-            if gray is None:
-                return []
+        def see(gray: np.ndarray, mine: list) -> list:
             lines = {id(g.line): g.line for g in mine}
             strips = _strips(gray, mine, xheights, {i: ink_baseline(line) for i, line in lines.items()})
             return judge([mine[i] for i in strips], np.array(list(strips.values()))) if strips else []
 
-        with ThreadPoolExecutor(max(self.workers, 1)) as pool:
-            return [found for part in pool.map(look, [p for p in book.pages if p.index in by_page]) for found in part]
+        return on_pages(book, workspace, wanted, self.workers, see)
 
     def read(self, book: Book, workspace: Workspace) -> int:
         """Changes the letters; returns how many."""

@@ -829,6 +829,7 @@ def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1, che
     from .marks import MarkReader
     from .placing import place_letters
     from .styles import SlantStyles
+    from .versicles import VersicleReader
     from .wordcheck import FontWordCheck
 
     clusterer = ShapeClusterer(workers)
@@ -836,7 +837,8 @@ def glyph_parts(correct: bool = True, fonts: bool = False, workers: int = 1, che
                            TracedFonts(clusterer, workers) if fonts else PlaceholderFonts(),
                            ClusterFit(clusterer), NeighbourCorrector(clusterer) if correct else NoCorrections(),
                            fonts_each_pass=False,  # all of them go by the clusters
-                           marks=MarkReader(clusterer.letters, _set_letter, workers) if correct else None,
+                           unknown=(MarkReader(clusterer.letters, _set_letter, workers),
+                                    VersicleReader(clusterer.letters, _set_letter, workers)) if correct else (),
                            words=FontWordCheck(workers) if fonts and check else None,
                            places=functools.partial(place_letters, workers=workers) if fonts else None,
                            initials=functools.partial(build_initials, workers=workers) if initials else None,
