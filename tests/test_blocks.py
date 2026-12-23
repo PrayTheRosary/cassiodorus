@@ -40,7 +40,7 @@ class BlocksTest(unittest.TestCase):
     def tex(self, *lines: Line, initials: tuple[Initial, ...] = ()) -> str:
         """What stands in the page's boxes."""
         out = book_to_latex(self.book(*lines, initials=initials), self.root)
-        return out.split("\\begin{document}")[1].split("(0,0)", 1)[1].split("\\end{picture}")[0].strip()
+        return out.split("\\begin{document}")[1].split("(0.00,0.00)", 1)[1].split("\\end{picture}")[0].strip()
 
     def full(self, n: int, text: str = "annos dominorum mensi", x: float = 20) -> Line:
         return line(f"l{n}", text, x, 40 + 12 * n, 120)

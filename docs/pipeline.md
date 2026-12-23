@@ -1175,8 +1175,18 @@ together there become two again, pieces of a worn rule are joined, those within 
 corners are closed, the two halves of a double rule end together, and thicknesses that lie close together are made one.
 Of the Missale's 19,201 rules 10,667 were off level by more than 0.25 pt, by 5 pt at most, and none is now; the usual
 thickness goes from 0.62 to 0.32 pt; and ends of double rules lie more than half a point apart in 13% instead of 72%.
-It takes 15 s for 825 pages. ALTO and the check of the ink keep the scan's places. Still to come: page sizes and margins, the
-left edges and leading of text, a list of the corrections in the report, and a check of the finished PDF.
+It takes 15 s for 825 pages. ALTO and the check of the ink keep the scan's places. Still to come: the left edges and leading
+of text, a list of the corrections in the report, and a check of the finished PDF.
+
+**Page size and margins** (`stages/emit/margins.py`). Pages lie a little differently on their scans and are cut to slightly
+different sizes. In the finished book every page has the book's usual size (a folded plate or a cover that differs by more
+than 8% keeps its own), and all that is on a page moves together to where print usually stands on that side of the book. The
+page's rules, the edges its lines share, its running header, its first and its last line vote on the step; pages with nothing
+in common with the others move as their neighbors do. Nothing changes its place against the rest of its page. Judged by
+things that took no part in the vote, the usual distance from the middle falls from 2.6 to 1.0 pt at the right edge of the
+text (62 book sides of the dev books), from 1.8 to 0.5 pt at the running header (37), and in the Missale from 2.9 to 0.3 pt
+at the outer rules of the frame. The Missale's frames are not all equally high (540 to 552 pt), so their heads line up and
+their feet do not.
 
 ## Measuring
 
