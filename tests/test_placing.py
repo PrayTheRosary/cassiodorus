@@ -12,8 +12,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import (Book, Box, Font, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
-                                      Word, enclosing)
+from cassiodorus.shared.model import (Book, Box, Cell, Font, Glyph, Line, Page, PageImages, Region, RegionType, Table,
+                                      TextStyle, Word, enclosing)
 from cassiodorus.stages.typography import placing
 
 EM = 60  # pixels
@@ -146,6 +146,28 @@ class PlaceLettersTest(unittest.TestCase):
         self.assertEqual(moved, 1)
         self.assertPlaces(found[2:], [places], 1.5)
 
+    def _lowered(self, by: int, below: int | None = None) -> tuple[Book, list[float]]:
+        """A line whose last word is printed so many pixels lower than it was measured, and the baselines after placing;
+        with `below`, another word is printed so many pixels below the measured one, and nothing in its place."""
+        book, _ = self._book([("Dicto", 60.0), ("ultimo", 230.0), ("Kyrie", 470.0)], {})
+        image = Image.open(Path(self._folder.name) / "gray.png")
+        image.paste(255, (460, 0, 900, 200))
+        text, foot = ("Kyrie", FOOT + by) if below is None else ("HEHEH", FOOT + below)
+        ImageDraw.Draw(image).text((470, foot), text, font=self.font, fill=0, anchor="ls")
+        image.save(Path(self._folder.name) / "gray.png")
+        self._place(book)
+        words = book.pages[0].regions[0].lines[0].words
+        self.assertEqual({g.baseline for w in words[:2] for g in w.glyphs}, {FOOT})
+        return book, [g.baseline for g in words[2].glyphs]
+
+    def test_a_word_measured_at_the_wrong_height_goes_to_its_print(self):
+        for by in (-12, 10, 20):
+            with self.subTest(by=by):
+                np.testing.assert_allclose(self._lowered(by)[1], FOOT + by, atol=1.0)
+
+    def test_a_word_stays_out_of_the_print_of_the_next_line(self):
+        self.assertEqual(set(self._lowered(0, below=60)[1]), {FOOT})
+
     def _sized(self, printed: float, read: float) -> tuple[Book, Line]:
         """A page with a line printed at one share of the type's size and measured as another, and lines that make the
         book's two sizes known: 32 and 24 pixels, both in the one font."""
@@ -185,6 +207,29 @@ class PlaceLettersTest(unittest.TestCase):
                 self._place(book)
                 self.assertEqual({w.style_id for w in line.words}, {style})
                 self.assertAlmostEqual(line.x_height, XHEIGHT * EM * printed, delta=0.5)
+
+    def test_a_short_line_has_the_size_around_it(self):
+        paths = dict.fromkeys(("s0", "s0-1"), "font.ttf")
+        for explained, taken in ((0.80, 1), (0.88, 1), (0.95, 0)):  # by its own size; 0.9 by that around it
+            row = placing._Row((), (), (0, 1), 32.0, 32.0, beside=24.0)
+            shares = {32.0: explained, 24.0: 0.9}
+            rows = [row, replace(row, xh=24.0)]
+            with (self.subTest(explained=explained),
+                  mock.patch.object(placing, "_place", lambda gray, row, *_, **__: placing._Placed((), (), (),
+                                                                                                   shares[row.xh]))):
+                self.assertEqual(placing._best_size(np.zeros((1, 1)), rows, placing._Faces(paths))[0], taken)
+
+    def test_the_size_around_a_line_is_its_columns(self):
+        def line(name: str, text: str, style: str) -> Line:
+            return Line(name, Box(0, 0, 9, 9), [Word(text, Box(0, 0, 9, 9), style_id=style)])
+
+        lines = [line("a", "xviii", "s1"), line("b", "Januarii", "s0"), line("c", "xxii", "s0"),
+                 line("d", "xxiii", "s0"), line("e", "Commemoratio omnium fidelium", "s1")]
+        region = Region("r", RegionType.TEXT, Box(0, 0, 9, 9), lines)
+        heights = {"s0": 14.0, "s1": 19.0}
+        self.assertEqual(placing._sizes_beside(region, "s0", heights), dict.fromkeys("acd", 19.0))
+        region.table = Table([0, 1, 2], [0, 1], cells=[Cell(0, 0, ["a", "b", "c", "d"]), Cell(0, 1, ["e"])])
+        self.assertEqual(placing._sizes_beside(region, "s0", heights), dict.fromkeys("acd", 14.0))
 
     def test_a_letter_takes_the_shape_that_fits(self):
         book, _ = self._book([("Beatus", 60.0), ("xi.", 400.0)], {})

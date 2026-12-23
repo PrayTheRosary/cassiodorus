@@ -716,16 +716,23 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    keep their measured places, which are finer. A word whose letters explain less than 60% of their ink even so, its cuts
    being crowded into a part of it, is looked for in its whole box, spread evenly through it and with the font's own
    distances anywhere in it. Each word is compared at its own height and by its own darkness: red words were printed by
-   themselves, a little above or below the black ones of their line, and are paler.
+   themselves, a little above or below the black ones of their line, and are paler. A word whose letters explain less
+   than 85% of their ink where it was measured is also looked for up to 0.9 x-heights higher and lower, and moves there
+   if they then explain at least 10% more. It has to fit worse again beyond that height: what fits better and better up
+   to the last row compared is print of the next line.
    No letter may move out of its word's box by more than 0.75 x-heights, where other print stands.
    A line whose letters explain less than 85% of its ink is also set in the book's other sizes of the same
    type, and takes the one that explains at least 0.03 more: table entries and dates often measure a size too large.
+   A line of fewer than 8 letters tells its size badly, so there it is the other way round: it has the size that most
+   letters around it have, in its block or its column of a table, unless its own explains at least 0.03 more.
    A line whose few letters told no size gets the one that explains three quarters of its ink ("V. Glória Patri.").
    Headings in capitals are tried in the same way in each of the book's founts that has their letters, as wide as they
    are printed; and a letter whose font has two shapes for it takes the one that explains more where it stands ("DOMINICA
    XXI." with the X of the text's "xxi"). On those 60 pages headings went from 0.667 to 0.678.
    On 60 pages of the 1852 Missale 1,426 words moved, and the lines' ink IoU went from 0.714 to 0.720 (headings 0.569 →
-   0.590, large type 0.582 → 0.614), 365 lines gaining more than 0.03 and none losing as much. It takes 10 s there.
+   0.590, large type 0.582 → 0.614), 365 lines gaining more than 0.03 and none losing as much. Heights and the sizes of
+   short lines came later: they set 655 words higher or lower, and 122 lines gained more than 0.03 while 2 lost as much
+   (0.778 → 0.780). It takes 15 s there.
 
 On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes about 55 s
 with one page worker and 22 s with eight (`--workers`): the font builder's passes over the pages run in

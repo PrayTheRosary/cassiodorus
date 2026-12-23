@@ -28,7 +28,7 @@ import logging
 import math
 import statistics
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -39,7 +39,7 @@ from PIL import Image, ImageDraw
 
 from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Font, Glyph, Line, Page, Word, alternate
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Font, Glyph, Line, Page, Region, Word, alternate
 from cassiodorus.shared.model.document import ALT_BASE
 from .faces import Faces, font_paths
 from .shapes import XHEIGHT_EM
@@ -49,7 +49,7 @@ log = logging.getLogger(__name__)
 XH = 20  # pixels per x-height at which lines are compared
 ABOVE, BELOW = 2.2, 1.0  # x-heights above and below the baseline that are compared
 BAND = -1.6, 0.55  # x-heights from the baseline to the first and last row whose ink is the line's
-DROP = 0.6  # x-heights above or below its line's baseline at which a word may stand
+DROP = 0.9  # x-heights above or below its line's baseline at which a word may stand
 FAINT = 0.3  # share of the line's darkness that the palest word's ink has
 SMOOTH = 1.0  # blur, in pixels at XH, that forgives small differences of outline
 REACH = 1.5  # x-heights from its measured place within which a letter is looked for
@@ -59,6 +59,7 @@ AWAY = 0.15, 0.5  # what it costs at most to leave the measured place, and the x
 BEYOND = 0.75  # x-heights beyond the ends of its word's box at which a letter may have ink
 NEAR = 0.1  # x-heights by which two places of a letter agree
 GAIN = 0.03  # share of a word's letters' ink that new places must explain beyond the old
+RAISED = 0.1  # the same for a word to move up or down
 LOST = 0.6  # share of its letters' ink that a word in its right place explains; one that does not is looked for
 FOUND = 0.2  # share that a word found so must explain beyond the old
 FAR = 8  # x-heights from the middle of its box within which it is looked for
@@ -73,6 +74,8 @@ SIZES = 1.5  # times larger or smaller than a line's size that others tried for 
 SAME = 0.03  # logarithm by which the heights of one size of type may differ
 OTHER = 0.03  # share of the line's ink that another size must explain beyond its own...
 LEAST = 0.3  # ...and at least altogether
+SHORT = 8  # letters of a line that tell its size for sure
+AROUND = 12  # letters around a shorter one that tell which it is likely to have
 SHAPE = 0.1  # share of a letter's ink that its other shape must explain beyond its own...
 NUDGE = 0.4  # ...within so many x-heights of its place
 MIN_CONTRAST = 30  # gray levels between a line's paper and its ink
@@ -107,6 +110,7 @@ class _Row:
     ends: tuple[int, int]  # page x of the line's box
     xh: float
     band: float  # x-height that the rows go by whose ink counts: the line's own, in whatever size it is tried
+    beside: float | None = None  # x-height of the print around a line too short to tell its size for sure
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,7 @@ class _Placed:
     """A line held against its print."""
 
     places: tuple[float | None, ...]  # page x of the letters that move; None: it stays
+    baselines: tuple[float | None, ...]  # page y of those of the letters whose word moves up or down
     texts: tuple[str, ...]  # what sets each letter: another than before when its other shape fits better
     explained: float  # share of the line's ink
 
@@ -195,7 +200,7 @@ def _strip(gray: np.ndarray, row: _Row) -> tuple[np.ndarray, float, np.ndarray] 
     flat = cv2.warpAffine(part, to_page, size, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=float(paper))
     ink = np.clip((float(paper) - flat.astype(np.float32)) / float(paper - dark), 0, 1)
     most = round(DROP * XH)
-    drops = np.clip(np.round((y - slope * x - foot) / scale), -most, most).astype(np.int64)
+    drops = np.clip((y - slope * x - foot) / scale, -most, most)
     return cv2.GaussianBlur(ink, (0, 0), SMOOTH), left, drops
 
 
@@ -254,12 +259,17 @@ def _peak(gains: np.ndarray, at: int) -> float:
     return float(at)
 
 
-def _band_ink(strip: np.ndarray, left: float, row: _Row) -> float:
-    """The ink on the line's own rows, between the ends of its box, in the measure of _explained."""
+def _band_ink(strip: np.ndarray, left: float, row: _Row, moved: Iterable[int]) -> float:
+    """The ink on the line's own rows, between the ends of its box, in the measure of _explained. moved: by how many
+    rows each word moves down; the rows it comes to are the line's too."""
     scale = row.xh / XH
     top, foot = (round((ABOVE + DROP) * XH + rows * row.band / scale) for rows in BAND)
-    x0, x1 = (max(round((x - left) / scale), 0) for x in row.ends)
-    return max(float((strip[max(top, 0):foot, x0:x1] ** 2).sum()), 1.0)
+    ends, *boxes = (tuple(max(round((x - left) / scale), 0) for x in span) for span in (row.ends, *row.boxes))
+    ours = np.zeros(strip.shape, bool)
+    ours[max(top, 0):foot, slice(*ends)] = True
+    for box, by in zip(boxes, moved):
+        ours[max(top + min(by, 0), 0):max(foot + max(by, 0), 0), slice(*box)] = True
+    return max(float((strip[ours] ** 2).sum()), 1.0)
 
 
 def _at(gains: np.ndarray, starts: np.ndarray, places: np.ndarray) -> float:
@@ -274,6 +284,30 @@ def _slide(strip: np.ndarray, letters: list[tuple[np.ndarray, int]], drops: np.n
     middles = np.round(around).astype(np.int64)
     return np.array([_explained(strip, ink, first, int(at), reach, int(drop))
                      for (ink, first), at, drop in zip(letters, middles, drops)]), middles - reach
+
+
+def _level(strip: np.ndarray, letters: list[list[tuple[np.ndarray, int]]], drops: np.ndarray, around: np.ndarray
+           ) -> int | None:
+    """How many rows below the line's baseline a word stands, where its letters explain clearly more ink than where they
+    were measured, each by itself; None when they do not. What fits ever better up to the last row compared is print of
+    the next line. letters: the shapes that each may have."""
+    most, reach = round(DROP * XH), round(REACH * XH)
+    levels = np.zeros(2 * most + 1)
+    before = ink = 0.0
+    for shapes, drop, at in zip(letters, drops, np.round(around).astype(np.int64)):
+        gains = np.full(len(levels), -np.inf)  # on each row, where the letter stands best on it
+        for letter, first in shapes:
+            part = strip[:letter.shape[0] + 2 * most, max(at - reach + first, 0):at + reach + first + letter.shape[1]]
+            if part.shape[1] >= letter.shape[1]:
+                found = 2 * cv2.matchTemplate(part, letter, cv2.TM_CCORR).max(axis=1) - float((letter ** 2).sum())
+                gains = np.maximum(gains, found)
+        levels += gains
+        before += float(gains[int(drop) + most])
+        ink += float((shapes[0][0] ** 2).sum())
+    inner = levels[1:-1]
+    peaks = np.where((inner >= levels[:-2]) & (inner >= levels[2:]), inner, -np.inf)
+    best = int(peaks.argmax())
+    return best + 1 - most if peaks[best] > before + RAISED * ink else None
 
 
 def _composed(strip: np.ndarray, letters: list[tuple[np.ndarray, int]], places: Iterable[float], drops: np.ndarray
@@ -337,18 +371,30 @@ def _place_once(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool) -> _Plac
     found = _strip(gray, row)
     if found is None:
         return None
-    strip, left, drops = found
+    strip, left, stands = found
     strip = _even_ink(strip, left, row)
     scale = row.xh / XH
     letters, wide = [faces.letter(u.style, u.text) for u in row.units], _stretch(row, faces)
     # from a letter's place to that of one set narrower or wider about the same middle
     about = np.array([(first + ink.shape[1] / 2) * (1 - wide) for ink, first in letters])
     letters = [_stretched(letter, wide) for letter in letters]
+    shapes = [[own, _stretched(faces.letter(u.style, u.other), wide)] if u.other else [own]
+              for u, own in zip(row.units, letters)]
     was = np.array([(u.origin - left) / scale for u in row.units]) + about
     full = np.array([float((ink ** 2).sum()) for ink, _ in letters])
     usual = max(float(full.mean()), 1.0)
-    gains, starts = _slide(strip, letters, drops, was, round(REACH * XH))
     begins = [i for i, u in enumerate(row.units) if u.starts or not i] + [len(row.units)]
+    unraised = np.round(stands).astype(np.int64)
+    drops = unraised.copy()
+    gains, starts = _slide(strip, letters, drops, was, round(REACH * XH))
+    raised = np.zeros(len(row.units), bool)
+    for a, b in pairwise(begins):
+        word = slice(a, b)
+        if _at(gains[word], starts[word], was[word]) < GOOD * full[word].sum() \
+                and (level := _level(strip, shapes[a:b], drops[word], was[word])) is not None:
+            drops[word], raised[word] = level, True
+    if raised.any():
+        gains, starts = _slide(strip, letters, drops, was, round(REACH * XH))
     # the ends of each letter's word: beyond them stands other print
     ends = np.repeat((np.array(row.boxes) - left) / scale, np.diff(begins), axis=0)
     firsts = starts[:, None] + np.arange(gains.shape[1])[None, :] + np.array([first for _, first in letters])[:, None]
@@ -382,17 +428,20 @@ def _place_once(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool) -> _Plac
             out[a:b] = [round(left + p * scale, 2) for p in (new - about[word]).tolist()]
     now = np.array([place if x is None else (x - left) / scale + off for x, place, off in zip(out, was, about)])
     explained = _composed(strip, letters, now, drops)
-    if not anew and (unmoved := _composed(strip, letters, was, drops)) >= explained:
+    if not anew and (unmoved := _composed(strip, letters, was, unraised)) >= explained:
         out, now, explained = [None] * len(row.units), was, unmoved
+        drops, raised = unraised, np.zeros(len(raised), bool)
     texts = [u.text for u in row.units]
     for i, u in enumerate(row.units):
         if u.other:
-            other = _stretched(faces.letter(u.style, u.other), wide)
             own, others = (_explained(strip, ink, first, round(now[i]), round(NUDGE * XH), int(drops[i])).max()
-                         for ink, first in (letters[i], other))
-            if others - own > SHAPE * max(full[i], float((other[0] ** 2).sum())):
+                           for ink, first in shapes[i])
+            if others - own > SHAPE * max(full[i], float((shapes[i][1][0] ** 2).sum())):
                 texts[i] = u.other
-    return _Placed(tuple(out), tuple(texts), explained / _band_ink(strip, left, row))
+    baselines = tuple(round(u.baseline + (float(drop) - float(stood)) * scale, 2) if moves else None
+                      for u, drop, stood, moves in zip(row.units, drops, stands, raised))
+    ink = _band_ink(strip, left, row, (drops - unraised)[begins[:-1]].tolist())
+    return _Placed(tuple(out), baselines, tuple(texts), explained / ink)
 
 
 def _place(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool = False) -> _Placed | None:
@@ -401,24 +450,33 @@ def _place(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool = False) -> _P
     placed = _place_once(gray, row, faces, anew)
     if placed is None or placed.texts == tuple(u.text for u in row.units):
         return placed
-    units = tuple(replace(u, text=text, other="", origin=u.origin if x is None else x)
-                  for u, text, x in zip(row.units, placed.texts, placed.places))
+    units = tuple(replace(u, text=text, other="", origin=u.origin if x is None else x,
+                          baseline=u.baseline if y is None else y)
+                  for u, text, x, y in zip(row.units, placed.texts, placed.places, placed.baselines))
     again = _place_once(gray, replace(row, units=units), faces, anew)
     if again is None or again.explained <= placed.explained:
         return replace(placed, texts=tuple(u.text for u in row.units))
-    return replace(again, places=tuple(first if x is None else x for x, first in zip(again.places, placed.places)))
+    return replace(again, places=tuple(first if x is None else x for x, first in zip(again.places, placed.places)),
+                   baselines=tuple(first if y is None else y for y, first in zip(again.baselines, placed.baselines)))
 
 
 def _best_size(gray: np.ndarray, sizes: tuple[_Row, ...], faces: _Faces) -> tuple[int, _Placed] | None:
     """The line in the size or fount of type that explains its ink best, and which of those that is; its own is the
-    first."""
-    own = _place(gray, sizes[0], faces)
-    if own is None or own.explained >= (FINE if _is_heading(sizes[0]) else GOOD):
-        return own and (0, own)
-    others = [(placed.explained, n, placed) for n, row in enumerate(sizes[1:], 1)
+    first. A short line has the size of the print around it, unless its own explains more."""
+    own, at, beside = _place(gray, sizes[0], faces), 0, sizes[0].beside
+    if own is None:
+        return None
+    for n, row in enumerate(sizes[1:], 1):
+        if beside and abs(math.log(row.xh / beside)) <= SAME and (placed := _place(gray, row, faces, anew=True)):
+            if placed.explained > own.explained - OTHER:
+                own, at = placed, n
+            break
+    if own.explained >= (FINE if _is_heading(sizes[0]) else GOOD):
+        return at, own
+    others = [(placed.explained, n, placed) for n, row in enumerate(sizes) if n not in (0, at)
               if (placed := _place(gray, row, faces, anew=True))]
     explained, n, placed = max(others, default=(0.0, 0, own), key=lambda other: other[0])
-    return (n, placed) if explained >= max(own.explained + OTHER, LEAST) else (0, own)
+    return (n, placed) if explained >= max(own.explained + OTHER, LEAST) else (at, own)
 
 
 _faces: _Faces | None = None  # the fonts a drawing process was started with
@@ -456,6 +514,11 @@ class _Ladder:
             if style.id in heights and style.kin:  # of the kinds that come in several sizes
                 self._styles[_base_and_size(style.id)[0]][style.id] = self.heights[style.id]
 
+    def _in_style(self, unit: _Unit, style: str) -> _Unit:
+        """The letter in another size, whose font may have no second shape for it."""
+        text = unit.text if self._faces.has(style, unit.text) else _plain(unit.text)
+        return replace(unit, style=style, text=text, other=self._faces.other(style, text))
+
     def others(self, row: _Row) -> Iterator[tuple[_Row, dict[str, str]]]:
         """The line in each of the other sizes that has all its letters, or a heading in each of the other founts, and
         which style takes the place of which."""
@@ -475,9 +538,8 @@ class _Ladder:
                 continue
             instead = {style: next((other for other, h in self._styles[kind].items()
                                     if abs(math.log(h / height)) <= SAME), None) for style, kind in kinds.items()}
-            if all(instead.values()) and all(self._faces.has(instead[u.style], u.text) for u in row.units):
-                units = tuple(replace(u, style=instead[u.style], other=self._faces.other(instead[u.style], u.text))
-                              for u in row.units)
+            if all(instead.values()) and all(self._faces.has(instead[u.style], _plain(u.text)) for u in row.units):
+                units = tuple(self._in_style(u, instead[u.style]) for u in row.units)
                 yield replace(row, xh=height, units=units), instead
 
 
@@ -514,6 +576,30 @@ def _row(line: Line, usual: str, faces: _Faces, heights: dict[str, float]) -> tu
                  xh, xh), [g for _, g in units])
 
 
+def _letters(line: Line) -> int:
+    return sum(c.isalnum() for w in line.words for c in w.text)
+
+
+def _sizes_beside(region: Region, usual: str, heights: dict[str, float]) -> dict[str, float]:
+    """The x-height of the type around each of the region's short lines, by line: what most of the other letters in
+    their block or their column of a table are printed in."""
+    columns = {i: cell.column for cell in region.table.cells for i in cell.line_ids} if region.table else {}
+    counts: dict[int | None, Counter] = defaultdict(Counter)
+    for line in region.lines:
+        for w in line.words:
+            counts[columns.get(line.id)][w.style_id or usual] += len(w.text)
+    out = {}
+    for line in region.lines:
+        if _letters(line) < SHORT:
+            others = counts[columns.get(line.id)].copy()
+            for w in line.words:
+                others[w.style_id or usual] -= len(w.text)
+            style, count = max(others.items(), key=lambda kv: (kv[1], kv[0]), default=("", 0))
+            if count >= AROUND and style in heights:
+                out[line.id] = heights[style]
+    return out
+
+
 def _answers(jobs: Iterable[tuple[str, list[tuple[_Row, ...]]]], paths: dict[str, str], pages: int, workers: int
              ) -> Iterator[list[tuple[int, _Placed] | None]]:
     if workers > 1 and pages >= POOL_PAGES:
@@ -537,12 +623,14 @@ def place_letters(book: Book, fonts: list[Font], workspace: Workspace, workers: 
     def rows_of(page: Page) -> Iterator[tuple[Line, _Row, list[Glyph]]]:
         for region in page.regions:
             if region.type in TEXT_REGIONS and region.fallback_image is None:
-                yield from ((line, *found) for line in region.lines
-                            if (found := _row(line, usual, faces, ladder.heights)))
+                beside = _sizes_beside(region, usual, ladder.heights)
+                for line in region.lines:
+                    if found := _row(line, usual, faces, ladder.heights):
+                        yield line, replace(found[0], beside=beside.get(line.id)), found[1]
 
     jobs = ((str(workspace.abs(page.images.gray)), [(row, *(other for other, _ in ladder.others(row)))
                                                     for _, row, _ in rows_of(page)]) for page in book.pages)
-    moved = resized = 0
+    moved = raised = resized = 0
     shares: list[float] = []
     for page, answers in zip(book.pages, _answers(jobs, paths, len(book.pages), workers)):
         for (line, row, glyphs), answer in zip(list(rows_of(page)), answers, strict=True):
@@ -562,12 +650,15 @@ def place_letters(book: Book, fonts: list[Font], workspace: Workspace, workers: 
                     for g in word.glyphs:
                         g.style_id = instead.get(g.style_id, g.style_id) if g.style_id else None
                 resized += 1
-            for unit, glyph, x, text in zip(row.units, glyphs, placed.places, placed.texts):
+            for unit, glyph, x, y, text in zip(row.units, glyphs, placed.places, placed.baselines, placed.texts):
                 glyph.variant = int(text == alternate(glyph.text))
                 if x is not None:
                     glyph.origin = x
                     moved += unit.starts
-    log.info("placing: %d words moved and %d lines set in another size, of %d, which explain %.3f of their ink at the "
-             "median (%.1f s)", moved, resized, len(shares), statistics.median(shares) if shares else 0.0,
-             time.monotonic() - began)
+                if y is not None:
+                    glyph.baseline = y
+                    raised += unit.starts
+    log.info("placing: %d words moved along their line and %d up or down, and %d lines set in another size, of %d, "
+             "which explain %.3f of their ink at the median (%.1f s)", moved, raised, resized, len(shares),
+             statistics.median(shares) if shares else 0.0, time.monotonic() - began)
     return moved
