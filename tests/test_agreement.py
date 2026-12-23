@@ -76,6 +76,19 @@ class AgreeTest(unittest.TestCase):
         self.assertFalse(own[32, 87])
         self.assertTrue(own[:, 50:75].all())
 
+    def test_ink_beside_the_cut_that_is_not_there_at_a_words_start_is_a_neighbours(self):
+        prints = [drawn("round", seed=i) for i in range(30)]
+        after = ["e"] * 12 + ["u"] * 12 + [""] * 6  # letters whose strokes stand at the same distance, or none
+        for image, before in zip(prints, after):
+            image[60:64, 34:46] = 255  # the letter's own tail reaches out of the cut in every print
+            if before:
+                image[30:34, 36:42] = 255
+        beside = [(before, "s") for before in after]
+        self.assertTrue(sorted_out(prints).own[0][32, 38])
+        own = sorted_out(prints, beside=beside).own[0]
+        self.assertTrue(own[62, 38])
+        self.assertFalse(own[32, 38])
+
     def test_strange_prints_have_no_part_but_get_a_place(self):
         found = sorted_out([drawn("bar", seed=1), drawn("bar", seed=2), drawn("round", seed=3)],
                            strange=np.array([True, True, False]))

@@ -76,6 +76,7 @@ class _Print:
     fits: bool = True  # it shows that shape, and is no other letter or mark under this label
     averaged: bool = False  # one of the prints the cluster's shape was averaged from
     clipped: bool = False  # a letter inside a ligature
+    beside: tuple[str, str] = ("", "")  # the letters before and after it in its word
     glyphs: tuple = ()  # the book's Glyph records it prints (a ligature's: each of its letters')
 
     @property
@@ -385,7 +386,8 @@ def _agree(ps: list[_Print], crops: np.ndarray, strange: np.ndarray | None = Non
     typical = {id(p) for p in _typical_cuts(ps)}
     # capitals and small capitals: the letter's own shape is the capital of running text
     prefer = np.array([p.in_mixed_case for p in ps]) if ps[0].label.isupper() else None
-    found = agree(crops, _cut_columns(ps), np.array([id(p) in typical for p in ps]), prefer, strange, **more)
+    found = agree(crops, _cut_columns(ps), np.array([id(p) in typical for p in ps]), prefer, strange,
+                  beside=[p.beside for p in ps], **more)
     if len(ps[0].label) > 1:  # a ligature has no second shape in the font
         del found.shapes[1:], found.spans[1:]
     for p, group, shift, score in zip(ps, found.group, found.shift, found.score):

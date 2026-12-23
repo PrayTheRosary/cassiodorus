@@ -65,6 +65,7 @@ def _merge(word: list[_Print], ligatures: frozenset[str]) -> list[_Print]:
             if label in ligatures:
                 first = run[0]
                 out.append(replace(first, label=label, x0=min(p.x0 for p in run), x1=max(p.x1 for p in run),
+                                   beside=(first.beside[0], run[-1].beside[1]),
                                    glyphs=tuple(g for p in run for g in p.glyphs)))
                 i += n
                 break
@@ -110,6 +111,10 @@ def _prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = fr
             words.append([])
             current = key
         words[-1].append(p)
+    for word in words:
+        labels = ["", *(p.label for p in word), ""]
+        for p, before, after in zip(word, labels, labels[2:]):
+            p.beside = before, after
     whole = words
     if ligatures:
         words = [_merge(w, ligatures) for w in words]

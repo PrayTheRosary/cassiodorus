@@ -11,6 +11,8 @@ Prints are compared inside the letter's own cut: beside it stand other letters e
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -28,8 +30,9 @@ CROWD = 0.3  # share of the prints that a shape's first print is to be like
 FEWEST = 3  # prints a second shape is made from
 SECOND_SHARE = 0.08  # ...and the share of the letter's prints it has at least
 APART = 4.2  # two shapes stand this many times their prints' spread apart (an even spread cut in two: 3.5)
-TELL_APART = 5  # prints needed to tell a letter's own ink from its neighbours'...
-ALWAYS = 0.75  # ...which is where this share of them are dark
+TELL_APART = 5  # prints needed to tell a letter's own ink from its neighbours', of all and beside one letter...
+ALWAYS = 0.75  # ...which is where this share of them are dark...
+WHATEVER = 0.5  # ...and this share of those beside each letter that stands there
 RIM = 4  # pixels inside the cut into which a neighbour may reach
 SMALL = 8  # prints a shape is made of at most for each to be compared with the others alone
 GROUPS = 4  # shapes looked for under one label, of which the font takes two
@@ -146,18 +149,31 @@ class _Letter:
         rows = np.array(rows).reshape(-1, 3)
         return rows[:, :2], rows[:, 2]
 
-    def own(self, members: np.ndarray, span: tuple[float, float], shift: np.ndarray) -> np.ndarray:
+    def own(self, members: np.ndarray, span: tuple[float, float], shift: np.ndarray,
+            beside: Sequence[tuple[str, str]] | None) -> np.ndarray:
         """Where the ink of the shape these prints show is its own. Beside its cut, and just inside, that is only where
         nearly all of them are dark: the letters that stand there are others every time, but in heavy type their mean is
-        dark enough to be taken for ink. Few prints cannot tell."""
+        dark enough to be taken for ink. The strokes of most letters before a j stand at the same distance ("ejus",
+        "allelúja"): so ink must be there whatever stands beside, or nothing at a word's end. Few prints cannot tell."""
         if len(members) < TELL_APART:
             return np.ones(self.crops[0].shape, bool)
         lo, hi = columns(span, self.crops[0].shape[1])
         dark = np.zeros(self.crops[0].shape, np.float32)
+        sides = [Counter(beside[i][side] for i in members) if beside is not None else Counter() for side in (0, 1)]
+        by_letter = [{c: np.zeros_like(dark) for c, n in found.items() if n >= TELL_APART} for found in sides]
         for i in members:
             moved = _moved(self.crops[i], shift[i])
-            dark += moved >= 0.5 * np.percentile(moved[:, lo:hi], 95)
-        mine = cv2.dilate((dark >= ALWAYS * len(members)).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+            inked = moved >= 0.5 * np.percentile(moved[:, lo:hi], 95)
+            dark += inked
+            for side, letters in enumerate(by_letter):
+                if letters and beside[i][side] in letters:
+                    letters[beside[i][side]] += inked
+        always = dark >= ALWAYS * len(members)
+        for side, letters in enumerate(by_letter):
+            half = slice(None, (lo + hi) // 2) if side == 0 else slice((lo + hi) // 2, None)
+            for c, part in letters.items():
+                always[:, half] &= part[:, half] >= WHATEVER * sides[side][c]
+        mine = cv2.dilate(always.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
         rim = min(RIM, (hi - lo) // 4)
         mine[:, lo + rim:hi - rim] = True
         return mine
@@ -228,12 +244,13 @@ def extent(image: np.ndarray, across: tuple[int, int]) -> tuple[int, int]:
 
 
 def agree(crops: np.ndarray, spans: np.ndarray, trusted: np.ndarray, prefer: np.ndarray | None = None,
-          strange: np.ndarray | None = None, floor: float = LIKE_SHAPE[0]) -> Agreement:
+          strange: np.ndarray | None = None, floor: float = LIKE_SHAPE[0],
+          beside: Sequence[tuple[str, str]] | None = None) -> Agreement:
     """Sort out a letter's prints. `crops`: small darkness images (n, height, width), in bytes; `spans`: the columns
     each print's cut covers; `trusted`: whether the cut has the letter's usual width; `prefer`: of two shapes the
     letter's is the one with more of these prints (a capital's: those in words with small letters), else the commoner;
     `strange`: prints that are to have no part in the shapes; `floor`: the correlation that a print must reach at least
-    to belong to one."""
+    to belong to one; `beside`: the letters before and after each in its word."""
     letter, n = _Letter(crops, spans, trusted, floor), len(crops)
     everyone = np.arange(n)
     rest = everyone if strange is None or strange.all() else everyone[~strange]
@@ -265,4 +282,4 @@ def agree(crops: np.ndarray, spans: np.ndarray, trusted: np.ndarray, prefer: np.
     shift = np.stack([f[3] for f in found])[nearest, everyone]
     score = np.stack([f[4] for f in found])[nearest, everyone]
     return Agreement([f[1] for f in found], [f[2] for f in found], group, shift, score,
-                     [letter.own(f[0], f[2], shift) for f in found])
+                     [letter.own(f[0], f[2], shift, beside) for f in found])

@@ -685,7 +685,9 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    comes out darker than any of its pixels (up to 1.15). On simulated pages that is right, but two real German books
    lost by it (line ink IoU 0.756 → 0.730 and 0.794 → 0.785), so it is never taken for darker than the line's ink.
    Beside a letter's cut, and up to 4 reduced pixels inside it, ink counts as the letter's only where three quarters of
-   its prints have it: in heavy type the mean of the letters that stand there left slivers at the cut.
+   its prints have it: in heavy type the mean of the letters that stand there left slivers at the cut. Half of the
+   prints beside each neighbour (or beside none, at a word's start) must have it too: the Missale's j mostly follows e
+   and ú, whose strokes stand at the same distance, and it carried a piece of them.
    On the canvas, rows beyond the print's line box (plus 0.05 x-height) are paper: averaged, the lines above and below
    left a faint band, which stage 7 then drew along the baseline of the line above. The glyph is the component with most
    ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. It is enlarged
