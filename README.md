@@ -19,7 +19,8 @@ that all of the scan's ink is in the finished book. The judge is still an empty 
 "Open items").
 
 Documentation: [docs/pipeline.md](docs/pipeline.md) walks through the eight stages, the tools at
-each, caching and profiles; [docs/dependencies.md](docs/dependencies.md) lists every package, program,
+each, caching and profiles; [docs/fonts.md](docs/fonts.md) has the rules that rebuilt fonts must follow;
+[docs/dependencies.md](docs/dependencies.md) lists every package, program,
 model and data source with its version and license.
 
 Before layout, a book probe reads three pages with Tesseract's Latin and Fraktur models. The typeface
