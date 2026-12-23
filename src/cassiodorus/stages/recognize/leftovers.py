@@ -10,6 +10,8 @@ is found, every piece of ink larger than a speck is accounted for (shared/model/
   less, in the row of a line, or in a line of their own. The other words stay as they were;
 - a word that says as much as is printed there was read right and only its box was short: the box grows;
 - other print between the text's sides, or beside decoration, is kept as an image of its ink, as it is printed;
+- ink over a large part of the page is a picture: a plate on a leaf without text, or a frame whose
+  side runs off the scan. A shadow or a stain never is as large;
 - what stands outside the text's sides and cannot be read, touches the scan's edge or is paler than print is a
   shadow, dust or a stain. It is left out and marked in the page's `dirt` image, so that the check at the end
   (emit/inkcheck.py) knows that it was seen.
@@ -28,7 +30,8 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.hocr import mean_confidence
 from cassiodorus.shared.engines.unread import add_lines
-from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Region, RegionType, Word, enclosing)
+from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType, Word,
+                                      enclosing)
 from cassiodorus.shared.model.claims import Pieces, crowded, own_letters, page_pieces, text_words
 from cassiodorus.shared.model.measure import page_line_height
 from cassiodorus.shared.text.scripts import Support, script_info
@@ -56,6 +59,9 @@ LINE_LETTERS, LINE_TRUST = 3, 0.6  # a line of this many letters, read this well
 BESIDE_TEXT = 1.0  # line heights outside the text's sides that are still inside
 BESIDE_IMAGE = 0.5  # line heights from decoration within which ink belongs to it
 PALE = 0.5  # ink whose darkness is under this share of the text's is no print
+PLATE = 0.05  # share of the page that a picture covers at least (dirt: 0.021 at most on 784 pages; pictures: 0.31)
+PLATE_SIDE = 0.05  # share of the page's width that it is wide and high at least: shadows at an edge are narrower
+PLATE_GAP = 1 / 60  # share of the page's width across which its ink belongs together
 STROKES = frozenset("1lIi")  # one of these alone is as likely a piece of a rule or a shadow
 
 ReadAlone = Callable[[np.ndarray, Box, str], list[Line]]  # an image of part of the page, where it is, a name
@@ -68,6 +74,7 @@ class Leftovers:
     words: int = 0  # words found or completed
     boxes: int = 0  # words whose box grew
     images: int = 0  # pieces kept as an image
+    plates: int = 0  # pictures that take up a large part of the page
     dirt: int = 0  # pieces that are no print
     crowded: list[str] = field(default_factory=list)  # words over more print than they say, which could not be read
 
@@ -333,6 +340,28 @@ def _dark(pieces: Pieces, gray: np.ndarray) -> np.ndarray:
     return paper - tone >= PALE * (paper - float(np.average(tone[text], weights=pieces.stats[text, 4])))
 
 
+def _meet(a: Box, b: Box) -> bool:
+    return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
+
+
+def _plates(pieces: Pieces, free: np.ndarray) -> list[tuple[Box, np.ndarray]]:
+    """The large areas of ink that nothing holds, each with its pieces."""
+    height, width = pieces.labels.shape
+    if pieces.stats[free, 4].sum() < PLATE * PLATE_SIDE * height * width:  # far less than any picture has
+        return []
+    k = max(round(PLATE_GAP * width), 3) | 1
+    ink = free[pieces.labels]
+    _, areas, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(ink.astype(np.uint8), np.ones((k, k), np.uint8)))
+    out = []
+    for n in range(1, len(stats)):
+        if (stats[n, 2] - k) * (stats[n, 3] - k) >= PLATE * height * width:
+            ys, xs = np.nonzero(ink & (areas == n))
+            box = Box(int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1)
+            if min(box.w, box.h) >= PLATE_SIDE * width:
+                out.append((box, np.bincount(pieces.labels[ys, xs], minlength=len(free)) > 0))
+    return out
+
+
 def _with_wider_boxes(page: Page, pieces: Pieces, left: np.ndarray, size: float) -> tuple[Page, list[int]]:
     """The page with boxes over the pieces left that are parts of words, and those pieces: a loop that broke off its
     letter, or a letter that touches one of the next row, which leaves both words without it."""
@@ -495,6 +524,17 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
         free[held] = False
         done.boxes += len(held)
     kept = free & (dark & between | _beside_decoration(pieces, size))
+    for n, (box, parts) in enumerate(_plates(pieces, free & ~kept)):
+        if any(_meet(w.box, box) for w in text_words(page)):  # a frame around the text: only its ink is shown
+            kept |= parts
+            continue
+        done.plates += 1
+        plate = Region(f"p{page.index:04d}-plate{n}", RegionType.FIGURE, box,
+                       provenance=[Provenance("recognize", "leftovers")])
+        page = replace(page, regions=[*(r for r in page.regions if box.union(r.box) != box), plate])
+        x, y, w, h = pieces.stats[:, :4].T
+        free &= ~parts & ~((x >= box.x) & (y >= box.y) & (x + w <= box.right) & (y + h <= box.bottom))
+        kept &= free
     if kept.any():
         shown = ink_region(page, np.where(kept[pieces.labels], 255, 0).astype(np.uint8), workspace, "leftover",
                            "print that could not be read, rules and marks")
@@ -514,9 +554,11 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
 def leftover_flags(pages: list[Page], done: list[Leftovers]) -> list[Flag]:
     words, boxes = sum(d.words for d in done), sum(d.boxes for d in done)
     images, dirt = sum(d.images for d in done), sum(d.dirt for d in done)
-    if not (words or boxes or images or dirt):
+    plates = [p.index for p, d in zip(pages, done) if d.plates]
+    if not (words or boxes or images or plates or dirt):
         return []
     return [Flag(-1, f"print that nothing held: {words} words read, {boxes} words' boxes widened, {images} pieces "
                      f"kept as images, {dirt} pieces taken for shadows and stains"),
+            *(Flag(i, "a picture on a page of its own, or that nothing else held") for i in plates),
             *(Flag(p.index, f"more is printed under {d.crowded} than these words say") for p, d in zip(pages, done)
               if d.crowded)]

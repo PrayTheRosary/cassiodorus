@@ -16,7 +16,7 @@ from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Initial, Line, Pag
                                       Table, Word, book_from_dict, book_to_dict)
 from cassiodorus.shared.model.claims import crowded, page_pieces, text_words
 from cassiodorus.stages.emit.inkcheck import check_ink
-from cassiodorus.stages.recognize.leftovers import claim_leftovers
+from cassiodorus.stages.recognize.leftovers import claim_leftovers, leftover_flags
 from cassiodorus.stages.recognize.router import Router
 
 W, H, ROW = 1000, 1000, 60  # the page, and the distance between its lines, in pixels
@@ -248,6 +248,32 @@ class LeftoversTest(unittest.TestCase):
         self.assertFalse(shown[60 + 5 * ROW - layer.box.y].any())  # a line of text is not in it
         self._all_held(drawn, got)
         self.assertEqual(book_from_dict(book_to_dict(Book("b", "", "", pages=[got]))).pages[0], got)
+
+    def test_a_plate_on_a_leaf_without_text_is_a_picture(self):
+        drawn = _Page(self, [])
+        for y in range(150, H - 150, 10):  # hatching, and a stroke in it that touches no other
+            drawn.image[y:y + 4, 120:W - 120] = 30
+        drawn.image[H - 60:H - 40, :] = 30  # the edge of the leaf
+        scrap = Region("r0", RegionType.TEXT, Box(300, 400, 80, 60), fallback_image="")  # hatching taken for text
+        got, done = drawn.claim(Reader(), replace(drawn.page(), regions=[scrap]))
+        self.assertEqual([(r.id, r.type, r.fallback_image) for r in got.regions],
+                         [("p0000-plate0", RegionType.FIGURE, None)])
+        self.assertEqual(got.regions[0].box, Box(120, 150, W - 240, (H - 300 - 1) // 10 * 10 + 4))
+        self.assertEqual((done.plates, done.dirt), (1, 1))
+        self.assertIn("picture", " ".join(f.reason for f in leftover_flags([got], [done]) if f.page == 0))
+
+    def test_a_frame_that_runs_off_the_scan_is_shown_around_the_text(self):
+        drawn = _Page(self, ROWS)
+        drawn.image[20:24, 60:] = drawn.image[H - 24:H - 20, 60:] = 30
+        for y in range(20, H - 24, 8):
+            drawn.image[y:y + 5, 930:] = 30  # its right side, up to the scan's edge
+        got, done = drawn.claim(Reader())
+        self.assertEqual((done.plates, done.dirt), (0, 0))
+        layer = got.regions[-1]
+        shown = cv2.imread(str(drawn.ws.root / layer.fallback_image), cv2.IMREAD_UNCHANGED)[..., 3] > 0
+        self.assertEqual((layer.id, layer.box.x, layer.box.right), ("p0000-leftover", 60, W))
+        self.assertFalse(shown[50 - layer.box.y:900 - layer.box.y, 100 - layer.box.x:900 - layer.box.x].any())
+        self._all_held(drawn, got)
 
     def test_shadows_are_dirt(self):
         drawn = _Page(self, ROWS)

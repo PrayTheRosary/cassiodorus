@@ -541,7 +541,12 @@ they say:
    five pages of the Missale (the "J" of "Januarii.").
 4. Other ink between the text's sides, or beside decoration, is kept as an image of itself, `pNNNN-leftover`, laid over
    the page like the decoration: rules, marks, letters that cannot be read.
-5. The rest is no print: shadows of the gutter, the scan's edge, stains paler than half of the text's darkness, a
+5. Ink over a twentieth of the page or more is a picture wherever it stands. Without a word on it, it becomes a figure
+   region cut from the scan: a plate on a leaf of its own, or the cover. Pictures are otherwise only looked for on pages
+   with five lines of text, and until 2026-12-23 the Missale's six engravings were left out as shadows. Around words it is a
+   frame that runs off the scan, and its ink is kept. The largest piece of real dirt on 784 pages covers 2.1% of its
+   page, the smallest such picture 31%.
+6. The rest is no print: shadows of the gutter, the scan's edge, stains paler than half of the text's darkness, a
    scanner's watermark. `PageImages.dirt` names a mask of it, so that nothing is dropped without a trace.
 
 On dev: 148 words read, 517 boxes widened, 1,623 pieces kept as images, 1,227 pieces of dirt; 13,360 → 13,237 errors on
