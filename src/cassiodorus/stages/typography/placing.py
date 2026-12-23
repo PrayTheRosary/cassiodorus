@@ -61,6 +61,7 @@ BEYOND = 0.75  # x-heights beyond the ends of its word's box at which a letter m
 NEAR = 0.1  # x-heights by which two places of a letter agree
 GAIN = 0.03  # share of a word's letters' ink that new places must explain beyond the old
 RAISED = 0.1  # the same for a word to move up or down
+CROWDED = 0.4  # share of the font's distance below which one of two letters stands on the other's print
 LOST = 0.6  # share of its letters' ink that a word in its right place explains; one that does not is looked for
 FOUND = 0.2  # share that a word found so must explain beyond the old
 FAR = 8  # x-heights from the middle of its box within which it is looked for
@@ -434,6 +435,14 @@ def _place_once(gray: np.ndarray, row: _Row, faces: _Faces, anew: bool) -> _Plac
     if not anew and (unmoved := _composed(strip, letters, was, unraised)) >= explained:
         out, now, explained = [None] * len(row.units), was, unmoved
         drops, raised = unraised, np.zeros(len(raised), bool)
+    for (a, b), box in zip(pairwise(begins), row.boxes, strict=True):
+        steps = font[a:b - 1]
+        if b - a > 1 and (steps > 0).all() and (np.diff(now[a:b]) < CROWDED * steps).any():
+            after, places = _search(strip, letters[a:b], drops[a:b], steps,
+                                    ((box[0] - left) / scale, (box[1] - left) / scale))
+            if after >= GOOD * full[a:b].sum():
+                now[a:b] = places
+                out[a:b] = [round(left + p * scale, 2) for p in (places - about[a:b]).tolist()]
     texts = [u.text for u in row.units]
     for i, u in enumerate(row.units):
         if u.other:

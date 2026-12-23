@@ -123,6 +123,14 @@ class PlaceLettersTest(unittest.TestCase):
         before = [[g.origin for g in w.glyphs] for w in book.pages[0].regions[0].lines[0].words]
         self.assertEqual(self._place(book), (0, before))
 
+    def test_letters_on_the_print_of_others_go_back_to_their_own(self):
+        for text, off in (("communis", {(1, 6): -80.0}), ("immolatio", {(1, 0): 50.0, (1, 1): 50.0})):
+            with self.subTest(text=text):
+                book, printed = self._book([("Deus", 60.0), (text, 300.0)], off)
+                moved, places = self._place(book)
+                self.assertEqual(moved, 1)
+                self.assertPlaces(places, printed, 1.5)
+
     def test_letters_crowded_into_a_part_of_their_word_are_spread_through_it(self):
         for apart in (0.0, 12.0):  # pixels of letterspacing in print
             with self.subTest(apart=apart):
