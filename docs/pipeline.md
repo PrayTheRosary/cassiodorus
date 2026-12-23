@@ -265,8 +265,17 @@ The probe's choices are kept in the book (`Book.decisions`), so a stage run late
 process (`--from 3`), reads with the same models.
 
 Layout itself is one full-page Tesseract run per page (page segmentation mode 3). It gives regions,
-lines, baselines and text in one pass. Three things are done around it:
+lines, baselines and text in one pass. This is done around it:
 
+- **Staves are taken out first** (`shared/engines/staves.py`). Tesseract reads notes as letters, and a staff that runs
+  up to a rule between columns made it read straight across both. A staff is a set of level lines, one usual distance
+  apart, that run the width of a column; worn lines are followed over their gaps, and one too faint to be found counts
+  when its place between the others has some ink. Text rows and frames are told apart by what stands on the lines.
+  Tesseract gets the page and its columns with the staves painted over; the words under the notes stay, and so does a
+  drop cap that the clef's stem runs into. In stage 3 each
+  staff is kept as a picture in a region of its own: chant (4 lines or fewer) or music. On the 60 test pages of the
+  Missale, lines that run across the rule between the columns fell from 91 to 5. On 1,150 pages of
+  the 70 dev and check books it finds none.
 - **Columns with a printed rule between them are read one by one** (`shared/engines/columns.py`). Tesseract often reads
   straight across the rule, so that every line mixes two columns. A long thin vertical stroke with lines of
   text on both sides divides the page: what stands above it, the columns, what stands below. The rule is followed
@@ -337,17 +346,24 @@ Tesseract found, one after another, by their boxes. It makes 28% fewer errors th
 but knows no letter's place, sometimes reads another line than it was asked for or goes on into the next one, and stops short of print far off in
 the line. So, after the decoration is out of the text:
 
-- its text is taken when it has 0.7 of its letters in common with Tesseract's; else the line stays as it was;
+- its text is taken when it has 0.7 of its letters in common with Tesseract's. Else either fête read another line, or
+  Tesseract's reading is useless ("Festa =" for "Festa Januarii.", "xwv" for "xiv"). It is the second when fête is sure
+  (0.95), its text has every word of 4 letters or more that Tesseract was sure of, no other line of the page says the
+  same, and it is about as long as the ink there (`misread.py`). On 77 pages of the Missale that is 72 of 243 such
+  lines, most of them figures in the calendar's tables; the others stay as they were;
 - words it adds at a line's end that are the words of the lines beside it go: in a table of contents the page numbers
   are often lines of their own, and would stand there twice. The two readers code accents differently (fête writes "ź"
   as a letter and a sign), so words are compared in one coding;
 - in Fraktur its "=" after a letter is the hyphen, which is printed as two strokes;
 - its letters are fitted to Tesseract's: the same letter keeps its box, letters read for others share theirs, and a
   letter Tesseract lost gets the free space beside its neighbours, or a share of theirs. Stage 4 cuts letters anew from
-  the ink, so these places need only be near;
+  the ink, so these places need only be near. Where Tesseract lost several letters or a whole word, there is no space
+  left between its boxes, and the word was squeezed into a few pixels: then its place is the ink beside them that no
+  letter, picture or rule holds (`loose.py`);
 - blocks that Tesseract was too unsure of, and that would be kept as images, are asked for too (`alone.py`): page
   numbers between dashes, headings in capitals, short running titles. fête tells print from dirt: a block it reads with
-  a mean confidence of 0.9 is text (0.95 for a single letter), and its words are placed by the widest gaps in the ink. On
+  a mean confidence of 0.9 is text (0.95 for a single letter), and its words are placed at gaps in the ink that are wide and
+  leave each word about the width that its letters need. On
   dev that is 62 of 179 such blocks, and all but two say what is printed; ornaments and the edges of leaves stay below
   0.8. A strip that cuts through the letters of another block stays an image. The line beside such a block gives up the
   words that are now the block's;
@@ -458,8 +474,7 @@ among them, got a letter (227 before). Still missing:
 
 - a second capital touching the cap ("IN illo": the N goes into the cap's image, and the text keeps
   only "illo");
-- a misread first word ("Nclina" for "Inclina", read as "Nelina");
-- chant staves, which are kept as ornaments.
+- a misread first word ("Nclina" for "Inclina", read as "Nelina").
 
 ### Tables (`recognize/grid.py`, `recognize/tables.py`, on by default)
 
@@ -518,7 +533,9 @@ they say:
    four letters or more are as many as the pieces printed). They join the line on whose baseline they stand, or make a
    line of their own. The other words of the line stay as they were.
 3. A word that says as much as is printed under it and beside it was read right: only its box grows. So does the box of
-   a word whose letter broke in two, and the boxes of two words whose letters touch across the rows.
+   a word whose letter broke in two, and the boxes of two words whose letters touch across the rows. A letter that a
+   replaced word held and the new one does not goes to the word beside it, if that says as much; it was lost before on
+   five pages of the Missale (the "J" of "Januarii.").
 4. Other ink between the text's sides, or beside decoration, is kept as an image of itself, `pNNNN-leftover`, laid over
    the page like the decoration: rules, marks, letters that cannot be read.
 5. The rest is no print: shadows of the gutter, the scan's edge, stains paler than half of the text's darkness, a
@@ -550,9 +567,23 @@ cannot tell italic from heavily inked roman; slant can. A word is bold when its 
 median distance to the paper along the ink's ridges) are 1.3 times the book's median for their
 x-height: on the Missale, body words measure 0.22 to 0.26 x-height, its bold headings 0.30 to 0.50.
 The Missale's 68 bold words, set in their own font, raised the IoU of the 46 lines holding them from
-0.56 to 0.66, the rest unchanged. Small capitals and sizes are not told apart yet; the line comparer
+0.56 to 0.66, the rest unchanged. Small capitals are not told apart yet; the line comparer
 and re-reading by script are still stand-ins. Stage 7 falls back to FreeSerif Italic or Bold for a
 letter the style's font lacks.
+
+**Sizes** (`stages/typography/sizes.py`). Metal type is cut for each size: the Missale's small print has other
+proportions than its text, and one font averaged from both fits neither. The lines of a book, counted by the height
+of their small letters, stand in heaps (14, 16.6, 19.7, 23.7 and 37 pixels in the Missale). Heaps with hardly a letter
+between them are sizes, and each has fonts of its own: `s0`, `s1` and `s2` for the commonest, `s0-1`, `s2-1` and so on
+for the next. A book whose scans differ in scale has one wide heap, and so one size. All lines of a size on a page get
+the same x-height (`Line.x_height`), where each had its own measure before, up to 4% off its neighbour's. A smudged or
+pale line that measures as another size than its block's is of the block's when its letters are as wide as those. A line
+of figures or two capitals is measured by them, each figure against its own height, since old-style figures differ. A
+letter that a style has fewer than 8 prints of borrows some from the nearest size (`TextStyle.kin`).
+
+Headings in capitals are sorted into founts by the height and then the width of their capitals, against the same
+letters in the text: `c0`, `c1` and so on, each with its own font from 60 capitals up. The Missale has nine, among them a
+narrow and a wide one of the same height. A heading in the text's own capitals keeps the text's font.
 
 Each pass of the loop:
 
@@ -596,7 +627,7 @@ pass limit. After the last pass the finished fonts check the doubtful words once
 One font per style, from every glyph stage 3 and the clusterer labelled with a single letter:
 
 1. **Measure.** Each print is warped from the gray page onto a canvas of fixed scale: its line's
-   x-height (the median height of the line's glyph boxes, else its region's or page's) becomes
+   x-height (its type's, above; else the median height of the line's glyph boxes, its region's or page's) becomes
    100 px, the baseline a fixed row, the baseline's slope removed. Each line's paper and ink levels
    (90th and 2nd percentile of gray) map to 0 and 1, so a faint page weighs as much as a dark one. At
    most 400 prints per letter, chosen evenly through the book.
@@ -674,12 +705,14 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    and ſſ raised the line ink IoU from 0.486 to 0.499. (Fraktur ſt and tz are separate in that face.)
 6. **Write.** fontTools writes an OpenType CFF font to `stages/04-stages/typography/fonts/<style>-pass<n>.otf`
    with its name, metrics (x-height, cap height), kerning and ligature features.
-7. **Place.** Every print's glyph origin in the font, where its alignment puts it on the page, is
-   written to its `Glyph.origin` (a ligature's on its first letter), and the baseline it stands on,
-   its line's moved by its vertical alignment, to `Glyph.baseline`; stage 7 sets each letter there. A letter that stands more than 0.1 em from where the font's advance from each neighbour
-   would put it, one way from the letter before and the other way from the one after, was aligned
-   onto a neighbour (a thin l onto the stem of the i beside it, in 4% of English letter pairs) and gets
-   no origin: stage 7 sets it by the font's advance. A whole word letterspaced wider keeps its origins.
+7. **Place** (`stages/typography/setting.py`). Every print's glyph origin in the font is written to its `Glyph.origin`
+   (a ligature's on its first letter), and the baseline it stands on to `Glyph.baseline`; stage 7 sets each letter there.
+   A letter's measured place is uncertain by about 0.012 x-heights and now and then wrong altogether (a thin l aligned
+   onto the stem of the i beside it), while type stands in a line. So letters are not simply set where they measure:
+   - up and down, a word is moved as a whole, by what its letters and its neighbours' agree on (12 letters or more);
+   - along the line, each letter is held to its neighbours by the font's advances, plus the word's own letterspacing,
+     and to its own print, which counts the less the farther it lies from where the other letters put it. In a line that
+     the font's advances do not fit, being printed in another face than most of its size, they count less.
 
 On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes about 55 s
 with one page worker and 22 s with eight (`--workers`): the font builder's passes over the pages run in
@@ -941,8 +974,8 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   than a straight line (F > 10), the baseline is that curve: a page that curls into the gutter bends
   its lines. 96 of 222 English dev lines curve (by 3 px in the middle, median), 137 of 471 French, 8
   of 163 Fraktur; line ink IoU rose from 0.648 to 0.667 and 0.653 to 0.674 (Fraktur unchanged).
-  The font builder uses the same baseline. The font size
-  comes from the ink height of x-height letters (a, c, e, m, n, o, ...): one size per block, the median
+  The font builder uses the same baseline. The font size of a line is that of its type, where stage 4 knows it
+  (`Line.x_height`): lines of a size are alike. Otherwise it comes from the ink height of x-height letters (a, c, e, m, n, o, ...): one size per block, the median
   of its lines, so a line without round letters or one touching a drop cap is not set smaller or
   larger than its neighbours; a line keeps its own size only where enough letters show one that
   clearly differs (a heading inside a block). A line in capitals has none; from five letters on it is measured by its
@@ -961,8 +994,8 @@ takes 10 MB each time, so each line names its rebuilt font before its size, and 
 own: the whole Missale (825 pages, 641 sizes) compiles in 1.5 GB and 9 minutes, where it had passed 15 GB
 at page 400. A word whose letters stage 4 placed
 (`Glyph.origin`) is set letter by letter: each letter, or ligature, in a box of no width at its
-origin, kerned from the one before and raised onto its own baseline (`Glyph.baseline`), so that letterspacing, uneven setting and letters cut from worn
-sorts stand where the scan has them; a letter printed in its font's second shape (`Glyph.variant`,
+origin, kerned from the one before and raised onto the word's baseline (`Glyph.baseline`), so that letterspacing and
+uneven setting stand where the scan has them; a letter printed in its font's second shape (`Glyph.variant`,
 a small capital) is set with that glyph's private-use character. A line with no x-height letters
 (small capitals, a heading in capitals) is sized by its letters' heights against their glyphs in
 the rebuilt font, rather than by its box. Its text is marked as the PDF's text for it (ActualText, which

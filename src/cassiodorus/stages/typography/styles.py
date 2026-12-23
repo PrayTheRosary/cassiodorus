@@ -9,21 +9,26 @@ pages, 2 of 4,173 words measured 8° or more.
 Bold is told by stroke width against x-height: twice the median of the distance transform along the
 ink's ridges, over the line's x-height, against the book's median. The Missale's body words measure
 0.22 to 0.26, its bold headings 0.30 to 0.50.
+
+Each size of type is a design of its own, and so is each fount of capitals that headings are set in (sizes.py): they
+have styles, and so fonts, of their own.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
+from dataclasses import replace
 
 import cv2
 import numpy as np
 
 from cassiodorus.shared.core.processes import in_order, process_pool
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, TextStyle, Word
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, Line, TextStyle, Word
 from .loop import LabelPolicy, Labels
 from .shapes import _line_xheights
+from .sizes import set_capitals, set_sizes
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +38,7 @@ SLANT_HEIGHT = 40  # pixels: a taller word is measured shrunk to this height
 ITALIC_SLANT = 8.0  # degrees: a word slanting this much or more is italic
 MIN_LETTERS = 3  # letters a word needs for its slant or weight to be measured
 POOL_WORDS = 20_000  # words from which worker processes, slow to start, are worth it
+MIN_SIZED = 100  # italic or bold words that a size needs for a style of its own; fewer share the text's
 BOLD = 1.3  # a word whose strokes are this much heavier than the book's median (for its x-height) is bold
 
 
@@ -112,11 +118,13 @@ def _measure(book: Book, workspace: Workspace, workers: int = 1) -> tuple[dict[i
     return slants, weights
 
 
-def _bold_words(weights: dict[int, float]) -> set[int]:
-    if not weights:
-        return set()
-    usual = float(np.median(list(weights.values())))
-    return {wid for wid, w in weights.items() if w >= BOLD * usual}
+def _bold_words(weights: dict[int, float], size: dict[int, int]) -> set[int]:
+    """Words whose strokes are heavier than usual for their size of type, by id(): size has each word's."""
+    groups: dict[int, list[float]] = {}
+    for wid, w in weights.items():
+        groups.setdefault(size.get(wid, 0), []).append(w)
+    usual = {k: float(np.median(v)) for k, v in groups.items()}
+    return {wid for wid, w in weights.items() if w >= BOLD * usual[size.get(wid, 0)]}
 
 
 def _italic_words(book: Book, slants: dict[int, float]) -> set[int]:
@@ -134,13 +142,22 @@ def _italic_words(book: Book, slants: dict[int, float]) -> set[int]:
     return italic
 
 
-def _text_words(book: Book) -> list[Word]:
-    return [w for p in book.pages for r in p.regions if r.type in TEXT_REGIONS for ln in r.lines for w in ln.words]
+def _text_words(book: Book) -> list[tuple[Line, Word]]:
+    return [(line, word) for page in book.pages for region in page.regions if region.type in TEXT_REGIONS
+            for line in region.lines for word in line.words]
+
+
+def _base_and_size(style_id: str) -> tuple[str, int]:
+    """The kind of a style (s0, s1, s2) and the number of its size: "s1-2" is italic in the third commonest size."""
+    base, _, size = style_id.partition("-")
+    return base, int(size or 0)
 
 
 class SlantStyles:
-    """BoundaryLabeler: roman (s0) and, when enough words call for them, italic (s1) and bold (s2).
-    Decided once, on the first pass, from the words' pixels; later passes keep it."""
+    """BoundaryLabeler: roman (s0) and, when enough words call for them, italic (s1) and bold (s2); the same for the
+    book's other sizes of type, the second commonest first (s0-1, s1-1, s0-2, ...), and a style for each fount of
+    capitals its headings are printed in (c0, c1, ...). Decided once, on the first pass, from the words' pixels; later
+    passes keep it."""
 
     def __init__(self, workers: int = 1) -> None:
         self.styles: list[TextStyle] | None = None
@@ -149,18 +166,50 @@ class SlantStyles:
     def assign(self, book: Book, fonts: list[Font], policy: LabelPolicy, workspace: Workspace) -> Labels:
         if self.styles is not None:
             return Labels(self.styles, 0, [])
+        sizes, size_of = set_sizes(book)
+        founts = set_capitals(book, sizes, size_of)
+        log.info("typography: type of %s pixels, %d founts of capitals for headings",
+                 ", ".join(f"{s.height:.1f}" for s in sizes) or "unknown", len(set(founts.values())))
         slants, weights = _measure(book, workspace, self.workers)
-        italic, bold = _italic_words(book, slants), _bold_words(weights)
+        words = _text_words(book)
+        heights = _line_xheights(book)
+
+        def nearest(line: Line) -> int:
+            """The size whose font a line is set in: its own, or that of the type nearest in height."""
+            height = heights.get(id(line), 0.0)
+            return size_of[id(line)] if id(line) in size_of else min(
+                range(len(sizes)), key=lambda i: abs(np.log(height / sizes[i].height))) if height > 0 and sizes else 0
+
+        size = {id(word): nearest(line) for line, word in words}
+        capitals = {id(word): founts[id(line)] for line, word in words if id(line) in founts}
+        italic = _italic_words(book, slants) - set(capitals)
+        bold = _bold_words(weights, size) - italic - set(capitals)
         styles = [TextStyle("s0")]
-        found = {}
-        for style, ids in ((TextStyle("s1", italic=True), italic), (TextStyle("s2", bold=True), bold - italic)):
+        found: dict[int, str] = {}  # word -> its style
+        for style, ids in ((TextStyle("s1", italic=True), italic), (TextStyle("s2", bold=True), bold)):
             if len(ids) >= policy.min_support:
                 styles.append(style)
-                found[style.id] = ids
+                found.update(dict.fromkeys(ids, style.id))
             log.info("typography: %d %s words%s", len(ids), "italic" if style.italic else "bold",
                      "" if len(ids) >= policy.min_support else f", under {policy.min_support}: no style")
-        if found:
-            for word in _text_words(book):
-                word.style_id = next((sid for sid, ids in found.items() if id(word) in ids), "s0")
+        slanted = list(styles)
+        for k in range(1, len(sizes)):
+            for usual in slanted:
+                ids = [wid for wid, s in size.items() if s == k and wid not in capitals
+                       and found.get(wid, "s0") == usual.id]
+                if len(ids) >= MIN_SIZED:
+                    styles.append(replace(usual, id=f"{usual.id}-{k}"))
+                    found.update(dict.fromkeys(ids, styles[-1].id))
+        for style in styles:
+            base, k = _base_and_size(style.id)
+            alike = [other for other in styles if other is not style and _base_and_size(other.id)[0] == base]
+            style.kin = [other.id for other in sorted(alike, key=lambda other: abs(np.log(
+                sizes[_base_and_size(other.id)[1]].height / sizes[k].height)))] if alike else []
+        for number in sorted(set(capitals.values())):
+            styles.append(TextStyle(f"c{number}", kin=["s0"]))
+        found.update({wid: f"c{number}" for wid, number in capitals.items()})
+        if len(styles) > 1:
+            for _, word in words:
+                word.style_id = found.get(id(word), "s0")
         self.styles = styles
         return Labels(self.styles, 0, [])  # the starting labels: nothing changed between passes

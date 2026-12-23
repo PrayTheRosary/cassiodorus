@@ -112,14 +112,14 @@ def _baseline_row() -> float:
 
 
 def _line_xheights(book: Book) -> dict[int, float]:
-    """x-height in page pixels for every text line (by id()): its own median when it has enough
-    x-height letters, else its region's, else its page's."""
+    """x-height in page pixels for every text line (by id()): that of its type (Line.x_height, typography/sizes.py) where
+    known, else its own median when it has enough x-height letters, else its region's, else its page's."""
     out: dict[int, float] = {}
     for page in book.pages:
         page_heights: list[int] = []
         regions = []
         for region in page.regions:
-            per_line = {id(ln): [g.box.h for w in ln.words for g in w.glyphs
+            per_line = {id(ln): [ln.x_height or g.box.h for w in ln.words for g in w.glyphs
                                  if g.text in XHEIGHT_LETTERS and g.box.h > 0] for ln in region.lines}
             region_heights = [h for hs in per_line.values() for h in hs]
             page_heights += region_heights
@@ -129,7 +129,7 @@ def _line_xheights(book: Book) -> dict[int, float]:
             region_xh = float(np.median(region_heights)) if len(region_heights) >= MIN_XHEIGHT_SAMPLES else page_xh
             for ln in region.lines:
                 hs = per_line[id(ln)]
-                out[id(ln)] = float(np.median(hs)) if len(hs) >= MIN_XHEIGHT_SAMPLES else region_xh
+                out[id(ln)] = ln.x_height or (float(np.median(hs)) if len(hs) >= MIN_XHEIGHT_SAMPLES else region_xh)
     return out
 
 

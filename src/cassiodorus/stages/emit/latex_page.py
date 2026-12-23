@@ -213,9 +213,10 @@ def _one_style(word: Word) -> bool:
     return len({run.style_id for run in style_runs(word)}) == 1
 
 
-def _x_heights(line: Line) -> list[int]:
-    """Ink heights of the line's x-height letters (a c e m n o r s u v w x z, unaccented), in pixels."""
-    return [g.box.h for w in line.words for g in w.glyphs if g.text in XHEIGHT_LETTERS and g.box.h > 0]
+def _x_heights(line: Line) -> list[float]:
+    """Ink heights of the line's x-height letters (a c e m n o r s u v w x z, unaccented), in pixels: each that of its
+    type, where stage 4 found it."""
+    return [line.x_height or g.box.h for w in line.words for g in w.glyphs if g.text in XHEIGHT_LETTERS and g.box.h > 0]
 
 
 def _run_font(word: Word, style_id: str | None, font_cmds: dict[str, str]) -> str:
@@ -255,7 +256,7 @@ def _line_sizes(region: Region, dpi: float, font_cmds: dict[str, str] | None = N
 
     A block is set at one size, its lines' median, so a line without round letters or one touching a drop
     cap is not set smaller or larger than its neighbours. A line keeps its own size only where it has
-    letters enough to show one that clearly differs (a heading inside a block). Lines of a block with no
+    letters enough to show one that clearly differs (a heading inside a block), or where stage 4 knows its type's size. Lines of a block with no
     x-height letters are sized by their letters against their glyphs in a rebuilt font (a line of
     small capitals), else by their box height. So is a line without x-height letters in a block that has some, where
     it clearly differs: a heading in capitals above a line of small print."""
@@ -269,7 +270,9 @@ def _line_sizes(region: Region, dpi: float, font_cmds: dict[str, str] | None = N
         if len(h) < MIN_XHEIGHT_SAMPLES and block and font_cmds:
             h, needed = _font_x_heights(ln, font_cmds), OWN_SIZE_CAPITALS
         own = statistics.median(h) if len(h) >= MIN_XHEIGHT_SAMPLES else None
-        if own and (block is None or (len(h) >= needed and abs(own - block) > OWN_SIZE_CHANGE * block)):
+        if ln.x_height:
+            x_height = ln.x_height
+        elif own and (block is None or (len(h) >= needed and abs(own - block) > OWN_SIZE_CHANGE * block)):
             x_height = own
         else:
             x_height = block

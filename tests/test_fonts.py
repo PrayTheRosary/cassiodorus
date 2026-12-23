@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import cv2
@@ -12,13 +13,14 @@ from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import Baseline, Book, Box, Glyph, Line, Page, PageImages, Word, ink_baseline
+from cassiodorus.shared.model import (Baseline, Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
+                                      Word, ink_baseline)
 from cassiodorus.stages.typography import fontfile, fonts, shapes
 from cassiodorus.stages.emit import latex_page
 from cassiodorus.stages.emit.latex_page import _placed_units, _placed_word_tex, _set_text
 from cassiodorus.stages.typography.fontfile import _Spacing, _write_font
-from cassiodorus.stages.typography.fonts import _advance, _set_origins
 from cassiodorus.stages.typography.outlines import _parse_svg_paths, _trace
+from cassiodorus.stages.typography.setting import _advance, set_origins
 from cassiodorus.stages.typography.shapes import (CANVAS_XH, UPM, XHEIGHT_EM, _baseline_row, _canvas_size, _Print,
                                                   _Shape)
 
@@ -159,7 +161,7 @@ class OriginTest(unittest.TestCase):
 
     def test_origins_where_the_prints_stand(self):
         word = self.word("non")
-        _set_origins([word], self.shapes, self.spacing)
+        set_origins([word], self.shapes, self.spacing)
         origins = [p.glyphs[0].origin for p in word]
         self.assertAlmostEqual(origins[0], 100.0, delta=0.01)
         step = _advance(self.shapes, self.spacing, "n", "o") / UPM * self.em
@@ -168,21 +170,56 @@ class OriginTest(unittest.TestCase):
     def test_letter_aligned_onto_a_neighbour_is_set_by_advance(self):
         right = self.word("nonon")
         word = self.word("nonon", misplaced={2: 0.4})
-        _set_origins([right, word], self.shapes, self.spacing)
+        set_origins([right, word], self.shapes, self.spacing)
         for a, b in zip(right, word):
             self.assertAlmostEqual(a.glyphs[0].origin, b.glyphs[0].origin, delta=0.05)
-        self.assertIsNone(word[2].glyphs[0].baseline)  # on its line's baseline
 
     def test_first_letter_far_from_the_rest(self):
         right = self.word("nonon")
         word = self.word("nonon", misplaced={0: -0.5})
-        _set_origins([right, word], self.shapes, self.spacing)
+        set_origins([right, word], self.shapes, self.spacing)
         self.assertAlmostEqual(word[0].glyphs[0].origin, right[0].glyphs[0].origin, delta=0.05)
 
     def test_letterspaced_word_keeps_its_origins(self):
-        word = self.word("nonon", misplaced={1: 0.2, 2: 0.4, 3: 0.6, 4: 0.8})  # every gap 0.2 em wider
-        _set_origins([word], self.shapes, self.spacing)
-        self.assertTrue(all(p.glyphs[0].origin is not None for p in word))
+        right = self.word("nononono")
+        word = self.word("nononono", misplaced={i: 0.2 * i for i in range(8)})  # every gap 0.2 em wider
+        set_origins([right], self.shapes, self.spacing)
+        set_origins([word], self.shapes, self.spacing)
+        for i, (a, b) in enumerate(zip(right, word)):
+            self.assertAlmostEqual(b.glyphs[0].origin, a.glyphs[0].origin + 0.2 * i * self.em, delta=0.5)
+
+    def test_letters_of_a_word_stand_on_one_line(self):
+        rng = np.random.default_rng(1)
+        words = [self.word("nonon"), self.word("no"), self.word("nonononono")]
+        for n, word in enumerate(words):
+            for p in word:
+                p.line, p.x0 = words[0][0].line, 1000 * n
+                p.shift = (0.0, -2.0 + float(rng.normal(0, 0.8)))  # 2 canvas pixels below the line
+        words[0][2].shift = (0.0, 14.0)  # aligned onto something else
+        set_origins(words, self.shapes, self.spacing)
+        for word in words:
+            baselines = {p.glyphs[0].baseline for p in word}
+            self.assertEqual(len(baselines), 1)
+            self.assertAlmostEqual(baselines.pop(), 100 + 2, delta=0.6)
+
+    def test_a_line_in_another_face_keeps_its_letters_places(self):
+        """Its o are set much closer than the font's, so its letters do not stand where the font would have them."""
+        off = {i: -0.06 * ((i + 1) // 2) + 0.05 * (i // 2) for i in range(9)}
+        right, word = self.word("nonononon"), self.word("nonononon", misplaced=off)
+        set_origins([right], self.shapes, self.spacing)
+        set_origins([word], self.shapes, self.spacing)
+        for i, (a, b) in enumerate(zip(right, word)):
+            self.assertAlmostEqual((b.glyphs[0].origin - a.glyphs[0].origin) / self.em, off[i], delta=0.03)
+
+    def test_uneven_letters_are_evened_and_a_lone_one_stays(self):
+        right, word = self.word("nonononono"), self.word("nonononono", misplaced={4: 0.01})
+        set_origins([right], self.shapes, self.spacing)
+        set_origins([word], self.shapes, self.spacing)
+        moved = word[4].glyphs[0].origin - right[4].glyphs[0].origin
+        self.assertTrue(0 < moved < 0.004 * self.em, moved)
+        alone = self.word("o")
+        set_origins([alone], self.shapes, self.spacing)
+        self.assertAlmostEqual(alone[0].glyphs[0].origin, 100.0, delta=0.01)
 
     def test_emit_sets_each_letter_at_its_origin(self):
         glyphs = [Glyph("c", Box(0, 0, 1, 1), origin=10.0, baseline=50.0),
@@ -208,6 +245,28 @@ class OriginTest(unittest.TestCase):
     def test_emit_sets_unmeasured_words_whole(self):
         word = Word("che", Box(0, 0, 100, 30), glyphs=[Glyph(c, Box(0, 0, 1, 1)) for c in "che"], style_id="s0")
         self.assertIsNone(_placed_units(word, {"s0": "\\cefontA", "@\\cefontA": "/fonts/s0.otf"}))
+
+
+class BorrowTest(unittest.TestCase):
+    def test_a_letter_a_style_hardly_has_takes_prints_of_its_kin(self):
+        """Small print with one Q gets the text's; of its many n none come from elsewhere."""
+        lines, cuts = [], []
+        for n in range(30):
+            style, text = ("s0-1", "nQ" if n == 0 else "nn") if n < 10 else ("s0", "nQ")
+            glyphs = [Glyph(c, Box(100 + 30 * i, 100 + 60 * n, 25, 30)) for i, c in enumerate(text)]
+            box = Box(100, 90 + 60 * n, 60, 50)
+            line = Line(f"l{n}", box, [Word(text, box, glyphs=glyphs)],
+                        baseline=Baseline(((100, 130 + 60 * n), (160, 130 + 60 * n))), x_height=20.0)
+            line.words[0].style_id = style
+            lines.append(line)
+            cuts += [SimpleNamespace(page=0, line=line, word=0, index=i, label=c, x0=g.box.x, x1=g.box.right)
+                     for i, (c, g) in enumerate(zip(text, glyphs))]
+        one = Book("b", "", "", pages=[Page(0, 400, 2000, 300.0, PageImages("m.png"), regions=[
+            Region("r", RegionType.TEXT, Box(0, 0, 400, 2000), lines)])])
+        prints, words = fonts._prints(one, SimpleNamespace(glyphs=cuts), TextStyle("s0-1", kin=["s0"]))
+        self.assertEqual((len(prints["Q"]), len(prints["n"]), len(words)), (21, 19, 10))
+        alone, _ = fonts._prints(one, SimpleNamespace(glyphs=cuts), TextStyle("s0-1"))
+        self.assertEqual(len(alone["Q"]), 1)
 
 
 class AverageTest(unittest.TestCase):
