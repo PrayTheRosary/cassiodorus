@@ -8,6 +8,7 @@ import json
 from cassiodorus.shared.core.stage_runner import RunEnvironment, stage
 from cassiodorus.shared.model import Book
 from .alto_xml import convert_page_to_alto
+from .correction_summary import summarize_corrections
 from .rule_corrections import correct_rules
 from .table_csv import write_tables
 from .ink_check import check_ink
@@ -25,10 +26,12 @@ def write_outputs(book: Book, environment: RunEnvironment) -> Book:
                                                xml_declaration=True)
     latex_dir = workspace.make_output_folder("latex")
     corrected_book = correct_rules(book, workspace, environment.workers)
-    (latex_dir / "book.tex").write_text(convert_book_to_latex(corrected_book, workspace.root, latex_dir / "fonts",
-                                                              plan_sheets(corrected_book)))
+    sheets = plan_sheets(corrected_book)
+    book_tex = convert_book_to_latex(corrected_book, workspace.root, latex_dir / "fonts", sheets)
+    (latex_dir / "book.tex").write_text(book_tex)
     write_tables(book, workspace.make_output_folder("tables"))
-    report = build_report(book, check_ink(book, workspace, environment.workers))
+    report = build_report(book, check_ink(book, workspace, environment.workers),
+                          summarize_corrections(book, corrected_book, sheets))
     (workspace.make_output_folder("report") / "report.json").write_text(json.dumps(report, ensure_ascii=False,
                                                                                    indent=1))
     return book

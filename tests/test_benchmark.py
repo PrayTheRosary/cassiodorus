@@ -12,7 +12,8 @@ import numpy as np
 from cassiodorus.offline.evaluation.benchmark import (ArchiveScan, _copy_base_run, _extract_page_image, compare_runs,
                                                       find_books,
                                                       run_benchmark)
-from cassiodorus.offline.evaluation.typeset_check import find_word_place, score_word
+from cassiodorus.offline.evaluation.typeset_check import MAX_DISTANCE_PENALTY_IOU, score_word
+from cassiodorus.stages.emit.finished_pages import find_ink_place
 from cassiodorus.shared.model import Box
 
 
@@ -99,7 +100,7 @@ class WordScoreTest(unittest.TestCase):
         ink[5:15, 5:9] = ink[12:15, 9:22] = True
         around = np.zeros((40, 70), bool)  # reaches 20 pixels aside and 10 up and down
         around[7:27, 26:56] = ink
-        iou, *place = find_word_place(ink, around)
+        iou, *place = find_ink_place(ink, around, MAX_DISTANCE_PENALTY_IOU)
         self.assertAlmostEqual(iou, 1.0, places=5)
         self.assertEqual(place, [6, -3])
 
@@ -107,7 +108,7 @@ class WordScoreTest(unittest.TestCase):
         ink = np.ones((10, 4), bool)
         around = np.zeros((30, 44), bool)
         around[10:20, 4:8] = around[10:20, 25:29] = True
-        self.assertEqual(find_word_place(ink, around)[1:], (5, 0))
+        self.assertEqual(find_ink_place(ink, around, MAX_DISTANCE_PENALTY_IOU)[1:], (5, 0))
 
     def test_letters_as_fat_as_the_black_and_white_page_are_told_from_the_print(self):
         gray, fat = np.full((60, 200), 250, np.uint8), np.full((60, 200), 255, np.uint8)

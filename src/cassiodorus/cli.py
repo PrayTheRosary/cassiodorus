@@ -55,6 +55,10 @@ def _build_parser() -> argparse.ArgumentParser:
                      help="pages read at once (default: the CPUs this process may use, less two)")
     run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SETTING_OPTION_HELP)
     run.set_defaults(func=_run_book)
+    typeset = add_command("typeset", help="make a converted book's PDF and hold its pages against the scan")
+    typeset.add_argument("work", help="the book's working directory, once `cassiodorus run` is done")
+    typeset.add_argument("--workers", type=int, default=max(1, _count_usable_cpus() - 2), help="pages compared at once")
+    typeset.set_defaults(func=_typeset_book)
     bench = add_command("bench", help="score the pipeline on gold pages of corpus books")
     bench.add_argument("--name", required=True, help="run name: results go to RUNS/NAME")
     bench.add_argument("--split", default="dev", choices=["dev", "test", "train"])
@@ -153,6 +157,30 @@ def _run_book(args: argparse.Namespace) -> int:
         print(f"cassiodorus: {missing_ink}", file=sys.stderr)
         return 3
     return 0
+
+
+def _typeset_book(args: argparse.Namespace) -> int:
+    _share_threads(args.workers)  # before numpy is imported
+    from cassiodorus.shared.core.workspace import Workspace
+    from cassiodorus.shared.model import load_book
+    from cassiodorus.stages.emit.finished_pages import check_finished_pages, typeset_book
+
+    work_folder = Path(args.work)
+    book_file, latex_folder = work_folder / "stages" / "06-assets" / "book.json", work_folder / "out" / "latex"
+    if not book_file.exists() or not (latex_folder / "book.tex").exists():
+        print(f"cassiodorus: no finished run in {work_folder}", file=sys.stderr)
+        return 2
+    pdf = typeset_book(latex_folder)
+    summary = check_finished_pages(load_book(book_file), Workspace(work_folder), pdf, args.workers)
+    summary_file = work_folder / "out" / "report" / "finished-pages.json"
+    summary_file.write_text(json.dumps(summary, ensure_ascii=False, indent=1))
+    print(f"{pdf}: {summary['pages']} pages")
+    for kind, meaning in (("missing", "print of the scan is missing"), ("added", "something is not on the scan"),
+                          ("displaced", "print stands off its place")):
+        pages = [str(row["page"]) for row in summary[kind]]
+        print(f"  {meaning} on {len(pages)}: {', '.join(pages[:10])}{', ...' if pages[10:] else ''}")
+    print(f"  see {summary_file}")
+    return 3 if summary["missing"] else 0
 
 
 def _add_run_log(work_folder: Path) -> None:

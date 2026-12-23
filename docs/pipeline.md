@@ -1146,7 +1146,7 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
 
   Figures and image fallbacks are placed at their boxes, and rules are drawn as lines under them, in their ink. Each
   page's picture sits in a box of no height, so TeX never breaks a page itself and the PDF has exactly one page per
-  scan. The `.tex` file is written but not compiled by the pipeline: compile it with `lualatex book.tex` (not
+  scan. The `.tex` file is written but not compiled by the pipeline: `cassiodorus typeset WORKDIR` does that, or `lualatex book.tex` (not
   `luatex`, which is plain TeX without LaTeX).
 - **Tables** (`stages/emit/latex_tables.py`) are LaTeX tables (`tabular`, with the `array` package) of the printed size:
   every column has its measured width and every row its measured height, so an entry can be corrected, added or taken
@@ -1175,8 +1175,9 @@ together there become two again, pieces of a worn rule are joined, those within 
 corners are closed, the two halves of a double rule end together, and thicknesses that lie close together are made one.
 Of the Missale's 19,201 rules 10,667 were off level by more than 0.25 pt, by 5 pt at most, and none is now; the usual
 thickness goes from 0.62 to 0.32 pt; and ends of double rules lie more than half a point apart in 13% instead of 72%.
-It takes 15 s for 825 pages. ALTO and the check of the ink keep the scan's places. Still to come: a list of the corrections in the
-report, and a check of the finished PDF.
+It takes 15 s for 825 pages. ALTO and the check of the ink keep the scan's places. The report's `corrections` section
+(`stages/emit/correction_summary.py`) lists the rules that were farthest out of level and the pages that moved farthest, the
+largest first, so that a wrong correction shows.
 
 **Edges and lines of text** (`stages/emit/latex_blocks.py`). A column's leading is the middle of many pairs of lines far from each
 other, and its place is fitted to all its lines, not to the first alone. Columns above each other whose edges differ by less
@@ -1192,6 +1193,13 @@ things that took no part in the vote, the usual distance from the middle falls f
 text (62 book sides of the dev books), from 1.8 to 0.5 pt at the running header (37), and in the Missale from 2.9 to 0.3 pt
 at the outer rules of the frame. The Missale's frames are not all equally high (540 to 552 pt), so their heads line up and
 their feet do not.
+
+**Finished pages** (`stages/emit/finished_pages.py`, `cassiodorus typeset WORKDIR`). The ink check asks whether the book model
+holds all ink; it cannot see what LaTeX makes of that. `cassiodorus typeset` makes `book.pdf` and lays every page on its scan,
+the scan moved as the page was for its margins. What has no counterpart within 2.4 pt is *displaced* when the same print stands
+up to 14 pt aside or 9 pt above or below, else *missing* from the page or *added* to it; dirt and pieces smaller than half a
+letter of a heading do not count. `out/report/finished-pages.json` lists the pages by kind, the worst first, with boxes in
+points. It takes about a minute for 825 pages, after LuaLaTeX's six. The exit code is 3 when print is missing.
 
 ## Measuring
 
