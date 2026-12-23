@@ -106,6 +106,24 @@ class PiecesTest(unittest.TestCase):
         cv2.imwrite(str(drawn.ws.root / "layer.png"), layer)
         self.assertEqual(page_pieces(page, drawn.ws.root, 40).image[1:].sum(), 1)
 
+    def test_a_part_that_an_image_does_not_show_is_not_held_with_the_rest(self):
+        drawn = _Page(self, ROWS)
+        drawn.image[5:H - 5, 5:15] = drawn.image[5:15, 5:W - 5] = 30  # a frame's corner...
+        drawn.image[H - 15:H - 5, 5:500] = 30  # ...and a rule that joins it
+        page = drawn.page()
+        shown = np.zeros((H, W, 4), np.uint8)
+        shown[:H - 15, :, 3] = 255 * (drawn.image[:H - 15] < 100)
+        cv2.imwrite(str(drawn.ws.root / "frame.png"), shown)
+        frame = Region("d", RegionType.FIGURE, Box(0, 0, W, H), fallback_image="frame.png")
+        page = replace(page, regions=[*page.regions, frame])
+        pieces = page_pieces(page, drawn.ws.root, 40)
+        [free] = np.flatnonzero(pieces.free(40))
+        self.assertAlmostEqual(pieces.stats[free, 2], 495, delta=8)
+        self.assertEqual(pieces.stats[1:, 4].sum(), np.count_nonzero(drawn.image < 170))
+        shown[..., 3] = 255
+        cv2.imwrite(str(drawn.ws.root / "frame.png"), shown)
+        self.assertFalse(page_pieces(page, drawn.ws.root, 40).free(40).any())
+
     def test_an_image_still_to_be_cut_counts_until_the_book_is_finished(self):
         drawn = _Page(self, ROWS)
         page = drawn.page()

@@ -17,6 +17,7 @@ from __future__ import annotations
 import numpy as np
 
 from cassiodorus.shared.model import Box, Rule
+from .ornaments import rule_thickness
 
 STRAIGHT = 0.06, 1.5  # a rule's middle stays within this many line heights, or pixels, of a straight line...
 BOW = 0.002  # ...or this share of its length, which scans bend rules by...
@@ -24,7 +25,6 @@ EVEN = 0.35, 1.5  # ...and its thickness within this share, or these pixels, of 
 MOST = 0.85  # ...in this share of the steps that show it alone...
 TOUCHED = 0.25  # ...while in at most this share it is thicker, where something touches it
 SOLID = 0.7  # share of its length that shows ink
-THICKEST = 0.6  # line heights: a run of ink thicker than this is something the rule touches or crosses
 LEVEL = 0.75  # a rule whose ends are out of level by less than this many times its thickness is level
 STROKES = 3  # most strokes side by side in one rule...
 PARTED = 0.3  # ...and the share of its length where they stand apart, for they run together where ink filled the gap
@@ -34,6 +34,8 @@ GOES_ON = 0.4  # ...with a piece this long, which the strokes of letters are not
 BREAK = 1.5  # line heights of a break that parts two rules
 MEET = 1.0  # line heights between the end of a side of a frame and what it meets there
 LEAN = 0.012  # an upright stroke beside the text that leans by more than this is no rule: the page stands straight
+FRAMED = 0.8  # share of the page's lines of text inside a frame, which a drawing with words in it does not have...
+FILLED = 0.1  # ...and the share of its area that they cover
 ANSWER = 0.6  # share of an upright rule's length beside which its counterpart on the text's other side runs
 
 
@@ -149,7 +151,7 @@ def _level(ink: np.ndarray, own: np.ndarray, line_height: float,
            length: int) -> list[tuple[float, float, float, float, float]]:
     """The strokes of a level rule that was found this long; none when it is not a plain one."""
     columns, starts, ends = _runs(ink, own)
-    thin = ends - starts <= THICKEST * line_height
+    thin = ends - starts <= rule_thickness(line_height, length)  # thicker: something the rule touches or crosses
     crossed = len(np.unique(columns[~thin]))  # where another rule or a letter touches it, it cannot be measured
     columns, starts, ends = columns[thin], starts[thin], ends[thin]
     length -= crossed
@@ -176,7 +178,7 @@ def measured(ink: np.ndarray, own: np.ndarray, box: Box, line_height: float) -> 
     """A long stroke as drawn lines, two for a double rule; none when it is not a plain straight one.
 
     ink: the page's ink (bool); own: the stroke's own pixels in `box`, as found (bool); box: where it is."""
-    m = max(2, round(THICKEST * line_height))
+    m = max(2, round(rule_thickness(line_height, max(box.w, box.h))))
     upright = box.h > box.w
     if upright:
         x, y, right, bottom = max(box.x - m, 0), 0, box.right + m, ink.shape[0]
@@ -220,18 +222,27 @@ def _is_shadow(rule: Rule, strokes: list[Rule], ornaments: list[Box], lines: lis
                    and min(r.y1, rule.y1) - max(r.y0, rule.y0) >= ANSWER * rule.length for r in strokes)
 
 
+def _runs_around(ornament: Box, lines: list[Box]) -> bool:
+    """Whether an ornament is a frame around the page's text."""
+    within = [b for b in lines if ornament.x <= b.x and ornament.y <= b.y and ornament.right >= b.right
+              and ornament.bottom >= b.bottom]
+    return (len(within) >= max(FRAMED * len(lines), 1)
+            and sum(b.w * b.h for b in within) >= FILLED * ornament.w * ornament.h)
+
+
 def printed_rules(ink: np.ndarray, boxes: list[Box], own: list[np.ndarray], ornaments: list[Box], lines: list[Box],
                   line_height: float) -> tuple[list[Rule], list[int]]:
     """The rules among a page's long strokes, and which strokes they are.
 
-    ink: the page's ink (bool); boxes, own: each stroke's place and its pixels there; ornaments: ornaments and pictures;
-    lines: the lines of text."""
+    ink: the page's ink (bool); boxes, own: each stroke's place and its pixels there; ornaments: ornaments and pictures,
+    whose strokes are their own, but for those inside a frame; lines: the lines of text."""
     found = [measured(ink, pixels, box, line_height) for pixels, box in zip(own, boxes)]
     strokes = [r for rules in found for r in rules]
+    solid = [o for o in ornaments if not _runs_around(o, lines)]
     out, taken = [], []
     for i, rules in enumerate(found):
         b = boxes[i]
-        inside = any(o.x <= b.x and o.y <= b.y and o.right >= b.right and o.bottom >= b.bottom for o in ornaments)
+        inside = any(o.x <= b.x and o.y <= b.y and o.right >= b.right and o.bottom >= b.bottom for o in solid)
         if rules and not inside and not any(_is_shadow(r, strokes, ornaments, lines, line_height) for r in rules):
             out += rules
             taken.append(i)

@@ -378,11 +378,11 @@ decoration in each page's ink, in units of the page's line height (the book's, o
 than 10 lines; pages with fewer than 5 are skipped):
 
 - **Rules**: long straight strokes, found by morphological opening with long thin kernels (at least
-  12% of the page and 6 line heights long, at most 0.6 line heights thick). Each is then measured
+  12% of the page and 6 line heights long, at most 0.6 line heights or 1/80 of their length thick). Each is then measured
   (`rules.py`): its ends, slope and thickness, step by step along its length. A plain straight one becomes a `Rule` of
   the page, which is drawn as a line; breaks are mended, a worn end is followed as far as it goes, and a double rule makes
   two. One that swells, waves or has ornaments strung on it is no plain line and stays in the image, and so do the
-  strokes of a drawing and shadows: an upright stroke to one side of all text that leans by more than 1.2%, or meets no
+  strokes of a drawing (but not those inside a frame that runs around the page's text) and shadows: an upright stroke to one side of all text that leans by more than 1.2%, or meets no
   other rule and has no counterpart on the other side. Of 1,581 strokes inside the pages of 40 dev books and 40 pages of
   the Missale, 1,455 are drawn; the rest looked at are drawings, dark bars and shadows, and a few rules.
 - **Blobs**: what remains, in connected pieces at least 1.7 line heights tall (or 4 wide), leaving
@@ -460,11 +460,17 @@ Tesseract takes a table's rows for lines and its columns for spaces: figures alo
 with the wrong number, a rule is a letter. So tables are found on the page, and each entry is read by itself.
 
 **Finding them.** A table shows itself in one of two ways. By its rules: two or more upright lines side by side that a
-level rule meets; stems of figures under each other look like a broken line, but show less ink along their length. By
-its numbers: three or more rows with two numbers or more, whose print leaves the same upright strips empty. In both, the
-entries of most columns must begin, end or have their middles in line, and few words may reach across. Its rows are its
-rows of print; what stands above is the head, with a first row that has a number but nothing in the first column ("2.5
-cm."). On 937 dev pages it finds 14 tables on 10 pages, in two books, and nothing that is none. The rules were made on
+level rule meets; stems of figures under each other look like a broken line, but show less ink along their length, and
+stems of letters stand in words. By its numbers: three or more rows with two numbers or more, or with a number after
+other entries, whose print leaves the same upright strips empty. In both, the entries of most columns must begin, end or
+have their middles in line, and few words may reach across. Without rules, most entries after the first column must be
+figures, or all of one column. Its rows are its rows of print; what stands above is the head, with a first row that has a
+number but nothing in the first column ("2.5 cm.").
+
+A page set in columns of running text is searched column by column, so that a table in one of them does not take in the
+text beside it; a table whose rules cross the space between them is looked for on the whole page. The sides of a frame
+around the page are no rules of a table, and two tables side by side under one rule, such as the months of a calendar, are
+two. Lists of a label and a value, with or without leaders, stay lines of text. On 937 dev pages it finds 14 tables on 10 pages, in two books, and nothing that is none. The rules were made on
 these pages, so they do not confirm them: of the tables in 18 other books it finds one and misses at least six
 (docs/status.md).
 
@@ -962,7 +968,8 @@ script the book's languages use. Figures and image fallbacks are
   images to the finished book's words, to its image files (which it opens: an image that was never cut holds nothing),
   to the drop caps that have a font, to the drawn rules, to the dirt stage 3 set aside, or to the specks. What is left is missing from the
   book. The report's `ink` section says whether the book is `complete`, the shares of the ink, and per page how many
-  pieces are missing and where the largest stand; `crowded_words` lists words over far more print than they say, whose
+  pieces are missing and where the largest stand (where an image shows a piece only in part, the rest counts as one: a
+  rule that touched the frame of a page was once lost unseen); `crowded_words` lists words over far more print than they say, whose
   text is doubtful though their ink is held. When ink is missing, `cassiodorus run` says on which pages and ends with
   exit code 3. The check sees the page as stage 1 left it, so it cannot tell when the clean-up there took print away,
   and it does not judge whether words were read right.

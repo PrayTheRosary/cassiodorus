@@ -29,7 +29,7 @@ from cassiodorus.shared.model import (TEXT_REGIONS, Baseline, Box, Cell, Flag, G
                                       Rule, Table, Word, enclosing)
 from cassiodorus.shared.model.measure import page_line_height
 from .boundaries import label_from_text
-from .grid import SIGN, Grid, find_tables, print_in, upright_strokes
+from .grid import SIGN, Grid, find_tables, print_in, upright_strokes, without_letters
 from .rules import measured
 
 PICTURE = "-picture"  # in the id of a region that decorate.py made of a picture
@@ -452,7 +452,7 @@ def _goes_on(ink: np.ndarray, grid: Grid, size: float) -> list[Box]:
     return out
 
 
-def _short_rules(ink: np.ndarray, grid: Grid, size: float) -> list[Box]:
+def _short_rules(ink: np.ndarray, grid: Grid, lines: list[Line], size: float) -> list[Box]:
     """Rules too short to be found on a page: those between the headings of a table, upright and level, and the ends of
     upright ones in the rows of its sums."""
     top, left = max(grid.box.y, 0), max(grid.box.x, 0)
@@ -463,7 +463,7 @@ def _short_rules(ink: np.ndarray, grid: Grid, size: float) -> list[Box]:
         return _goes_on(ink, grid, size)
     level = [Box(b.y, b.x, b.h, b.w) for b in upright_strokes(head.T, size) if b.h >= SHORT * size]
     found = [Box(b.x + left, b.y + top, b.w, b.h) for b in upright_strokes(head, size) + level]
-    return found + _goes_on(ink, grid, size)
+    return without_letters(found, lines) + _goes_on(ink, grid, size)
 
 
 def _read_table(ink: np.ndarray, gray: np.ndarray, grid: Grid, rules: list[Box], short: list[Box], reader, size: float,
@@ -564,7 +564,7 @@ def read_tables(page: Page, book_height: float, reader, root: Path, unsure: Sequ
     rules, count = list(page.rules), 0
     for n, grid in enumerate(sorted(grids, key=lambda g: g.box.y)):
         script = next((r.script for r in texts if r.script), None)
-        short = _short_rules(ink, grid, size)
+        short = _short_rules(ink, grid, lines, size)
         table = _read_table(ink, gray, grid, level, short, reader, size, f"p{page.index:04d}-table{n}", script)
         if table is not None:
             regions, count = _with_table(regions, table), count + 1

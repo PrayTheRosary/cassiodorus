@@ -22,7 +22,8 @@ from cassiodorus.shared.model import Box
 
 RULE_LENGTH = 0.12  # a rule runs at least this share of the page's width (or height)...
 RULE_MIN_LINES = 6.0  # ...and at least this many line heights
-RULE_THICKNESS = 0.6  # at most this many line heights thick (a bold rule, two close lines)
+RULE_THICKNESS = 0.6  # at most this many line heights thick (a bold rule, two close lines)...
+RULE_SLENDER = 1 / 80, 1.2  # ...or this share of its length, up to so many line heights: a table's print may be small
 BIG = 1.7  # a blob this many line heights tall (or BIG_WIDE wide) is not body text
 BIG_WIDE = 4.0
 MERGE = 0.0  # blobs closer than this many line heights are one piece of decoration
@@ -61,6 +62,12 @@ def _box(x, y, w, h) -> Box:
     return Box(int(x), int(y), int(w), int(h))
 
 
+def rule_thickness(line_height: float, length: float) -> float:
+    """How thick a rule of this length may be, in pixels."""
+    share, most = RULE_SLENDER
+    return max(line_height * RULE_THICKNESS, min(share * length, most * line_height), 4)
+
+
 def find_strokes(ink: np.ndarray, line_height: float) -> tuple[np.ndarray, list[Box], list[np.ndarray]]:
     """Long straight horizontal and vertical strokes: the mask of their ink, and each one's box and
     own pixels in it."""
@@ -81,7 +88,7 @@ def find_strokes(ink: np.ndarray, line_height: float) -> tuple[np.ndarray, list[
         for i in range(1, n):
             x, y, w, h, _ = stats[i]
             long_side, thickness = (w, h) if horizontal else (h, w)
-            if long_side >= length and thickness <= max(line_height * RULE_THICKNESS, 4):
+            if long_side >= length and thickness <= rule_thickness(line_height, long_side):
                 boxes.append(_box(x, y, w, h))
                 own.append(labels[y:y + h, x:x + w] == i)
                 mask[y:y + h, x:x + w][own[-1]] = 255

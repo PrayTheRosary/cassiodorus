@@ -100,6 +100,22 @@ class KindTest(unittest.TestCase):
         self.assertEqual(_found(image, [Box(150, 250, 600, 300)]), [])
 
 
+    def test_a_frame_around_the_text_leaves_the_rules_inside(self):
+        image = _blank()
+        image[300:304, 200:700] = 0
+        self.assertEqual(len(_found(image, [Box(100, 150, 700, 700)])), 1)
+
+    def test_a_long_rule_is_thick_beside_small_print(self):
+        image = _blank()
+        image[300:310, 50:850] = 0
+        ink = np.where(image < 128, 255, 0).astype(np.uint8)
+        small = [Box(150, 400 + 20 * n, 600, 14) for n in range(12)]
+        for length, found in ((800, 1), (400, 0)):
+            ink[:, 50 + length:] = 0
+            _, boxes, own = find_strokes(ink, 14)
+            self.assertEqual(len(printed_rules(ink > 0, boxes, own, [], small, 14)[0]), found)
+
+
 class _Drawn:
     """A page with a frame of rules, a word, and an ornament in the middle of one rule."""
 

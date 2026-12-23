@@ -246,10 +246,13 @@ In this order, each step of use without the next:
    and in their row are 95% of the entries, without tables 88%. LaTeX sets them as `tabular` of the measured sizes. Open:
    - μ is read as "u", and now and then a brace as a letter; headings standing clear above a table without rules stay
      lines of the page (Krafft, page 16);
-   - **most tables of other books are missed.** Only two dev books have tables, and the rules were made on them. In the 18
-     books kept for confirmation one table is found (Sarawak Gazette, page 16) and at least six plain ones are not: the
-     Gazette's pages 18 and 20, with faint rules or inside a column, and the lists of the Auckland handbook, page 71.
-     Nothing is taken for a table that is none. Next: tables from the train books, to widen the finder with;
+   - **many tables of other books are still missed.** Only two dev books have tables, and the first rules were made on
+     them. They were widened on 58 tables of 10 training books (2026-12-22): of the 40 with three columns or more it finds
+     16, ten before; lists of a label and a value stay lines of text on purpose. On 1,940 training pages it takes two
+     for a table that are at most lists with rules. The 18 books kept for confirmation have not been read again yet;
+   - the calendar and the Easter tables of the Missale (pages 27 to 34) are found and set. They stand in the page's
+     ornamental frame, whose box held every rule inside it, so on eleven such pages the rules stayed a picture. The
+     two-row tables of page 25, with Roman numerals, are not found;
    - a table is not carried on from one page to the next, and one printed sideways on its page is not found.
 5. **Cells as data**: done on 2026-12-22. ALTO names every entry by its row and column, and `out/tables/` has a CSV file
    for each table (`emit/data.py`).

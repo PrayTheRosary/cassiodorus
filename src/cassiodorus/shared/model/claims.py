@@ -4,6 +4,7 @@ A finished page shows what its words say, what its images show and its drawn rul
 lost without a trace, so stage 3 looks for ink that nothing holds (recognize/leftovers.py) and stage 7 counts it once
 more on the finished book (emit/inkcheck.py). Both ask here. Ink is taken in connected pieces: a letter, a rule, an
 ornament's part.
+Where an image shows only part of a piece, the rest is one of its own.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from .document import TEXT_REGIONS, Page, RegionType, Rule, Word
 
 HELD = 0.5  # a word or an image holds a piece of ink when it covers this share of it...
 RULE_EDGE = 0.08, 2.0  # a drawn rule holds the ink this many line heights, or pixels, around it: its ragged edges
+LOST = 0.4  # square line heights of a piece's ink outside the image that holds it: they are a piece of their own
 JOINED = 0.15  # ...and words this share of one too tall for a letter: letters of two rows that touch
 SPECK_INK, SPECK_SIZE = 0.03, 1.0  # a speck has less ink than this, in square line heights, and is shorter than this
 LETTER_HEIGHT = 0.25, 1.3  # a piece of these heights, in line heights...
@@ -104,6 +106,33 @@ def _shown(page: Page, root: Path, shape: tuple[int, int], finished: bool) -> np
     return out
 
 
+def _parted(labels: np.ndarray, stats: np.ndarray, centres: np.ndarray, said: np.ndarray, shown: np.ndarray,
+            line_height: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The pieces, with ink cut off from those that images and drawn rules hold where they show it only in part: a rule
+    that joins the page's frame is a piece with it, and would be lost unseen."""
+    least = max(LOST * line_height ** 2, 1)
+    seen = np.bincount(labels[shown], minlength=len(stats))
+    part = (seen >= HELD * stats[:, 4]) & (stats[:, 4] - seen >= least)
+    part[0] = False
+    if not part.any():
+        return labels, stats, centres
+    k = 2 * round(rule_edge(line_height)) + 1
+    around = cv2.dilate((shown | said).view(np.uint8), np.ones((k, k), np.uint8)) > 0
+    rest = part[labels] & ~around
+    count, own, more, middles = cv2.connectedComponentsWithStats(rest.view(np.uint8), connectivity=8)
+    large = np.flatnonzero(more[:, 4] >= least)
+    large = large[large > 0]
+    if not len(large):
+        return labels, stats, centres
+    number = np.zeros(count, labels.dtype)
+    number[large] = len(stats) + np.arange(len(large))
+    new = number[own]
+    old = np.bincount(labels[new > 0], minlength=len(stats))
+    stats = np.vstack([stats, more[large]])
+    stats[:len(old), 4] -= old.astype(stats.dtype)
+    return np.where(new > 0, new, labels), stats, np.vstack([centres, middles[large]])
+
+
 def page_pieces(page: Page, root: Path, line_height: float, finished: bool = False) -> Pieces | None:
     """The page's ink and who holds it; None when it has no black-and-white image. finished: after the last stage, when
     only images that exist count, and only the drop caps that have a font are text."""
@@ -119,6 +148,9 @@ def page_pieces(page: Page, root: Path, line_height: float, finished: bool = Fal
     drawn = np.zeros(ink.shape, np.uint8)
     draw_rules(drawn, page.rules, rule_edge(line_height))
     shown = _shown(page, root, ink.shape, finished) | (drawn > 0)
+
+    labels, stats, centres = _parted(labels, stats, centres, said, shown, line_height)
+    count = len(stats)
 
     def held(mask: np.ndarray, share: float = HELD) -> np.ndarray:
         return np.bincount(labels[mask], minlength=count) >= share * stats[:, 4]

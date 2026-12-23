@@ -18,7 +18,9 @@ from cassiodorus.stages.emit.alto import NS, page_to_alto
 from cassiodorus.stages.emit.data import write_tables
 from cassiodorus.stages.emit.latex_page import book_to_latex
 from cassiodorus.stages.recognize.decorate import find_decoration
-from cassiodorus.stages.recognize.grid import _of_the_head, _rows, _with_dashes, find_tables, print_in
+from cassiodorus.stages.recognize.grid import (_are_aligned, _are_figures, _number_rows, _of_the_head, _rows,
+                                               _with_dashes, _without_crossed, _without_frame, _without_sparse,
+                                               find_tables, print_in, without_letters)
 from cassiodorus.stages.recognize.rules import printed_rules
 from cassiodorus.stages.recognize.tables import _parts, _with_dash, read_tables
 from cassiodorus.stages.structure.furniture import mark_furniture
@@ -132,6 +134,158 @@ class GridTest(unittest.TestCase):
         pieces = np.array([[100, a, 60, 24] for a, _ in rows[1:]] + [[300, a, 60, 24] for a, _ in rows])
         self.assertTrue(_of_the_head(rows, pieces, (80, 250), SIZE))
         self.assertFalse(_of_the_head(rows, np.vstack((pieces, [[100, 100, 60, 24]])), (80, 250), SIZE))
+
+    def _find(self, rows: list[tuple[str, ...]], xs: tuple[int, ...], pitch: int = 50) -> list[tuple[int, int]]:
+        """Columns and rows of the tables found where these entries stand; "" leaves a place empty."""
+        image, lines = np.full((1200, 1000), 255, np.uint8), []
+        for n, row in enumerate(rows):
+            lines += [_write(image, text, x, 300 + pitch * n) for text, x in zip(row, xs) if text]
+        return [(len(g.columns), len(g.rows)) for g in find_tables(image < 128, lines, [], [], SIZE)]
+
+    def test_a_table_may_hold_words(self):
+        rows = [("Crawfurd", "Javanen", "1549"), ("Keppel", "Dayaken", "1574"), ("Wilkes", "Tahitier", "1803"),
+                ("Marchand", "Maduresen", "1786"), ("Batare", "Buginesen", "1800")]
+        self.assertEqual(self._find(rows, (100, 400, 760)), [(3, 5)])
+        # the words follow each other as in a text
+        self.assertEqual(self._find([("Crawfurd", b, c) for _, b, c in rows], (100, 248, 760)), [])
+        self.assertEqual(self._find([(a, b, "Mm.") for a, b, _ in rows], (100, 400, 760)), [])  # nothing but words
+        # a unit close behind its number belongs to it
+        self.assertEqual(self._find([(*row, "Mm.") for row in rows], (100, 400, 700, 790)), [(3, 5)])
+
+    def test_a_long_first_entry_does_not_cut_a_table(self):
+        rows = [("Wasser", "11.2", "12.3"), ("Fett", "21.2", "22.3"), ("Stoffe ohne", "", ""),
+                ("Stickstoff", "31.2", "32.3"), ("Salze", "41.2", "42.3"), ("Summe", "51.2", "52.3")]
+        self.assertEqual(self._find(rows, (100, 480, 760), 56), [(3, 6)])
+
+    def test_contents_are_none(self):
+        rows = [(f"{n + 1}.", text, f"{17 + 3 * n}") for n, text in enumerate(
+            ("Sonnenlicht", "Wasser und Luft", "Niederschlag", "Der Boden", "Verbreitung"))]
+        self.assertEqual(self._find(rows, (100, 190, 800)), [])
+        self.assertEqual(self._find([(f"{n + 1}{n}7", *r[1:]) for n, r in enumerate(rows)], (100, 230, 800)), [(3, 5)])
+
+    def test_the_numbers_of_a_contents_items_are_no_figures(self):
+        image = np.full((1200, 1000), 255, np.uint8)
+        rows = [[_write(image, f"{n + 1}.", 100, 300 + 50 * n), _write(image, name, 150, 300 + 50 * n),
+                 _write(image, str(107 + n), 800, 300 + 50 * n)]
+                for n, name in enumerate(("Hereford", "Devonrace", "Sussexrace", "Shorthorn"))]
+        self.assertEqual(_number_rows([ln for row in rows for ln in row], SIZE), [])
+
+    def test_notes_whose_words_stand_under_each_other_are_none(self):
+        rows = [("Kaufbuch", "21", "1777", "176"), ("Kaufbuch", "22", "1787", "161"), ("Kaufbuch", "23", "1793", "288"),
+                ("Kaufbuch", "24", "1798", "290")]
+        self.assertEqual(self._find(rows, (100, 262, 318, 412)), [])
+        self.assertEqual(self._find(rows, (100, 262, 418, 612)), [(4, 4)])
+
+    def test_titles_with_dates_and_prices_are_none(self):
+        rows = [("Rom 16 71 1858", "2.8", "3.4"), ("Rom 8 476 1865", "7.5", "4.4"), ("Rom 3 738 1863", "4.1", "4.5"),
+                ("Rom 2 209 1895", "6.5", "1.5")]
+        self.assertEqual(self._find(rows, (100, 560, 800)), [])
+        self.assertEqual(self._find([("Rom ohne Zahlen", *r[1:]) for r in rows], (100, 560, 800)), [(3, 4)])
+
+    def test_the_dots_of_leaders_are_no_columns(self):
+        image, lines = np.full((1200, 1000), 255, np.uint8), []
+        for n in range(5):
+            lines += [_write(image, f"178{n}", 100, 300 + 50 * n), _write(image, f"{n + 1}2", 850, 300 + 50 * n)]
+            for x in range(300, 800, 60):
+                cv2.circle(image, (x, 296 + 50 * n), 6, 0, -1)
+        self.assertEqual(find_tables(image < 128, lines, [], [], SIZE), [])
+
+    def test_a_table_of_words_has_a_column_of_figures(self):
+        columns = [(0, 100), (100, 200), (200, 300)]
+        for last, found in (("1549", True), ("Mm.", False)):
+            run = [[Line("l", Box(0, 0, 9, 9), [Word(t, Box(x, 100 + 50 * n, 60, 24), 0.9) for t, x in (
+                ("Keppel", 10), ("Dayaken", 110), (last, 210))])] for n in range(3)]
+            self.assertEqual(_are_figures(run, columns), (False, found))
+
+    def test_columns_that_words_run_through_are_one(self):
+        lines = [Line(f"l{n}", Box(0, 0, 9, 9), [Word("Abteil", Box(60, 100 + 50 * n, 80, 24), 0.9)]) for n in range(2)]
+        columns = [(0, 40), (40, 100), (100, 300)]
+        self.assertEqual(_without_crossed(columns, lines, SIZE), [(0, 40), (40, 300)])
+        self.assertEqual(_without_crossed(columns, lines[:1], SIZE), columns)  # one entry may be long
+
+    def test_a_few_words_beside_a_column_belong_to_it(self):
+        def pieces(x: int) -> np.ndarray:
+            full = [(at, 100 + 50 * n, 40, 24, 500) for n in range(5) for at in (10, 380)]
+            return np.array(full + [(x, 100, 40, 24, 500)])
+
+        columns = [(0, 60), (60, 350), (350, 500)]
+        self.assertEqual(_without_sparse(columns, pieces(60), SIZE), [(0, 350), (350, 500)])
+        self.assertEqual(_without_sparse(columns, pieces(320), SIZE), [(0, 60), (60, 500)])
+        self.assertEqual(_without_sparse(columns, pieces(200), SIZE), columns)  # a remark of its own
+
+    def test_a_head_with_a_speck_read_as_a_number_is_no_row(self):
+        image = np.full((1200, 1000), 255, np.uint8)
+        head = [_write(image, t, x, 300) for t, x in (("Pabst", 100), ("Hartmann", 350), ("9", 560), ("Dollond", 700))]
+        rows = [[_write(image, t, x, 350 + 50 * n) for t, x in (("Prima", 100), ("8.5", 400), ("9.5", 700))]
+                for n in range(4)]
+        run, = _number_rows(head + [ln for row in rows for ln in row], SIZE)
+        self.assertEqual(run, rows)
+
+    def test_ditto_marks_stand_where_they_like(self):
+        columns, rows = [(0, 100), (100, 300), (300, 400)], [(100 + 50 * n, 124 + 50 * n) for n in range(7)]
+        pieces = [(x, y, 60, 24, 500) for y, _ in rows for x in (10, 310)]
+        words = [(110, y, 60 + 20 * n, 24, 500) for n, (y, _) in enumerate(rows[:3])]
+        dittos = [(150 + 25 * n, y + 14, 12, 8, 60) for n, (y, _) in enumerate(rows[3:])]
+        self.assertTrue(_are_aligned(np.array(pieces + words + dittos), columns, rows, SIZE))
+        self.assertFalse(_are_aligned(np.array(pieces + words + [(x, y - 14, w, 24, 60) for x, y, w, _, _ in dittos]),
+                                      columns, rows, SIZE))
+
+    def test_a_table_stays_in_its_column_of_the_page(self):
+        image, lines = np.full((1600, 1700), 255, np.uint8), []
+        for n in range(26):
+            lines.append(_write(image, "the text runs on beside it here", 60, 100 + 50 * n))
+            if not 8 <= n < 14:
+                lines.append(_write(image, "the text of the other column too", 900, 100 + 50 * n))
+        for r in range(6):
+            lines += [_write(image, text, x, 500 + 50 * r) for text, x in (
+                (LABELS[r % 5], 900), (_number(r, 1), 1150), (_number(r, 2), 1300), (_number(r, 3), 1450))]
+        grid, = find_tables(image < 128, lines, [], [], SIZE)
+        self.assertEqual((len(grid.columns), len(grid.rows)), (4, 6))
+        self.assertGreater(grid.box.x, 800)
+
+    def test_a_pages_frame_is_no_part_of_a_table(self):
+        image, lines = _draw(True)
+        sides = [Box(20, 40, 4, 1130), Box(970, 40, 4, 1130)]
+        inner = [Box(x, 300, 3, 320) for x in XS[1:-1]]
+        self.assertEqual(_without_frame(sides + inner, lines), inner)
+        self.assertEqual(_without_frame([replace(s, h=300) for s in sides], lines), [replace(s, h=300) for s in sides])
+        for b in sides:
+            image[b.y:b.bottom, b.x:b.right] = 0
+        grids = find_tables(image < 128, lines, [r.box for r in _rules(image, lines)], [], SIZE)
+        self.assertEqual([(g.ruled, len(g.columns), len(g.rows)) for g in grids], [(True, 4, 5)])
+
+    def test_the_stems_of_letters_are_no_rules(self):
+        lines = [Line(f"l{n}", Box(100, 100 + 40 * n, 90, 40), [Word("Maji", Box(100, 100 + 40 * n, 90, 40), 0.9)])
+                 for n in range(3)]
+        stem, rule, level = Box(150, 100, 3, 120), Box(200, 100, 3, 120), Box(100, 110, 90, 3)
+        self.assertEqual(without_letters([stem, rule, level], lines), [rule, level])
+
+    def test_two_tables_under_one_rule(self):
+        image = np.full((1000, 1400), 255, np.uint8)
+        lines = []
+        for x in (100, 700):
+            for n in range(12):
+                foot = 200 + 50 * n
+                lines += [_write(image, str(n + 1), x + 20, foot), _write(image, "vi", x + 120, foot)]
+                lines += [_write(image, "Leonis Papae", x + 230, foot)] * (n % 3 == 0)
+            for at in (100, 200):
+                image[150:800, x + at:x + at + 3] = 0
+        image[146:150, 100:1300] = image[800:804, 100:1300] = 0
+        image[150:800, 690:700] = 0
+        grids = find_tables(image < 128, lines, [r.box for r in _rules(image, lines)], [], SIZE)
+        self.assertEqual([(g.ruled, len(g.rows)) for g in grids], [(True, 12)] * 2)
+        self.assertLessEqual(grids[0].box.right, grids[1].box.x)
+
+    def test_frames_and_drawings_are_none(self):
+        image, lines = _draw(ruled=True)
+        rules = [r.box for r in _rules(image, lines)]
+        chart = image.copy()
+        cv2.ellipse(chart, (470, 480), (55, 100), 0, 0, 360, 0, 3)
+        self.assertEqual(find_tables(chart < 128, lines, rules, [], SIZE), [])
+        frame = image.copy()
+        frame[300:620, 372:375] = 0  # a second line close beside one of the table's, and print between the two
+        frame[400:425, 383:391] = frame[500:525, 383:391] = 0
+        self.assertFalse(any(g.ruled for g in find_tables(frame < 128, lines, rules, [], SIZE)))
 
     def test_a_picture_of_a_table_is_none(self):
         image, lines = _draw(ruled=True)
