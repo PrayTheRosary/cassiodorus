@@ -11,7 +11,7 @@ Each pass:
    holding two shapes, merge clusters whose prototypes converged, re-cut glyphs that are touching or
    broken, and set aside outliers (blots, damage) so they do not blur a prototype;
 4. build one OpenType font per style from its clusters (merged shapes, traced outlines, metrics); only after
-   the last pass while no part reads the fonts of the pass before (TypographyParts.fonts_each_pass);
+   the last pass while no part reads the fonts of the pass before (FontLoopParts.fonts_each_pass);
 5. re-set every line in the rebuilt fonts and compare it with the scan;
 6. correct glyphs whose image disagrees with their label (e.g. a cluster member that matches 'e' better).
 
@@ -132,7 +132,7 @@ class Placement:
 
 
 @dataclass
-class TypographyParts:
+class FontLoopParts:
     labeler: BoundaryLabeler
     glyphs: GlyphClusterer
     fonts: FontBuilder
@@ -178,7 +178,7 @@ def _text_lines(book: Book) -> list[tuple[Page, Line]]:
             if region.type in TEXT_REGIONS and region.fallback_image is None for line in region.lines]
 
 
-def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_iterations: int,
+def run_font_loop(book: Book, workspace: Workspace, parts: FontLoopParts, max_iterations: int,
                   min_gain: float, policy: LabelPolicy,
                   reread: Callable[[list[WordRef]], int] | None = None) -> LoopReport:
     """Run the passes described above. `reread` reads the given words again and returns how many changed."""
@@ -190,7 +190,7 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
         for style, font in zip(styles, fonts):
             style.font_id = font.id
         book.styles, book.fonts = styles, fonts
-        log.info("typography pass %d: %d fonts built (%.1f s)", iteration, len(fonts), time.monotonic() - began)
+        log.info("font loop pass %d: %d fonts built (%.1f s)", iteration, len(fonts), time.monotonic() - began)
         return fonts
 
     lines = _text_lines(book)
@@ -200,7 +200,7 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
     previous: float | None = None
     fonts: list[Font] = []
     matches: list[LineMatch] = []
-    log.info("typography: %d lines on %d pages, at most %d passes", len(lines),
+    log.info("font loop: %d lines on %d pages, at most %d passes", len(lines),
              len({page.index for page, _ in lines}), max_iterations)
     start = time.monotonic()
     for iteration in range(1, max_iterations + 1):
@@ -213,25 +213,25 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
             return f"{now - last:.1f} s"
 
         labels = parts.labeler.assign(book, fonts, policy, workspace)
-        log.info("typography pass %d: %d styles (%s); %d words restyled, %d rescripted (%s)", iteration,
+        log.info("font loop pass %d: %d styles (%s); %d words restyled, %d rescripted (%s)", iteration,
                  len(labels.styles), ", ".join(s.id for s in labels.styles), labels.restyled,
                  len(labels.rescripted), took())
         reread_changed = reread(labels.rescripted) if reread and labels.rescripted else 0
         if labels.rescripted:
-            log.info("typography pass %d: %d words read again, %d changed (%s)", iteration,
+            log.info("font loop pass %d: %d words read again, %d changed (%s)", iteration,
                      len(labels.rescripted), reread_changed, took())
         clusters = parts.glyphs.refine(book, fonts, matches, iteration, workspace)
-        log.info("typography pass %d: %d clusters, %d cuts moved (%s)", iteration, clusters.clusters,
+        log.info("font loop pass %d: %d clusters, %d cuts moved (%s)", iteration, clusters.clusters,
                  clusters.moved, took())
         if parts.fonts_each_pass:
             fonts = build(labels.styles, iteration)
             took()
         matches = [parts.comparer.compare(page, line, fonts, workspace) for page, line in lines]
         mean = sum(m.score for m in matches) / len(matches)
-        log.info("typography pass %d: %d lines compared, mean match %.4f (%s)", iteration, len(matches), mean,
+        log.info("font loop pass %d: %d lines compared, mean match %.4f (%s)", iteration, len(matches), mean,
                  took())
         corrections = parts.corrector.correct(book, matches, workspace)
-        log.info("typography pass %d: %d letters corrected (%s); pass took %.1f s", iteration, corrections,
+        log.info("font loop pass %d: %d letters corrected (%s); pass took %.1f s", iteration, corrections,
                  took(), time.monotonic() - began)
         stats = PassStats(iteration, len(labels.styles), labels.restyled, len(labels.rescripted), reread_changed,
                           clusters, mean, corrections)
@@ -253,6 +253,6 @@ def run_font_loop(book: Book, workspace: Workspace, parts: TypographyParts, max_
         report.words_changed = parts.words.check(book, fonts, workspace)
     if parts.places is not None:
         report.placement = parts.places(book, fonts, workspace)
-    log.info("typography: stopped after %d passes, %.1f s (%s)", len(report.passes), time.monotonic() - start,
+    log.info("font loop: stopped after %d passes, %.1f s (%s)", len(report.passes), time.monotonic() - start,
              report.stopped_because)
     return report

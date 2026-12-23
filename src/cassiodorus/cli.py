@@ -235,7 +235,7 @@ def _parser() -> argparse.ArgumentParser:
     conf = add("confusions", help="learn which letters are read for which others from a bench run of train books "
                                   "(the word check's table)")
     conf.add_argument("run", help="the run's name, scored with bench --split train")
-    conf.add_argument("--out", default="src/cassiodorus/stages/typography/confusions.py")
+    conf.add_argument("--out", default="src/cassiodorus/stages/font_loop/confusions.py")
     conf.add_argument("--runs", default="runs/bench")
     conf.add_argument("--corpus", default="corpus")
     conf.set_defaults(func=_cmd_confusions)

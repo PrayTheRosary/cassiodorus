@@ -18,7 +18,7 @@ import hashlib
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[2]  # src/cassiodorus
-STAGE_PACKAGES = ("ingest", "preprocess", "layout", "recognize", "typography", "structure", "assets", "emit")
+STAGE_PACKAGES = ("ingest", "preprocess", "layout", "first_read", "font_loop", "structure", "assets", "emit")
 # modules that run stages, or whose values are in the key already, and change no stage's result
 HARNESS = ("", "tools", "pipeline", "shared.core.run", "shared.core.fingerprint", "shared.core.identity",
            "shared.core.config", "shared.core.netguard", "shared.core.memguard")
@@ -34,13 +34,13 @@ GROUP = {**{p: "shared" for p in SHARED}, **{p: "stages" for p in STAGE_PACKAGES
 
 
 def package_dir(package: str) -> Path:
-    """The folder of a package named by its own name ("typography" -> src/cassiodorus/stages/typography)."""
+    """The folder of a package named by its own name ("font_loop" -> src/cassiodorus/stages/font_loop)."""
     return PACKAGE / GROUP[package] / package
 
 
 def _owner(parts: list[str]) -> str:
-    """The package or top-level module a module path inside cassiodorus belongs to: "typography" for
-    stages.typography.fonts, "tools" for tools, "__init__" for the package root."""
+    """The package or top-level module a module path inside cassiodorus belongs to: "font_loop" for
+    stages.font_loop.fonts, "tools" for tools, "__init__" for the package root."""
     if parts and parts[0] in ("shared", "stages", "offline"):
         return parts[1] if len(parts) > 1 else "__init__"
     return parts[0] if parts else "__init__"

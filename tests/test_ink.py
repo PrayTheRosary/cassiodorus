@@ -16,8 +16,8 @@ from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Initial, Line, Pag
                                       Table, Word, book_from_dict, book_to_dict)
 from cassiodorus.shared.model.claims import crowded, page_pieces, text_words
 from cassiodorus.stages.emit.inkcheck import check_ink
-from cassiodorus.stages.recognize.leftovers import claim_leftovers, leftover_flags
-from cassiodorus.stages.recognize.router import Router
+from cassiodorus.stages.first_read.leftovers import claim_leftovers, leftover_flags
+from cassiodorus.stages.first_read.router import Router
 
 W, H, ROW = 1000, 1000, 60  # the page, and the distance between its lines, in pixels
 

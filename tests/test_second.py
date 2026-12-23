@@ -18,8 +18,8 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines import fete
 from cassiodorus.shared.engines.worker import JsonWorker
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.recognize.loose import LooseInk
-from cassiodorus.stages.recognize.second import read_again, second_reading, within_entry, without_neighbours
+from cassiodorus.stages.first_read.loose import LooseInk
+from cassiodorus.stages.first_read.second import read_again, second_reading, within_entry, without_neighbours
 
 ECHO = """import json, sys
 print(json.dumps({"ready": True}), flush=True)

@@ -1,4 +1,4 @@
-"""Page-for-page LuaLaTeX: every scanned page becomes one PDF page of the same size.
+"""Page-for-page LuaLaTeX: every scanned page becomes one PDF page, of the book's usual size (margins.py).
 
 Text is set as LaTeX sets it: each column of lines is a box at its measured place, with the book's type size, leading
 and line breaks, and plain text in the rebuilt fonts (blocks.py, words.py, faces.py). Tables are LaTeX tables of the
@@ -16,6 +16,7 @@ from cassiodorus.shared.model import TEXT_REGIONS, Book, Glyph, Line, Page, Regi
 from cassiodorus.shared.text.scripts import POLYGLOSSIA
 from .blocks import MACROS, line_text, nominal_size, text_blocks, type_sizes
 from .faces import Faces
+from .margins import Sheet
 from .runs import style_runs
 from .tabular import PREAMBLE, table_tex
 from .words import (LANGUAGE_OPTIONS, PLACEHOLDER_FONT, FontCommands, bp, fallback_fonts, inked, language_options,
@@ -76,14 +77,16 @@ def _rule(page: Page, rule: Rule) -> str:
     return f"\\put(0,0){{{inked(rule.ink, line)}}}"
 
 
-def _page(page: Page, sizes: dict[tuple[int, str], float], font_cmds: FontCommands, styles: dict[str, TextStyle],
-          root: Path) -> list[str]:
-    w, h = bp(page.width, page.dpi), bp(page.height, page.dpi)
+def _page(page: Page, sheet: Sheet, sizes: dict[tuple[int, str], float], font_cmds: FontCommands,
+          styles: dict[str, TextStyle], root: Path) -> list[str]:
+    h = bp(page.height, page.dpi)
+    # the picture's lower left corner, in the page's own coordinates: all that is on the page moves with it
+    left, foot = 0.0 - sheet.right, h + sheet.down - sheet.height
     out = [f"% page {page.index + 1}" + (f" (printed {page.label})" if page.label else ""),
-           f"\\pagewidth={w:.2f}bp \\pageheight={h:.2f}bp",
+           f"\\pagewidth={sheet.width:.2f}bp \\pageheight={sheet.height:.2f}bp",
            # a box of no height holds the page's picture: TeX's page builder never sees it overflow, so
            # one scanned page is exactly one output page
-           f"\\vbox to 0pt{{\\hbox{{\\begin{{picture}}({w:.2f},{h:.2f})(0,0)"]
+           f"\\vbox to 0pt{{\\hbox{{\\begin{{picture}}({sheet.width:.2f},{sheet.height:.2f})({left:.2f},{foot:.2f})"]
     tables = {r.id: _table(page, r, font_cmds, styles) for r in page.regions
               if r.table is not None and r.fallback_image is None}
     in_tables = {n for _, drawn in tables.values() for n in drawn}
@@ -119,9 +122,11 @@ def _page(page: Page, sizes: dict[tuple[int, str], float], font_cmds: FontComman
     return out
 
 
-def book_to_latex(book: Book, workspace_root: Path, fonts_dir: Path | None = None) -> str:
+def book_to_latex(book: Book, workspace_root: Path, fonts_dir: Path | None = None,
+                  sheets: dict[int, Sheet] | None = None) -> str:
     """One LuaLaTeX document, one output page per scanned page. The fonts as it uses them are written to `fonts_dir`,
-    a folder beside it; without one it uses the rebuilt fonts as they are."""
+    a folder beside it; without one it uses the rebuilt fonts as they are. `sheets` (margins.py) says how large each
+    page is, by its index, and how its print moves on it; without them pages are as they were scanned."""
     styles = {s.id: s for s in book.styles}
     font_cmds = FontCommands(book, workspace_root, Faces())
     sizes = type_sizes(book, font_cmds, styles)
@@ -131,9 +136,10 @@ def book_to_latex(book: Book, workspace_root: Path, fonts_dir: Path | None = Non
     font_cmds = FontCommands(book, workspace_root, faces)
     pages = []
     for page in book.pages:
+        sheet = (sheets or {}).get(page.index) or Sheet(bp(page.width, page.dpi), bp(page.height, page.dpi))
         # page size may change per page; text area follows it
-        pages.append(f"\\textwidth={bp(page.width, page.dpi):.2f}bp \\textheight={bp(page.height, page.dpi):.2f}bp")
-        pages.extend(_page(page, sizes, font_cmds, styles, workspace_root))
+        pages.append(f"\\textwidth={sheet.width:.2f}bp \\textheight={sheet.height:.2f}bp")
+        pages.extend(_page(page, sheet, sizes, font_cmds, styles, workspace_root))
     faces.write()
     default = POLYGLOSSIA.get(book.languages[0], "english") if book.languages else "english"
     others = sorted(languages(book) - {default})

@@ -1,4 +1,4 @@
-"""Measurements derived from a line's glyphs, shared by the stages that place text (typography, emit).
+"""Measurements derived from a line's glyphs, shared by the stages that place text (font_loop, emit).
 
 Coordinates are pixel edges: a box's bottom is the edge below its last row of ink."""
 

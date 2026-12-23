@@ -44,8 +44,8 @@ flowchart TD
   runp --> s0["0 stages.ingest.extract_pages"]:::stage
   runp --> s1["1 stages.preprocess.clean_pages"]:::stage
   runp --> s2["2 stages.layout.find_regions"]:::stage
-  runp --> s3["3 stages.recognize.read_text"]:::stage
-  runp --> s4["4 stages.typography.rebuild_fonts"]:::stage
+  runp --> s3["3 stages.first_read.read_text"]:::stage
+  runp --> s4["4 stages.font_loop.rebuild_fonts"]:::stage
   runp --> s5["5 stages.structure.mark_structure"]:::stage
   runp --> s6["6 stages.assets.crop_images"]:::stage
   runp --> s7["7 stages.emit.write_outputs"]:::stage
@@ -88,7 +88,7 @@ flowchart TD
   hocr --> tess[["tesseract (cached hOCR)"]]:::ext
 
   %% ---------- stage 3 ----------
-  s3 --> readers["stages.recognize.readers"] --> router["Router"]
+  s3 --> readers["stages.first_read.readers"] --> router["Router"]
   readers --> forbook
   s3 --> mappages
   s3 --> readpage["_read_page"] --> readregion["_read_region"]
@@ -120,9 +120,9 @@ flowchart TD
 
   %% ---------- stage 4 ----------
   s4 --> readers
-  s4 --> loop["stages.typography.loop.run_font_loop"]
+  s4 --> loop["stages.font_loop.loop.run_font_loop"]
   s4 --> inplace["_reread_in_place"] --> reread
-  s4 -.->|"typography"| gparts["glyphs.glyph_parts"]
+  s4 -.->|"font_loop"| gparts["glyphs.glyph_parts"]
   loop -.->|"labeler"| assign["SlantStyles.assign"]
   loop -.->|"glyphs"| refine["ShapeClusterer.refine"]
   loop -.->|"fonts"| build["TracedFonts.build"] --> buildfont["fonts.build_font"]
@@ -177,12 +177,12 @@ flowchart TD
 - **Shared hOCR.** Tesseract output is cached beside each image. The probe (stage 2), layout analysis
   (stage 2) and recognition (stage 3) all reach `TesseractConfig.hocr`, so a page is read once per model
   and psm.
-- **Kraken engine.** With `stages.recognize.engine=kraken`, the layout slot holds `KrakenLayout` (its `probe`
+- **Kraken engine.** With `stages.first_read.engine=kraken`, the layout slot holds `KrakenLayout` (its `probe`
   still calls `probe.probe_book`) and the recognizers are `KrakenRecognizer`. Otherwise the shape of
   the chart is the same.
-- **Settings that change the chart.** With `typography.fonts=0`, stage 4 has one style (`OneStyle`), placeholder fonts and
-  no word check; with the glyph corrector off too (`typography.glyphs=0`), it flags "typography skipped" and returns.
-  `recognize.tables=0`, `recognize.decoration=0` and `recognize.leftovers=0` leave out those steps of stage 3.
+- **Settings that change the chart.** With `font_loop.fonts=0`, stage 4 has one style (`OneStyle`), placeholder fonts and
+  no word check; with the glyph corrector off too (`font_loop.glyphs=0`), it flags "font loop skipped" and returns.
+  `first_read.tables=0`, `first_read.decoration=0` and `first_read.leftovers=0` leave out those steps of stage 3.
 - **Second reader.** `second_reader=kraken` puts `kraken.SecondReader` into the recognizers instead of fête, and
   `second_reader=none` leaves both out.
 - **Empty slots.** The script tagger and judge slots are empty.

@@ -284,7 +284,7 @@ def _picture_regions(page: Page, deco: Decoration, workspace: Workspace) -> list
         path = workspace.page_dir(page.index) / f"picture{n}.png"
         cv2.imwrite(str(path), cv2.merge([tone, tone, tone, alpha]))
         regions.append(Region(f"p{page.index:04d}-picture{n}", RegionType.FIGURE, b, fallback_image=workspace.rel(path),
-                              fallback_reason="picture", provenance=[Provenance("recognize", "opencv-decoration")]))
+                              fallback_reason="picture", provenance=[Provenance("first_read", "opencv-decoration")]))
     return regions
 
 
@@ -310,7 +310,7 @@ def ink_region(page: Page, mask: np.ndarray, workspace: Workspace, name: str, re
     shown = np.zeros(mask.shape, bool)
     shown[box.y:box.bottom, box.x:box.right] = alpha > 0
     return Region(f"p{page.index:04d}-{name}", RegionType.FIGURE, box, fallback_image=workspace.rel(path),
-                  fallback_reason=reason, provenance=[Provenance("recognize", f"opencv-{name}")]), shown
+                  fallback_reason=reason, provenance=[Provenance("first_read", f"opencv-{name}")]), shown
 
 
 def _without(mask: np.ndarray, rules: list[Rule], line_height: float) -> tuple[np.ndarray, np.ndarray]:

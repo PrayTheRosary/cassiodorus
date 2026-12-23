@@ -1,4 +1,4 @@
-"""Stage 4, typography: the font loop (styles, glyph clusters, letter corrections) until it settles.
+"""Stage 4, font loop: styles, glyph clusters and letter corrections, pass after pass until they settle.
 
 The loop refines its labels and clusters pass after pass on its own copy of the book; the stage's input
 is left as it was, and every run starts from fresh loop parts.
@@ -15,9 +15,9 @@ from dataclasses import asdict
 from cassiodorus.shared.core.run import MissingTool, RunEnv, stage, with_flags
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Flag, WordRef
-from cassiodorus.stages.recognize.boundaries import reread_words
-from cassiodorus.stages.recognize.router import Router
-from cassiodorus.stages.recognize.stage import readers
+from cassiodorus.stages.first_read.boundaries import reread_words
+from cassiodorus.stages.first_read.router import Router
+from cassiodorus.stages.first_read.stage import readers
 from .loop import LabelPolicy, Placement, run_font_loop
 
 WORST_PAGES = 10  # pages named in the report for their doubtful words
@@ -49,25 +49,25 @@ def _doubt_flags(placement: Placement) -> list[Flag]:
         return []
     pages = Counter(page for page, _, _ in placement.doubted).most_common(WORST_PAGES)
     return [Flag(-1, f"{len(placement.doubted)} of {placement.words} words hold a letter unlike the print it stands on "
-                     "(typography/loop.json, words_doubted): misread, or set in the wrong place; most are on pages "
+                     "(font_loop/loop.json, words_doubted): misread, or set in the wrong place; most are on pages "
                      + ", ".join(f"{page} ({n})" for page, n in pages))]
 
 
-@stage(4, "typography", "2", slots=("typography", "recognizers", "judge"),
-       reads=("typography", "tesseract", "recognize", "kraken"))
+@stage(4, "font_loop", "2", slots=("font_loop", "recognizers", "judge"),
+       reads=("font_loop", "tesseract", "first_read", "kraken"))
 def rebuild_fonts(book: Book, env: RunEnv) -> Book:
-    make_parts = env.tools.typography
+    make_parts = env.tools.font_loop
     if make_parts is None:
-        return with_flags(book, Flag(-1, "typography skipped: no font-loop parts chosen; original fonts not rebuilt"))
+        return with_flags(book, Flag(-1, "font loop skipped: no parts chosen for it; original fonts not rebuilt"))
     parts, work, loop_flags = make_parts(workers=env.workers), copy.deepcopy(book), []
     if missing := [program for program in parts.programs if shutil.which(program) is None]:
         raise MissingTool(f"stage 4 rebuilds the typefaces with {', '.join(missing)}, which is not installed "
-                          "(--set typography.fonts=0 --set typography.initials=0 does without)")
+                          "(--set font_loop.fonts=0 --set font_loop.initials=0 does without)")
     router = readers(work, env)
 
     def reread(refs: list[WordRef]) -> int:
         changed, notes = _reread_in_place(router, work, refs, env.workspace)
-        loop_flags.extend(Flag(-1, f"typography loop: {note}") for note in notes)
+        loop_flags.extend(Flag(-1, f"font loop: {note}") for note in notes)
         return changed
 
     profile = env.profile
@@ -77,7 +77,7 @@ def rebuild_fonts(book: Book, env: RunEnv) -> Book:
         placed = parts.initials(work, env.workspace)
         known = sum(len(page.initials) for page in work.pages)
         loop_flags.append(Flag(-1, f"initials: {placed} of {known} drop caps of known letter set in their own fonts"))
-    out = env.workspace.stage_dir(4, "typography") / "loop.json"
+    out = env.workspace.stage_dir(4, "font_loop") / "loop.json"
     out.write_text(json.dumps({"stopped_because": report.stopped_because,
                                "passes": [asdict(p) for p in report.passes],
                                "corrections": getattr(parts.corrector, "changes", []),

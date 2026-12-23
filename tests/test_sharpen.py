@@ -5,7 +5,7 @@ import unittest
 import cv2
 import numpy as np
 
-from cassiodorus.stages.typography.sharpen import blur_of, sharpen, usual_blur, usual_ink
+from cassiodorus.stages.font_loop.sharpen import blur_of, sharpen, usual_blur, usual_ink
 
 FINE = 8  # the letter is drawn this many times larger, then blurred and brought down like a scan
 

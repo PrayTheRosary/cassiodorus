@@ -116,7 +116,7 @@ def _baseline_row() -> float:
 
 
 def _line_xheights(book: Book) -> dict[int, float]:
-    """x-height in page pixels for every text line (by id()): that of its type (Line.x_height, typography/sizes.py) where
+    """x-height in page pixels for every text line (by id()): that of its type (Line.x_height, font_loop/sizes.py) where
     known, else its own median when it has enough x-height letters, else its region's, else its page's."""
     out: dict[int, float] = {}
     for page in book.pages:
@@ -557,7 +557,7 @@ def _average(book: Book, workspace: Workspace, prints: dict[str, list[_Print]],
         groups = (sum(p.group == 0 for p in ps), sum(p.group == 1 for p in ps))
         shapes[key] = _Shape(key, letter, counts[key], cuts[key], groups=groups, clip=clipped.get(key, False),
                              own=own)
-    log.info("typography: %d shapes sharpened by %.1f canvas pixels, solid ink %.2f", len(shapes), blur, ink)
+    log.info("font loop: %d shapes sharpened by %.1f canvas pixels, solid ink %.2f", len(shapes), blur, ink)
     return shapes
 
 

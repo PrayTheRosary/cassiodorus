@@ -2,7 +2,7 @@
 
 Tesseract reads notes as letters ("I E E"), and their stems and bars hide a printed rule between two columns, so that
 every line mixes both. Four or more thin level lines at even distances with notes on them are a staff: they are taken
-off the page that is read (tesseract.py), and stage 3 keeps them as an image (recognize/decorate.py). The lines of a
+off the page that is read (tesseract.py), and stage 3 keeps them as an image (first_read/decorate.py). The lines of a
 table lie farther apart and its print does not touch them; a frame has nothing between its lines.
 """
 

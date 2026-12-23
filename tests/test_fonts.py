@@ -1,4 +1,4 @@
-"""The font builder's tracing and font writing (typography/fonts.py), on drawn shapes."""
+"""The font builder's tracing and font writing (font_loop/fonts.py), on drawn shapes."""
 
 import shutil
 import tempfile
@@ -15,12 +15,12 @@ from fontTools.ttLib import TTFont
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Baseline, Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
                                       Word, ink_baseline)
-from cassiodorus.stages.typography import fontfile, fonts, shapes
+from cassiodorus.stages.font_loop import fontfile, fonts, shapes
 from cassiodorus.stages.emit import words
-from cassiodorus.stages.typography.fontfile import _Spacing, _write_font
-from cassiodorus.stages.typography.outlines import _glyph_bitmap, _parse_svg_paths, _trace
-from cassiodorus.stages.typography.setting import _advance, set_origins
-from cassiodorus.stages.typography.shapes import (CANVAS_XH, UPM, XHEIGHT_EM, _baseline_row, _canvas_size, _Print,
+from cassiodorus.stages.font_loop.fontfile import _Spacing, _write_font
+from cassiodorus.stages.font_loop.outlines import _glyph_bitmap, _parse_svg_paths, _trace
+from cassiodorus.stages.font_loop.setting import _advance, set_origins
+from cassiodorus.stages.font_loop.shapes import (CANVAS_XH, UPM, XHEIGHT_EM, _baseline_row, _canvas_size, _Print,
                                                   _Shape)
 
 

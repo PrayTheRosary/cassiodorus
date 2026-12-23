@@ -6,7 +6,7 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
 
 - Code is grouped as `shared/`, `stages/` and `offline/` (see pipeline.md). `cli.py`, `pipeline.py`
   and `tools.py` stay at the top level.
-- **Font builder** (on by default since 2026-12-22, `--set typography.fonts=0` turns it off). Stage 4 rebuilds the
+- **Font builder** (on by default since 2026-12-22, `--set font_loop.fonts=0` turns it off). Stage 4 rebuilds the
   book's typefaces. Line ink IoU between our render and the scan (dev):
 
   | Book | IoU |
@@ -18,12 +18,12 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   | Le Cid | 0.861 |
   | Colón | 0.855 |
 
-  The large gain came from re-cutting glyph boundaries in pass 1 (`stages/typography/glyphs.py`,
+  The large gain came from re-cutting glyph boundaries in pass 1 (`stages/font_loop/glyphs.py`,
   `FIRST_RECUTS`).
 - **Glyph corrector**: on by default since 2026-12-19 (`--set glyphs=0` turns it off). Dev core CER
   4.421% → 4.404%.
 - **Word check** (2026-12-22): once the fonts are built, doubtful words are set in them and held against the scan
-  (`stages/typography/wordcheck.py`; `--set typography.check=0` turns it off). Dev 3.473% → 3.441%, the new books 5.867% →
+  (`stages/font_loop/wordcheck.py`; `--set font_loop.check=0` turns it off). Dev 3.473% → 3.441%, the new books 5.867% →
   5.838%, 2,381 words changed on the Missale. It runs whenever fonts are built. Next for it:
   a second round over the changed words ("hoec" → "hoe" → "hoc"), readings with two errors, more lost apostrophes, and
   whether fonts rebuilt from the corrected text are worth another pass.
@@ -38,14 +38,14 @@ Handover, 2026-12-22. Read this before picking up work; [pipeline.md](pipeline.m
   one; their `results.jsonl` still say so.
 - **Before the second reading** (run `lo-dev`): dev core without Pataky, everything else on: 0.941% (12,806 errors);
   the run before the fonts, the word check and the ink check, `cap2-dev`: 0.971%.
-- **Second reading** (2026-12-22, `recognize/second.py`; `--set second_reader=none` turns it off): fête reads every line
+- **Second reading** (2026-12-22, `first_read/second.py`; `--set second_reader=none` turns it off): fête reads every line
   again. Dev core without Pataky 0.941% → 0.682% (12,806 → 9,275 errors, runs `lo-dev`, `fete-dev`; a fix since then
   takes 190 more away: page numbers beside a table of contents were read twice). The 18 books it was not tuned on:
   5.478% → 4.842% (25,147 → 22,227, runs `one-var`, `fete-var`); two of them got worse, a Czech one by 7 errors and the
   Sicilian dictionary (Traina) by 394: fête drops some of its accents and misreads the sign ‖ between its senses. On 40
   pages of the Missale 999 of 3,825 lines changed, and ǽ is read for the first time. Open: ℣ and ℟ are read as V. and
   W. by both readers; Vietnamese is left to Tesseract; Greek and Cyrillic have not been tried.
-  Since then fête also reads the blocks that Tesseract was too unsure of (`recognize/alone.py`), such as page numbers and
+  Since then fête also reads the blocks that Tesseract was too unsure of (`first_read/alone.py`), such as page numbers and
   short headings, which stayed pictures: dev core with Pataky 0.668% → 0.657% (runs `tab2-dev`, `cols-dev`; 182 errors
   fewer on 12 pages, 27 more on 7, most of these for print that is read right but is not in the gold's text). Two
   mistakes found on the way: words of the line beside were not recognized as such when they had accents, and the first
@@ -106,8 +106,8 @@ nothing beside it; `runs/missale-final`):
 |---|---|---|
 | 0 and 1, ingest and preprocess | 58 s | 1.1 GB |
 | 2, layout | 589 s | 2.5 GB |
-| 3, recognize | 222 s | 3.0 GB |
-| 4, typography (1,923 s the night before, 1,285 s beside a benchmark) | 733 s | 9.6 GB |
+| 3, first_read | 222 s | 3.0 GB |
+| 4, font_loop (1,923 s the night before, 1,285 s beside a benchmark) | 733 s | 9.6 GB |
 | 5 to 7, structure, assets, emit | 239 s | 7.1 GB |
 | `lualatex book.tex` | 339 s | 1.0 GB |
 
@@ -255,13 +255,13 @@ In this order, each step of use without the next:
    the page's height long, within 2% of its width of an edge, and wholly to one side of all lines of text. That is 320 of
    1,128 long pieces, and none of the one printed frame near an edge (Eesti); 24 pieces looked at, one a book, were all
    the scan's. At 3% it takes a piece of that frame. The new books were looked at for this, so they do not confirm it.
-2. **Rules as lines**: done on 2026-12-22 (`recognize/rules.py`): a page lists its rules (ends, thickness, ink). LaTeX
+2. **Rules as lines**: done on 2026-12-22 (`first_read/rules.py`): a page lists its rules (ends, thickness, ink). LaTeX
    draws them (`\Line` of pict2e, which takes any slope), ALTO names them `GraphicalElement`. The text of six books rich
    in rules did not change (138 pages, 3,440 errors before and after). Rules shorter than 12% of the page, such as the
    pieces of a table's upright rules between two rows, are found with the table they belong to.
 3. **Dividers guide the reading**: done on 2026-12-22. Stage 5 joins nothing across an upright rule. Outside tables only
    one line of the dev books ran across one.
-4. **Tables**: done on 2026-12-22 (`recognize/grid.py`, `recognize/tables.py`, `emit/tabular.py`; pipeline.md, stages 3
+4. **Tables**: done on 2026-12-22 (`first_read/grid.py`, `first_read/tables.py`, `emit/tabular.py`; pipeline.md, stages 3
    and 7). On 937 dev pages 14 tables are found, all of them tables. In ten copied by hand every number is right; whole
    and in their row are 95% of the entries, without tables 88%. LaTeX sets them as `tabular` of the measured sizes. Open:
    - μ is read as "u", and now and then a brace as a letter; headings standing clear above a table without rules stay

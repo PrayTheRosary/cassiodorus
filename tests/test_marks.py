@@ -9,7 +9,7 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Baseline, Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, TextStyle,
                                       Word)
-from cassiodorus.stages.typography.marks import MarkReader
+from cassiodorus.stages.font_loop.marks import MarkReader
 
 XH, PER_LINE = 20, 20  # pixels per x-height; letters in a line
 

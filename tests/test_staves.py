@@ -12,7 +12,7 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.staves import find_staves, without_staves
 from cassiodorus.shared.model import Page, PageImages, RegionType
-from cassiodorus.stages.recognize.decorate import decorate_page
+from cassiodorus.stages.first_read.decorate import decorate_page
 
 HEIGHT, WIDTH, STEP = 2600, 1800, 24
 

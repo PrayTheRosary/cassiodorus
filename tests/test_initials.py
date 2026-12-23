@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.recognize.initials import (Cap, cap_letter, cap_picture, design_letter, designs, fold,
+from cassiodorus.stages.first_read.initials import (Cap, cap_letter, cap_picture, design_letter, designs, fold,
                                                    letter_caps)
 
 COUNTS = Counter({"quos": 150, "suos": 100, "tuos": 90, "fratres": 110, "deus": 300, "meus": 40, "in": 200,

@@ -134,13 +134,13 @@ def build_initials(book: Book, workspace: Workspace, workers: int = 1) -> int:
     for n, face in enumerate(_faces(_designs(book))):
         # the size at which the font's letters stand as tall as the prints: an em holds 1 / XHEIGHT_EM x-heights
         style = TextStyle(f"{STYLE}{n}", f"{STYLE}{n}", face.height * 72 / CAP_HEIGHT / XHEIGHT_EM)
-        path = workspace.stage_dir(4, "typography") / "fonts" / f"{style.id}.otf"
+        path = workspace.stage_dir(4, "font_loop") / "fonts" / f"{style.id}.otf"
         placed = _build(book, face, style, path, workspace, workers)
         if placed:
             book.styles.append(style)
             book.fonts.append(Font(style.font_id, "Cassiodorus", style.id, path=workspace.rel(path),
                                    glyph_count=len(face.designs)))
         done += placed
-        log.info("typography: initials %.2f in tall, %s: %d of %d prints set", face.height,
+        log.info("font loop: initials %.2f in tall, %s: %d of %d prints set", face.height,
                  "".join(sorted(face.designs)), placed, sum(len(d.prints) for d in face.designs.values()))
     return done

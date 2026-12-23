@@ -16,9 +16,9 @@ from cassiodorus.stages.assets.inks import find_inks
 from cassiodorus.stages.emit.alto import NS, page_to_alto
 from cassiodorus.stages.emit.inkcheck import check_ink
 from cassiodorus.stages.emit.latex_page import book_to_latex
-from cassiodorus.stages.recognize.decorate import _without
-from cassiodorus.stages.recognize.ornaments import find_strokes
-from cassiodorus.stages.recognize.rules import printed_rules
+from cassiodorus.stages.first_read.decorate import _without
+from cassiodorus.stages.first_read.ornaments import find_strokes
+from cassiodorus.stages.first_read.rules import printed_rules
 
 LH = 40
 TEXT = [Box(150, 200 + 50 * n, 600, 40) for n in range(12)]

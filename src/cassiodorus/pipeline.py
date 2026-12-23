@@ -19,10 +19,10 @@ from cassiodorus.stages.emit.stage import write_outputs
 from cassiodorus.stages.ingest.stage import extract_pages
 from cassiodorus.stages.layout.stage import find_regions
 from cassiodorus.stages.preprocess.stage import clean_pages
-from cassiodorus.stages.recognize.stage import read_text
+from cassiodorus.stages.first_read.stage import read_text
 from cassiodorus.stages.structure.stage import mark_structure
 from cassiodorus.tools import Toolkit
-from cassiodorus.stages.typography.stage import rebuild_fonts
+from cassiodorus.stages.font_loop.stage import rebuild_fonts
 
 log = logging.getLogger(__name__)
 

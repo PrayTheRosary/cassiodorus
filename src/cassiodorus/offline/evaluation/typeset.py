@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Page
-from cassiodorus.stages.typography.shapes import _darkness
+from cassiodorus.stages.font_loop.shapes import _darkness
 
 MIN_CHARS = 2  # letters of a word that is scored
 REACH = 12.0, 6.0  # points sideways, and up and down, within which a word is looked for

@@ -37,7 +37,7 @@ from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFont
 
 from cassiodorus.shared.model import Book, Box, Page, load_book
-from cassiodorus.stages.typography.shapes import XHEIGHT_EM, XHEIGHT_LETTERS, _darkness, _line_xheights
+from cassiodorus.stages.font_loop.shapes import XHEIGHT_EM, XHEIGHT_LETTERS, _darkness, _line_xheights
 
 XH = 150  # pixels per x-height
 LEFT, RIGHT, ABOVE, BELOW = 1.0, 3.2, 2.6, 1.3  # the canvas around a glyph's origin, in x-heights
@@ -348,7 +348,7 @@ def _sample(work: Path, book: Book, style: str, ours: Face) -> dict[str, list[np
 
 
 def _load(work: Path) -> Book:
-    return load_book(work / "stages/04-typography/book.json")
+    return load_book(work / "stages/04-font_loop/book.json")
 
 
 def _printed(prints: dict[str, list[np.ndarray]], ours: Face, reference: Face, shared: str) -> list[PrintedLetter]:
