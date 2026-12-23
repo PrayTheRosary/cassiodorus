@@ -107,7 +107,7 @@ class FakeCropper:
     name = "fake-cropper"
 
     def crop(self, page: Page, box_xywh: tuple[int, int, int, int], destination: Path, workspace: Workspace,
-             print_only: bool = False) -> Path:
+             print_only: bool = False, ink_only: bool = False) -> Path:
         shutil.copyfile(workspace.to_absolute(page.images.master), destination)
         return destination
 

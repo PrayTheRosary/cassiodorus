@@ -79,9 +79,9 @@ Handover, 2026-12-23. Read this before picking up work; [pipeline.md](pipeline.m
     The dev books read as before (core 0.646%, run `caps2-dev`). How the finished Missale looks with it is not yet measured.
     A title spaced so wide that the cut between the columns fell between two letters is read whole ("ORDO MISSÆ." was
     "ORDO" and "MINN"; 12 pages).
-    Handwritten leaves are one picture each (790–803 but 793), no longer a patchwork of crops and guessed words; 28 drop
-    caps that hung on their second line or on none have their first; a capital lost beside its cap is restored ("Udica").
-  - Left: the handwritten index (804) and 793 are still read in part.
+    Handwritten leaves (790–804) are one picture each, ink on white paper, no longer a patchwork of crops and guessed
+    words; 28 drop caps that hung on their second line or on none have their first; a capital lost beside its cap is
+    restored ("Udica"); short words of ornate titles ("IN", "SS.") are text and no longer an ornament as well.
 - **Pictures that were lost** (2026-12-23): the Missale's six full-page engravings and its covers were left out as
   shadows in every run so far, and no check said so; a corner of the printed frame was missing on 34 pages, read as
   letters. Both are fixed (docs/pipeline.md, "Print that nothing holds" and "Printed decoration"). To find such faults,

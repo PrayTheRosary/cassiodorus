@@ -50,6 +50,14 @@ class UnreadPagesTest(unittest.TestCase):
         self.assertEqual(measure_unread_share(_build_page(picture, _read_block(50))), 0.0)
         self.assertEqual(measure_unread_share(_build_page()), 0.0)
 
+    def test_a_page_unread_in_part_follows_the_page_beside_it(self):
+        in_part, mostly = _build_page(_unread_block(200), _read_block(500)), _build_page(_unread_block(800))
+        printed = _build_page(_unread_block(50), _read_block(900))
+        pages = [in_part, printed, in_part, in_part, mostly, in_part, printed, in_part]
+        book, _ = keep_unread_pages_whole(Book("b", "b", "b", pages=pages))
+        self.assertEqual([page.regions[0].type == RegionType.FIGURE for page in book.pages],
+                         [False, False, True, True, True, True, False, False])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -82,7 +82,7 @@ class Cropper(Protocol):
     name: str
 
     def crop(self, page: Page, box_xywh: tuple[int, int, int, int], destination: Path, workspace: Workspace,
-             print_only: bool = False) -> Path: ...
+             print_only: bool = False, ink_only: bool = False) -> Path: ...
 
     def clear(self, layer: Path, boxes: list[Box], destination: Path) -> Path | None:
         """The transparent layer without its ink in the boxes (its own pixels); None when nothing is left."""

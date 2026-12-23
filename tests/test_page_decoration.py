@@ -111,6 +111,21 @@ class DecorationTest(unittest.TestCase):
             region = Region("r", RegionType.TEXT, line.box, lines=[line])
             self.assertEqual(_find_first_row([region], cap, LH), found)
 
+    def test_a_short_word_of_a_title_is_text(self):
+        img, words = _page()
+        title = [(Box(300, 60, 80, 90), "IN", 0.92), (Box(420, 40, 300, 112), "EPIPHANIA", 0.91)]
+        for x in (300, 345, *range(420, 700, 50)):
+            cv2.rectangle(img, (x, 60), (x + 34, 149), 0, -1)
+
+        def count_title_ink(read_words):
+            mask = find_decoration(img, LH, [*words, *read_words]).mask
+            return [int(np.count_nonzero(mask[60:150, x0:x1])) for x0, x1 in ((300, 380), (420, 720))]
+
+        self.assertEqual(count_title_ink(title), [0, 0])
+        self.assertGreater(count_title_ink(title[:1])[0], 0)  # alone it may be a drop cap, misread
+        for box in (Box(420, 80, 90, 50), Box(420, 125, 300, 112)):  # a word of the text beside it; a title a row lower
+            self.assertGreater(count_title_ink([title[0], (box, "Epiphania", 0.95)])[0], 0, box)
+
     def test_the_line_a_little_above_a_cap(self):
         cap = Box(100, 200, 80, 90)
         lines = [Line(name, Box(190, y, 400, 32), [Word("Edérunt", Box(190, y, 110, 32), 0.9)])

@@ -578,13 +578,19 @@ after its row and column. For LaTeX see stage 7. `--set first_read.tables=0` tur
 Handwriting is rendered as an image (Scope, above). The readers cannot tell it from print, but they fail at it: of a leaf
 written by hand most blocks become images for lack of confidence, and a few words between them are guessed. So when both
 readers are done, a page with at least half of its text's area unread becomes one image, of the whole page, without its
-guessed words, rules and drop caps, and the report says so. Thirteen of the fifteen handwritten leaves bound into the
+guessed words, rules and drop caps, and the report says so. Fourteen of the fifteen handwritten leaves bound into the
 Missale of 1852 have 77 to 97% unread; of 1,429 benchmark pages none with a word on it has more than 30%, nor any printed
-page of the Missale but four leaves that are blank except for stamps and pencil. Blocks in a script without a reader do
-not count, or a Latin column beside a Greek one would be lost.
+page of the Missale but four leaves that are blank except for stamps and pencil. Such leaves come together, so for a page
+beside one 15% is enough: the fifteenth, an index in short lines that pass for words, has 22%. Blocks in a script without
+a reader do not count, or a Latin column beside a Greek one would be lost.
 
-Still missing: a leaf that was read by half (the Missale's handwritten index, page index 804, and 793, most of which
-passes for a picture) and single handwritten notes on a printed page.
+Stage 6 cuts such a page from the color scan and keeps only its ink, so that the paper is white and has no stains, torn
+edges or writing that shows through from the other side (`crop_assets.py`): what stage 1's black-and-white page has as
+ink, and colored ink too faint for that, told from the paper's stains by not being brown. Pale red rubrics that were gone
+from the black-and-white page stay this way. Blocks that could not be read on a printed page keep their paper: their
+print may be too faint for this.
+
+Still missing: single handwritten notes on a printed page, and pencil too faint for the black-and-white page.
 
 ### Print that nothing holds (`first_read/unclaimed_print.py`, on by default)
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from cassiodorus.shared.core.stage_runner import RunEnvironment, stage, add_flags
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Flag, Page, Provenance, Region, RegionType
+from cassiodorus.stages.first_read.unread_pages import UNREAD_PAGE_REASON
 from .ink_colors import find_inks
 
 
@@ -46,6 +47,7 @@ def _crop_region(cropper, page: Page, region: Region, dest_dir: Path,
         region = replace(region, fallback_image=region.fallback_image if region.fallback_image is not None else "")
         return region, [Flag(page.index, "crop not produced: no cropper chosen", region.id)]
     path = cropper.crop(page, (box.x, box.y, box.w, box.h), dest_dir / f"{region.id}.png", workspace,
-                        print_only=region.type in TEXT_REGIONS)
+                        print_only=region.type in TEXT_REGIONS,
+                        ink_only=region.fallback_reason == UNREAD_PAGE_REASON)
     return replace(region, fallback_image=workspace.to_relative(path),
                    provenance=[*region.provenance, Provenance("assets", cropper.name)]), []
