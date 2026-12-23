@@ -193,6 +193,8 @@ def _page_image(book: BenchBook, n: int) -> Path:
         if not found:
             raise RuntimeError("no image for this page")
         return found[0]
+    if scan.suffix.lower() in (".jpg", ".jpeg", ".png", ".tif", ".tiff"):  # a one-page book: the scan is its page
+        return scan
     dest = book.directory / "pages" / f"{n:04d}"
     found = sorted(dest.glob("master.*")) if dest.exists() else []
     if found:
