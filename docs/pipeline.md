@@ -1025,6 +1025,8 @@ keeps its transparency and gets the page's colors.
 
 - Each letter's color is measured against the paper of its own line, since scans have color casts and paper
   yellows, and compared by hue and strength (Lab a and b) with the ink most of the book is printed in.
+  An ink's color is that of the letters' darkest pixels, since the fonts are set in solid ink: with the soft edges in
+  the mean the Missale's red came out paler, (222, 60, 62) for (221, 43, 46).
 - Letters 30 or more away from it are gathered by hue into the book's few other inks; an ink needs 20 letters. All
   words in an ink get exactly the same color, and the usual ink is written as black.
 - The rest of an ink can be paler: a letter is in it from halfway between its own page's black and that ink. On a page
