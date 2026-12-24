@@ -176,10 +176,25 @@ class Faces:
         os2_table.usWinDescent = round(SELECTION_DESCENT_EM * units_per_em)
         if self.em != 1.0:
             _add_margin_forms(font)
-            scale_upem(font, round(units_per_em / self.em))
+            _enlarge(font, round(units_per_em / self.em))
             font["head"].unitsPerEm = units_per_em
             font["CFF "].cff.topDictIndex[0].FontMatrix = [1 / units_per_em, 0, 0, 1 / units_per_em, 0, 0]
         return font
+
+
+def _enlarge(font: TTFont, units_per_em: int) -> None:
+    """The font with this many units to its em. scale_upem rounds each step of an outline by itself, and the errors add
+    up along it: an initial of 2,477 steps came out more than twice as wide, and torn. So the outlines are drawn anew,
+    each point rounded where it stands."""
+    ratio, glyph_set, pen_by_name = units_per_em / font["head"].unitsPerEm, font.getGlyphSet(), {}
+    for glyph_name in font.getGlyphOrder():
+        pen_by_name[glyph_name] = T2CharStringPen(round(font["hmtx"].metrics[glyph_name][0] * ratio), None)
+        glyph_set[glyph_name].draw(TransformPen(pen_by_name[glyph_name], (ratio, 0, 0, ratio, 0, 0)))
+    scale_upem(font, units_per_em)
+    top_dict = font["CFF "].cff.topDictIndex[0]
+    for glyph_name, pen in pen_by_name.items():
+        top_dict.CharStrings[glyph_name] = pen.getCharString(private=top_dict.Private,
+                                                             globalSubrs=top_dict.CharStrings.globalSubrs)
 
 
 def _add_margin_forms(font: TTFont) -> None:
