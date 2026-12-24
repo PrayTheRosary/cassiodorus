@@ -6,6 +6,7 @@ line than it was asked for, or goes on past the line's end. So:
 - its text is taken when it is alike the first reading; a line it reads as something else stays as it
   was, unless the first reading is the one that is wrong (misread_lines.py);
 - words it adds at a line's end that are the next line's beside it, such as the page numbers of a table of contents, go;
+- so do words it says over and over in the middle of a line that has no room for them;
 - its letters are fitted to the first reading's: the same letter keeps its box, letters read for others share theirs,
   and a letter the first reading lacked gets the ink beside its neighbours that no letter holds (unread_ink.py), else
   the free space there, or a share of theirs. Stage 4 finds the letters' exact edges in the ink.
@@ -67,6 +68,9 @@ ENTRY_SIGNS = "+†—–-="
 DOUBLE_HYPHEN_PATTERN = re.compile(r"(?<=[^\W\d_])=")  # what it makes of Fraktur's hyphen
 # ...and the confidence with which it was read, for it to stay when the second reader leaves it out
 MIN_KEPT_WORD_CONFIDENCE = 0.5
+MIN_LOOPED_WORDS = 4  # words added in one place, at least, that can be a loop of the second reader...
+MAX_LOOP_DISTINCT_SHARE = 0.5  # ...and the share of them that are different words, at most
+MIN_ADDED_WORDS_ROOM_SHARE = 0.5  # share of the width that added words need which is free there if they are printed
 MAX_FAILED_PAGES_IN_A_ROW = 3  # pages in a row that the second reader may fail on before it is asked no more
 MIN_SHARED_BOX_LETTER_WIDTHS = 0.7  # width of a box, in usual letters, that a letter read for fewer others needs
 MIN_LOOSE_INK_LETTER_WIDTHS = 0.4  # width of loose ink, in usual letters, that a letter needs to be put on it
@@ -168,6 +172,30 @@ def drop_neighbor_words(text: str, confidences: list[float], own_words: list[str
         rest = text.lstrip().split(None, 1)[1]
         confidences = confidences[len(text) - len(rest):]
         text = rest
+    return text, confidences[:len(text)]
+
+
+def drop_looped_words(line: Line, text: str, confidences: list[float]) -> tuple[str, list[float]]:
+    """The second reading of a line without words that it added to the first by saying the same few again and again
+    ("u. ff. i. ff. i. ff. in" for "u. ff. in"), where the line has no room for them."""
+    first_words = [_to_bare_letters(w.text) for w in line.words]
+    spans = [m.span() for m in re.finditer(r"\S+", text)]
+    words = [_to_bare_letters(text[start:end]) for start, end in spans]
+    letter_width = sum(w.box.w for w in line.words) / max(sum(len(w.text) for w in line.words), 1)
+    for kind, first_start, _, start, end in reversed(
+            difflib.SequenceMatcher(None, first_words, words, autojunk=False).get_opcodes()):
+        added_words = [w for w in words[start:end] if w]
+        if (kind != "insert" or len(added_words) < MIN_LOOPED_WORDS
+            or len(set(added_words)) > MAX_LOOP_DISTINCT_SHARE * len(added_words)):
+            continue
+        room_start = line.words[first_start - 1].box.right if first_start else line.box.x
+        room_end = line.words[first_start].box.x if first_start < len(line.words) else line.box.right
+        text_start = spans[start][0]
+        text_end = spans[end][0] if end < len(spans) else len(text)
+        if room_end - room_start < MIN_ADDED_WORDS_ROOM_SHARE * (text_end - text_start) * letter_width:
+            text = text[:text_start] + text[text_end:]
+            confidences = confidences[:text_start] + confidences[text_end:]
+    text = text.rstrip()
     return text, confidences[:len(text)]
 
 
@@ -301,7 +329,8 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, t
         for line in region.lines:
             line_read = line
             if line.id in trimmed_texts and line.words:
-                line_read = fit_second_reading(line, *trimmed_texts[line.id], loose) or correct_line(line)
+                line_read = (fit_second_reading(line, *drop_looped_words(line, *trimmed_texts[line.id]), loose)
+                             or correct_line(line))
             other_count += line_read is None
             line_read = line_read or line
             changed_count += line_read.text != line.text

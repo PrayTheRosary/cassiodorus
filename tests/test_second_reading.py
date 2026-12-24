@@ -25,6 +25,7 @@ from cassiodorus.stages.first_read.second_reading import (
     read_again,
     fit_second_reading,
     trim_to_entry,
+    drop_looped_words,
     drop_neighbor_words,
 )
 
@@ -285,6 +286,31 @@ class NeighbourTest(unittest.TestCase):
         self.assertEqual(kept("In Futter + 16.8", "In Futter"), "In Futter")
         self.assertEqual(kept("½ — ¾ Jahr, S. 85", "1, Jahr, S. 85"), "½ — ¾ Jahr, S. 85")
         self.assertEqual(kept("Procent", "Procen"), "Procent")
+
+
+class LoopTest(unittest.TestCase):
+    def drop(self, line: Line, text: str) -> str:
+        got, sure = drop_looped_words(line, text, [n / 100 for n in range(len(text))])
+        self.assertEqual(len(got), len(sure))
+        return got
+
+    def test_words_said_over_and_over_without_room_for_them_go(self):
+        line = _line(("35", 0), ("u.", 30), ("ff.", 60), ("in", 100), ("Wien", 130))
+        self.assertEqual(self.drop(line, "35 u. ff. i. ff. i. ff. u. ff. in Wien"), "35 u. ff. in Wien")
+        self.assertEqual(self.drop(line, "35 u. ff. in Wien i. ff. i. ff."), "35 u. ff. in Wien")
+        for text in ("35 u. ff. im zweiten Bande neu in Wien", "35 u. ff. ff. ff. in Wien", "35 u. ff. in Wien"):
+            self.assertEqual(self.drop(line, text), text)  # different words, only two, none
+
+    def test_repeated_words_that_are_printed_stay(self):
+        line = _line(("dixit:", 0), ("amen.", 460))  # the first reader left out what stands between
+        text = "dixit: alleluja, alleluja, alleluja, alleluja, amen."
+        self.assertEqual(self.drop(line, text), text)
+
+    def test_confidences_stay_with_their_letters(self):
+        line = _line(("ab", 0), ("cd", 30))
+        text = "ab x x x x cd"
+        got, sure = drop_looped_words(line, text, [n / 100 for n in range(len(text))])
+        self.assertEqual((got, sure), ("ab cd", [0.0, 0.01, 0.02, 0.11, 0.12]))
 
 
 class SignTest(unittest.TestCase):
