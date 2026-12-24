@@ -52,7 +52,10 @@ the words, and for 178 of the 184 "Maji" in its calendar, whose "a" became the f
 width as they do in the book's other words, each different word counting three times at most. A word with a cut further
 than 0.3 letters from its usual place is cut there, at the column with the least ink nearby, unless that takes more ink
 than its own cuts. (Of the words 0.6 letters off, Tesseract's cuts ran through three times the ink of the usual ones; of
-those that agree, through the same.)
+those that agree, through the same.) A letter with an accent that stands in fewer than five words has the width of the
+letter without it: the "Ë" of the only "NOË," had been given one of its dots, and the comma the rest. A letter's box
+also takes in the ink half-way up its line, which every letter has: 0.15% of the letters (3,000 in the Missale, most
+often "i") had a box of their dot, accent or foot alone.
 
 Each pass of the loop:
 

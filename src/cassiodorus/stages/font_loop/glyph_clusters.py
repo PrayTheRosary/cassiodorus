@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 
 import functools
 import logging
+import statistics
 import time
 import unicodedata
 
@@ -467,7 +468,8 @@ def _recut_by_usual_widths(book_glyphs: _BookGlyphs, inks: dict[int, _PageInk]) 
         first_glyph = book_glyphs.glyphs[members[0]]
         column_ink = inks[first_glyph.page].band(first_glyph.line).sum(0, dtype=np.int64)
         edges = np.rint(usual_cuts).astype(int).tolist()
-        new_cuts = _find_cut_columns(column_ink, [Box(left, 0, right - left, 0) for left, right in zip(edges, edges[1:])])
+        new_cuts = _find_cut_columns(column_ink, [Box(left, 0, right - left, 0)
+                                                  for left, right in zip(edges, edges[1:])])
         if _sum_ink_on_cuts(column_ink, new_cuts) <= _sum_ink_on_cuts(column_ink, cuts):
             _set_word_cuts(book_glyphs, members, new_cuts)
             recut_count += 1
@@ -642,17 +644,31 @@ def _frame_cut(rows: np.ndarray, height: int, x0: int, x1: int) -> np.ndarray | 
 
 def _write_boxes(book_glyphs: _BookGlyphs, inks: dict[int, _PageInk]) -> None:
     """Glyph boxes from the cuts: the cut's columns, and the rows of the ink in them that reaches into
-    the recognizer's box (the line's band can hold a neighbouring line's descenders and accents)."""
+    the recognizer's box (the line's band can hold a neighbouring line's descenders and accents). That box may be of a
+    letter's accent or dot alone, even one above the line's box; every letter has ink half-way up its line as well."""
+    middle_by_line: dict[int, int] = {}
     for cut_glyph in book_glyphs.glyphs:
         ink = inks.get(cut_glyph.page)
         glyph = cut_glyph.line.words[cut_glyph.word].glyphs[cut_glyph.index]
         if ink is None or cut_glyph.x1 <= cut_glyph.x0:
             continue
-        y0 = cut_glyph.line.box.y
-        ink_rows = _find_ink_rows(ink.band(cut_glyph.line)[:, cut_glyph.x0:cut_glyph.x1].any(1), glyph.box.y - y0,
-                                  glyph.box.bottom - 1 - y0)
+        line = cut_glyph.line
+        y0, top, bottom = line.box.y, glyph.box.y, glyph.box.bottom - 1
+        if glyph.text.isalpha():
+            y0 = max(top, 0) if bottom < y0 else y0
+            if id(line) not in middle_by_line:
+                middle_by_line[id(line)] = _find_middle_row(line)
+            top, bottom = min(top, middle_by_line[id(line)]), max(bottom, middle_by_line[id(line)])
+        ink_rows = _find_ink_rows(ink.rows(y0, line.box.bottom)[:, cut_glyph.x0:cut_glyph.x1].any(1),
+                                  top - y0, bottom - y0)
         if ink_rows:
             glyph.box = Box(cut_glyph.x0, y0 + ink_rows[0], cut_glyph.x1 - cut_glyph.x0, ink_rows[1] - ink_rows[0] + 1)
+
+
+def _find_middle_row(line: Line) -> int:
+    """The page's row half-way up most of a line's letters."""
+    return round(statistics.median(glyph.box.y + glyph.box.h / 2 for word in line.words for glyph in word.glyphs
+                                   if glyph.text.isalpha()))
 
 
 def _find_ink_rows(is_inked: np.ndarray, top: int, bottom: int) -> tuple[int, int] | None:

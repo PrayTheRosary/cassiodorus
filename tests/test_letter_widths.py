@@ -36,6 +36,16 @@ class UsualWidthsTest(unittest.TestCase):
         usual_widths = measure_usual_widths([(tuple(word), _cut(word)) for word in WORDS])
         self.assertIsNone(place_usual_cuts("eMa", 0, 60, usual_widths))
 
+    def test_a_rare_accented_letter_is_as_wide_as_without_its_accent(self):
+        usual_widths = measure_usual_widths([(tuple(word), _cut(word)) for word in WORDS])
+        cuts = place_usual_cuts("M\u00e4s", 0, 64, usual_widths)
+        np.testing.assert_allclose(cuts, [0, 30, 48, 64], atol=1.5)
+        np.testing.assert_allclose(place_usual_cuts(("M", "a\u0308", "s"), 0, 64, usual_widths), cuts)
+        self.assertIsNone(place_usual_cuts(("M", "a", "ss"), 0, 80, usual_widths))
+        self.assertIsNone(place_usual_cuts(("M", "\u0308"), 0, 64, usual_widths))
+        self.assertAlmostEqual(place_usual_cuts(("\u00e4", "M"), 0, 48, {**usual_widths, "\u00e4": 30.0,
+                                                                         "M": 30.0})[1], 24.0)  # its own comes first
+
 
 class RecutTest(unittest.TestCase):
     def test_a_word_cut_a_letter_off_is_cut_again_where_the_paper_shows(self):
