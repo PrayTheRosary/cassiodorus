@@ -36,6 +36,21 @@ class ReadDirtTest(unittest.TestCase):
         self.assertEqual(_drop(_build_line("a", 1400, ("minimis", 60, 10))), ["minimis"])  # low, but long
         self.assertEqual(_drop(_build_line("a", 1400, ("a", 5, 5), ("b", 5, 5))), ["a b"])  # its boxes may be wrong
 
+    def test_specks_at_the_ends_of_a_line_go(self):
+        self.assertEqual(_drop(_build_line("a", 1400, (":", 3, 4), ("|", 1, 4), ("nobis", 90, 40), ("`", 4, 4))),
+                         ["nobis"])
+        line = _build_line("a", 1400, (":", 3, 4), ("nobis", 90, 40))
+        text = Region("text", RegionType.TEXT, Box(0, 0, 900, 1500),
+                      [_build_line(f"t{n}", 60 * n, ("Dómine", 50, 50)) for n in range(6)] + [line])
+        page = Page(0, 1000, 1500, 300, PageImages("", "", ""), regions=[text])
+        region, = drop_read_dirt(Book("b", "b", "b", pages=[page])).pages[0].regions
+        self.assertEqual(region.lines[-1].box, Box(160, 1400, 90, 40))
+
+    def test_leader_dots_and_marks_inside_a_line_stay(self):
+        for words in ((("Pax", 90, 40), (".", 5, 5), (".", 5, 5)), (("Pax", 90, 40), ("'", 4, 5), ("vobis", 90, 40)),
+                      (("—", 40, 5), ("Pax", 90, 40)), (("a", 5, 5), ("Pax", 90, 40))):
+            self.assertEqual(_drop(_build_line("a", 1400, *words)), [" ".join(text for text, _, _ in words)])
+
     def test_only_loose_text_on_pages_that_show_how_high_a_line_is(self):
         speck = _build_line("a", 1400, ("A", 5, 5))
         self.assertEqual(_drop(speck, text_line_count=3), ["A"])

@@ -52,6 +52,7 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
     book = replace(book, pages=[page for page, _, _ in page_results])
     doubtful = {i: region for _, _, unsure in page_results for i, region in unsure.items()}
     book, flags = _settle_doubtful_blocks(book, doubtful, flags)
+    book = drop_read_dirt(book)
     is_decorated, caps, dropped_count = environment.tools.settings.get("first_read.decoration", "1") == "1", [], 0
     if is_decorated:
         book, caps, dropped_count = _decorate_pages(book, router, environment)
@@ -61,7 +62,7 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
     book, flags = _read_book_again(book, environment, doubtful, flags)
     book, line_heirs, more_flags = drop_double_reads(book, environment.workspace.root)
     caps = [_move_to_heirs(cap, line_heirs) for cap in caps]
-    book, unread_page_flags = keep_unread_pages_whole(drop_read_dirt(book))
+    book, unread_page_flags = keep_unread_pages_whole(book)
     flags += more_flags + unread_page_flags
     if environment.tools.settings.get("first_read.leftovers", "1") == "1":
         book, more_flags = _claim_book_leftovers(book, router, environment)
