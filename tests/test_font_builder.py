@@ -126,6 +126,19 @@ class LigatureTest(unittest.TestCase):
         self.assertEqual([p.label for p in merged], ["a", "ffi", "x"])
         self.assertEqual((merged[1].x0, merged[1].x1), (10, 42))
 
+    def test_three_letters_whose_halves_are_joined_sorts_are_one_glyph(self):
+        """An "ffi" of f and a joined fi is not joined itself, and ff and i would be the wrong parts of it."""
+        self.assertEqual(self._find_ligatures({"ff", "fi"}), {"ff", "fi", "ffi"})
+        self.assertEqual(self._find_ligatures({"ff", "fl"}), {"ff", "fl", "ffl"})
+        self.assertEqual(self._find_ligatures({"fi"}), {"fi"})
+
+    def _find_ligatures(self, joined: set[str]) -> frozenset[str]:
+        prints = {label: [None] * font_builder.MIN_LIGATURE_PRINTS for label in ("ff", "fi", "fl", "ffi", "ffl")}
+        with patch.multiple(font_builder, _collect_prints=lambda *_: (prints, []),
+                                 _average_prints=lambda *_: {label: label for label in prints},
+                                 _is_joined=lambda shape: shape in joined):
+            return font_builder._find_ligatures(None, None, None, None)
+
     @unittest.skipUnless(shutil.which("potrace"), "potrace not installed")
     def test_ligature_glyph_and_substitution(self):
         shapes = {"f": ring("f", 60), "i": ring("i", 30), "fi": ring("fi", 80)}

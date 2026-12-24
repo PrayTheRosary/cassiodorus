@@ -89,7 +89,9 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    becomes a ligature glyph, which the font's `liga` feature substitutes for its letters (so the text
    keeps the letters), and its prints leave the single letters. A letter then seen too rarely on its own
    (German c, nearly always in ch or ck) is built from its prints inside ligatures, clipped to its cut,
-   since the font needs it for the substitution to apply. On a 6-page Fraktur book the joined ch, ck
+   since the font needs it for the substitution to apply. Three letters are one glyph as well where both pairs in them
+   are joined sorts: a printer with a joined ff and a joined fi sets "Officium" as f and fi, and an ff averaged from its
+   first two letters would hold the i too. On a 6-page Fraktur book the joined ch, ck
    and ſſ raised the line ink IoU from 0.486 to 0.499. (Fraktur ſt and tz are separate in that face.)
 6. **Write.** fontTools writes an OpenType CFF font to `stages/04-font_loop/fonts/<style>-pass<n>.otf`
    with its name, metrics (x-height, cap height), kerning and ligature features.

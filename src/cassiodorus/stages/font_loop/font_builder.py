@@ -113,14 +113,17 @@ def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Work
 
 
 def _find_ligatures(book: Book, glyphs, style: TextStyle, workspace: Workspace, workers: int = 1) -> frozenset[str]:
-    """The candidate pairs this book prints joined."""
+    """The candidate pairs this book prints joined, and the threes that two of them share a letter of."""
     prints, words = _collect_prints(book, glyphs, style, LIGATURE_CANDIDATES)
     candidates = {label: ps for label, ps in prints.items() if len(label) > 1 and len(ps) >= MIN_LIGATURE_PRINTS}
     if not candidates:
         return frozenset()
     shapes = _average_prints(book, workspace, candidates, [p for w in words for p in w if p.label in candidates],
                              workers)
-    return frozenset(label for label, s in shapes.items() if _is_joined(s))
+    joined = {label for label, shape in shapes.items() if _is_joined(shape)}
+    # where "ff" and "fi" are both joined sorts, "ffi" may be set as f and fi or as ff and i. The letters do not tell
+    # which, so it is one glyph, of as many pieces as it has in print: else every ff would get the i of "Officium"
+    return frozenset(joined | {label for label in shapes if {label[:-1], label[1:]} <= joined})
 
 
 def _collect_prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = frozenset()
