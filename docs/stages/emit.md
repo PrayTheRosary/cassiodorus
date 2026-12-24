@@ -24,7 +24,7 @@
   closer than its column's, has a word space of its own (`\spaceskip`): what its letters leave of the line's width. Where
   that is more than 1.5 times the gaps seen between its words, the line ends in dirt, and the gaps count instead. Clearly
   wider gaps are kept (`\hspace`), so that the syllables of a
-  chant stand under their notes. Words printed with their letters apart have a wider face of their font,
+  chant stand under their notes. Words printed with their letters apart are letterspaced in their font (below),
   capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. Which of the two a wide
   line is, its letters' places tell: a wide cut widens an M more than an I, spacing adds the same to both. Of 112 lines of
   the 1852 Missale that were scaled wider, 97 are spaced or as wide as their font. Letters count as set apart
@@ -77,12 +77,19 @@
   the order in which a PDF holds its text: they work out words, lines and columns from the letters' places, their
   advances and the font's size. Text given beside the letters (ActualText) does not help: a selected word that has
   it is painted as an empty box. Poppler takes words less than 0.7 to 1 font sizes apart for neighbours in a column, and
-  lines up to 1.5 font sizes apart. The Missale's columns stand 0.5 apart and its lines 1.0, so the copies of its fonts in
+  lines up to 1.5 font sizes apart. The Missale's columns stand 0.5 apart and its lines 1.0, so its fonts in
   `out/latex/fonts/` get two thirds of their true size as their nominal one, with glyphs half again as large (`Scale` in
   the `.tex` file, whose sizes stay true). What is still missing between the columns is the paper beside the first and the
   last letter of each line: in such a book these have forms that leave it out, which a few lines of Lua (`margins.lua`)
   put there when TeX has broken the lines. The letters stand where they stood. A letter printed in its font's second shape
   (`Glyph.variant`, a small capital) has a character that the PDF gives as the letter it is.
+
+  Each printed font is one `.otf` file ([fidelity.md](../fidelity.md)). Letterspaced type is that same file, loaded with
+  every letter so much wider: a few lines of Lua (`letterspacing.lua`) add a font feature for it, `cespacing=0.12` for
+  0.12 em. LaTeX's own `LetterSpace` puts gaps between the letters instead, and readers built on poppler part a word at
+  gaps of 0.1 em: "d o m i n o r u m" was nine words to copy or search. LuaTeX embeds a font once for each full name, with
+  the letter widths of its first use, so each spacing has a full name of its own. The Missale had 103 widened copies of
+  its fonts before.
 
   The document names its images and fonts from its own folder, so `out/` can be moved or sent whole.
   Figures and image fallbacks are placed at their boxes, and rules are drawn as lines under them, in their ink. Each

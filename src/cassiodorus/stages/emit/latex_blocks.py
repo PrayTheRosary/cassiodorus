@@ -11,8 +11,8 @@ of the box. No letter, word or line has a place of its own.
   stands between them says what it is: justified, the last of a paragraph, indented, beside a drop cap, centered, set
   right.
 - A gap much wider than the others of its line is a \\hfill or \\hspace, one about twice as wide a double space
-  (\\cegap), as many printers put after a sentence. Letterspaced words have a wider face of their
-  font (Faces), capitals in a narrow or wide cut are scaled (words.widened).
+  (\\cegap), as many printers put after a sentence. Letterspaced words are set in their
+  font loaded with wider letters (Faces), capitals in a narrow or wide cut are scaled (words.widened).
 - A line that does not fit even with narrow word spaces, or whose font was not rebuilt, is scaled to its width
   (\\cefit).
 """
