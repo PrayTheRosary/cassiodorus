@@ -105,6 +105,7 @@ class BookTest(unittest.TestCase):
         cases = [("PReces", "Reces", "Preces"), ("PRæsta,", "Ræsta,", "Præsta,"),  # not printed elsewhere: two capitals
                  ("Pax", "ax", "Pax"), ("Reces", "Reces", "Preces"), ("Porro", "orro", "Porro"),
                  ("Papa", "Papa", "Ppapa"),  # not known either way: it stays
+                 ("Pastor", "astor", "Pastor"),  # in the word list alone
                  *[("Reces", "Reces", "Preces"), ("Ax", "Ax", "Pax")] * 4]
         text = [Word(w, Box(300, 0, 50, 20)) for w in ["preces"] * 9 + ["pax"] * 5 + ["porro"] * 5]
         lines = [Line(f"l{i}", Box(200, 100 * i, 400, 40),
@@ -116,7 +117,7 @@ class BookTest(unittest.TestCase):
         book = Book("b", "b", "b", pages=[Page(7, 800, 900, 300.0, PageImages("", "", ""), regions=[region])])
         caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", ("P",), 2.2, make_cap_picture(_print("P", rng)))
                 for i in range(len(cases))]
-        got = assign_cap_letters(book, caps, LEXICONS)[0].pages[0].regions[0].lines[:-1]
+        got = assign_cap_letters(book, caps, [*LEXICONS, frozenset({"pastor"})])[0].pages[0].regions[0].lines[:-1]
         self.assertEqual([ln.initial for ln in got], ["P"] * len(cases))
         self.assertEqual([(ln.words[0].text, ln.text) for ln in got], [case[1:] for case in cases])
         self.assertEqual("".join(g.text for g in got[0].words[0].glyphs), "Reces")

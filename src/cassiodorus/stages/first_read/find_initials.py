@@ -395,8 +395,10 @@ def _drop_doubled_letter(line: Line, letter: str, counts: Counter, lexicons: lis
         or word.glyphs[0].text != word.text[0]
     ):
         return line
-    once_score, twice_score = (_score_word(prepend_initial(letter, w), counts, lexicons)
-                               for w in (match.group()[1:], match.group()))
+    # where the book prints neither elsewhere, the word list decides
+    once_score, twice_score = ((_score_word(word_text, counts, lexicons), _is_in_word_list(word_text, lexicons))
+                               for word_text in (prepend_initial(letter, match.group()[1:]),
+                                                 prepend_initial(letter, match.group())))
     # an initial is followed by one capital, seldom by two
     if once_score < twice_score or (once_score == twice_score and not is_inkless and not match.group()[:2].isupper()):
         return line
@@ -410,11 +412,15 @@ def _drop_doubled_letter(line: Line, letter: str, counts: Counter, lexicons: lis
 
 def _score_word(word: str, counts: Counter, lexicons: list[frozenset[str]]) -> int:
     """How much a word is one of the book's: it must print it elsewhere; the word list only adds weight."""
-    folded = fold_word(word)
-    score = counts[folded]
-    if score and any(folded in lex or folded.replace("æ", "ae").replace("œ", "oe") in lex for lex in lexicons):
+    score = counts[fold_word(word)]
+    if score and _is_in_word_list(word, lexicons):
         score += LEXICON_WORD_BONUS
     return score
+
+
+def _is_in_word_list(word: str, lexicons: list[frozenset[str]]) -> bool:
+    folded = fold_word(word)
+    return any(folded in lex or folded.replace("æ", "ae").replace("œ", "oe") in lex for lex in lexicons)
 
 
 def _blur_picture(picture: np.ndarray) -> np.ndarray:
