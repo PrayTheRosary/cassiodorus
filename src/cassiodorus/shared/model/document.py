@@ -42,8 +42,12 @@ TEXT_REGIONS = frozenset({RegionType.TEXT, RegionType.HEADING, RegionType.FOOTNO
                           RegionType.RUNNING_HEADER, RegionType.PAGE_NUMBER, RegionType.CAPTION,
                           RegionType.CATCHWORD, RegionType.SIGNATURE_MARK, RegionType.LINE_NUMBER, RegionType.TABLE})
 # Page furniture: printed for the reader's navigation or the binder, not part of the running text.
-FURNITURE = frozenset({RegionType.RUNNING_HEADER, RegionType.PAGE_NUMBER, RegionType.CATCHWORD,
-                       RegionType.SIGNATURE_MARK, RegionType.LINE_NUMBER})
+FURNITURE_REGIONS = frozenset({RegionType.RUNNING_HEADER, RegionType.PAGE_NUMBER, RegionType.CATCHWORD,
+                               RegionType.SIGNATURE_MARK, RegionType.LINE_NUMBER})
+
+
+# a second shape's code point: this plus its letter's (Supplementary Private Use Area-A)
+ALTERNATE_CODE_POINT_OFFSET = 0xF0000
 
 
 class Direction(StrEnum):
@@ -88,7 +92,7 @@ class Glyph:
     text: str  # one grapheme cluster: base letter plus its combining marks
     box: Box
     confidence: float = 1.0
-    cluster_id: str | None = None  # set by the typography loop: which glyph shape this is
+    cluster_id: str | None = None  # set by the font loop: which glyph shape this is
     style_id: str | None = None  # only when it differs from its word's style: a change inside a word
     # set by the font builder: page x (pixel edges) of the glyph's origin in its rebuilt font, where its
     # print stands; None for a letter set as part of the ligature before it, or not measured
@@ -96,7 +100,7 @@ class Glyph:
     baseline: float | None = None  # set with origin: page y (pixel edges) of the baseline its print stands on
     ink: str | None = None  # only when it differs from its word's ink: a red initial, a black rest
     # set with origin: 1 when the print is its rebuilt font's second shape for its text (a small capital among
-    # capitals), set with the character alternate() gives
+    # capitals), set with the character to_alternate_character() gives
     variant: int = 0
 
 
@@ -117,7 +121,8 @@ class Word:
     script: str | None = None  # ISO 15924, Latf for Fraktur; None = the line's script
     language: str | None = None  # BCP 47 ("ru", "la"); None = not known
     ink: str | None = None  # one of Book.inks; None = the ink most of the book is printed in
-    # the first reader's word, where the second reader's differs and took its place (stages/recognize/second.py)
+    # the first reader's word, where the second reader's differs and took its place
+    # (stages/first_read/second_reading.py)
     first: Reading | None = None
 
 
@@ -142,20 +147,8 @@ class Line:
     def text(self) -> str:
         texts = [w.text for w in self.words]
         if self.initial and texts:
-            texts[0] = with_initial(self.initial, texts[0])
+            texts[0] = prepend_initial(self.initial, texts[0])
         return " ".join(texts)
-
-
-def with_initial(initial: str, word: str) -> str:
-    """A word whose first letter was printed as a drop cap: "Q" + "Uos" -> "Quos", "I" + "N" -> "In",
-    "F" + "RATRES" -> "FRATRES". Printers set the letter after a drop cap as a capital; it is lowered
-    when the rest of the word is in lower case (case only: the spelling is never changed)."""
-    if not word:
-        return initial
-    first, rest = word[0], word[1:]
-    if first.isupper() and (not any(c.isalpha() for c in rest) or any(c.islower() for c in rest)):
-        first = first.lower()
-    return initial + first + rest
 
 
 @dataclass(frozen=True)
@@ -271,7 +264,7 @@ class Page:
     regions: list[Region] = field(default_factory=list)
     lean: tuple[float, ...] = ()  # degrees its lines still leaned by after that, at even distances from the top of
     # the page to the bottom, before the cleaned images were straightened; () = they did not
-    curl: tuple[float, ...] = ()  # pixels by which the print then stood too low at even distances across the page, before
+    curl: tuple[float, ...] = ()  # pixels by which the print then stood too low at even distances across the page,
     # its curled line ends were straightened; () = they were straight
     initials: list[Initial] = field(default_factory=list)  # its drop caps of known letter
     rules: list[Rule] = field(default_factory=list)  # its straight printed lines, drawn as such
@@ -309,7 +302,7 @@ class Font:
     scripts: list[str] = field(default_factory=list)
     path: str | None = None  # built OpenType file, relative to the workspace root
     glyph_count: int = 0
-    iteration: int = 0  # typography-loop pass that produced it
+    iteration: int = 0  # font-loop pass that produced it
 
 
 @dataclass
@@ -361,9 +354,18 @@ class Book:
     model_version: int = MODEL_VERSION
 
 
-ALT_BASE = 0xF0000  # a second shape's code point: this plus its letter's (Supplementary Private Use Area-A)
-
-
-def alternate(text: str) -> str | None:
+def to_alternate_character(text: str) -> str | None:
     """The private-use character a rebuilt font maps its second shape for `text` to, if it can have one."""
-    return chr(ALT_BASE + ord(text)) if len(text) == 1 and ord(text) < 0xFFFE else None
+    return chr(ALTERNATE_CODE_POINT_OFFSET + ord(text)) if len(text) == 1 and ord(text) < 0xFFFE else None
+
+
+def prepend_initial(initial: str, word: str) -> str:
+    """A word whose first letter was printed as a drop cap: "Q" + "Uos" -> "Quos", "I" + "N" -> "In",
+    "F" + "RATRES" -> "FRATRES". Printers set the letter after a drop cap as a capital; it is lowered
+    when the rest of the word is in lower case (case only: the spelling is never changed)."""
+    if not word:
+        return initial
+    first, rest = word[0], word[1:]
+    if first.isupper() and (not any(c.isalpha() for c in rest) or any(c.islower() for c in rest)):
+        first = first.lower()
+    return initial + first + rest

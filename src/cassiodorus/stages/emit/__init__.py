@@ -1,5 +1,5 @@
-from .alto import page_to_alto
-from .latex_page import book_to_latex, tex_escape
-from .report import build_report
+from .alto_xml import convert_page_to_alto
+from .latex_page import convert_book_to_latex, escape_tex
+from .quality_report import build_report
 
-__all__ = ["book_to_latex", "build_report", "page_to_alto", "tex_escape"]
+__all__ = ["convert_book_to_latex", "build_report", "convert_page_to_alto", "escape_tex"]

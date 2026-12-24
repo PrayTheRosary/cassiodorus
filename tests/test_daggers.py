@@ -7,7 +7,7 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.recognize.daggers import read_daggers
+from cassiodorus.stages.first_read.daggers import read_daggers
 
 SIGN = 20, 36  # width and height of a dagger; its bar stands 12 pixels down
 
