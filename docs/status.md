@@ -22,7 +22,7 @@ Last revised 2026-12-24.
 
 ## Next steps
 
-The aim is fidelity to the printed page ([Scope](pipeline.md#scope)) and lower error rates on dev, without fitting the
+The aim is fidelity to the printed page ([fidelity.md](fidelity.md)) and lower error rates on dev, without fitting the
 pipeline to it.
 
 **Seen on whole books**, the most visible first:

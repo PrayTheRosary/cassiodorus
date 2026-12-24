@@ -1,8 +1,8 @@
 """Corrections made just before the LaTeX is written: what the scan shows crooked and the book meant straight.
 
 The book model says where things stand on the scan, and everything before this step works with that: the check that
-all ink is held, ALTO, the search for tables. The finished page shows the typeset that was intended (docs/pipeline.md,
-Scope), so small faults of the press and of the scan are taken out here, on a copy that only the LaTeX is made from.
+all ink is held, ALTO, the search for tables. The finished page shows the typeset that was intended
+(docs/fidelity.md), so small faults of the press and of the scan are taken out here, on a copy that only the LaTeX is made from.
 
 So far it corrects printed rules:
 

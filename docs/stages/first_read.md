@@ -105,7 +105,7 @@ runs on the CPU. Run training commands (`ketos train`) the same way, with `ROCR_
 
 ## Pages that cannot be read (`first_read/unread_pages.py`)
 
-Handwriting is rendered as an image ([Scope](../pipeline.md#scope)). The readers cannot tell it from print, but they fail at it: of a leaf
+Handwriting is rendered as an image ([fidelity.md](../fidelity.md)). The readers cannot tell it from print, but they fail at it: of a leaf
 written by hand most blocks become images for lack of confidence, and a few words between them are guessed. So when both
 readers are done, a page with at least half of its text's area unread becomes one image, of the whole page, without its
 guessed words, rules and drop caps, and the report says so. Fourteen of the fifteen handwritten leaves bound into the

@@ -103,7 +103,7 @@
 ## Corrections: rules (`stages/emit/rule_corrections.py`)
 
 Up to here the book model says where things stand on the scan. The LaTeX is
-made from a copy in which small faults of the press and the scan are mended, as the [Scope](../pipeline.md#scope) section asks. So far these are
+made from a copy in which small faults of the press and the scan are mended, as the [fidelity rules](../fidelity.md) ask. So far these are
 the printed rules. Each is measured again in the gray image, by the darkness across it: in the black-and-white one a
 hairline is two or three pixels thick, and the frame of the 1852 Missale came out twice as heavy as printed. Rules that ran
 together there become two again, pieces of a worn rule are joined, those within 1.5° of level or upright are made so,

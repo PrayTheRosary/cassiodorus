@@ -18,7 +18,8 @@ image holds is read again or kept as an image (`--set first_read.leftovers=0` tu
 that all of the scan's ink is in the finished book. What is still missing is in
 [docs/status.md](docs/status.md).
 
-Documentation: [docs/pipeline.md](docs/pipeline.md) says what the finished book must be and leads to a page for each
+Documentation: [docs/fidelity.md](docs/fidelity.md) says what the finished book may change and what it must keep;
+[docs/pipeline.md](docs/pipeline.md) how a book moves through the pipeline, with a page for each
 stage; [docs/running.md](docs/running.md) covers the work folder, the cache and settings;
 [docs/measuring.md](docs/measuring.md) the benchmark; [docs/fonts.md](docs/fonts.md) the rules that rebuilt fonts must
 follow; [docs/status.md](docs/status.md) where things stand and what is next; [docs/research.md](docs/research.md) what

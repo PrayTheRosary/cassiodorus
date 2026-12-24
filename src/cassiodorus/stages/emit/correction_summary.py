@@ -1,6 +1,6 @@
 """What was straightened and moved for the LaTeX, for the report: where a correction went wrong, it shows here first.
 
-The finished page is meant to differ from the scan (docs/pipeline.md, Scope): printed rules are made level and pages
+The finished page is meant to differ from the scan (docs/fidelity.md): printed rules are made level and pages
 moved to even margins. The section lists the largest of these steps, and where each page's print went, so that the
 finished PDF can be laid on the scan again (finished_pages.py)."""
 

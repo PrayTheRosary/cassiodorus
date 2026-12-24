@@ -4,7 +4,7 @@ Cassiodorus rebuilds a book's typefaces from the prints on its pages. A print is
 uneven ink and a blurred scan, so a font that copies its prints too closely copies those faults. This page lists the
 rules a rebuilt font must follow, for the font generator (which builds it) and the corrector (which mends letters and
 readings with it). How the code works is in [pipeline.md](pipeline.md), stage 4. What a finished book may and may not
-change is in its Scope section, and the rules here follow from it.
+change is in [fidelity.md](fidelity.md), and the rules here follow from it.
 
 Each rule has a status:
 
