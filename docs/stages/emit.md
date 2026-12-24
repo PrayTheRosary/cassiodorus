@@ -22,7 +22,9 @@
   ("Introitus.     Ps. 33."); in lines that are not justified, words stand as far
   apart as in the book (verse is often set wide), and clearly wider gaps are kept (`\hspace`), so that the syllables of a
   chant stand under their notes. Words printed with their letters apart have a wider face of their font,
-  capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. A line that would not
+  capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. Which of the two a wide
+  line is, its letters' places tell: a wide cut widens an M more than an I, spacing adds the same to both. Of 112 lines of
+  the 1852 Missale that were scaled wider, 97 are spaced or as wide as their font. A line that would not
   fit even with narrow spaces is scaled to its width (`\cefit`), as is all text in a font that was not rebuilt.
 
   *The type's size* comes from how far the letters of its words stand from each other, compared with the font: on 115

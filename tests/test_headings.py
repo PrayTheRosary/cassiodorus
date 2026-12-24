@@ -85,6 +85,36 @@ class HeadingTest(unittest.TestCase):
         self.assertNotIn("scalebox", latex_blocks.build_line_tex(page, _set("a", "FERIA QUINTA", 100), 100, CMDS,
                                                                  {})[2])
 
+    def test_letters_set_apart_are_not_widened(self):
+        """Stage 4 leaves each letter's box as wide as its room, so both kinds of line have wide boxes."""
+        class CastFont(_Font):
+            def advance(self, text: str) -> float:
+                return sum({"I": 0.4, "M": 1.0}.get(c, 0.7) for c in text)
+
+        def build_line(widened: float, added_em: float) -> Line:
+            x, words = 100.0, []
+            for text in ("PRIMAM", "MISSAM"):
+                glyphs = []
+                for c in text:
+                    step = CastFont().advance(c) * 100 * widened + 100 * added_em
+                    glyphs.append(Glyph(c, Box(round(x), 100, round(step), 70), origin=x))
+                    x += step
+                words.append(Word(text, Box(glyphs[0].box.x, 100, round(x) - glyphs[0].box.x, 70), glyphs=glyphs,
+                                  style_id="s0"))
+                x += 40
+            return Line("a", Box(100, 100, round(x) - 140, 70), words)
+
+        page = Page(0, 2000, 1000, 72.0, PageImages("m.png"))
+        with patch.object(latex_blocks, "load_metrics", lambda path: CastFont()):
+            for widened, added_em, printed_as in ((1.4, 0.0, "\\scalebox{1.400}"), (1.0, 0.24, "\\cefontAwideL ")):
+                _, _, tex = latex_blocks.build_line_tex(page, build_line(widened, added_em), 100, CMDS, {})
+                self.assertIn(printed_as, tex)
+                self.assertEqual("scalebox" in tex, widened > 1)
+            with patch.object(latex_blocks, "measure_width_ratio", lambda *_: 1.5):  # its boxes hold the spaces too
+                for widened in (1.0, 1.1):
+                    _, _, tex = latex_blocks.build_line_tex(page, build_line(widened, 0.0), 100, CMDS, {})
+                    self.assertNotIn("scalebox", tex)
+
 
 if __name__ == "__main__":
     unittest.main()

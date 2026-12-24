@@ -34,8 +34,8 @@ from cassiodorus.shared.model import to_alternate_character, fit_ink_baseline
 from cassiodorus.shared.text.writing_systems import get_script_info
 from .latex_fonts import MAX_LINE_DISTANCE_FONT_SIZES, LETTER_SPACING_STEP_EM
 from .style_runs import split_style_runs
-from .latex_words import (FontCommands, to_points, color_tex, find_language, measure_line_sizes, load_metrics,
-                          has_one_style, find_run_font, build_run_tex, set_text,
+from .latex_words import (STRETCHED_WIDTH_RATIOS, FontCommands, to_points, color_tex, find_language, measure_line_sizes,
+                          load_metrics, has_one_style, find_run_font, build_run_tex, set_text,
                           measure_width_ratio, find_word_fonts, build_word_tex)
 
 MIN_WIDTH_FOR_SIZE_EM = 4.0  # em of letters that a line needs for their width to tell its size...
@@ -47,6 +47,7 @@ SIZE_AGREEMENT_SHARE = 0.015  # share within which the lines that agree on a typ
 WORD_SPACE_EM, MIN_WORD_SPACE_EM = 0.3, 0.13  # em between words, and at least in a full line
 # em by which a line's letters stand apart to be letterspaced, and how many tell...
 MIN_LINE_LETTERSPACING_EM, MIN_LETTERS_FOR_LETTERSPACING = 0.03, 6
+MIN_LETTER_ADVANCE_EM, MAX_STEP_MISFIT_EM = 0.1, 0.3  # bounds, so that a misread letter does not outweigh the others
 # times its printed width that a line by itself is wide in its font when it is a narrow cut of it
 MIN_NARROW_CUT_WIDTH_RATIO = 1.06
 MIN_WORD_LETTERSPACING_EM, MIN_LETTERS_IN_SPACED_WORD = 0.07, 4  # ...and those of a word in a line that is not
@@ -427,9 +428,10 @@ def _build_row(page: Page, line: Line, size: float, font_commands: FontCommands,
     row = _Row(line, words, to_points(left, dpi), to_points(words[-1].box.right, dpi), to_points(y, dpi), size,
                first_word_right=to_points(first_box.right, dpi))
     row.wide = measure_width_ratio(line, size, dpi, font_commands)
+    steps = [s for w in words if not _find_own_size(w, styles) for s in _measure_letter_steps(w, dpi, font_commands)]
+    if row.wide > 1.0 and len(steps) >= MIN_LETTERS_FOR_LETTERSPACING:
+        row.wide = _fit_width_ratio(steps, size)
     if row.wide == 1.0:
-        steps = [s for w in words if not _find_own_size(w, styles)
-                 for s in _measure_letter_steps(w, dpi, font_commands)]
         spacing = _measure_letterspacing(steps, size) if len(steps) >= MIN_LETTERS_FOR_LETTERSPACING else 0.0
         row.spacing = spacing if spacing >= MIN_LINE_LETTERSPACING_EM else 0.0
     elif font_path := find_word_fonts(words[0],
@@ -704,6 +706,18 @@ def _choose_character(glyph: Glyph) -> str:
     """The character of its font that a letter is set with: a second shape's is a private one."""
     text = unicodedata.normalize("NFC", glyph.text)
     return (glyph.variant and to_alternate_character(text)) or text
+
+
+def _fit_width_ratio(steps: list[tuple[float, float]], size: float) -> float:
+    """How many times as wide as in their font the letters of a line are that take more room: 1 where they are only set
+    apart. A wide cut widens an M more than an I; letterspacing adds the same to both."""
+    measured_em, font_em = np.array([(measured / size, em) for measured, em in steps]).T
+    width_ratio = float(np.median(measured_em / np.maximum(font_em, MIN_LETTER_ADVANCE_EM)))
+    if width_ratio <= STRETCHED_WIDTH_RATIOS[1]:
+        return 1.0
+    misfits = [float(np.mean(np.minimum(np.abs(measured_em - expected_em), MAX_STEP_MISFIT_EM)))
+               for expected_em in (font_em * width_ratio, font_em + _measure_letterspacing(steps, size))]
+    return width_ratio if misfits[0] < misfits[1] else 1.0
 
 
 def _measure_letterspacing(steps: list[tuple[float, float]], size: float) -> float:
