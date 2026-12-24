@@ -16,6 +16,7 @@ import functools
 import itertools
 import statistics
 import unicodedata
+from collections.abc import Collection
 from pathlib import Path
 
 from fontTools.pens.boundsPen import BoundsPen
@@ -176,9 +177,9 @@ def build_word_tex(word: Word, font_commands: dict[str, str], styles: dict[str, 
     return "".join(color_tex(ink, build_run_tex(key, text, Direction.LTR)) for key, ink, text in groups)
 
 
-def set_text(text: str, command: str, font_commands: dict[str, str]) -> str:
+def set_text(text: str, command: str, font_commands: dict[str, str], second_shapes: Collection[str] = ()) -> str:
     """The text escaped for TeX, to be set in the font of `command`: a letter that font lacks, with its accents, is
-    switched to the fallback font. (Fonts given a fallback of their own load it whole at every size: a book of
+    switched to the fallback font. `second_shapes` are characters the font is given when it is written. (Fonts given a fallback of their own load it whole at every size: a book of
     825 pages with 641 sizes took LuaLaTeX over 15 GB, for 407 letters.)"""
     font_path = font_commands.get("@" + command)
     if not font_path:
@@ -191,7 +192,7 @@ def set_text(text: str, command: str, font_commands: dict[str, str]) -> str:
             letters.append(character)
     font = load_metrics(font_path)
     runs = itertools.groupby(letters, lambda letter: all(
-        ch.isspace() or font.has(ch) for ch in unicodedata.normalize("NFC", letter)))
+        ch.isspace() or ch in second_shapes or font.has(ch) for ch in unicodedata.normalize("NFC", letter)))
     return "".join(escape_tex("".join(run)) if has else f"{{{font_commands['!' + command]} {escape_tex(''.join(run))}}}"
                    for has, run in runs)
 

@@ -36,7 +36,7 @@ from .latex_fonts import MAX_LINE_DISTANCE_FONT_SIZES, LETTER_SPACING_STEP_EM
 from .style_runs import split_style_runs
 from .latex_words import (FontCommands, to_points, color_tex, find_language, measure_line_sizes, load_metrics,
                           has_one_style, find_run_font, build_run_tex, set_text,
-                          escape_tex, measure_width_ratio, find_word_fonts, build_word_tex)
+                          measure_width_ratio, find_word_fonts, build_word_tex)
 
 MIN_WIDTH_FOR_SIZE_EM = 4.0  # em of letters that a line needs for their width to tell its size...
 MAX_SIZE_DISAGREEMENT_SHARE = 0.08  # ...and by how much of it that may differ from the size its letters' height tells
@@ -382,18 +382,17 @@ def _split_word(word: Word, row: _Row, base_command: str, font_commands: FontCom
                 and abs(own_size / row.size - 1) > 0.02 else None, find_language(word),
                 Direction.LTR)
     parts: list[tuple[tuple, str | None, str]] = []
+    second_shapes: set[str] = set()
     for glyph in word.glyphs:
         character, ink = _choose_character(glyph), glyph.ink or word.ink
-        character = (font_commands.faces.letter(font_path, character)
-                     if character != unicodedata.normalize("NFC", glyph.text) else character)
+        if character != unicodedata.normalize("NFC", glyph.text):
+            character = font_commands.faces.letter(font_path, character)
+            second_shapes.add(character)
         if parts and parts[-1][1] == ink:
             parts[-1] = (part_key, ink, parts[-1][2] + character)
         else:
             parts.append((part_key, ink, character))
-    has_private_characters = (font_commands.faces.folder is not None and any("\ue000" <= c <= "\uf8ff"
-                                                                             for *_, text in parts for c in text))
-    return [(key, ink, escape_tex(text) if has_private_characters else set_text(text, command, font_commands))
-            for key, ink, text in parts]
+    return [(key, ink, set_text(text, command, font_commands, second_shapes)) for key, ink, text in parts]
 
 
 def _build_page_columns(page: Page, regions: list[Region], sizes: dict[tuple[int, str], float],
