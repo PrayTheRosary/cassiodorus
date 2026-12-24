@@ -28,6 +28,11 @@ printed ones end above 96% of the height and the labels below 97%). Above such a
 number is looked for. Anything else is text: the last words of a paragraph,
 a note, the date under a foreword.
 
+**Repeated lines** (`stages/structure/repeated_lines.py`), such as the signature "Pars Hiemalis. 27*", were printed
+from standing type. Few letters decide a line's font, so on some pages they decided wrongly: in a breviary of 1888
+this one was in the small roman on 79 pages, in the bold on 22 and in two other sizes on 9. Where five pages or more
+have the same longer words at the same height, and 60% of them agree, all get the font that most have.
+
 **Order.** Layout sometimes reads a block before one that stands above it in the same column. `stages/structure/reading_order.py`
 puts such blocks right: of two blocks about equally wide and over each other, the upper one comes first. Blocks side by
 side keep layout's order, and so does a block across two columns: moving those spoiled a newspaper (0.87% → 4.49%). Two
