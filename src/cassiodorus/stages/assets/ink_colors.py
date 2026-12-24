@@ -19,11 +19,15 @@ read as one ("Ps.Beátus"). Any other change is noise: thin letters and full sto
 in another ink that touches the word after it, as a missal's red C before what the chronicler sings, is a word of its
 own: "CRespóndit" is "C Respóndit". The book tells it from a drop cap that was read as a letter ("PAramenta"):
 "Respóndit" is a word that it prints elsewhere.
+
+A thin rule at the edge of a scan can look gray. The sides of a frame are printed together, so one between two of
+another ink is in theirs.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from collections import Counter
 from dataclasses import dataclass, replace
 
@@ -54,6 +58,7 @@ PAGE_INK_ROUNDS = 4  # rounds in which a page's own strength of an ink settles: 
 MIN_INK_LIMIT_BLACK_SPREADS = 3.0
 MIN_PAPER_PIXELS = 50  # pixels of paper a line needs to measure its paper by
 RULE_PAPER_MARGIN_PX = 4  # pixels of paper around a rule to measure it by
+MAX_CORNER_GAP_LENGTH_SHARE = 0.015  # distance between the ends of two sides of a frame, as a share of the longer one
 CORE_WEIGHT_POWER = 4  # power of a pixel's weight by which it counts for the color
 SIGNS = "†‡✠*§¶"  # besides capitals, that are printed before a word in another ink
 MARKS_AROUND_WORDS = " .,;:!?()[]\"'«»„“”‘’—–-" + SIGNS
@@ -77,6 +82,7 @@ def find_inks(book: Book, workspace: Workspace, workers: int = 1) -> Book:
             word.glyphs[0].ink = word.ink
         for rule, word in zip(page.rules, page.words[len(page.words) - len(page.rules):]):
             rule.ink = word.ink
+        _settle_frame_inks(page.rules)
     lines = [line for page in book.pages for region in page.regions if region.type in TEXT_REGIONS
              for line in region.lines]
     word_counts = Counter(word.text.strip(MARKS_AROUND_WORDS).lower() for line in lines
@@ -261,6 +267,26 @@ def _color_words(letters: _PageLetters, usual_ab: np.ndarray, inks: list[_OtherI
             letters.words[word_idx].ink = None
             colored_words.remove(word_idx)
     return len(colored_words)
+
+
+def _settle_frame_inks(rules: list[Rule]) -> None:
+    """Gives a side of a frame the ink of the two sides that it meets at its corners, where these have one ink."""
+    own_inks = [rule.ink for rule in rules]
+    for rule in rules:
+        inks_beside = [_find_ink_at_corner(rule, x, y, rules, own_inks)
+                       for x, y in ((rule.x0, rule.y0), (rule.x1, rule.y1))]
+        if None not in inks_beside and inks_beside[0] == inks_beside[1]:
+            rule.ink, = inks_beside[0]
+
+
+def _find_ink_at_corner(rule: Rule, x: float, y: float, rules: list[Rule],
+                        own_inks: list[str | None]) -> tuple[str | None] | None:
+    """The ink (in a tuple, as the usual one is None) of the rule that begins or ends nearest to the end (x, y) of one
+    that runs the other way; None where no corner is."""
+    corners = [(math.hypot(end_x - x, end_y - y), rule_idx) for rule_idx, other in enumerate(rules)
+               if other.upright != rule.upright for end_x, end_y in ((other.x0, other.y0), (other.x1, other.y1))
+               if math.hypot(end_x - x, end_y - y) <= MAX_CORNER_GAP_LENGTH_SHARE * max(rule.length, other.length)]
+    return (own_inks[min(corners)[1]],) if corners else None
 
 
 def _part_signs_from_words(line: Line, word_counts: Counter) -> int:

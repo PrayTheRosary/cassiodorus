@@ -34,6 +34,8 @@ keeps its transparency and gets the page's colors.
   or † says who sings ("CRespóndit" is "C Respóndit"). It is one when what follows begins with a capital and the book
   prints it elsewhere as a word; so "PAramenta", a drop cap read as a letter, stays whole. In the Missale 40 are parted,
   33 of them rightly; the other seven are misread drop caps ("DRæsens" for "Præsens").
+- A thin rule at the edge of a scan can look gray. A side of a frame that meets two others of one ink at its corners is
+  in theirs: this gives 5 of 37 pages of the breviary back their red top, and changes none of a missal's 19,185 rules.
 - A gray scan, or a book in one ink, is written without colors.
 - Drop caps count as words of one letter, so a red initial is set in the same red as the rubrics.
 

@@ -10,11 +10,11 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import (Book, Box, Glyph, Ink, Line, Page, PageImages, Region, RegionType, Word,
+from cassiodorus.shared.model import (Book, Box, Glyph, Ink, Line, Page, PageImages, Region, RegionType, Rule, Word,
                                       build_book_from_dict, convert_book_to_dict)
 from cassiodorus.stages.assets.page_color import load_color_page
-from cassiodorus.stages.assets.ink_colors import (_color_words, _find_commonest_hue, _group_inks, _OtherInk, _PageLetters,
-                                                 find_inks)
+from cassiodorus.stages.assets.ink_colors import (_color_words, _find_commonest_hue, _group_inks, _OtherInk,
+                                                  _PageLetters, _settle_frame_inks, find_inks)
 from cassiodorus.stages.assets.crop_assets import AssetCropper
 from cassiodorus.stages.emit.alto_xml import ALTO_NAMESPACE, convert_page_to_alto
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
@@ -202,6 +202,40 @@ class InkTest(unittest.TestCase):
             lab_ab = 50 * np.stack((np.cos(hues), np.sin(hues)), axis=1)
             lab_ab = np.concatenate((lab_ab, np.zeros((len(hues) + 1, 2))))
             self.assertEqual(len(_group_inks(lab_ab, np.zeros((len(lab_ab), 3)))[1]), ink_count)
+
+    def test_a_side_of_a_frame_has_the_ink_of_those_it_meets(self):
+        def settle(*sides: tuple[tuple[float, float, float, float], str | None]) -> list[str | None]:
+            rules = [Rule(*ends, 6.0, ink) for ends, ink in sides]
+            _settle_frame_inks(rules)
+            return [rule.ink for rule in rules]
+
+        top, foot = (130, 142, 1904, 155), (157, 2804, 1935, 2804)
+        left, right = (124, 148, 149, 2802), (1909, 157, 1932, 2804)
+        self.assertEqual(settle((top, None), (foot, "ink1"), (left, "ink1"), (right, "ink1")), ["ink1"] * 4)
+        self.assertEqual(settle((top, "ink1"), (foot, None), (left, None), (right, None)), [None] * 4)
+        self.assertEqual(settle((top, None), (foot, "ink1"), (left, "ink1"), (right, "ink2")),
+                         [None, "ink1", "ink1", "ink2"])
+        head_rule, column_rule = (175, 262, 1860, 269), (1012, 263, 1034, 2760)  # these end on sides, not at corners
+        self.assertEqual(settle((head_rule, None), (column_rule, None), (top, "ink1"), (foot, "ink1"), (left, "ink1"),
+                                (right, "ink1")), [None, None, *["ink1"] * 4])
+        outer_left, outer_right = (104, 128, 129, 2822), (1929, 137, 1952, 2824)  # a frame of two lines
+        self.assertEqual(settle((top, None), (left, None), (right, None), (outer_left, "ink1"), (outer_right, "ink1")),
+                         [None, None, None, "ink1", "ink1"])
+
+    def test_a_books_red_frame_with_a_gray_top_is_red(self):
+        workspace, page = _draw(self.root, [[[RED] * 5, [BLACK] * 4, [BLACK] * 6]] * 9)
+        master = str(workspace.to_absolute(page.images.master))
+        image = cv2.imread(master)
+        sides = {"top": (20, 20, 960, 20), "foot": (20, 870, 960, 870), "left": (20, 20, 20, 870),
+                 "right": (960, 20, 960, 870), "column": (700, 60, 700, 800)}
+        for name, (x0, y0, x1, y1) in sides.items():
+            cv2.line(image, (x0, y0), (x1, y1), BLACK if name in ("top", "column") else RED, 5)
+            page.rules.append(Rule(x0, y0, x1, y1, 5.0))
+        cv2.imwrite(master, image)
+        cv2.imwrite(str(workspace.to_absolute(page.images.bilevel)),
+                    np.where(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) < 140, 0, 255).astype(np.uint8))
+        find_inks(Book("b", "", "", pages=[page]), workspace)
+        self.assertEqual([rule.ink or "ink0" for rule in page.rules], ["ink1"] * 4 + ["ink0"])
 
     def test_a_gray_scan_and_a_one_ink_book_have_no_inks(self):
         self.assertEqual(self._find([[[RED] * 5, [BLACK] * 5]] * 8, gray=True).inks, [])
