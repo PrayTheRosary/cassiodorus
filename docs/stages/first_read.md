@@ -63,7 +63,9 @@ the line. So, after the decoration is out of the text:
   a mean confidence of 0.9 is text (0.95 for a single letter), and its words are placed at gaps in the ink that are wide and
   leave each word about the width that its letters need. On
   dev that is 62 of 179 such blocks, and all but two say what is printed; ornaments and the edges of leaves stay below
-  0.8. A strip that cuts through the letters of another block stays an image. The line beside such a block gives up the
+  0.8. A strip that cuts through the letters of another block stays an image, and so does handwriting, which fête reads with
+  0.92 confidence: a signature below a decree and an engraver's name under a plate have 0.41 and 0.29 pieces of ink a
+  letter, since written letters are joined, and 111 lines of print have 0.53 and up. The line beside such a block gives up the
   words that are now the block's. fête reads one line at a time: of a block of several rows it is asked for each row by
   itself (`stacked_rows.py`), but for rows that another block has already. (Asked for the whole, it read the clearest
   row, which was often the other block's: the line beside a drop cap was lost, and the next one set twice.);
@@ -120,7 +122,7 @@ print may be too faint for this. An engraving over a whole page, whose lettering
 told from writing by its ink: 18 to 25% of the page is black, against 3% of a written one and 15% at most of a page of
 dense writing. It keeps its tones: by its ink alone a breviary's frontispiece was bare black strokes.
 
-Still missing: single handwritten notes on a printed page, and pencil too faint for the black-and-white page.
+Still missing: handwritten notes on a printed page that Tesseract reads as text by itself, and pencil too faint for the black-and-white page.
 
 ## Print that nothing holds (`first_read/unclaimed_print.py`, on by default)
 

@@ -11,7 +11,11 @@ The second reader reads one line at a time: of a block of several rows it is ask
 those that another block has already.
 
 A block may also be a strip that cuts through another block's letters. The second reader then reads the whole letters,
-which that other block has already: a block whose ink goes on beyond it stays an image."""
+which that other block has already: a block whose ink goes on beyond it stays an image.
+
+So does handwriting, which this reader reads with confidence: a signature below a decree, an engraver's name under a
+plate. Its letters are joined, and printed ones stand apart. Of 113 lines of ten letters or more that the second reader
+read alone, these two have 0.41 and 0.29 pieces of ink a letter, and print has 0.53 and up."""
 
 from __future__ import annotations
 
@@ -35,6 +39,9 @@ MIN_MAX_BLOCK_HEIGHT_LINE_HEIGHTS = 0.4, 4.0
 MIN_FREE_ROW_SHARE = 0.5  # share of a row's ink that nobody holds, for the row to be asked for
 MIN_OVERHANG_LINE_HEIGHTS = 0.2  # line heights by which a piece of ink goes on outside a block that cuts through it
 MIN_CUT_INK_SHARE = 0.5  # share of a block's ink in such pieces at which it is a strip of something else
+# pieces of ink a letter under which a block is handwriting, told by so many letters and more (a few printed ones may
+# touch), and the height of a piece that counts: no dot or accent
+MAX_JOINED_PIECES_PER_LETTER, MIN_LETTERS_TO_TELL_WRITING, MIN_PIECE_HEIGHT_LINE_HEIGHTS = 0.47, 10, 0.25
 WORD_SPACE_LETTER_WIDTHS = 0.5  # width of the space between two words, in usual letters
 # how much a gap as wide as a letter speaks for a space, against a word's being wider than its letters
 WORD_GAP_WEIGHT = 3.0
@@ -56,7 +63,8 @@ def fill_unread_block(region: Region, first_reading: Region | None, lines: list[
     ink: the page's; free_ink: that which nobody holds; fitted(line, text, confidences): the line with the text in the
     first reading's places; None if it is another."""
     readings = [second_readings.get(ln.id, ("", [])) for ln in lines]
-    if not lines or not is_sure(readings) or _has_cut_letters(ink, region.box, line_height):
+    if (not lines or not is_sure(readings) or _has_cut_letters(ink, region.box, line_height)
+            or _is_joined_writing(lines, readings, ink, line_height)):
         return None
     new_lines = []
     for line, (text, confidences) in zip(lines, readings):
@@ -168,6 +176,20 @@ def _has_cut_letters(ink: np.ndarray, box: Box, line_height: float) -> bool:
                  | (left + stats[:, 2] > box.right + min_overhang)
                  | (top + stats[:, 3] > box.bottom + min_overhang))
     return ink_counts[is_beyond].sum() >= MIN_CUT_INK_SHARE * max(ink_counts.sum(), 1)
+
+
+def _is_joined_writing(lines: list[Line], readings: list[tuple[str, list[float]]], ink: np.ndarray,
+                       line_height: float) -> bool:
+    """Whether a block has far fewer pieces of ink than letters, as handwriting does."""
+    letter_count = sum(c.isalnum() for text, _ in readings for c in text)
+    if letter_count < MIN_LETTERS_TO_TELL_WRITING:
+        return False
+    piece_count = 0
+    for box in (line.box for line in lines):
+        line_ink = ink[max(box.y, 0):box.bottom, max(box.x, 0):box.right].astype(np.uint8)
+        _, _, stats, _ = cv2.connectedComponentsWithStats(line_ink, connectivity=8)
+        piece_count += int((stats[1:, cv2.CC_STAT_HEIGHT] >= MIN_PIECE_HEIGHT_LINE_HEIGHTS * line_height).sum())
+    return piece_count < MAX_JOINED_PIECES_PER_LETTER * letter_count
 
 
 def _find_word_boxes(ink: np.ndarray, box: Box, words: list[list[str]]) -> list[Box]:

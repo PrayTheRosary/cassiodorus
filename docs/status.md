@@ -31,7 +31,7 @@ pipeline to it.
 - small letters where the reader mixes cases in capitals ("CREDITAE"), and letter shapes in fonts with few prints;
 - in faint tables a 4 is read as 1, tables printed sideways on their page are not found, nor small ones of single letters
   whose rules the scan broke into crumbs (the 1888 Breviary, PDF page 24);
-- a signature in facsimile, or a handwritten note on a printed page, is read as text (the same, page 12);
+- a handwritten note on a printed page is read as text where Tesseract is sure of it;
 - several rows of a heading read as one line; "Æc" beside an initial H read as "Ac"; a second capital touching a drop cap;
 - pages in another typeface than the book (a supplement) are set in the book's own;
 - chant is kept as pictures, by design, with its text set under it.
