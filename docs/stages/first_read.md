@@ -89,6 +89,7 @@ Then words that were read twice go (`double_reads.py`): beside a picture, the ar
 overlap, and a line that lies in two of them was in the book twice, one over the other. Of two words at one place that
 read alike, or of which one is a piece of the other, the one in the longer line stays. In the Missale that is 49 words on
 29 pages. Two words at one place that read differently both stay: their boxes may be wrong.
+Within a line, a word goes when it is a piece of the one it stands on, or reads like it ("Dómine," and "e,"; "R" and "R.").
 
 **Kraken as second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
 Tesseract found, using CATMuS-Print Large for Antiqua and Austrian Newspapers for Fraktur. Where the

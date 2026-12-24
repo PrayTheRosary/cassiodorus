@@ -1,9 +1,9 @@
-"""Words that were read twice, in two lines at one place, so that the book would have them one over the other.
+"""Words that were read twice, at one place, so that the book would have them one over the other.
 
 Beside a picture or a drop cap the areas of letters that are read alone overlap, and each reading brings the lines
 that both areas have; the second reader finishes a line that a line of its own goes on with. Of two words at one place
-that read alike, the one in the longer line stays. Words that read differently are left alone: they may both be printed,
-in boxes that are wrong."""
+that read alike, the one in the longer line stays. Within a line, a word goes when it is a piece of the one it stands on
+("Dómine," and "e,"). Words that read differently are left alone: they may both be printed, in boxes that are wrong."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def drop_double_reads(book: Book) -> tuple[Book, dict[tuple[int, str], str], lis
 
 
 def _find_doubled_words(page: Page) -> dict[int, str]:
-    """The words, by identity, that a longer line has as well, each with that line's id."""
+    """The words, by identity, that a longer line has as well, or a longer word of their own; each with that line's id."""
     lines = [line for region in page.regions if _has_loose_lines(region) for line in region.lines if not line.turned]
     letter_counts = {id(line): sum(c.isalnum() for c in line.text) for line in lines}
     rows = sorted(((word, line) for line in lines for word in line.words if _to_letters(word)),
@@ -43,7 +43,12 @@ def _find_doubled_words(page: Page) -> dict[int, str]:
         for other_word, other_line in rows[entry_idx + 1:]:
             if other_word.box.y > word.box.bottom:
                 break
-            if other_line is line or not _is_read_twice(word, other_word):
+            if not _is_read_twice(word, other_word):
+                continue
+            if other_line is line:
+                piece, whole = sorted((word, other_word), key=lambda w: (len(w.text), w.confidence))
+                if id(whole) not in doubled_words:
+                    doubled_words[id(piece)] = line.id
                 continue
             (shorter_line, lost_word), (longer_line, kept_word) = sorted(
                 ((line, word), (other_line, other_word)), key=lambda pair: letter_counts[id(pair[0])])

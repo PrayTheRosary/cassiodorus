@@ -43,6 +43,13 @@ class DoubleReadsTest(unittest.TestCase):
         self.assertEqual(self._drop([_line("a", 100, ("138", 300))], [_line("b", 100, ("a", 200), ("1", 320))])[0],
                          [["138"], ["a"]])
 
+    def test_a_piece_of_a_word_in_its_own_line_goes(self):
+        for words, expected in (((("Dómine,", 100), ("e,", 200)), "Dómine,"), ((("R", 100), ("R.", 101)), "R."),
+                                ((("2.", 100), ("2.", 100)), "2."),
+                                ((("possit", 100), ("a", 130)), "possit a"),  # another word: its box is wrong
+                                ((("Agnus", 100), ("us", 200)), "Agnus us")):  # beside it
+            self.assertEqual(self._drop([_line("a", 100, *words)])[0], [[expected]])
+
     def test_words_that_differ_or_stand_elsewhere_stay(self):
         for other in (_line("b", 100, ("quia", 200)), _line("b", 125, ("adhuc", 200)), _line("b", 100, ("adhuc", 270))):
             texts, _, flags = self._drop([_line("a", 100, ("adhuc", 200))], [other])
