@@ -47,7 +47,7 @@ def join_split_lines(page: Page) -> tuple[Page, int]:
             if block is piece or not _is_running(block) or len(block.lines) < 2:
                 continue
             rest_line = _find_rest_of_line(piece.lines[0], block)
-            if rest_line is None or _is_divided(rest_line.box, piece.lines[0].box, page.rules):
+            if rest_line is None or is_divided(rest_line.box, piece.lines[0].box, page.rules):
                 continue
             torn_line = piece.lines[0]
             words = ([*torn_line.words, *rest_line.words] if torn_line.box.x < rest_line.box.x else [*rest_line.words,
@@ -86,6 +86,14 @@ def cut_apart(page: Page) -> Page:
     return replace(page, regions=[replace(r, reading_order=i) for i, r in enumerate(regions)])
 
 
+def is_divided(a: Box, b: Box, rules: list[Rule]) -> bool:
+    """Whether a printed upright rule stands between two boxes beside each other."""
+    left, right = sorted((a, b), key=lambda box: box.x)
+    y = b.y + b.h / 2
+    return any(r.upright and min(r.y0, r.y1) <= y <= max(r.y0, r.y1)
+               and left.x + left.w / 2 < (r.x0 + r.x1) / 2 < right.x + right.w / 2 for r in rules)
+
+
 def _find_rest_of_line(piece: Line, block: Region) -> Line | None:
     """The line of the block that the piece was torn off, if it stands in the block and beside one line only."""
     piece_box, block_box = piece.box, block.box
@@ -108,14 +116,6 @@ def _is_above(a: Box, b: Box) -> bool:
     if a.y + a.h / 2 >= b.y + b.h / 2 or a.bottom - b.y > MAX_STACKED_OVERLAP_SHARE * min(a.h, b.h):
         return False
     return _is_same_column(a, b)
-
-
-def _is_divided(a: Box, b: Box, rules: list[Rule]) -> bool:
-    """Whether a printed upright rule stands between two boxes beside each other."""
-    left, right = sorted((a, b), key=lambda box: box.x)
-    y = b.y + b.h / 2
-    return any(r.upright and min(r.y0, r.y1) <= y <= max(r.y0, r.y1)
-               and left.x + left.w / 2 < (r.x0 + r.x1) / 2 < right.x + right.w / 2 for r in rules)
 
 
 def _is_running(region: Region) -> bool:
