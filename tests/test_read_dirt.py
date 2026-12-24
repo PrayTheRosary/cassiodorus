@@ -46,9 +46,16 @@ class ReadDirtTest(unittest.TestCase):
         region, = drop_read_dirt(Book("b", "b", "b", pages=[page])).pages[0].regions
         self.assertEqual(region.lines[-1].box, Box(160, 1400, 90, 40))
 
+    def test_strips_of_a_rule_are_no_letters(self):
+        self.assertEqual(_drop(_build_line("a", 1400, ("iail", 204, 4))), [])
+        self.assertEqual(_drop(_build_line("a", 1400, ("a", 45, 2), ("m", 67, 2))), [])
+        self.assertEqual(_drop(_build_line("a", 1400, ("|", 55, 3), ("ve", 52, 29), ("|", 55, 3))), ["ve"])
+        self.assertEqual(_drop(_build_line("a", 1400, ("1.", 30, 6), ("Pax", 90, 40))), ["1. Pax"])  # its dot's height
+        self.assertEqual(_drop(_build_line("a", 1400, ("Pax", 90, 40), ("—", 40, 3))), ["Pax —"])
+
     def test_leader_dots_and_marks_inside_a_line_stay(self):
         for words in ((("Pax", 90, 40), (".", 5, 5), (".", 5, 5)), (("Pax", 90, 40), ("'", 4, 5), ("vobis", 90, 40)),
-                      (("—", 40, 5), ("Pax", 90, 40)), (("a", 5, 5), ("Pax", 90, 40))):
+                      (("—", 40, 5), ("Pax", 90, 40)), (("a", 5, 6), ("Pax", 90, 40))):
             self.assertEqual(_drop(_build_line("a", 1400, *words)), [" ".join(text for text, _, _ in words)])
 
     def test_only_loose_text_on_pages_that_show_how_high_a_line_is(self):

@@ -16,7 +16,9 @@ from cassiodorus.shared.model import Book, Line, Page, Region, Word, find_enclos
 # a line of one word with letters or digits is dirt when its print is this low and narrow...
 MAX_LETTER_SPECK_HEIGHT_LINE_HEIGHTS, MAX_LETTER_SPECK_WIDTH_LINE_HEIGHTS = 0.22, 0.6
 MAX_MARK_SPECK_SIZE_LINE_HEIGHTS = 0.12  # ...and one of marks alone when it is smaller than a full stop
+MAX_STRIP_HEIGHT_LINE_HEIGHTS = 0.1  # a letter or a tall mark as low as this is a scrap of a rule, however wide
 FULL_STOPS = ".…·"
+TALL_MARKS = "|¦/\\()[]{}!?&§"
 MIN_LINES_FOR_USUAL_HEIGHT = 5  # pages with fewer lines do not tell how high a line is
 
 
@@ -33,7 +35,8 @@ def _drop_from_page(page: Page) -> Page:
     regions = []
     for region in page.regions:
         if _has_loose_text(region):
-            kept_lines = [_trim_ends(line, line_height) for line in region.lines if not _is_dirt(line, line_height)]
+            trimmed_lines = [_trim_ends(line, line_height) for line in region.lines]
+            kept_lines = [line for line in trimmed_lines if not _is_dirt(line, line_height)]
             if not kept_lines:
                 continue
             region = replace(region, lines=kept_lines)
@@ -42,8 +45,9 @@ def _drop_from_page(page: Page) -> Page:
 
 
 def _trim_ends(line: Line, line_height: float) -> Line:
-    """The line without specks before its first word or after its last. One there kept a drop cap from being the line's,
-    and the second reader's first word got its place. Inside a line, and as full stops, they are a leader's dots."""
+    """The line without specks and strips before its first word or after its last. One there kept a drop cap from being
+    the line's, and the second reader's first word got its place. Inside a line, and as full stops, they are a leader's
+    dots."""
     words = line.words
     while len(words) > 1 and _is_speck_at_end(words[0], line_height):
         words = words[1:]
@@ -55,18 +59,26 @@ def _trim_ends(line: Line, line_height: float) -> Line:
 
 
 def _is_speck_at_end(word: Word, line_height: float) -> bool:
-    return (not any(c.isalnum() or c in FULL_STOPS for c in word.text)
-            and max(word.box.w, word.box.h) < MAX_MARK_SPECK_SIZE_LINE_HEIGHTS * line_height)
+    return _is_strip(word, line_height) or (not any(c.isalnum() or c in FULL_STOPS for c in word.text)
+                                            and max(word.box.w, word.box.h)
+                                            < MAX_MARK_SPECK_SIZE_LINE_HEIGHTS * line_height)
 
 
 def _is_dirt(line: Line, line_height: float) -> bool:
     if len(line.words) != 1:
         return False
+    if _is_strip(line.words[0], line_height):
+        return True
     box = line.words[0].box
     if any(c.isalnum() for c in line.text):
         return (box.h < MAX_LETTER_SPECK_HEIGHT_LINE_HEIGHTS * line_height
                 and box.w < MAX_LETTER_SPECK_WIDTH_LINE_HEIGHTS * line_height)
     return max(box.w, box.h) < MAX_MARK_SPECK_SIZE_LINE_HEIGHTS * line_height
+
+
+def _is_strip(word: Word, line_height: float) -> bool:
+    return (word.box.h < MAX_STRIP_HEIGHT_LINE_HEIGHTS * line_height
+            and any(c.isalnum() or c in TALL_MARKS for c in word.text))
 
 
 def _has_loose_text(region: Region) -> bool:
