@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.stages.font_loop import type_sizes
 from cassiodorus.stages.font_loop.type_sizes import find_sizes, set_capitals, set_sizes, measure_small_height
 
 RISE = 1.5  # a capital's height in x-heights
@@ -190,6 +192,41 @@ class SizesTest(unittest.TestCase):
         self.assertEqual(kinds[0], {None})  # the text's own capitals
         self.assertEqual((len(kinds[1]), len(kinds[2]), kinds[1] & kinds[2]), (1, 1, set()))
         self.assertAlmostEqual(one.pages[0].regions[2].lines[0].x_height, 30.0, delta=0.6)
+
+    def test_a_heading_may_end_in_a_small_word(self):
+        """Its capitals tell its height; three small letters, of whatever size, do not."""
+        text = "Nos Omnes Amamus Dominum Benedicimus Et Servimus"
+        pages = [[self.block(f"a{n}", 23.6, 30, text), self.block(f"b{n}", 14.0, 30, text)] for n in range(12)]
+        pages[0] += [[line("title", "PRÆLATUS DOMESTICUS ET SOLIO ASSISTENS etc", 33.0, 100, self.rng)],
+                     [line("mixed", "DOMINICA PRIMA Adventus", 23.6, 200, self.rng)]]
+        one = book(pages)
+        title, mixed = (one.pages[0].regions[k].lines[0] for k in (2, 3))
+        for glyph in title.words[-1].glyphs:
+            glyph.box = Box(glyph.box.x, glyph.box.y, glyph.box.w, 14)
+        sizes, size_by_line = set_sizes(one)
+        set_capitals(one, sizes, size_by_line)
+        self.assertAlmostEqual(title.x_height, 33.0, delta=0.7)
+        self.assertAlmostEqual(mixed.x_height, 23.6, delta=0.3)
+        with patch.object(type_sizes, "_find_founts", wraps=type_sizes._find_founts) as find_founts:
+            set_capitals(one, sizes, size_by_line)
+        self.assertEqual([heading[0].id for heading in find_founts.call_args_list[0].args[0]], ["title"])
+
+    def test_a_title_in_large_type_is_a_fount_of_few_letters(self):
+        text = "Nos Omnes Amamus Dominum Benedicimus Et Servimus"
+        pages = [[self.block(f"a{n}", 23.6, 30, text),
+                  [line(f"narrow{n}", "EADEM DIE", 30.0, 200, self.rng, wide=0.4)]] for n in range(12)]
+        pages[0] += [[line("title", "MISSALE ROMANUM", 70.0, 100, self.rng)],  # its capitals are 100 pixels high
+                     [line("larger", "ORDO MISSÆ", 73.5, 200, self.rng)],
+                     [line("own", "DOMINE NOSTER", 23.6, 300, self.rng)],
+                     [line("small", "SANCTE DOMINE", 33.0, 300, self.rng)],  # not large
+                     [line("short", "AMEN", 52.0, 400, self.rng)]]  # large, but only four
+        one = book(pages)
+        founts = set_capitals(one, *set_sizes(one))
+        by_line = {ln.id: founts.get(id(ln)) for region in one.pages[0].regions for ln in region.lines}
+        self.assertEqual((by_line["own"], by_line["small"], by_line["short"]), (None, None, None))
+        self.assertEqual((by_line["narrow0"], by_line["title"], by_line["larger"]), (0, 1, 1))
+        title, larger = (one.pages[0].regions[k].lines[0].x_height for k in (2, 3))
+        self.assertAlmostEqual(larger / title, 73.5 / 70.0, delta=0.012)  # one fount, each line at its own height
 
 
 if __name__ == "__main__":

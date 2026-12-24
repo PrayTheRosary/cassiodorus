@@ -39,20 +39,39 @@ count, and a line of few or uneven letters is of the size that most of them are 
 "spícias." measured 36 pixels for 24, just the height of the Canon's type, and was set 1.5 times too large, as were some
 40 lines in 200 pages.) A height that a book has only a few lines of is no size of the book, but it is one on its page,
 if the letters are as wide as it asks for: the Missale has the words of consecration (59 pixels) and the Canon's rubrics
-(30) so. Page numbers are of one size, taken together. A letter that a style has fewer than 8 prints of borrows some from the nearest size (`TextStyle.kin`).
+(30) so. Page numbers are of one size, taken together. A letter that a style has fewer than 8 prints of borrows some
+from the nearest size (`TextStyle.kin`).
 
+A line is a heading in capitals if at most a tenth of its letters are small ("... PONTIFICIO ASSISTENS etc. etc.").
 Headings in capitals are sorted into founts by the height and then the width of their capitals, against the same
 letters in the text: `c0`, `c1` and so on, each with its own font from 60 capitals up. The Missale has nine, among them a
-narrow and a wide one of the same height. A heading in the text's own capitals keeps the text's font.
+narrow and a wide one of the same height. A heading in the text's own capitals keeps the text's font. A fount's font
+is built from its own letters alone, however few: the text's are of another design and mostly heavier, and where they
+stood in for rare ones, single letters of a heading looked bold. A title may be the
+only line in its type. Where its capitals are 60 pixels high or more, one print shows a letter well, so 8 capitals are
+enough for a font: "MISSALE ROMANUM", "LEONI DECIMO TERTIO". Until then
+such lines had letters of the text, or of print a quarter as high, scaled up. Each keeps its own measured height, since
+two titles 5% apart are two sizes of type. When a heading's lines are placed, only
+type of up to 2.5 times its size, or as much smaller, is tried for it.
 
-Before the first pass, **words cut a letter off are cut again** (`stages/font_loop/letter_widths.py`). Tesseract's boxes for
+Before the first pass, **words are cut between their letters** (`stages/font_loop/letter_pieces.py`). In good print most
+letters stand by themselves: where a word has as many large pieces of ink as letters, the cuts go between the pieces.
+That is so for 73% of the words of the Missale and 59% of the Breviary's sample. Tesseract's cuts were more than 0.3
+letters off in a third of them, and after the whole loop 3 to 6% still were. Two faults can make up for each other (two
+letters touch, another is broken), so such cuts count only within 0.5 letters of the letters' usual places. The loop
+does not move them again.
+
+Other **words cut a letter off are cut again** by those places (`stages/font_loop/letter_widths.py`). Tesseract's boxes for
 a word's letters are often shifted by one: where the "M" of "Maji" is pale in the middle, its halves get the boxes of "M"
 and "a", and each letter after them the box of the one before. In a sample of the Breviary that held for a quarter of
 the words, and for 178 of the 184 "Maji" in its calendar, whose "a" became the font's "j". A word's letters share its
 width as they do in the book's other words, each different word counting three times at most. A word with a cut further
 than 0.3 letters from its usual place is cut there, at the column with the least ink nearby, unless that takes more ink
 than its own cuts. (Of the words 0.6 letters off, Tesseract's cuts ran through three times the ink of the usual ones; of
-those that agree, through the same.)
+those that agree, through the same.) A letter with an accent that stands in fewer than five words has the width of the
+letter without it: the "Ë" of the only "NOË," had been given one of its dots, and the comma the rest. A letter's box
+also takes in the ink half-way up its line, which every letter has: 0.15% of the letters (3,000 in the Missale, most
+often "i") had a box of their dot, accent or foot alone.
 
 Each pass of the loop:
 

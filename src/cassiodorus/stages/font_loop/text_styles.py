@@ -102,7 +102,7 @@ class SlantStyles:
             style.kin = [other.id for other in sorted(same_kind, key=lambda other: abs(np.log(
                 sizes[_split_style_id(other.id)[1]].height / sizes[size_number].height)))] if same_kind else []
         for fount_number in sorted(set(fount_by_word.values())):
-            styles.append(TextStyle(f"c{fount_number}", kin=["s0"]))
+            styles.append(TextStyle(f"c{fount_number}"))  # without kin: the text's letters are of another design
         style_by_word.update({wid: f"c{number}" for wid, number in fount_by_word.items()})
         if len(styles) > 1:
             for _, word in words:

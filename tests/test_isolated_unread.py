@@ -103,7 +103,8 @@ class PlaceTest(unittest.TestCase):
 
 
 class BlockTest(unittest.TestCase):
-    def _read(self, ink: np.ndarray, confidence: float = 0.97) -> tuple[Region, _Reader]:
+    def _read(self, ink: np.ndarray, confidence: float = 0.97,
+              text_said: str = "CAPUT IV.") -> tuple[Region, _Reader]:
         with tempfile.TemporaryDirectory() as folder:
             workspace = Workspace(Path(folder))
             path = workspace.make_page_folder(0) / "bilevel.png"
@@ -114,7 +115,7 @@ class BlockTest(unittest.TestCase):
                            fallback_reason="unsure")
             page = Page(0, 600, 300, 300.0, PageImages("m.png", None, workspace.to_relative(path)),
                         regions=[block, Region("r1", RegionType.TEXT, Box(100, 150, 400, 130), text, 1)])
-            reader = _Reader({"r0-l0": _sure("CAPUT IV.", confidence)})
+            reader = _Reader({"r0-l0": _sure(text_said, confidence)})
             book, _ = read_again(Book("b", "", "", pages=[page]), reader, workspace, 1)
             return book.pages[0].regions[0], reader
 
@@ -127,6 +128,19 @@ class BlockTest(unittest.TestCase):
     def test_a_block_it_is_unsure_of_stays_an_image(self):
         region, _ = self._read(_ink([(100, 170), (190, 230)]), 0.7)
         self.assertEqual((region.lines, region.fallback_image), ([], ""))
+
+    def test_handwriting_stays_an_image(self):
+        def draw_pieces(count: int, height: int = 25) -> np.ndarray:
+            ink = np.zeros((300, 600), bool)
+            for piece_idx in range(count):
+                ink[110:110 + height, 100 + 12 * piece_idx:108 + 12 * piece_idx] = True
+            return ink
+
+        joined, apart = draw_pieces(4), draw_pieces(5)  # of ten letters
+        dotted = joined | np.roll(draw_pieces(5, height=6), 60, axis=1)  # five dots beside the four strokes
+        for ink, text, is_image in ((joined, "Laurentius", True), (dotted, "Laurentius", True),
+                                    (apart, "Laurentius", False), (joined, "Laurentiu.", False)):
+            self.assertEqual(is_unread(self._read(ink, text_said=text)[0]), is_image, text)
 
     def test_the_line_beside_does_not_say_it_again(self):
         """The first words of a line, kept as an image: read alone, they are not the line's as well."""

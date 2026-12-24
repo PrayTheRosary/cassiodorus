@@ -9,10 +9,13 @@ The rest of the book knows better. A word's letters share its width as they do i
 whose cuts say something else is cut again by that, unless the new cuts run through more ink than its own.
 
 Widths are measured against each other within a word, so neither the size of the type nor its style has to be known, and
-each different word counts a few times at most, or the commonest mistake would become the rule."""
+each different word counts a few times at most, or the commonest mistake would become the rule. A letter with an accent
+that stands in too few words has the width of the letter without it: Tesseract gave the "Ë" of the only "NOË," one of
+its dots, and the comma the rest."""
 
 from __future__ import annotations
 
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 
@@ -49,8 +52,9 @@ def measure_usual_widths(cut_words: Iterable[tuple[tuple[str, ...], Sequence[flo
 
 def place_usual_cuts(letters: Sequence[str], left: float, right: float,
                      usual_widths: dict[str, float]) -> np.ndarray | None:
-    """Where a word from `left` to `right` is cut if its letters have their usual widths; None if one is not known."""
-    widths = [usual_widths.get(letter) for letter in letters]
+    """Where a word from `left` to `right` is cut if its letters have their usual widths; None if one is not known, nor
+    that of the letter without its accents."""
+    widths = [usual_widths.get(letter, usual_widths.get(_drop_accents(letter))) for letter in letters]
     if None in widths:
         return None
     return left + (right - left) * np.concatenate(([0.0], np.cumsum(widths))) / sum(widths)
@@ -60,3 +64,7 @@ def measure_cut_offset(cuts: Sequence[float], usual_cuts: np.ndarray) -> float:
     """How far a word's cuts lie from the usual ones at most, in mean letters of the word."""
     mean_width = (usual_cuts[-1] - usual_cuts[0]) / (len(usual_cuts) - 1)
     return float(np.abs(np.asarray(cuts, np.float64) - usual_cuts).max() / max(mean_width, 1e-6))
+
+
+def _drop_accents(letter: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", letter) if not unicodedata.combining(c))

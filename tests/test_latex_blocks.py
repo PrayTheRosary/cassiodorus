@@ -325,6 +325,15 @@ class BlocksTest(unittest.TestCase):
         uneven.words[1].box = replace(uneven.words[1].box, x=round(uneven.words[1].box.x - 4 * K))
         self.assertNotIn("spaceskip", self.tex(uneven))
         self.assertNotIn("spaceskip", self.tex(self.full(0), self.full(1), self.full(2)))  # justified lines
+        cut_short = line("l0", "annos dominorum mensi", 20, 40, 20 + letters + 16)  # the line's width tells better
+        for word in cut_short.words[:2]:
+            word.box = replace(word.box, w=round(word.box.w - 1.5 * K))
+        self.assertIn("{\\spaceskip=8.0bp\\relax annos dominorum mensi}", self.tex(cut_short))
+        with_dirt = line("l0", "annos dominorum mensi", 20, 40, 20 + letters + 16)
+        with_dirt.box = replace(with_dirt.box, w=round(with_dirt.box.w + 30 * K))  # specks after the last word
+        last_word = with_dirt.words[-1]
+        last_word.box = replace(last_word.box, w=round(last_word.box.w + 30 * K))
+        self.assertIn("{\\spaceskip=8.0bp\\relax annos dominorum mensi}", self.tex(with_dirt))
 
     def test_letterspaced_words_have_a_wider_face(self):
         spaced = line("l1", "dominorum", 20, 52)

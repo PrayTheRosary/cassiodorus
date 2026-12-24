@@ -25,7 +25,7 @@ from cassiodorus.stages.font_loop.glyph_clusters import (
     _find_cut_columns,
     _is_worth_changing,
 )
-from cassiodorus.shared.model import Box
+from cassiodorus.shared.model import Box, Glyph, Line, Word
 
 LEXICON = [frozenset({"vous", "toujours", "garçons", "inden", "indem", "ausschuss"})]
 
@@ -137,6 +137,13 @@ class RecutTest(unittest.TestCase):
         data, inks, protos = self._book(57)
         self.assertLessEqual(glyph_clusters._recut_book(data, inks, protos, allowed_glyphs={5}), {4, 5, 6})
 
+    def test_words_cut_in_the_paper_between_their_letters_stay_so(self):
+        moved_glyphs = glyph_clusters._recut_book(*self._book(57))
+        word = min(moved_glyphs) // 4  # of four letters
+        data, inks, protos = self._book(57)
+        data.is_parted[4 * word:4 * word + 4] = True
+        self.assertEqual({k for k in moved_glyphs if k // 4 != word}, glyph_clusters._recut_book(data, inks, protos))
+
 
 class InkRowsTest(unittest.TestCase):
     def test_neighbouring_lines_left_out(self):
@@ -151,6 +158,31 @@ class InkRowsTest(unittest.TestCase):
         inked = np.zeros(30, bool)
         inked[0:3] = True
         self.assertIsNone(_find_ink_rows(inked, 10, 20))
+
+    def test_a_letter_whose_dots_alone_were_boxed_gets_its_body(self):
+        page = np.zeros((160, 200), np.uint8)
+        page[10:18, 70:90] = 1  # a descender of the line above
+        for x in (10, 40, 70, 100):
+            page[40:80, x:x + 20] = 1  # four letters...
+        page[30:35, 72:76] = page[30:35, 84:88] = 1  # ...the third with dots...
+        page[76:88, 130:136] = 1  # ...and a comma, above it a stroke that is none of its own
+        page[50:70, 128:131] = 1
+        page[100:140, 10:30] = 1  # the line below
+        for line_top, comma_box, mark_text in ((38, Box(130, 76, 6, 12), ","), (28, Box(130, 76, 6, 12), ","),
+                                               (38, Box(130, 30, 6, 4), "'")):
+            glyphs = [Glyph("N", Box(10, 40, 20, 40)), Glyph("O", Box(40, 40, 20, 40)), Glyph("Ë", Box(72, 30, 4, 5)),
+                      Glyph("S", Box(100, 40, 20, 40)), Glyph(mark_text, comma_box)]
+            word = Word("NOËS,", Box(10, 30, 130, 58), glyphs=glyphs)
+            line = Line("l", Box(10, line_top, 130, 90 - line_top), [word])
+            data = glyph_clusters._BookGlyphs()
+            cuts = (10, 35, 65, 95, 125, 137)
+            data.glyphs = [glyph_clusters._Glyph(0, line, 0, k, g.text, cuts[k], cuts[k + 1], False)
+                           for k, g in enumerate(glyphs)]
+            glyph_clusters._write_boxes(data, {0: glyph_clusters._PageInk(np.packbits(page, axis=1), 200)})
+            self.assertEqual([(g.box.y, g.box.bottom) for g in glyphs[:4]], [(40, 80), (40, 80), (30, 80), (40, 80)])
+            self.assertEqual(glyphs[2].box, Box(65, 30, 30, 50))
+            # a mark has no ink half-way up its line
+            self.assertEqual((glyphs[4].box.y, glyphs[4].box.bottom), (76, 88) if mark_text == "," else (30, 34))
 
 
 class WordRuleTest(unittest.TestCase):

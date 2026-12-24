@@ -278,6 +278,9 @@ class PlaceLettersTest(unittest.TestCase):
         row, _ = line_placing._build_type_line(line, "s0", faces, {})
         (other, instead), = ladder.build_other_lines(row)
         self.assertEqual(({u.style for u in other.units}, other.xh, instead), ({"c0"}, row.xh, {"s0": "c0"}))
+        for ratio, is_tried in ((2.6, False), (2.4, True), (1 / 2.4, True), (1 / 2.6, False)):
+            ladder.style_heights["c0"] = row.xh * ratio  # from print much smaller its letters would be coarse
+            self.assertEqual(bool(list(ladder.build_other_lines(row))), is_tried, ratio)
         text, _ = self._book([("Dominica", 60.0)], {})
         row, _ = line_placing._build_type_line(text.pages[0].regions[0].lines[0], "s0", faces, {})
         self.assertEqual(list(ladder.build_other_lines(row)), [])  # it comes in one size, and is no heading

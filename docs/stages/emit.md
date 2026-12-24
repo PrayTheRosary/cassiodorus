@@ -20,8 +20,10 @@
   second does when the first begins with such a title, goes to the one whose last line it stands under. A gap after a sentence is a double space where the printer made it one (`\cegap`: it stretches with the line's
   other spaces), one three times as wide as the others an `\hfill`
   ("Introitus.     Ps. 33."); in lines that are not justified, words stand as far
-  apart as in the book (verse is often set wide; a heading, whose words stand evenly but by 0.1 em or more farther apart or
-  closer than its column's, has a word space of its own, `\spaceskip`), and clearly wider gaps are kept (`\hspace`), so that the syllables of a
+  apart as in the book (verse is often set wide). A heading whose words stand evenly, but 0.1 em or more farther apart or
+  closer than its column's, has a word space of its own (`\spaceskip`): what its letters leave of the line's width. Where
+  that is more than 1.5 times the gaps seen between its words, the line ends in dirt, and the gaps count instead. Clearly
+  wider gaps are kept (`\hspace`), so that the syllables of a
   chant stand under their notes. Words printed with their letters apart have a wider face of their font,
   capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. Which of the two a wide
   line is, its letters' places tell: a wide cut widens an M more than an I, spacing adds the same to both. Of 112 lines of

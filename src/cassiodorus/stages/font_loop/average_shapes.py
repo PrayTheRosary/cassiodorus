@@ -335,7 +335,8 @@ def _align_page(sheet: _PrintSheet, targets: _AlignmentTargets) -> list[tuple[in
 def _draw_on_canvas(gray: np.ndarray, print_: _Print, levels: tuple[float, float], size: tuple[int, int] | None = None
                     ) -> np.ndarray:
     """The print resampled onto the canvas as darkness (0 paper .. 1 ink), its centre on the canvas's
-    middle column and its baseline on the baseline row, shifted by p.shift; paper beyond its line's box.
+    middle column and its baseline on the baseline row, shifted by p.shift; paper above and below its line's box and
+    its own.
     With a size, onto the canvas drawn at that many pixels."""
     center_x = print_.center_x
     width, height = _compute_canvas_size()
@@ -359,10 +360,11 @@ def _draw_on_canvas(gray: np.ndarray, print_: _Print, levels: tuple[float, float
     warped = cv2.warpAffine(gray, canvas_to_page, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                             borderMode=cv2.BORDER_CONSTANT, borderValue=255)
     # rows beyond the print's line box hold the lines above and below: paper (their ink, averaged over
-    # many prints, makes a faint band that a low cut turns into a bar)
+    # many prints, makes a faint band that a low cut turns into a bar). An accent may stand out of the line's box
+    boxes = [print_.line.box, *(glyph.box for glyph in print_.glyphs if glyph.box.h)]
     margin = LINE_MARGIN_X_HEIGHTS * CANVAS_XHEIGHT_PX
-    top = int(np.floor((v0 + (print_.line.box.y - y0) * scale - margin) / fy))
-    bottom = int(np.ceil((v0 + (print_.line.box.bottom - y0) * scale + margin) / fy))
+    top = int(np.floor((v0 + (min(box.y for box in boxes) - y0) * scale - margin) / fy))
+    bottom = int(np.ceil((v0 + (max(box.bottom for box in boxes) - y0) * scale + margin) / fy))
     if top > 0:
         warped[:top] = 255
     if bottom < h:

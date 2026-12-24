@@ -80,6 +80,7 @@ MIN_HEADING_CAPITALS = 3  # capitals of a line without small letters that is one
 MIN_MEASURED_HEADING_LETTERS = 5  # letters and figures of a heading that tell how wide it is printed...
 MIN_MAX_NATURAL_WIDTH_RATIO = 0.85, 1.2  # ...and between what widths it has its font's own, as in stage 7
 MAX_TRIED_SIZE_RATIO = 1.5  # times larger or smaller than a line's size that others tried for it may be
+MAX_TRIED_FOUNT_RATIO = 2.5  # times smaller or larger than a heading that type for other headings may be
 MAX_SAME_SIZE_LOG_RATIO = 0.03  # logarithm by which the heights of one size of type may differ
 MIN_SIZE_CHANGE_GAIN_SHARE = 0.03  # share of the line's ink that another size must explain beyond its own...
 MIN_NEW_SIZE_EXPLAINED_SHARE = 0.3  # ...and at least altogether
@@ -269,7 +270,8 @@ class _TypeSizes:
         if _is_heading(type_line):
             styles = {u.style for u in type_line.units}
             for style in self.style_heights:
-                if styles != {style} and all(self._faces.has(style, _to_plain_letter(u.text)) for u in type_line.units):
+                if styles != {style} and self._is_near(style, type_line.xh) and all(
+                        self._faces.has(style, _to_plain_letter(u.text)) for u in type_line.units):
                     units = tuple(replace(u, style=style, text=_to_plain_letter(u.text),
                                           other=self._faces.other(style, _to_plain_letter(u.text)))
                                   for u in type_line.units)
@@ -288,6 +290,10 @@ class _TypeSizes:
                                                    for u in type_line.units)):
                 units = tuple(self._set_in_style(u, replacements[u.style]) for u in type_line.units)
                 yield replace(type_line, xh=x_height, units=units), replacements
+
+    def _is_near(self, style: str, x_height: float) -> bool:
+        """Whether a style's type is of about this size: from much smaller print a letter is coarse."""
+        return abs(math.log(self.style_heights[style] / x_height)) <= math.log(MAX_TRIED_FOUNT_RATIO)
 
     def _set_in_style(self, unit: _TypeUnit, style: str) -> _TypeUnit:
         """The letter in another size, whose font may have no second shape for it."""

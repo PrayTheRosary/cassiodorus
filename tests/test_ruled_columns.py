@@ -160,6 +160,26 @@ class ColumnsTest(unittest.TestCase):
         ink[930:970, 680:720] = 0  # the same print in two columns, with the rule worn away between them
         self.assertEqual(len(split_page_into_parts(ink)), 3)
 
+    def test_a_small_heading_over_the_columns_is_not_cut_through_a_letter(self):
+        """"Duplex 1. classis": the rule's line runs through the figure, and a small letter stands before the next tall
+        one. "ET EJUS": the J goes below the line."""
+        ink = np.zeros((HEIGHT, WIDTH), np.uint8)
+        _title(ink, 300, 1100, 100)
+        _text(ink, 120, 660, 400, 1850, seed=1)
+        _text(ink, 740, 1280, 400, 1850, seed=2)
+        ink[400:1850, 699:702] = 1
+        figure, hanging = ink.copy(), ink.copy()
+        figure[340:366, 696:704] = figure[340:366, 738:744] = 1  # "1" and "l"
+        figure[348:366, 718:721] = figure[348:351, 718:732] = figure[363:366, 718:732] = 1  # the "c" between them
+        hanging[340:366, 672:675] = hanging[340:343, 672:690] = 1  # "E", in outline
+        hanging[340:372, 708:711] = hanging[369:372, 702:711] = 1  # "J"
+        for page in (figure, hanging):
+            parts = split_page_into_parts(page)
+            self.assertEqual(len(parts), 3)
+            self.assertTrue(366 <= parts[0].box.bottom <= parts[1].box.y <= 400, parts)
+        figure[330:380, 706:709] = 1  # a piece of the rule between them: these are letters of two columns
+        self.assertLess(split_page_into_parts(figure)[1].box.y, 340)
+
     def test_a_word_space_over_a_worn_rule_between_near_columns_is_no_title(self):
         ink = _page()
         ink[200:1850, 681:719] = 0
