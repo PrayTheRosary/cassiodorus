@@ -42,6 +42,7 @@ if the letters are as wide as it asks for: the Missale has the words of consecra
 (30) so. Page numbers are of one size, taken together. A letter that a style has fewer than 8 prints of borrows some
 from the nearest size (`TextStyle.kin`).
 
+A line is a heading in capitals if at most a tenth of its letters are small ("... PONTIFICIO ASSISTENS etc. etc.").
 Headings in capitals are sorted into founts by the height and then the width of their capitals, against the same
 letters in the text: `c0`, `c1` and so on, each with its own font from 60 capitals up. The Missale has nine, among them a
 narrow and a wide one of the same height. A heading in the text's own capitals keeps the text's font. A fount's font

@@ -50,7 +50,8 @@ MAX_DOUBTFUL_HEIGHT_LOG = 0.25
 MAX_SAMPLED_PRINTS = 500  # prints of a letter in a size that tell its usual width
 MIN_LETTERS_FOR_PAGE_SCALE = 200  # letters of a size that a page needs for its own scale
 CAPITALS_WITHOUT_TAILS = frozenset("ABCDEFGHIKLMNOPRSTUVWXYZ")  # as high as each other: J and Q may go below the line
-MIN_HEADING_CAPITALS = 3  # capitals a line without small letters needs to be measured by them
+MIN_HEADING_CAPITALS = 3  # capitals a heading needs to be measured by them
+MAX_HEADING_SMALL_LETTERS_SHARE = 0.1  # share of a heading's letters that may be small ("... ASSISTENS etc. etc.")
 MIN_FOUNT_CAPITALS = 60  # capitals that a fount of capitals needs for a font of its own
 # height of capitals from which one print shows its letter well, and how many a fount needs then: a title's line
 MIN_DISPLAY_CAPITAL_HEIGHT_PX, MIN_DISPLAY_CAPITALS = 60, 8
@@ -88,12 +89,12 @@ def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]
                 continue
             for line in region.lines:
                 capitals = _measure_capitals(line)
-                if (size_by_line.get(id(line)) == 0 and line.x_height and any(c.islower() for w in line.words
-                                                                              for c in w.text)):
+                if _is_heading(line):
+                    headings.append((line, statistics.median(h for _, h, _ in capitals), capitals))
+                elif (size_by_line.get(id(line)) == 0 and line.x_height
+                      and any(c.islower() for w in line.words for c in w.text)):
                     for letter, height, width in capitals:
                         text_capitals[letter].append((height / line.x_height, width))
-                elif _is_heading(line):
-                    headings.append((line, statistics.median(h for _, h, _ in capitals), capitals))
     rises = [rise for prints in text_capitals.values() for rise, _ in prints]
     rise = statistics.median(rises) if len(rises) >= MIN_PRINTS_FOR_USUAL_SIZE else 1 / XHEIGHT_TO_CAP_HEIGHT_RATIO
     usual_widths = {c: statistics.median(w for _, w in prints) for c, prints in text_capitals.items()
@@ -460,10 +461,11 @@ def _find_commonest(numbers: list[int], default: int | None = None) -> int | Non
 
 
 def _is_heading(line: Line) -> bool:
-    """Whether a line is one in capitals, long enough to be measured by them."""
+    """Whether a line is one in capitals, but for a small word or two, long enough to be measured by them."""
+    letters = [c for w in line.words for c in w.text if c.isalpha()]
     return (sum(g.text in CAPITALS_WITHOUT_TAILS and g.box.h > 0 for w in line.words
                 for g in w.glyphs) >= MIN_HEADING_CAPITALS
-            and not any(c.islower() for w in line.words for c in w.text))
+            and sum(c.islower() for c in letters) <= MAX_HEADING_SMALL_LETTERS_SHARE * len(letters))
 
 
 def _estimate_xheight(line: Line, rises: dict[str, float]) -> float:
