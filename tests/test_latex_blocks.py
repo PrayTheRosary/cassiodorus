@@ -77,6 +77,23 @@ class BlocksTest(unittest.TestCase):
         self.assertIn("{\\centering mensi\\par}", tex)
         self.assertIn("{\\raggedleft annos\\par}", tex)
 
+    def test_lines_about_one_middle_are_centered_whatever_their_widths(self):
+        """The second and the fourth happen to end at one place, which is not the block's edge."""
+        ends = [(20, 120), (40, 100), (55, 85), (39, 101), (48, 92), (30, 110)]
+        rows = [line(f"l{n}", "annos rex" if right - left < 50 else "annos dominorum mensi", left, 40 + 12 * n, right)
+                for n, (left, right) in enumerate(ends)]
+        tex = self.tex(*rows)
+        self.assertEqual(tex.count("\\centering"), 6)
+        self.assertNotIn("\\raggedleft", tex)
+        self.assertNotIn("\\cehang", tex)
+        (left, _, right), = self.boxes(tex)
+        self.assertAlmostEqual(left, 20, delta=0.2)
+        self.assertAlmostEqual(right, 120, delta=1)
+
+    def test_a_justified_block_is_not_centered(self):
+        tex = self.tex(*(self.full(n) for n in range(4)), line("l4", "mensi", 55, 88, 85))
+        self.assertEqual(tex.count("\\centering"), 1)
+
     def test_a_drop_cap_has_room_beside_its_lines_alone(self):
         letter = Glyph("d", Box(200, 330, 200, 190), origin=200.0, baseline=520.0, style_id="initials0")
         tex = self.tex(self.full(0, "nnos matrum mens", 45), self.full(1, "nnos matrum mens", 45), self.full(2),

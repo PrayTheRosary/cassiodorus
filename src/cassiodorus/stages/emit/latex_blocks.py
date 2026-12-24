@@ -60,6 +60,8 @@ MIN_LINES_BESIDE = 3  # lines of a column beside another that a title may run ov
 MAX_HANG_DIFFERENCE_SHARE = 0.3
 MIN_INSET_EM = 0.8  # em from an edge from which a line keeps clear of it
 MIN_OFF_CENTER_DIFFERENCE_EM = 1.0  # em that a line's distances from both edges differ to be centered elsewhere
+MIN_CENTERED_LINES_SHARE = 0.8  # share of a column's lines, three at least, whose middles agree if it is centered...
+MAX_SAME_EDGE_LINES_SHARE = 0.5  # ...and the most of them that begin, or end, at one place
 MIN_SET_RIGHT_INDENT_SHARE = 0.45  # share of the width from which on a line that ends at the right edge is set right
 MIN_LINE_STEP_FONT_SIZES, MAX_LINE_STEP_FONT_SIZES = 0.5, 2.6  # font sizes from a line to the next of its column
 SCALED_LINE_SLACK_PT = 0.1  # bp less than its room for a scaled line
@@ -227,6 +229,7 @@ class _Column:
     size: float = 0.0
     leadings: dict[float, float] = field(default_factory=dict)  # bp from line to line, by the size of the type
     space: float = WORD_SPACE_EM  # em between words in lines that are not justified
+    is_centered: bool = False  # whether its lines stand about one middle, whatever their widths
     paragraphs: list[_Paragraph] = field(default_factory=list)
 
 
@@ -510,11 +513,27 @@ def _measure_column(column: _Column) -> None:
     """The column's edges, type size and leadings."""
     rows = column.rows
     column.size = em = Counter(r.size for r in rows).most_common(1)[0][0]
-    column.left, column.right = _find_edges(rows)
+    column.is_centered = _is_centered(rows)
+    column.left, column.right = _measure_reach(rows) if column.is_centered else _find_edges(rows)
     stretches = [list(stretch) for _, stretch in itertools.groupby(rows, key=lambda r: r.size)]
     leadings = {size: _measure_leading([s for s in stretches if s[0].size == size]) for size in {r.size for r in rows}}
     main_leading = leadings[em] or 1.2 * em
     column.leadings = {size: round(leading or main_leading * size / em, 2) for size, leading in leadings.items()}
+
+
+def _is_centered(rows: list[_Row]) -> bool:
+    """Whether lines of different widths stand about one middle, as on a title page. Two that happen to end at one place
+    would else pass for the column's edge."""
+    if len(rows) < 3:
+        return False
+    em = Counter(r.size for r in rows).most_common(1)[0][0]
+    middles = [(r.left + r.right) / 2 for r in rows]
+    middle = statistics.median(middles)
+    max_offset = MIN_OFF_CENTER_DIFFERENCE_EM * em / 2
+    if sum(abs(x - middle) < max_offset for x in middles) < MIN_CENTERED_LINES_SHARE * len(rows):
+        return False
+    return all(sum(abs(y - x) < EDGE_TOLERANCE_EM * em for y in places) <= MAX_SAME_EDGE_LINES_SHARE * len(rows)
+               for places in ([r.left for r in rows], [r.right for r in rows]) for x in places)
 
 
 def _find_edges(rows: list[_Row]) -> tuple[float, float]:
@@ -591,7 +610,7 @@ def _split_paragraphs(column: _Column, drop_caps: Container[str]) -> list[_Parag
     from_right = [(column.right - r.right) / em for r in rows]
     while row_idx < len(rows):
         left_gap, right_gap = from_left[row_idx], from_right[row_idx]
-        if (len(rows) == 1 or (left_gap > MIN_INSET_EM and right_gap > MIN_INSET_EM
+        if (len(rows) == 1 or column.is_centered or (left_gap > MIN_INSET_EM and right_gap > MIN_INSET_EM
                                and abs(left_gap - right_gap) < max((left_gap + right_gap) / 4, 1.0))):
             is_off_center = abs(left_gap - right_gap) > MIN_OFF_CENTER_DIFFERENCE_EM  # as beside a picture
             paragraphs.append(_Paragraph("center", [rows[row_idx]], hung_line_count=int(is_off_center),

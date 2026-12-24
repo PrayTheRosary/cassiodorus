@@ -1188,7 +1188,8 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   lines. How a line stands between the edges that several of the column's lines share says what it is: justified, the last
   of a paragraph, indented (`\ceindent`), beside a drop cap or a picture (`\cehang`, `\cedrop`), centered, set right. Lines
   that begin and end at the same places beside a picture are a justified block, not lines set right; a line centered beside
-  one is centered in the room that is left. Each size of type in a column has its own leading. A line more than a fifth of
+  one is centered in the room that is left. Where most lines of a column share their middle but not their edges, as on a
+  title page, all of them are centered and the widest tells the box. Each size of type in a column has its own leading. A line more than a fifth of
   the leading off its place begins a paragraph, unless the next line is back in place and it was only measured a little
   off; `\vskip` makes up what the leading does not. A title over two columns has a box of its own, as wide as it is: in the
   first column's box it was squeezed to half its width. A line that fits two columns equally well, as a heading of the
