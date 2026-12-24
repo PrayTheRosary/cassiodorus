@@ -19,8 +19,8 @@ from cassiodorus.stages.first_read.page_decoration import (_blacken_broad_stroke
                                                            _find_first_row, _find_letter_areas, _find_line_above,
                                                            _find_shading, _is_misread_cap, _part_lines_across_pictures,
                                                            _read_letters_beside, decorate_page)
-from cassiodorus.stages.first_read.ornaments import (Decoration, _find_frame_corners, _is_read_out_of_corner,
-                                                     find_decoration, find_strokes)
+from cassiodorus.stages.first_read.ornaments import (Decoration, _find_frame_corners, _has_rule_end,
+                                                     _is_read_out_of_corner, find_decoration, find_strokes)
 
 LH = 40  # line height of the synthetic page
 
@@ -198,6 +198,24 @@ class DecorationTest(unittest.TestCase):
                 line = Box(105, blob.y, 585, tall)
                 deco = find_decoration(img, LH, [*words, (blob, "C", 0.3), *title], [(line, 4)])
                 self.assertEqual(any(b.x < 200 and b.y < 180 for b in deco.ornaments), not letter)
+
+    def test_an_ornament_that_a_rule_ends_in_is_no_letter_of_the_line(self):
+        """The flower in a frame's corner, at the end of the rule under the page's title."""
+        for name, rule, is_ornament in (("ends in it", (150, 150, 840, 154), True),
+                                        ("begins beside it", (215, 150, 840, 154), False),
+                                        ("runs through it", (60, 150, 840, 154), False),
+                                        ("ends at its foot", (150, 166, 840, 170), False),
+                                        ("comes down into it", (148, 120, 152, 600), True)):
+            with self.subTest(name):
+                img, words = _page()
+                img[195:1100, 95:180] = 255  # no cap
+                words = [word for word in words if word[0].x > 180]
+                cv2.ellipse(img, (150, 120), (45, 50), 0, 0, 360, 0, 6)
+                cv2.rectangle(img, rule[:2], rule[2:], 0, -1)
+                title = [(Box(x, 104, 110, 32), "Festa", 0.95) for x in (300, 440, 580)]
+                deco = find_decoration(img, LH, [*words, *title], [(Box(105, 70, 585, 100), 4)])
+                self.assertEqual(any(b.x < 200 and b.y < 180 for b in deco.ornaments), is_ornament)
+        self.assertFalse(_has_rule_end(Box(100, 100, 400, 120), [Box(120, 150, 360, 4)]))  # a stroke of the letter
 
     def test_a_rubric_beside_an_ornament_stays_text(self):
         img, words = _page()

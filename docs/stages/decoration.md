@@ -49,7 +49,8 @@ than 10 lines; pages with fewer than 5 are skipped):
   of large ornaments and stay in the image, in three a letter touches another line's.
 - **Ornaments**: the other blobs, except those inside a line of three or more words and at most 3.6 times as tall as the
   words beside them (handwriting, a primer's capitals; a frame's corner that was read as "C" is 4 to 6 times as tall as
-  the title beside it, and on 34 pages of the Missale it was lost to such a letter) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
+  the title beside it, and on 34 pages of the Missale it was lost to such a letter; a flower only 3.2 times as tall is
+  told by the rule that ends in it, which no letter has) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
   and wider than a letter.
 - **Frame corners**: the rings and strokes where the lines of a frame around the page meet read as "N", "Z", "IIN" or "C".
   A word at such a corner (within 1.5 line heights of where an upright and a level line longer than half the page end

@@ -42,6 +42,7 @@ MIN_ORNAMENT_SIDE_LINE_HEIGHTS = 0.8  # an ornament is at least this many line h
 # a large letter in a line is at most this many times as tall as the words beside it (a primer's capitals: 3.2; the
 # corners of a page's frame: 4 to 6)
 MAX_LARGE_LETTER_HEIGHT_RATIO = 3.6
+MIN_RULE_END_DEPTH_SHARE = 0.1  # share of a blob's height by which a rule that ends in it is away from its edge
 # a blob thinner than this many line heights is a rule's ragged edge, not an ornament
 MIN_BLOB_THICKNESS_LINE_HEIGHTS = 0.25
 MAX_TEXT_HEIGHT_LINE_HEIGHTS = 1.5  # a word of two letters is at most this many line heights tall, but in a title...
@@ -139,7 +140,7 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
                                           MAX_MERGE_GAP_LINE_HEIGHTS * line_height)
                 continue
         if cap is None and any(n >= 3 and _measure_overlap_area(b, blob) >= 0.6 * blob.w * blob.h for b, n in lines) \
-                and _is_large_letter(blob, words):
+                and _is_large_letter(blob, words) and not _has_rule_end(blob, rules):
             continue
         if ornament_above is not None:
             ornaments.append(ornament_above)
@@ -524,6 +525,22 @@ def _is_large_letter(blob: Box, words: list[tuple[Box, str, float]]) -> bool:
                  and _measure_overlap_area(b, blob) < 0.5 * b.w * b.h
                  and blob.y <= b.y + b.h / 2 <= blob.bottom]
     return len(row_boxes) >= 2 and blob.h <= MAX_LARGE_LETTER_HEIGHT_RATIO * float(np.median([b.h for b in row_boxes]))
+
+
+def _has_rule_end(blob: Box, rules: list[Box]) -> bool:
+    """Whether a rule comes from outside the blob and ends well within it: the ornament at the end of a rule. A letter
+    has none, and one written over a ruled line has that on both sides."""
+    margin = MIN_RULE_END_DEPTH_SHARE * blob.h
+    for rule in rules:
+        if rule.w >= rule.h:
+            is_level_inside = blob.y + margin <= rule.y + rule.h / 2 <= blob.bottom - margin
+            ends = [blob.x < x < blob.right for x in (rule.x, rule.right)]
+        else:
+            is_level_inside = blob.x + margin <= rule.x + rule.w / 2 <= blob.right - margin
+            ends = [blob.y < y < blob.bottom for y in (rule.y, rule.bottom)]
+        if is_level_inside and ends[0] != ends[1]:
+            return True
+    return False
 
 
 def _is_inside(stat, box: Box) -> bool:
