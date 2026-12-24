@@ -8,7 +8,9 @@ compared with the scan. The word changes when another reading comes clearly near
 
 Neither half is enough alone (15 dev books, 45,060 words): by its shape, nearly one correct word in ten would lose
 to some other word, and going by counts breaks more words than it mends. The more confident the recognizer was, the
-clearer the font's answer has to be; near certainty is left alone, because a book prints rare words too.
+clearer the font's answer has to be; near certainty is left alone, because a book prints rare words too. One fault
+is the exception, "e" read for "c" or "c" for "e" where a scan lost the hairline ("elassis"): the ink cannot tell and
+the reader is sure, so there the words decide (LikelierReadings.is_lost_hairline).
 
 Where the two readers of stage 3 disagree, the second one's word stands (Word.first keeps the other): it is right seven
 times in eight. But it drops accents ("venc" for "venç"), takes a digit for a letter, and now and then makes a word that
@@ -47,7 +49,7 @@ from .average_shapes import XHEIGHT_EM, _measure_line_xheights
 log = logging.getLogger(__name__)
 # times as often as the word read that the book prints another reading before it is asked about
 MIN_PRINT_COUNT_RATIO = 3.0
-MIN_SURE_CONFIDENCE = 0.95  # confidence from which a word is left alone
+MIN_SURE_CONFIDENCE = 0.95  # confidence from which a word is left alone, but for a lost hairline
 MIN_LEAD_SHARES_BY_CONFIDENCE = ((0.9, 0.05),
                                  (MIN_SURE_CONFIDENCE,
                                   0.1))  # (confidence below, share by which another reading must come nearer)
@@ -58,7 +60,11 @@ MIN_ACCENT_LOSS_LEAD_SHARE = 0.2
 # confidence that the first reader's word needs to be asked about where the second's differs
 MIN_FIRST_READER_CONFIDENCE = 0.7
 MIN_FIRST_READER_LEAD_SHARE = 0.08  # share by which it must come nearer when only accents or digits differ
-MAX_FIRST_READER_LAG_SHARE = 0.1  # share by which it may be farther when the word lists know it, and not the other
+# share by which a reading that the word lists know may be farther than one that they do not
+MAX_KNOWN_WORD_LAG_SHARE = 0.1
+HAIRLINE_PAIRS = frozenset({("c", "e"), ("e", "c")})  # letters that one hairline tells apart, which a scan can lose
+# times as often that the book prints a word than one a hairline away, if the lists have neither
+MIN_HAIRLINE_PRINT_COUNT_RATIO = 5.0
 # among several nearer readings: what e times as many prints are worth, as a share of the distance
 PRINT_COUNT_WEIGHT = 1 / 6
 X_HEIGHT_PX = 20  # pixels per x-height at which words are compared
@@ -112,6 +118,19 @@ class LikelierReadings:
             self._memo[text] = tuple((other, *found) for other, found in readings.items())
         return self._memo[text]
 
+    def is_lost_hairline(self, text: str, other_text: str, likelihood_ratio: float) -> bool:
+        """Whether a word was read with e for c or c for e ("elassis"), as far as words can tell: the scan may show no
+        difference, and the reader be sure all the same. A word in the lists stays, whatever the book has more often:
+        "eum" is one and so is "cum". No other letters are changed so: where the lists know the other word alone, it was
+        right 6 times and wrong once in 64 training books with these two, and mostly wrong with others ("Profetas")."""
+        start, end, other_end = _find_changed_span(text, other_text)
+        words, other_words = _split_into_words(text), _split_into_words(other_text)
+        if ((text[start:end], other_text[start:other_end]) not in HAIRLINE_PAIRS or len(words) != 1
+            or len(other_words) != 1 or len(other_words[0]) < MIN_LISTED_WORD_LETTERS):
+            return False
+        is_known, is_other_known = self._is_listed(words[0]), self._is_listed(other_words[0])
+        return not is_known and (is_other_known or likelihood_ratio >= MIN_HAIRLINE_PRINT_COUNT_RATIO)
+
     def _count_prints(self, text: str) -> int | None:
         """How often the book prints the word, one more when a word list has it; None when it is no single word."""
         found_words = _split_into_words(text)
@@ -140,7 +159,8 @@ class FontWordChecker:
         x_heights = _measure_line_xheights(book)
         is_listed = _build_word_list_check(book)
         # each with what the book says of its other readings; None: it has one, the first reader's
-        doubts_by_page: dict[int, tuple[Page, list[tuple[Word, _DoubtfulWord, list[tuple[int, float]] | None]]]] = {}
+        doubts_by_page: dict[int, tuple[Page, list[tuple[Word, _DoubtfulWord,
+                                                         list[tuple[int, float, bool]] | None]]]] = {}
         for page, line, word_idx, is_whole in _find_text_words(book):
             word, x_height = line.words[word_idx], x_heights.get(id(line), 0)
             style, script = word.style_id or default_style, word.script or line.script or "Latn"
@@ -156,14 +176,17 @@ class FontWordChecker:
             if word.first and can_replace_second(word.first, word) and faces.has(style, word.first.text):
                 doubts_by_page.setdefault(page.index, (page, []))[1].append((word, build_doubtful_word(word.first.text),
                                                                              None))
-            if (word.confidence >= MIN_SURE_CONFIDENCE or not is_whole
-                or not unicodedata.is_normalized("NFC", word.text)):
+            if not is_whole or not unicodedata.is_normalized("NFC", word.text):
                 continue
             if script not in readings_by_script:
                 readings_by_script[script] = LikelierReadings(word_counts, is_listed, list_confusions(script),
                                                               "’" if apostrophe_counts["’"] > apostrophe_counts["'"]
                                                               else "'")
-            other_readings = [o for o in readings_by_script[script].find_likelier(word.text) if faces.has(style, o[0])]
+            likelier = readings_by_script[script]
+            other_readings = [(*other, likelier.is_lost_hairline(word.text, other[0], other[2]))
+                              for other in likelier.find_likelier(word.text) if faces.has(style, other[0])]
+            if word.confidence >= MIN_SURE_CONFIDENCE:
+                other_readings = [other for other in other_readings if other[-1]]
             if other_readings:
                 doubts_by_page.setdefault(page.index,
                                           (page, []))[1].append((word,
@@ -239,19 +262,21 @@ def set_word(word: Word, text: str, measure_advance: Callable[[str], float], em_
     return True
 
 
-def choose_reading(confidence: float, readings: tuple[str, ...], distances: list[float], prints: list[tuple[int, float]]
-                   ) -> int | None:
+def choose_reading(confidence: float, readings: tuple[str, ...], distances: list[float],
+                   prints: list[tuple[int, float, bool]]) -> int | None:
     """Which of the other readings (from 0) takes the place of the word read, if any. Readings and distances begin
-    with the word read; prints says of each other reading how often the book has it, and how many times likelier
-    that makes it."""
+    with the word read; prints says of each other reading how often the book has it, how many times likelier
+    that makes it, and whether only a lost hairline lies between them."""
     own_distance = distances[0]
-    if confidence >= MIN_SURE_CONFIDENCE or not math.isfinite(own_distance) or own_distance <= 0:
+    if not math.isfinite(own_distance) or own_distance <= 0:
         return None
     best: tuple[float, int] | None = None
-    for reading_idx, (other, distance, (print_count, likelihood_ratio)) in enumerate(zip(readings[1:], distances[1:],
-                                                                                         prints)):
+    for reading_idx, (other, distance, (print_count, likelihood_ratio, is_lost_hairline)) in enumerate(
+            zip(readings[1:], distances[1:], prints)):
         lead = (own_distance - distance) / own_distance
-        if lead > _compute_required_lead(confidence, readings[0], other, likelihood_ratio):
+        required_lead = (-MAX_KNOWN_WORD_LAG_SHARE if is_lost_hairline
+                         else _compute_required_lead(confidence, readings[0], other, likelihood_ratio))
+        if lead > required_lead:
             best = max(best or (-math.inf, 0), (lead + PRINT_COUNT_WEIGHT * math.log(print_count), reading_idx))
     return best[1] if best else None
 
@@ -276,7 +301,7 @@ def is_first_reading_printed(first: str, second: str, distances: list[float], is
                                 *more_second) = _split_into_words(first) or [""], _split_into_words(second) or [""]
     return (not more_first and not more_second and len(first_word) >= MIN_LISTED_WORD_LETTERS
             and first_word != second_word and is_listed(first_word) and not is_listed(second_word)
-            and lead > -MAX_FIRST_READER_LAG_SHARE)
+            and lead > -MAX_KNOWN_WORD_LAG_SHARE)
 
 
 @dataclass(frozen=True)
