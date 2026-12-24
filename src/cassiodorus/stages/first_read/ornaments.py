@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import Box
+from cassiodorus.stages.first_read.find_dividers import find_dividers
 
 MIN_RULE_LENGTH_SHARE = 0.12  # a rule runs at least this share of the page's width (or height)...
 MIN_RULE_LENGTH_LINE_HEIGHTS = 6.0  # ...and at least this many line heights
@@ -95,7 +96,9 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
     piece_count, labels, stats, _ = cv2.connectedComponentsWithStats(other_ink, connectivity=8)
     corners = _find_frame_corners(rules, ink.shape, line_height)
     corner_boxes = {b for b, _, _ in words if _is_read_out_of_corner(b, corners, line_height, ink, labels, stats)}
-    words = [word for word in words if word[0] not in corner_boxes]
+    dividers = find_dividers(ink > 0, words, line_height)
+    words = [word for word in words if word[0] not in corner_boxes and not any(_is_mostly_in(word[0], divider)
+                                                                               for divider in dividers)]
     text_mask = _mask_text(ink.shape, words, line_height)
     large_boxes, large_pieces, caps = [], [], []
     for piece_idx in range(1, piece_count):
@@ -120,7 +123,7 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
         large_boxes.append(box)
         large_pieces.append(piece_idx)
     blobs = _merge_boxes(large_boxes, MAX_MERGE_GAP_LINE_HEIGHTS * line_height)
-    ornaments = []
+    ornaments = dividers.copy()
     for blob in blobs:
         if max(blob.w, blob.h) < MIN_ORNAMENT_SIDE_LINE_HEIGHTS * line_height:
             continue
@@ -526,6 +529,11 @@ def _is_large_letter(blob: Box, words: list[tuple[Box, str, float]]) -> bool:
 def _is_inside(stat, box: Box) -> bool:
     x, y, w, h, _ = stat
     return x >= box.x and y >= box.y and x + w <= box.right and y + h <= box.bottom
+
+
+def _is_mostly_in(word: Box, box: Box) -> bool:
+    """Whether a word's middle is in a box: the word is often read taller than the low ornament it was read out of."""
+    return box.x <= word.x + word.w / 2 <= box.right and box.y <= word.y + word.h / 2 <= box.bottom
 
 
 def _is_in_text(stat, text: np.ndarray) -> bool:

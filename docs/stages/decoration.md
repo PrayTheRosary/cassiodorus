@@ -1,6 +1,6 @@
 # Stage 3: Printed decoration and drop caps
 
-Code: `first_read/ornaments.py`, `first_read/rule_measurement.py`, `first_read/page_decoration.py`,
+Code: `first_read/ornaments.py`, `first_read/find_dividers.py`, `first_read/rule_measurement.py`, `first_read/page_decoration.py`,
 `first_read/find_initials.py`.
 
 Tesseract's layout sees only text. On a decorated page (a missal's frames, a chapter's initial) it
@@ -58,6 +58,13 @@ than 10 lines; pages with fewer than 5 are skipped):
 - **Signs before a word**: a single letter counts as no text, for a drop cap may be read as one; but one with a full
   stop, as tall as the text and right before a word ("V. Glória", as ℣ is read), is text and not a leaf of the vine
   beside it. On 110 pages of the Missale that brings back 9 of 565 such signs.
+- **Dividers** (`find_dividers.py`): a line with a small ornament in its middle, between two offices or chapters. It is
+  lower than a line of text, so its size does not tell, and Tesseract reads it as letters ("3E", "Lop", "REEE"); 38 of
+  the 1888 Breviary's were printed so, in place of the ornament. Its shape tells: both ends are thin (0.2 line heights),
+  0.8 line heights long or more, level, unbroken, and together 40% of its width, with something taller between them.
+  Pieces up to 0.4 line heights apart are one divider. Where a word was read with a confidence of 0.9 or more it is text
+  ("— 12 —"). Measured on every line read in both liturgical books and the dev pages (2,728 pages): no line of
+  text has that shape. (#24)
 - **Pictures**: ornaments at least 4 line heights both ways with at most one well-read word in them, 2% of the page or
   more from its edges (on dev, pictures hold 0 or 1 such words, framed newspaper notices 16 to 90). A picture takes in the
   dots, lines and frame within a line height of it, up to the next line of text. A drop cap inside one is part of it.

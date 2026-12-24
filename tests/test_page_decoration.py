@@ -175,6 +175,17 @@ class DecorationTest(unittest.TestCase):
         ink = img[464:536, 290:680] < 128
         self.assertTrue((deco.mask[464:536, 290:680][ink] > 0).all())
 
+    def test_a_low_divider_read_as_a_word_is_an_ornament(self):
+        """It is lower than a line of text, so its size does not tell."""
+        img, words = _page()
+        cv2.line(img, (330, 500), (570, 500), 0, 3)
+        cv2.ellipse(img, (450, 500), (24, 9), 0, 0, 360, 0, -1)
+        strip = Box(325, 480, 250, 40)
+        for confidence, is_ornament in ((0.7, True), (0.97, False)):
+            deco = find_decoration(img, LH, [*words, (strip, "3Eo", confidence)], [(strip, 1)])
+            self.assertEqual(len(deco.ornaments), is_ornament)
+            self.assertEqual((deco.mask[480:520, 325:575][img[480:520, 325:575] < 128] > 0).all(), is_ornament)
+
     def test_an_ornament_read_into_the_line_beside_it_is_no_letter_of_it(self):
         for tall, letter in ((140, False),
                              (100, True)):  # the frame's corner beside the page's title; a primer's capital
