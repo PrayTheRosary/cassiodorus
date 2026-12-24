@@ -35,10 +35,12 @@ from .footnotes import footnotes_last
 from .hocr import mean_confidence, parse_hocr, within
 from .models import LANGUAGE_MODELS, SCRIPT_MODELS, SYSTEM_TESSDATA, book_models, book_script
 from .probe import LATIN_LANGUAGE_PROBES, NON_LATIN_PROBES, probe_book
+from .staves import Staff, find_staves, without_staves
 from .unread import add_lines, confident, line_height, unread_areas
 
 
 log = logging.getLogger(__name__)
+STAFF_MARGIN = 3  # pixels around the ink of a staff that are taken off the page with it: its gray edges
 CROP_MARGIN = 12  # pixels around a region crop: Tesseract misreads letters touching the edge
 
 
@@ -144,6 +146,16 @@ def read_hocr(image: Path, model: str, psm: int, tessdata: str = "") -> str:
     return _hocr_head() + body + _HOCR_TAIL
 
 
+def read_array(image: np.ndarray, model: str, psm: int, tessdata: str = "") -> str:
+    """Tesseract's hOCR of a grayscale image that is no file, such as an entry of a table; it is not kept."""
+    api = _api(model, tessdata)
+    api.SetPageSegMode(psm)
+    height, width = image.shape
+    api.SetImageBytes(np.ascontiguousarray(image).tobytes(), width, height, 1, width)
+    api.SetSourceResolution(300)
+    return _hocr_head() + api.GetHOCRText(0) + _HOCR_TAIL
+
+
 Read = tuple[str, Box | None]  # an image's hOCR and the area it shows inside a margin of paper; None: the whole page
 
 
@@ -165,13 +177,32 @@ def _write_alone(path: Path, image: np.ndarray) -> None:
 
 
 @functools.lru_cache(maxsize=64)
-def _parts(bilevel: Path, source: Path, changed: int) -> tuple[tuple[Part, Path], ...]:
-    """The parts of a page to read one after the other, each with its image: the page's own when it is whole. Found
-    once for the layout and all of its regions; changed: when the black-and-white image was last written."""
-    parts = page_parts((cv2.imread(str(bilevel), cv2.IMREAD_GRAYSCALE) < 128).view(np.uint8))
-    if len(parts) == 1:
-        return ((parts[0], source),)
+def _staves(bilevel: Path, changed: int) -> tuple[Staff, ...]:
+    """The page's staves of music, which no reader of text shall see."""
+    return tuple(find_staves((cv2.imread(str(bilevel), cv2.IMREAD_GRAYSCALE) < 128).view(np.uint8)))
+
+
+def _ink(bilevel: Path, changed: int) -> np.ndarray:
+    """The page's ink (uint8, 1 for ink) without staves."""
+    ink = (cv2.imread(str(bilevel), cv2.IMREAD_GRAYSCALE) < 128).view(np.uint8)
+    return without_staves(ink, _staves(bilevel, changed), 0)
+
+
+def _gray(bilevel: Path, source: Path, changed: int) -> np.ndarray:
+    """The page image that is read, without staves."""
     gray = cv2.imread(str(source), cv2.IMREAD_GRAYSCALE)
+    return without_staves(gray, _staves(bilevel, changed), float(np.percentile(gray[::4, ::4], 75)), STAFF_MARGIN)
+
+
+@functools.lru_cache(maxsize=64)
+def _parts(bilevel: Path, source: Path, changed: int) -> tuple[tuple[Part, Path], ...]:
+    """The parts of a page to read one after the other, each with its image: the page's own when it is whole and has no
+    staves. Found once for the layout and all of its regions; changed: when the black-and-white image was last
+    written."""
+    parts = page_parts(_ink(bilevel, changed))
+    if len(parts) == 1 and not _staves(bilevel, changed):
+        return ((parts[0], source),)
+    gray = _gray(bilevel, source, changed)
     out = []
     for n, part in enumerate(parts):
         b = part.box
@@ -184,8 +215,7 @@ def _parts(bilevel: Path, source: Path, changed: int) -> tuple[tuple[Part, Path]
 @functools.lru_cache(maxsize=64)
 def _unread(bilevel: Path, source: Path, changed: int, reads: tuple[Read, ...]) -> tuple[tuple[int, Box, Path], ...]:
     """Where each part of the page holds print that its read left out: (part, area on the page, its image)."""
-    image = (cv2.imread(str(bilevel), cv2.IMREAD_GRAYSCALE) < 128).view(np.uint8)
-    gray = None
+    image, gray = _ink(bilevel, changed), None
     out = []
     parts = _parts(bilevel, source, changed)
     read = [[ln for _, _, found in _parse((hocr, area and Box(0, 0, area.w, area.h)), "part") for ln in found]
@@ -195,7 +225,7 @@ def _unread(bilevel: Path, source: Path, changed: int, reads: tuple[Read, ...]) 
         x, y = part.box.x, part.box.y
         areas, other = unread_areas(part.cut(image, 0), lines, line_height(lines, everything))
         if areas and gray is None:
-            gray = cv2.imread(str(source), cv2.IMREAD_GRAYSCALE)
+            gray = _gray(bilevel, source, changed)
         for a in areas:
             on_page = Box(a.x + x, a.y + y, a.w, a.h)
             paper = np.percentile(gray[on_page.y:on_page.bottom, on_page.x:on_page.right], 75)
@@ -228,10 +258,10 @@ def _beside(bilevel: Path, source: Path, changed: int, parts: tuple[Part, ...], 
     """Where a caption and the text beside it were read as one, with an image of each side."""
     blocks = [(box, rtype, lines) for _, box, rtype, lines in _blocks(parts, reads, again, prefix)]
     lines = [ln for _, _, found in blocks for ln in found]
-    ink = (cv2.imread(str(bilevel), cv2.IMREAD_GRAYSCALE) < 128).view(np.uint8)
+    ink = _ink(bilevel, changed)
     out = []
     for found in captions_beside(ink, blocks, line_height(lines, lines)):
-        gray, paths = cv2.imread(str(source), cv2.IMREAD_GRAYSCALE), []
+        gray, paths = _gray(bilevel, source, changed), []
         for b in (found.left, found.right):
             paths.append(bilevel.parent / "crops" / f"beside-{b.x}-{b.y}-{b.w}-{b.h}.png")
             _write_alone(paths[-1], gray[b.y:b.bottom, b.x:b.right])
@@ -308,7 +338,8 @@ class TesseractConfig:
     def page_blocks(self, page: Page, workspace: Workspace,
                     model: str) -> tuple[tuple[str, Box, RegionType, list[Line]], ...]:
         """The page's blocks (region id, box, type, lines) from one read of the full page (psm 3), or one of
-        each part when printed rules part its columns (columns.py), with what those left out (unread.py). A
+        each part when printed rules part its columns (columns.py), without its staves of music (staves.py), with
+        what those left out (unread.py). A
         caption that was read together with the text beside it is read again, each alone (captions.py)."""
         source, prefix = self.image_path(page, workspace), f"p{page.index:04d}"
         if not page.images.bilevel:
@@ -317,7 +348,7 @@ class TesseractConfig:
         bilevel = workspace.abs(page.images.bilevel)
         seen = bilevel, source, bilevel.stat().st_mtime_ns
         parts = _parts(*seen)
-        if len(parts) > 1:  # psm 4: a single column, of text of any sizes
+        if parts[0][1] != source:  # psm 4: a single column, of text of any sizes
             reads = tuple((self.hocr(path, model, 3 if part.box.w == page.width else 4), part.box)
                           for part, path in parts)
         else:
@@ -418,6 +449,21 @@ class TesseractRecognizer:
         _write_alone(path, image)
         read = self.config.hocr(path, self.model, 7), area
         return [ln for _, _, lines in _parse(read, f"p{page.index:04d}-{name}") for ln in lines]
+
+    def read_entry(self, image: np.ndarray, x: int, y: int, block: bool = False) -> list[list[Line]]:
+        """What a table's entry says, from a gray image of it alone whose corner is at x, y on the page, read in several
+        ways, the usual one first. block: it may have several lines, and is read once."""
+        def read(model: str, psm: int) -> list[Line]:
+            hocr = read_array(image, model, psm, self.config.tessdata)
+            return [ln for _, _, lines in parse_hocr(hocr, "entry", x, y) for ln in lines]
+
+        if block:
+            return [read(self.model, 6)]
+        plain = SCRIPT_MODELS["Latn"]  # reads figures too, whatever the book's typeface
+        reads = [read(self.model, 7), read(self.model, 8)] + ([read(plain, 7)] if plain != self.model else [])
+        if sum(len(w.text) for ln in reads[0] for w in ln.words) <= 1:
+            reads += [read(model, 10) for model in dict.fromkeys((self.model, plain))]
+        return reads
 
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
         out = []

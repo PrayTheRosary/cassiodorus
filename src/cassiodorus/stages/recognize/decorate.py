@@ -11,6 +11,8 @@ drop caps. Then, per page:
   word into the cap (the "F" of "Fratres" read as "P" over "Ratres:");
 - pictures become figure regions of their own, shown whole but for the words printed in them, which stay text;
 - straight rules are measured (rules.py), to be drawn as lines;
+- staves of music (shared/engines/staves.py), which were taken off the page before it was read, become regions of
+  their own (chant, or music), each a transparent image of its ink;
 - all the other decoration becomes one figure region, a transparent image of its ink.
 
 Then, over the book, the drop caps' letters are found (initials.py).
@@ -24,19 +26,25 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.engines.staves import Staff, find_staves, without_staves
 from cassiodorus.shared.engines.unread import confident, unread_areas
-from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType, Rule,
+from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType, Rule, Word,
                                       enclosing)
 from cassiodorus.shared.model.claims import SPECK_INK, draw_rules, rule_edge
 from cassiodorus.shared.model.measure import page_line_height
 from .boundaries import label_from_text
 from .initials import Cap, cap_picture
-from .ornaments import Decoration, find_decoration
+from .ornaments import CAP_MAX, Decoration, find_decoration
 from .rules import printed_rules
 
+CHANT_LINES = 4  # lines of a staff of chant; other music has five
 MIN_LINES = 5  # pages with fewer lines read (plates, handwriting, blanks) are left alone
 DECORATION_INK = 0.6  # a word with this share of its ink in rules or ornaments is a misread of them
 IN_CAP = 0.5  # a word with this share of its box inside a drop cap is a misread of the cap...
+TALL = 1.8  # an initial that a word's box took in is this many line heights tall at least...
+TAKEN = 0.4  # ...with this share of its width in the box...
+SMALL = 0.7  # ...and the word's own letters at most this share of that
+LETTER = 0.3  # line heights: pieces of ink lower than this are dots, accents and specks
 STARTS_IN_CAP = 0.2  # ...and so is one that starts inside it with this share (the cap and the word beside it)
 CAP_HEIGHT = 64  # a cap is read alone at this height in pixels, which Tesseract reads best
 BESIDE = "-beside"  # in the id of a region made of the letters beside decoration
@@ -71,6 +79,65 @@ def _misread_cap(w, cap: Box) -> bool:
     # a poorly read word that starts with the cap swallowed it; one that starts at its far edge stands beside it
     return ((inside >= STARTS_IN_CAP * area and w.box.x <= cap.right - 0.25 * cap.w)
             or (w.confidence < 0.5 and w.box.x <= cap.x + 0.5 * cap.w))
+
+
+def _apart(line: Line, stats: np.ndarray, line_height: float) -> dict[int, tuple[Word, Box]]:
+    """The words of a line, by place, whose boxes took in an initial at their start, each with the box of its own
+    letters, and the initial. (Else its ink counts as the word's: a word read well is no decoration.)"""
+    x, y, w, h = stats[:, :4].T
+    found = {}
+    for n, word in enumerate(line.words):
+        b, letters = word.box, sum(c.isalpha() for c in word.text)
+        tall = np.flatnonzero((h >= TALL * line_height) & (h <= CAP_MAX * line_height) & (x <= b.x + 0.25 * b.w)
+                              & (x + w - b.x >= TAKEN * w) & (x + w < b.right)
+                              & (np.minimum(y + h, b.bottom) - np.maximum(y, b.y) >= 0.5 * min(b.h, line_height)))
+        if letters < 2 or not len(tall):
+            continue
+        cap = tall[np.argmax(x[tall] + w[tall])]
+        rows = [o.box for o in line.words if o is not word and o.box.h <= 1.5 * line_height]
+        top, bottom = (min(o.y for o in rows), max(o.bottom for o in rows)) if rows else (b.y, b.bottom)
+        middle = y + h / 2
+        own = np.flatnonzero((x >= x[cap] + w[cap] / 2) & (x + w > x[cap] + w[cap]) & (x + w <= b.right + 2)
+                             & (middle >= top) & (middle <= bottom) & (h <= SMALL * h[cap]))
+        if np.count_nonzero(h[own] >= LETTER * line_height) < letters - 1:
+            continue  # it is one of the word's letters
+        left, right = int(x[own].min()), int((x[own] + w[own]).max())
+        top, bottom = int(y[own].min()), int((y[own] + h[own]).max())
+        glyphs = []
+        for g in word.glyphs:
+            start = min(max(g.box.x, left), right - 1)
+            glyphs.append(replace(g, box=Box(start, top, max(min(g.box.right, right) - start, 1), bottom - top)))
+        found[n] = (replace(word, box=Box(left, top, right - left, bottom - top), glyphs=glyphs),
+                    Box(*(int(v) for v in stats[cap, :4])))
+    return found
+
+
+def _off_caps(page: Page, ink: np.ndarray, line_height: float, find) -> tuple[Page, Decoration]:
+    """The page with the words beside its initials in boxes that leave those out, and its decoration, which `find`
+    finds on a page."""
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ink.view(np.uint8), connectivity=8)
+    stats = stats[1:][stats[1:, 3] <= CAP_MAX * line_height]
+    apart = {id(ln): _apart(ln, stats, line_height) for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines}
+
+    def moved(caps: list[Box] | None) -> Page:
+        regions = []
+        for region in page.regions:
+            lines = []
+            for line in region.lines:
+                new = {n: word for n, (word, cap) in apart.get(id(line), {}).items()
+                       if caps is None or any(_overlap(cap, c) >= 0.5 * cap.w * cap.h for c in caps)}
+                if new:
+                    words = [new.get(n, word) for n, word in enumerate(line.words)]
+                    line = replace(line, words=words, box=enclosing([w.box for w in words]))
+                lines.append(line)
+            regions.append(replace(region, lines=lines))
+        return replace(page, regions=regions)
+
+    if not any(apart.values()):
+        return page, find(page)
+    deco = find(moved(None))
+    kept = moved(deco.caps)
+    return kept, find(kept)
 
 
 def _clean(line: Line, caps: list[Box], other: np.ndarray, ink: np.ndarray, hints: dict[Box, tuple[int, str]]) -> Line:
@@ -290,25 +357,46 @@ def _read_cap(bilevel: np.ndarray, cap: Box, models: list[str]) -> list[str]:
     return [r for r in reads if r]
 
 
-def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
-                  models: tuple[str, ...] = ()) -> tuple[Page, list[Cap], int]:
+def _staff_regions(page: Page, staves: list[Staff], workspace: Workspace) -> list[Region]:
+    """An image of each staff of music, of its ink alone."""
+    regions = []
+    for n, staff in enumerate(staves):
+        mask = np.zeros((page.height, page.width), np.uint8)
+        b = staff.box
+        mask[b.y:b.bottom, b.x:b.right] = staff.ink * 255
+        found = ink_region(page, mask, workspace, f"staff{n}", "music")
+        if found is not None:
+            regions.append(replace(found[0], type=RegionType.CHANT if staff.lines <= CHANT_LINES else RegionType.MUSIC))
+    return regions
+
+
+def _without_decoration(page: Page, bilevel: np.ndarray, book_height: float, router, workspace: Workspace,
+                        models: tuple[str, ...]) -> tuple[Page, list[Cap], int]:
     """A page with its decoration out of the text and in a layer; its drop caps; how many words went."""
     lines = [ln for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines]
-    if len(lines) < MIN_LINES or not page.images.bilevel:
-        return page, [], 0
     line_height = page_line_height(page, book_height)
-    bilevel = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
-    if bilevel is None or line_height <= 0:
+    if len(lines) < MIN_LINES or line_height <= 0:
         return page, [], 0
+    ink = bilevel < 128
     words = [(w.box, w.text, w.confidence) for ln in lines for w in ln.words]
     gray = cv2.imread(str(workspace.abs(page.images.gray)), cv2.IMREAD_GRAYSCALE) if page.images.gray else None
     shading = _shading(words, gray, line_height) if gray is not None else [False] * len(words)
-    of_line = iter(shading)
-    printed = [(ln.box, sum(not next(of_line) for _ in ln.words)) for ln in lines]
-    deco = find_decoration(bilevel, line_height, [w for w, no in zip(words, shading) if not no], printed)
+
+    def printed(page: Page) -> list[tuple[Box, int]]:
+        of_line = iter(shading)
+        return [(ln.box, sum(not next(of_line) for _ in ln.words))
+                for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines]
+
+    def decoration(page: Page) -> Decoration:
+        words = [(w.box, w.text, w.confidence) for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines
+                 for w in ln.words]
+        return find_decoration(bilevel, line_height, [w for w, no in zip(words, shading) if not no], printed(page))
+
+    whole = page
+    page, deco = _off_caps(page, ink, line_height, decoration)
     if not np.any(deco.mask):
-        return page, [], 0
-    ink = bilevel < 128
+        return whole, [], 0
+    read = printed(page)
     other = deco.mask.copy()  # rules and ornaments: inside a cap, the cap rule decides
     for c in deco.caps:
         other[c.y:c.bottom, c.x:c.right] = 0
@@ -350,7 +438,7 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
     if len(pictures) < len(deco.pictures):
         deco.pictures.clear()  # no image to cut them from: their ink stays in the layer
     rules, _ = printed_rules(ink, deco.rules, deco.strokes, deco.ornaments + deco.pictures,
-                             [b for b, n in printed if n > 1], line_height)
+                             [b for b, n in read if n > 1], line_height)
     rest, drawn = _without(deco.mask, rules, line_height)
     layer = _layer(replace(page, regions=regions), rest, deco, workspace, line_height)
     if layer is not None or pictures or rules:
@@ -362,6 +450,19 @@ def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
         regions = [r for r in regions if BESIDE not in r.id or r.lines or _letters(ink & ~shown, r.box, line_height)]
         regions += [*pictures, *([layer[0]] if layer is not None else [])]
     return replace(page, regions=regions, rules=rules), caps, dropped
+
+
+def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
+                  models: tuple[str, ...] = ()) -> tuple[Page, list[Cap], int]:
+    """A page with its decoration out of the text and in a layer, and its staves of music in images; its drop caps; how
+    many words went."""
+    bilevel = cv2.imread(str(workspace.abs(page.images.bilevel)), cv2.IMREAD_GRAYSCALE) if page.images.bilevel else None
+    if bilevel is None:
+        return page, [], 0
+    staves = find_staves((bilevel < 128).view(np.uint8))
+    bilevel = without_staves(bilevel, staves, 255)
+    page, caps, dropped = _without_decoration(page, bilevel, book_height, router, workspace, models)
+    return replace(page, regions=[*page.regions, *_staff_regions(page, staves, workspace)]), caps, dropped
 
 
 def decoration_flags(caps: list[Cap], lettered: int, dropped: int, pages: int) -> list[Flag]:

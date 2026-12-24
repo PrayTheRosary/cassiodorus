@@ -9,7 +9,7 @@ from dataclasses import replace
 from cassiodorus.offline.evaluation.bench import split_word_adjust
 from cassiodorus.offline.evaluation.scoring import adjust, levenshtein, score_page
 from cassiodorus.offline.evaluation.gold import html_to_text, tei_pages, wikisource_gold, wikitext_to_text
-from cassiodorus.shared.model import (FURNITURE, Book, Box, Line, Page, PageImages, Region, RegionType, Word,
+from cassiodorus.shared.model import (FURNITURE, Book, Box, Line, Page, PageImages, Region, RegionType, Rule, Word,
                                        enclosing)
 from cassiodorus.stages.structure.furniture import FurnitureRules, mark_furniture
 from cassiodorus.stages.structure.order import cut_apart, join_split_lines, order_columns
@@ -206,18 +206,20 @@ class FurnitureTest(unittest.TestCase):
         self.assertIs(cut_apart(page), page)
 
     def test_a_line_torn_in_two_is_made_whole(self):
-        def join(*pieces: Line, first: str = "Un cri se fit") -> list[list[str]]:
+        def join(*pieces: Line, first: str = "Un cri se fit", rules: list[Rule] = ()) -> list[list[str]]:
             """A column of five lines, whose third was torn, and the pieces, each a block of its own."""
             texts = ["une ligne entiere de la colonne", "encore une ligne de la colonne", first, "ligne quatre", "fin"]
             column = [_line(i, 500 + 60 * i, t) for i, t in enumerate(texts)]
             blocks = [column, *([piece] for piece in pieces)]
-            page = Page(0, 3000, 3000, 300.0, PageImages("m.png"), regions=[
+            page = Page(0, 3000, 3000, 300.0, PageImages("m.png"), rules=list(rules), regions=[
                 Region(f"r{n}", RegionType.TEXT, enclosing([ln.box for ln in lines]), lines, reading_order=n)
                 for n, lines in enumerate(blocks)])
             return [[ln.text for ln in r.lines] for r in join_split_lines(page)[0].regions]
 
         after = 100 + 40 * len("Un cri se fit") + 40
         self.assertEqual(join(_line(9, 625, "Sans doute, l'un", after))[0][2], "Un cri se fit Sans doute, l'un")
+        divider = Rule(after - 20, 400, after - 20, 900, 4)
+        self.assertEqual(len(join(_line(9, 625, "Sans doute, l'un", after), rules=[divider])), 2)  # in another column
         self.assertEqual(join(_line(9, 625, "Un", 100), first="cri se fit")[1:], [["Un"]])  # over it, not beside it
         self.assertEqual(len(join(_line(9, 625, "102", after + 300))), 2)  # a table's figure stands farther off
         self.assertEqual(len(join(_line(9, 620, "Note", 1500))), 2)  # outside the column: a side note

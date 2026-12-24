@@ -175,7 +175,7 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
     engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface);
     second_reader = fete | kraken | none (default fete, when it is installed): fête reads every line again, and its
       text is taken where it reads the same line (engines/fete.py, recognize/second.py); fete.device = auto | cpu |
-      cuda:0 (auto: a discrete graphics card, else the processor);
+      cuda:0 | mps (auto: a discrete graphics card or an Apple chip's graphics, else the processor);
     second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading
       (dictionary words, text/lexicon.py) is kept; kraken_device = cuda:0 | cpu; kraken_latn, kraken_latf =
       model files under models/kraken/ in place of the defaults (engines/kraken.py KRAKEN_MODELS);
@@ -188,6 +188,8 @@ def default_toolkit(resources: Resources | None = None, **options: str) -> Toolk
       (typography/initials.py); 0: they stay in the page's decoration, as an image;
     decoration = 1|0 (default 1): stage 3 takes rules, frames, ornaments and drop caps out of the text
       into an image layer per page, and puts each drop cap's letter back (recognize/decorate.py);
+    recognize.tables = 1|0 (default 1): stage 3 reads tables entry by entry and the book gets them as tables
+      (recognize/tables.py); it needs recognize.decoration;
     recognize.leftovers = 1|0 (default 1): stage 3 looks for print that neither a word nor an image holds and reads
       it, or keeps it as an image (recognize/leftovers.py);
     resources: from open_resources(); without them there is no second reader.

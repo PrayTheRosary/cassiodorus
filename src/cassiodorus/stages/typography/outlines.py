@@ -13,6 +13,7 @@ from .shapes import CANVAS_EM, CANVAS_XH, CUT_MARGIN, UPM, _baseline_row, _Shape
 
 
 MAX_OVERHANG = 0.4  # x-heights a glyph may reach past its cut before it is taken to have caught a neighbour
+SLIVER = 20  # canvas pixels: what is left of a neighbour's stroke inside the cut is narrower (agreement.RIM)
 ENLARGED = 4  # times the canvas a letter is traced at: potrace's outline would show the canvas's pixels as steps
 POTRACE = ("potrace", "--svg", "--turdsize", str(4 * ENLARGED ** 2), "--alphamax", "1.0", "--opttolerance", "0.2",
            "-o", "-", "-")
@@ -23,8 +24,12 @@ def _glyph_bitmap(shape: _Shape) -> np.ndarray:
     by the share of its ink inside the cut, whatever its width (an "F" whose arm reaches past the cut), with every
     piece whose centre lies over it or inside the cut (accents, dots, the halves of ";" or "%"). Ink beside it is a
     neighbour that often stands there ("u" after "q"); a piece cut by the canvas's top or bottom edge is from the
-    line above or below."""
+    line above or below, and a sliver cut off where the prints no longer agree is from the letter beside."""
     ink = (shape.mean >= shape.level).astype(np.uint8)
+    beyond = np.zeros_like(ink)  # ink that is a neighbour's, and the pixels around it
+    if shape.own is not None:
+        beyond = cv2.dilate(ink * ~shape.own, np.ones((3, 3), np.uint8))
+        ink *= shape.own
     n, labels, stats, centroids = cv2.connectedComponentsWithStats(ink, connectivity=8)
     if n <= 1:
         return ink
@@ -38,12 +43,13 @@ def _glyph_bitmap(shape: _Shape) -> np.ndarray:
     margin = shape.margin * CANVAS_XH
     left = min(stats[main, cv2.CC_STAT_LEFT], shape.cut[0]) - margin
     right = max(stats[main, cv2.CC_STAT_LEFT] + stats[main, cv2.CC_STAT_WIDTH], shape.cut[1]) + margin
+    cut_off = {i for i in np.unique(labels[beyond > 0]).tolist() if stats[i, cv2.CC_STAT_WIDTH] < SLIVER}
     keep = np.zeros(n, bool)
     keep[main] = True
     for i in range(1, n):
         top, bottom = stats[i, cv2.CC_STAT_TOP], stats[i, cv2.CC_STAT_TOP] + stats[i, cv2.CC_STAT_HEIGHT]
         from_next_line = top == 0 or bottom == ink.shape[0]  # the canvas edge cuts it: the line above or below
-        keep[i] |= left <= centroids[i][0] <= right and not from_next_line
+        keep[i] |= left <= centroids[i][0] <= right and not from_next_line and i not in cut_off
     out = keep[labels].astype(np.uint8)
     cols = np.where(out.any(axis=0))[0]
     overhang = max(shape.cut[0] - cols[0], cols[-1] + 1 - shape.cut[1]) / CANVAS_XH if cols.size else 0.0

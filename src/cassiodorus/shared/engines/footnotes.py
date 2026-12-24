@@ -2,7 +2,8 @@
 
 Print sets a footnote under the column that refers to it; the text goes on in the next column. A thin line with
 smaller type below it shows where footnotes may begin (columns.py), but newspapers have such lines between
-articles. A footnote also begins with its mark: only then do the blocks below the line move."""
+articles. A footnote also begins with its mark: only then do the blocks below the line move. One that goes on from the
+page before has none, but the page's own notes follow it, each with its raised mark at the beginning of a line."""
 
 from __future__ import annotations
 
@@ -19,15 +20,17 @@ LETTERS = 0.6  # share of a footnote's first line that is letters: a table's row
 Block = tuple[Box, RegionType, list[Line]]
 
 
-def _begins_footnote(line: Line) -> bool:
+def _begins_footnote(line: Line, raised: bool = False) -> bool:
+    """Whether the line begins with a footnote's mark; raised: only one that stands higher than the words after it."""
     words = [w for w in line.words if w.text.strip()]
     if len(words) < 2:
         return False
     first, rest = words[0], words[1:4]
-    raised = len(first.text) <= 2 and any(c.isalnum() for c in first.text) \
+    high = len(first.text) <= 2 and any(c.isalnum() for c in first.text) \
         and first.box.bottom <= min(w.box.bottom for w in rest) - RAISED * line.box.h
     text = "".join(w.text for w in words[1:])
-    return (raised or MARK.fullmatch(first.text) is not None) and sum(c.isalpha() for c in text) >= LETTERS * len(text)
+    return ((high or not raised and MARK.fullmatch(first.text) is not None)
+            and sum(c.isalpha() for c in text) >= LETTERS * len(text))
 
 
 def _parted(part: Part, blocks: list[Block]) -> tuple[list[Block], list[Block]]:
@@ -35,7 +38,7 @@ def _parted(part: Part, blocks: list[Block]) -> tuple[list[Block], list[Block]]:
     lines = sorted((line for _, _, found in blocks for line in found), key=lambda line: line.box.y)
     for row in part.feet:
         below = [line for line in lines if line.box.y + line.box.h / 2 > row]
-        if below and _begins_footnote(below[0]):
+        if below and (_begins_footnote(below[0]) or any(_begins_footnote(line, raised=True) for line in below[1:])):
             break
     else:
         return blocks, []

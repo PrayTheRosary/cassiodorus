@@ -50,6 +50,14 @@ class ColumnsTest(unittest.TestCase):
         self.assertEqual(len(page_parts(ink)), 3)
         self.assert_columns(ink, 1)
 
+    def test_a_rule_beside_bold_print(self):
+        ink = cv2.dilate(_page(), np.ones((4, 4), np.uint8))
+        self.assertGreater(ink[200:1850, 540:680].mean(), 0.36)
+        ink[200:1850, 699:702] = 1
+        self.assert_columns(ink, 1)
+        ink[200:1850, 500:690] = 1  # a shadow
+        self.assertEqual(len(page_parts(ink)), 1)
+
     def test_a_worn_rule_is_followed_to_the_columns_ends(self):
         ink = _page()
         ink[500:800, 699:702] = ink[1100:1500, 700:703] = 1

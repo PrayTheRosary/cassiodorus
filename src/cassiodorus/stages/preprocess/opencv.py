@@ -6,7 +6,8 @@ Scale: small print on low-resolution scans is enlarged so its letters reach abou
 
 After this stage every coordinate refers to the cleaned (deskewed) page, not the master: the master
 is kept untouched for provenance, and gray and bilevel share one frame.
-Spread splitting, dewarping and edge cropping are not done yet (see the README's open items).
+Two pages scanned as one image are not split, and a page is flattened only as far as its lean and the curl of its lines
+go (see the README's open items).
 """
 
 from __future__ import annotations

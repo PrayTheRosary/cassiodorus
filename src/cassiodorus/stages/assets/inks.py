@@ -34,6 +34,7 @@ HALFWAY = 0.5  # share of the way to an ink from which a letter is in it, if tha
 MIN_LETTERS = 20  # letters an ink needs in the whole book, and a page to have a black of its own
 MIN_PAPER = 50  # pixels of paper a line needs to measure its paper by
 RULE_PAPER = 4  # pixels of paper around a rule to measure it by
+CORE = 4  # power of a pixel's weight by which it counts for the color
 CHANGE_COST = 0.05  # share of a word's ink that a change of ink within it must explain
 
 
@@ -62,7 +63,8 @@ class _Letters:
 
 def _line_letters(line: Line, image: np.ndarray, ink: np.ndarray) -> list[tuple[int, int, float, np.ndarray]]:
     """(word, glyph, weight, [a, b, r, g, b]) for each letter of a line with ink in its box. A pixel counts by
-    the cube of its darkness in its darkest channel: strokes' cores, not their pale edges."""
+    the cube of its darkness in its darkest channel: strokes' cores, not their pale edges. The color itself is that of
+    the darkest pixels alone, as the letters are set in solid ink."""
     x0, y0 = max(line.box.x, 0), max(line.box.y, 0)
     crop, mask = image[y0:line.box.bottom, x0:line.box.right], ink[y0:line.box.bottom, x0:line.box.right]
     paper = crop[~mask]
@@ -70,16 +72,17 @@ def _line_letters(line: Line, image: np.ndarray, ink: np.ndarray) -> list[tuple[
         return []
     white = on_white(crop, np.median(paper, axis=0))
     weight = np.where(mask, ((255.0 - white.min(2)) / 255.0) ** 3, 0.0)
+    core = weight ** CORE
     lab = cv2.cvtColor(white / 255.0, cv2.COLOR_BGR2Lab)
-    values = np.dstack((lab[..., 1], lab[..., 2], white[..., ::-1])) * weight[..., None]
-    sums = np.concatenate((np.zeros((1, 6)), np.cumsum(np.column_stack((weight.sum(0), values.sum(0))), axis=0)))
+    values = np.dstack((weight, lab[..., 1:] * weight[..., None], core, white[..., ::-1] * core[..., None]))
+    sums = np.concatenate((np.zeros((1, 7)), np.cumsum(values.sum(0), axis=0)))
     out = []
     for w, word in enumerate(line.words):
         for k, g in enumerate(word.glyphs):
             a, b = np.clip((g.box.x - x0, g.box.right - x0), 0, len(sums) - 1)
             total = sums[b] - sums[a]
             if total[0] > 1.0:
-                out.append((w, k, float(total[0]), total[1:] / total[0]))
+                out.append((w, k, float(total[0]), np.concatenate((total[1:3] / total[0], total[4:] / total[3]))))
     return out
 
 

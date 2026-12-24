@@ -1,4 +1,4 @@
-"""Stage 1, preprocess: cleaned page images for the readers (deskewed, evened out, split spreads)."""
+"""Stage 1, preprocess: cleaned page images for the readers (level, flat, evenly lit and clear of the scan's dark edges)."""
 
 from __future__ import annotations
 

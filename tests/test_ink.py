@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -11,11 +12,11 @@ import numpy as np
 
 from cassiodorus.shared.core.config import BackendKind, get_profile
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import (Book, Box, Glyph, Initial, Line, Page, PageImages, Region, RegionType, Word,
-                                      book_from_dict, book_to_dict)
+from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Initial, Line, Page, PageImages, Region, RegionType,
+                                      Table, Word, book_from_dict, book_to_dict)
 from cassiodorus.shared.model.claims import crowded, page_pieces, text_words
 from cassiodorus.stages.emit.inkcheck import check_ink
-from cassiodorus.stages.recognize.leftovers import claim_leftovers
+from cassiodorus.stages.recognize.leftovers import claim_leftovers, leftover_flags
 from cassiodorus.stages.recognize.router import Router
 
 W, H, ROW = 1000, 1000, 60  # the page, and the distance between its lines, in pixels
@@ -105,6 +106,32 @@ class PiecesTest(unittest.TestCase):
         cv2.imwrite(str(drawn.ws.root / "layer.png"), layer)
         self.assertEqual(page_pieces(page, drawn.ws.root, 40).image[1:].sum(), 1)
 
+    def test_a_part_that_an_image_does_not_show_is_not_held_with_the_rest(self):
+        drawn = _Page(self, ROWS)
+        drawn.image[5:H - 5, 5:15] = drawn.image[5:15, 5:W - 5] = 30  # a frame's corner...
+        drawn.image[H - 15:H - 5, 5:500] = 30  # ...and a rule that joins it
+        page = drawn.page()
+        shown = np.zeros((H, W, 4), np.uint8)
+        shown[:H - 15, :, 3] = 255 * (drawn.image[:H - 15] < 100)
+        cv2.imwrite(str(drawn.ws.root / "frame.png"), shown)
+        frame = Region("d", RegionType.FIGURE, Box(0, 0, W, H), fallback_image="frame.png")
+        page = replace(page, regions=[*page.regions, frame])
+        pieces = page_pieces(page, drawn.ws.root, 40)
+        [free] = np.flatnonzero(pieces.free(40))
+        self.assertAlmostEqual(pieces.stats[free, 2], 495, delta=8)
+        self.assertEqual(pieces.stats[1:, 4].sum(), np.count_nonzero(drawn.image < 170))
+        shown[..., 3] = 255
+        cv2.imwrite(str(drawn.ws.root / "frame.png"), shown)
+        self.assertFalse(page_pieces(page, drawn.ws.root, 40).free(40).any())
+
+    def test_a_large_piece_that_words_touch_is_not_theirs(self):
+        drawn = _Page(self, ROWS)
+        y = 50 + 4 * ROW
+        drawn.image[y - 5:y + 95, 268:310] = 30  # a drop cap, a quarter of it under the boxes of two words
+        pieces = page_pieces(drawn.page(), drawn.ws.root, 40.0)
+        cap = pieces.labels[y, 270]
+        self.assertTrue(pieces.partly[cap] and pieces.free(40.0)[cap])
+
     def test_an_image_still_to_be_cut_counts_until_the_book_is_finished(self):
         drawn = _Page(self, ROWS)
         page = drawn.page()
@@ -159,6 +186,18 @@ class LeftoversTest(unittest.TestCase):
         got, done = drawn.claim(Reader())  # the others were read: nothing is missing
         self.assertEqual((_texts(got)[4], done.crowded), ("lorem ipsum dolor amet", []))
 
+    def test_a_letter_the_new_word_does_not_cover_is_not_lost(self):
+        """A word over far more print than it says is read anew, and the new word's box is a letter short."""
+        rows = [*ROWS[:5], [("lorem", 100), ("ipsum", 300), ("consectetur", 500)], *ROWS[6:]]
+        drawn = _Page(self, rows)
+        line, new = drawn.lines[5], _word("consectetur", 500, 5)
+        line.words = [*line.words[:2], Word("do", new.box, 0.4)]
+        short = replace_box(new, Box(520, new.box.y, new.box.w - 20, new.box.h))
+        got, _ = drawn.claim(Reader({5: [short]}))
+        self.assertEqual(_texts(got)[5], "lorem ipsum consectetur")
+        self.assertEqual(got.regions[0].lines[5].words[2].box.x, 500)
+        self._all_held(drawn, got)
+
     def test_words_nobody_read_join_their_line_or_make_one(self):
         drawn = _Page(self, ROWS)
         drawn.lines[4].words.pop()  # the end of a line
@@ -169,6 +208,19 @@ class LeftoversTest(unittest.TestCase):
         self.assertEqual(_texts(got), ["lorem ipsum dolor amet"] * 12)
         self.assertEqual(done.words, 5)
         self._all_held(drawn, got)
+
+    def test_an_entry_of_a_table_is_not_read_again(self):
+        drawn = _Page(self, [[("abcd", 100)], [("15", 120)]])
+        drawn.letters("1", 100, 1)  # the end of a rule
+        page, read = drawn.page(), {1: [_word("115", 100, 1)]}
+        found, _ = drawn.claim(Reader(read), page)
+        self.assertEqual(_texts(found), ["abcd", "115"])
+        table = replace(page.regions[0], type=RegionType.TABLE,
+                        table=Table([100, 900], [40, 100, 160], 0, [Cell(0, 0, ["l0"]), Cell(1, 0, ["l1"])]))
+        page = replace(page, regions=[table])
+        found, _ = drawn.claim(Reader(read), page)
+        self.assertEqual([line.text for line in found.regions[0].lines], ["abcd", "15"])
+        self._all_held(drawn, found)  # as an image
 
     def test_a_loop_that_broke_off_its_letter_belongs_to_the_word(self):
         drawn = _Page(self, ROWS)
@@ -192,6 +244,19 @@ class LeftoversTest(unittest.TestCase):
         self.assertEqual((done.images, done.words), (0, 0))
         self._all_held(drawn, got)
 
+    def test_an_initial_that_touches_a_word_is_kept_without_its_letter(self):
+        drawn = _Page(self, ROWS)
+        y = 50 + 4 * ROW
+        drawn.image[y - 5:y + 95, 212:290] = 30  # a drop cap of two rows, up against the first word of each
+        drawn.image[y + 10:y + 14, 290:300] = 30  # and touching one
+        got, done = drawn.claim(Reader())
+        layer = got.regions[-1]
+        shown = cv2.imread(str(drawn.ws.root / layer.fallback_image), cv2.IMREAD_UNCHANGED)[..., 3] > 0
+        self.assertEqual((layer.id, done.images, layer.box.x, layer.box.y), ("p0000-leftover", 1, 212, y - 5))
+        self.assertTrue(shown[:100, :78].all())
+        self.assertFalse(shown[:, 300 - layer.box.x:].any())  # the word's own letter
+        self._all_held(drawn, got)
+
     def test_what_cannot_be_read_is_kept_as_an_image_with_rules_between_the_texts_sides(self):
         drawn = _Page(self, ROWS)
         drawn.lines[4].words.pop()
@@ -204,6 +269,32 @@ class LeftoversTest(unittest.TestCase):
         self.assertFalse(shown[60 + 5 * ROW - layer.box.y].any())  # a line of text is not in it
         self._all_held(drawn, got)
         self.assertEqual(book_from_dict(book_to_dict(Book("b", "", "", pages=[got]))).pages[0], got)
+
+    def test_a_plate_on_a_leaf_without_text_is_a_picture(self):
+        drawn = _Page(self, [])
+        for y in range(150, H - 150, 10):  # hatching, and a stroke in it that touches no other
+            drawn.image[y:y + 4, 120:W - 120] = 30
+        drawn.image[H - 60:H - 40, :] = 30  # the edge of the leaf
+        scrap = Region("r0", RegionType.TEXT, Box(300, 400, 80, 60), fallback_image="")  # hatching taken for text
+        got, done = drawn.claim(Reader(), replace(drawn.page(), regions=[scrap]))
+        self.assertEqual([(r.id, r.type, r.fallback_image) for r in got.regions],
+                         [("p0000-plate0", RegionType.FIGURE, None)])
+        self.assertEqual(got.regions[0].box, Box(0, 0, W, H))  # with whatever is printed around it
+        self.assertEqual((done.plates, done.dirt), (1, 0))
+        self.assertIn("picture", " ".join(f.reason for f in leftover_flags([got], [done]) if f.page == 0))
+
+    def test_a_frame_that_runs_off_the_scan_is_shown_around_the_text(self):
+        drawn = _Page(self, ROWS)
+        drawn.image[20:24, 60:] = drawn.image[H - 24:H - 20, 60:] = 30
+        for y in range(20, H - 24, 8):
+            drawn.image[y:y + 5, 930:] = 30  # its right side, up to the scan's edge
+        got, done = drawn.claim(Reader())
+        self.assertEqual((done.plates, done.dirt), (0, 0))
+        layer = got.regions[-1]
+        shown = cv2.imread(str(drawn.ws.root / layer.fallback_image), cv2.IMREAD_UNCHANGED)[..., 3] > 0
+        self.assertEqual((layer.id, layer.box.x, layer.box.right), ("p0000-leftover", 60, W))
+        self.assertFalse(shown[50 - layer.box.y:900 - layer.box.y, 100 - layer.box.x:900 - layer.box.x].any())
+        self._all_held(drawn, got)
 
     def test_shadows_are_dirt(self):
         drawn = _Page(self, ROWS)
