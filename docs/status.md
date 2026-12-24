@@ -1,13 +1,14 @@
 # Status and next steps
 
 Read this before picking up work; [pipeline.md](pipeline.md) says how things work, and git history how they got there.
-Last revised 2026-12-23.
+Last revised 2026-12-24.
 
 ## Where things stand
 
 - **Text.** Every stage runs with real tools. On the dev split the core books have an adjusted character error rate of
-  0.645% on 836 pages; the 18 newer books kept to confirm changes had 4.596% on 213 pages (run `fin-var`). Every line is
-  read twice, by Tesseract and fête.
+  0.656% on 836 pages, run from stage 0 with the committed code; the 18 newer books kept to confirm changes had 4.596% on
+  213 pages (run `fin-var`). Every line is read twice, by Tesseract and fête. (An earlier 0.645% rested on page images
+  that a version of stage 1 no commit holds had cleaned; two pages make the difference.)
 - **Fonts.** The book's typefaces are rebuilt from its own prints, one font for each size, style and fount of capitals,
   and one for each set of drop caps. [fonts.md](fonts.md) has the rules they keep.
 - **Setting.** Letters, words and lines are never placed by hand, a design rule of the maintainer: blocks are LaTeX text
