@@ -10,6 +10,7 @@ from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, R
 from cassiodorus.stages.font_loop.type_sizes import find_sizes, set_capitals, set_sizes, measure_small_height
 
 RISE = 1.5  # a capital's height in x-heights
+LETTER_WIDTHS = {"m": 1.5, "u": 1.1, "s": 0.8, "c": 0.85, "e": 0.9, "i": 0.5, "l": 0.5}  # against the usual letter's
 
 
 def line(name: str, text: str, height: float, y: int, rng: np.random.Generator, wide: float = 0.7) -> Line:
@@ -20,7 +21,7 @@ def line(name: str, text: str, height: float, y: int, rng: np.random.Generator, 
         for c in part:
             tall = height * (RISE if c.isupper() or c in "bdfhklt" else 1.0)
             h = max(round(tall + rng.normal(0, 0.3)), 1)
-            w = max(round(tall * wide), 1)
+            w = max(round(tall * wide * LETTER_WIDTHS.get(c, 1.0)), 1)
             glyphs.append(Glyph(c, Box(x, y - h, w, h)))
             x += w + 3
         words.append(Word(part, Box(glyphs[0].box.x, y - 40, x - glyphs[0].box.x, 50), glyphs=glyphs))
@@ -104,6 +105,45 @@ class SizesTest(unittest.TestCase):
         self.assertEqual(sorted(round(s.height) for s in sizes), [16, 20])
         self.assertEqual([round(sizes[of[id(ln)]].height) for ln in (smudged, real)], [16, 20])
         self.assertAlmostEqual(smudged.x_height, 16.5, delta=0.3)
+
+    def test_a_few_lines_of_a_size_of_their_own_keep_it(self):
+        """The words of consecration: "Hoc est enim Corpus meum." has 59 pixels where the book has 23 and 37."""
+        large = [line(f"large-{i}", text, 59.0, 900 + 120 * i, self.rng)
+                 for i, text in enumerate(("Calix sanguinis mei", "Hoc est", "missionem peccatorum"))]
+        one = book([[self.block("a", 23.4, 200), self.block("b", 36.7, 80)], [self.block("c", 23.4, 9), large]])
+        sizes, of = set_sizes(one)
+        self.assertEqual([round(s.height) for s in sizes], [23, 37])
+        self.assertTrue(all(abs(ln.x_height - 59) < 1.5 and id(ln) not in of for ln in large))
+        self.assertEqual(len({ln.x_height for ln in large}), 1)
+
+    def test_high_letters_that_are_no_wider_are_no_size(self):
+        smudged = line("smudged", "nos omnes amamus Dominum", 23.4 * 1.3, 900, self.rng, wide=0.7 / 1.3)
+        one = book([[self.block("a", 23.4, 200), [*self.block("b", 23.4, 9), smudged]]])
+        sizes, of = set_sizes(one)
+        self.assertEqual((of[id(smudged)], round(smudged.x_height)), (0, 23))
+
+    def test_a_box_shared_out_among_its_letters_tells_nothing(self):
+        shared = line("shared", "versum omnes", 23.4, 900, self.rng)
+        for word in shared.words:
+            for i, glyph in enumerate(word.glyphs):
+                glyph.box = Box(word.box.x + 25 * i, 860, 25 + i % 2, 32)
+        self.assertEqual(measure_small_height(shared), (0.0, 0))
+
+    def test_page_numbers_are_of_one_size(self):
+        """Theirs lies between two of the book's sizes: each alone would go to one or the other."""
+        text, pages, numbers = "Nos 1852 Amamus Dominum 30", [], []
+        for n in range(30):
+            number = line(f"n{n}", str(100 + n), 23.4, 90, self.rng)
+            for glyph in number.words[0].glyphs:
+                glyph.box = Box(glyph.box.x, 60, glyph.box.w, 29 + n % 5)
+            numbers.append(number)
+            pages.append([[number], self.block(f"a{n}", 23.4, 20, text), self.block(f"b{n}", 19.1, 14, text)])
+            for block, figure_height in zip(pages[-1][1:], (34, 28)):
+                for glyph in (g for ln in block for w in ln.words for g in w.glyphs if g.text.isdecimal()):
+                    glyph.box = Box(glyph.box.x, glyph.box.y, glyph.box.w, figure_height)
+        sizes, of = set_sizes(book(pages))
+        self.assertEqual([round(s.height) for s in sizes], [23, 19])
+        self.assertEqual(len({of[id(number)] for number in numbers}), 1)
 
     def test_rows_of_figures_and_two_capitals(self):
         """They have no small letters: their own height, against the figures and capitals of the text, tells."""

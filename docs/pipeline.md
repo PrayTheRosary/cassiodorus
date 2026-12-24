@@ -397,7 +397,9 @@ the line. So, after the decoration is out of the text:
   leave each word about the width that its letters need. On
   dev that is 62 of 179 such blocks, and all but two say what is printed; ornaments and the edges of leaves stay below
   0.8. A strip that cuts through the letters of another block stays an image. The line beside such a block gives up the
-  words that are now the block's;
+  words that are now the block's. fête reads one line at a time: of a block of several rows it is asked for each row by
+  itself (`stacked_rows.py`), but for rows that another block has already. (Asked for the whole, it read the clearest
+  row, which was often the other block's: the line beside a drop cap was lost, and the next one set twice.);
 - a word that fête left out stays when it stands two line heights from the rest of its line (the page's number beside a
   running title) and was read with 0.5 confidence. Other words it left out go, and the check for print that nothing
   holds, which runs next, reads their ink again or keeps it.
@@ -699,8 +701,9 @@ of figures or two capitals is measured by them, each figure against its own heig
 reader often gives a small letter the box of an accented or tall one beside it, or of the whole word; such boxes do not
 count, and a line of few or uneven letters is of the size that most of them are about as high as. (The Missale's
 "spícias." measured 36 pixels for 24, just the height of the Canon's type, and was set 1.5 times too large, as were some
-40 lines in 200 pages.) A
-letter that a style has fewer than 8 prints of borrows some from the nearest size (`TextStyle.kin`).
+40 lines in 200 pages.) A height that a book has only a few lines of is no size of the book, but it is one on its page,
+if the letters are as wide as it asks for: the Missale has the words of consecration (59 pixels) and the Canon's rubrics
+(30) so. Page numbers are of one size, taken together. A letter that a style has fewer than 8 prints of borrows some from the nearest size (`TextStyle.kin`).
 
 Headings in capitals are sorted into founts by the height and then the width of their capitals, against the same
 letters in the text: `c0`, `c1` and so on, each with its own font from 60 capitals up. The Missale has nine, among them a
