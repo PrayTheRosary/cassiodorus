@@ -15,11 +15,16 @@ import numpy as np
 from cassiodorus.shared.model import Box, find_enclosing_box
 
 MAX_DIVIDER_HEIGHT_LINE_HEIGHTS = 1.2  # a taller one is found as any ornament is, by its size
+# a lower one is a worn rule, or a double one whose lines touch here and there, as is a wider one
+MIN_DIVIDER_HEIGHT_LINE_HEIGHTS, MAX_DIVIDER_WIDTH_LINE_HEIGHTS = 0.4, 20
 MAX_ARM_THICKNESS_LINE_HEIGHTS, MIN_MAX_ARM_THICKNESS_PX = 0.2, 3  # its ends, the arms, are at most this thick...
 MIN_ARM_LENGTH_LINE_HEIGHTS = 0.8  # ...each at least this long...
 MIN_ARMS_SHARE = 0.4  # ...both together at least this share of its width...
+MIN_ARM_LENGTH_RATIO = 0.5  # ...and the shorter one at least this share of the longer...
 MIN_ARM_INK_SHARE = 0.8  # ...with ink in this share of their columns...
 MAX_ARM_RISE_LINE_HEIGHTS = 0.15  # ...and one at most this much higher than the other
+MIN_ORNAMENT_WIDTH_LINE_HEIGHTS = 0.2  # what is between them is at least this wide, wider than a rule that crosses...
+MIN_ORNAMENT_OVERHANG_LINE_HEIGHTS = 0.1  # ...and reaches this far over and under them, as no accent under a rule does
 MAX_PIECE_GAP_LINE_HEIGHTS = 0.4  # line heights between two pieces of one whose thin strokes are broken...
 MAX_PIECE_RISE_LINE_HEIGHTS = 0.3  # ...and between their middles, up or down
 MIN_CERTAIN_CONFIDENCE = 0.9  # a word read with this confidence is text ("— 12 —")
@@ -65,7 +70,8 @@ def _gather_row(piece_idx: int, stats: np.ndarray, is_free: np.ndarray, line_hei
 def _is_divider(ink: np.ndarray, line_height: float) -> bool:
     """Whether a row of ink, cut to its edges, is thin at both ends and taller between them."""
     height, width = ink.shape
-    if height > MAX_DIVIDER_HEIGHT_LINE_HEIGHTS * line_height:
+    if (not MIN_DIVIDER_HEIGHT_LINE_HEIGHTS * line_height <= height <= MAX_DIVIDER_HEIGHT_LINE_HEIGHTS * line_height
+        or width > MAX_DIVIDER_WIDTH_LINE_HEIGHTS * line_height):
         return False
     has_ink = ink.any(axis=0)
     top, bottom = ink.argmax(axis=0), height - ink[::-1].argmax(axis=0)
@@ -75,8 +81,12 @@ def _is_divider(ink: np.ndarray, line_height: float) -> bool:
         return False  # a rule, or a dash
     arms = slice(0, thick_columns[0]), slice(thick_columns[-1] + 1, width)
     lengths = [arm.stop - arm.start for arm in arms]
-    if min(lengths) < MIN_ARM_LENGTH_LINE_HEIGHTS * line_height or sum(lengths) < MIN_ARMS_SHARE * width:
+    if (min(lengths) < max(MIN_ARM_LENGTH_LINE_HEIGHTS * line_height, MIN_ARM_LENGTH_RATIO * max(lengths))
+        or sum(lengths) < MIN_ARMS_SHARE * width
+        or thick_columns[-1] + 1 - thick_columns[0] < MIN_ORNAMENT_WIDTH_LINE_HEIGHTS * line_height
+        or min(has_ink[arm].mean() for arm in arms) < MIN_ARM_INK_SHARE):
         return False
     middles = [float(np.median((top + bottom)[arm][has_ink[arm]])) / 2 for arm in arms]
-    return (min(has_ink[arm].mean() for arm in arms) >= MIN_ARM_INK_SHARE
-            and abs(middles[0] - middles[1]) <= MAX_ARM_RISE_LINE_HEIGHTS * line_height)
+    overhang = min(max(middles) - top[thick_columns].min(), bottom[thick_columns].max() - min(middles))
+    return (abs(middles[0] - middles[1]) <= MAX_ARM_RISE_LINE_HEIGHTS * line_height
+            and overhang >= MIN_ORNAMENT_OVERHANG_LINE_HEIGHTS * line_height)

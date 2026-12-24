@@ -54,6 +54,23 @@ class DividerTest(unittest.TestCase):
                           ("a rule", _draw_divider() * (np.abs(np.arange(300) - 151)[:, None] <= 2))):
             self.assertEqual(_find(ink), [], name)
 
+    def test_rules_with_something_on_them_are_none(self):
+        """A frame's worn rule, a letter's accent that touches a rule, two rules of a table that cross."""
+        def draw(length: int, thing: Box) -> np.ndarray:
+            ink = np.zeros((300, 1300), np.uint8)
+            ink[150:154, 100:100 + length] = 1
+            ink[thing.y:thing.bottom, thing.x:thing.right] = 1
+            return ink
+
+        self.assertEqual(len(_find(draw(400, Box(285, 138, 30, 28)))), 1)
+        for name, ink in (("a wide one", draw(1100, Box(635, 138, 30, 28))),
+                          ("two lines that touch", draw(400, Box(285, 143, 30, 18))),
+                          ("a mark near one end", draw(400, Box(190, 138, 30, 28))),
+                          ("an accent under it", draw(400, Box(285, 150, 30, 28))),
+                          ("a letter over it", draw(400, Box(285, 126, 30, 28))),
+                          ("another rule", draw(400, Box(298, 138, 6, 28)))):
+            self.assertEqual(_find(ink), [], name)
+
     def test_words_are_none(self):
         ink = np.zeros((300, 900), np.uint8)
         cv2.putText(ink, "nostrum - et semper", (60, 160), cv2.FONT_HERSHEY_SIMPLEX, 1.5, 1, 4)

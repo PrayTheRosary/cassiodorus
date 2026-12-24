@@ -61,10 +61,12 @@ than 10 lines; pages with fewer than 5 are skipped):
 - **Dividers** (`find_dividers.py`): a line with a small ornament in its middle, between two offices or chapters. It is
   lower than a line of text, so its size does not tell, and Tesseract reads it as letters ("3E", "Lop", "REEE"); 38 of
   the 1888 Breviary's were printed so, in place of the ornament. Its shape tells: both ends are thin (0.2 line heights),
-  0.8 line heights long or more, level, unbroken, and together 40% of its width, with something taller between them.
-  Pieces up to 0.4 line heights apart are one divider. Where a word was read with a confidence of 0.9 or more it is text
+  0.8 line heights long or more, level, unbroken, and together 40% of its width, with something taller between them, over
+  and under their line, and the shorter end is half the longer or more. A worn rule is lower than a divider (0.4 line
+  heights) or wider (20): without these limits the Missale's frame was taken for one on every third page, with the
+  heading beside it. Pieces up to 0.4 line heights apart are one divider. Where a word was read with a confidence of 0.9 or more it is text
   ("— 12 —"). Measured on every line read in both liturgical books and the dev pages (2,728 pages): no line of
-  text has that shape. (#24)
+  text has that shape. On half of both books it finds 70 dividers and four pieces of a chant's staves. (#24)
 - **Pictures**: ornaments at least 4 line heights both ways with at most one well-read word in them, 2% of the page or
   more from its edges (on dev, pictures hold 0 or 1 such words, framed newspaper notices 16 to 90). A picture takes in the
   dots, lines and frame within a line height of it, up to the next line of text. A drop cap inside one is part of it.
