@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from cassiodorus.shared.core.identity import describe, model_hashes, tool_modules
+from cassiodorus.shared.core.identity import describe, model_hashes, program_versions, tool_modules
 from cassiodorus.shared.core.paths import MODELS as REPO_MODELS
 from cassiodorus.shared.core.settings import Settings, settings
 from cassiodorus.shared.core.workspace import Workspace
@@ -96,10 +96,11 @@ class Toolkit:
     settings: Settings = Settings()
 
     def describe(self, slots: tuple[str, ...]) -> str:
-        """The tools in these slots, how they are set up and their models' contents: part of the cache key
-        of the stages that use them."""
+        """The tools in these slots, how they are set up, their models' contents and the versions of the programs
+        they run: part of the cache key of the stages that use them."""
         tools = [getattr(self, slot) for slot in slots]
-        return "|".join([*(f"{slot}={describe(t)}" for slot, t in zip(slots, tools)), f"models={model_hashes(tools)}"])
+        return "|".join([*(f"{slot}={describe(t)}" for slot, t in zip(slots, tools)), f"models={model_hashes(tools)}",
+                         f"programs={program_versions(tools)}"])
 
     def modules(self, slots: tuple[str, ...]) -> tuple[str, ...]:
         """The modules the tools in these slots are written in."""

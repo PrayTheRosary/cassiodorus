@@ -119,15 +119,16 @@ and the settings sections it reads.
 - **Code** (`shared/core/fingerprint.py`): the modules of its own package, those its tools come from, and
   every module these import. Comments and docstrings do not count. So editing the LaTeX writer reruns
   stage 7 only, and editing `tools.py`, the command line or the runner reruns nothing by itself.
-- **Tools** (`shared/core/identity.py`): the name and every setting of each tool, and the contents of the
-  model files it may read, so a model trained again under the same name is read with.
+- **Tools** (`shared/core/identity.py`): the name and every setting of each tool, the contents of the
+  model files it may read, so a model trained again under the same name is read with, and Tesseract's version.
 
 A preprocessing setting reruns stage 1, then the later stages only if the pages came out different.
 A stage package imports only shared packages and earlier stages' packages, and `pipeline.py` and
 `tools.py` never import an offline package; `tests/test_imports.py` keeps it so. A cached stage's output is not loaded, only hashed: a run that resumes at stage 7 of the
 Missale does not read its 684 MB stage-3 book. Tesseract's hOCR is cached per page image, model
 and page-segmentation mode, so a rerun that changes only later stages does not read again; a cached read is
-used only while newer than its page image and its model files. Page
+used only while newer than its page image and its model files, and only by the version of Tesseract that made it
+(the hOCR names it). Page
 images are rewritten only when their bytes change, so even a rerun of preprocessing keeps those reads.
 
 Stages 1-3 work on several pages at once (`--workers`, default: the CPUs the process may use, less

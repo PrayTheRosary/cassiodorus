@@ -3,7 +3,8 @@
 A tool is usually a frozen dataclass, sometimes holding other tools (a second reader wraps a first one);
 its fields say how it is set up, so a changed default in tools.py changes the key of the stages that use
 it. A tool that reads model files lists them in `model_files()`: they are hashed, so a model trained again
-under the same name counts as a new one.
+under the same name counts as a new one. A tool that runs an outside program whose results depend on its
+version names both in `program_version()`.
 """
 
 from __future__ import annotations
@@ -69,3 +70,8 @@ def model_hashes(tool: Any) -> str:
         stat = path.stat()
         out.append(f"{path.name}={_file_hash(path, stat.st_size, stat.st_mtime_ns)}")
     return hashlib.sha256(",".join(out).encode()).hexdigest()[:12] if out else "-"
+
+
+def program_versions(tool: Any) -> str:
+    """The outside programs the tool reads with, and their versions."""
+    return ",".join(sorted({x.program_version() for x in _held(tool) if hasattr(x, "program_version")})) or "-"

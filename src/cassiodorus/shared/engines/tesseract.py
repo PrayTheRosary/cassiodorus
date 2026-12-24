@@ -79,6 +79,11 @@ def tesseract_version() -> str:
     return tesserocr.tesseract_version().split("\n", 1)[0].removeprefix("tesseract ").strip()
 
 
+def _ocr_system() -> str:
+    """The line of a page's hOCR that names the Tesseract that read it."""
+    return f"  <meta name='ocr-system' content='tesseract {tesseract_version()}' />\n"
+
+
 def _hocr_head() -> str:
     # the document head the tesseract program writes around a page's hOCR (configs/hocr, hocr_font_info 0)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -87,7 +92,7 @@ def _hocr_head() -> str:
             '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">\n'
             ' <head>\n  <title></title>\n'
             '  <meta http-equiv="Content-Type" content="text/html;charset=utf-8"/>\n'
-            f"  <meta name='ocr-system' content='tesseract {tesseract_version()}' />\n"
+            + _ocr_system() +
             "  <meta name='ocr-capabilities' content='ocr_page ocr_carea ocr_par ocr_line ocrx_word ocrp_wconf'/>\n"
             " </head>\n <body>\n")
 
@@ -315,14 +320,19 @@ class TesseractConfig:
                                               | set(SCRIPT_MODELS.values()) | set(LATIN_LANGUAGE_PROBES)
                                               | set(NON_LATIN_PROBES))]
 
+    def program_version(self) -> str:
+        return f"tesseract {tesseract_version()}"
+
     def hocr(self, image: Path, model: str, psm: int) -> str:
         """Tesseract's hOCR of the image; kept beside it, under a name made of the model and settings, and
-        reused while newer than the image and the model files."""
+        reused while newer than the image and the model files and made by this version of Tesseract."""
         models = f"-{hashlib.sha256(self.tessdata.encode()).hexdigest()[:8]}" if self.tessdata else ""
         cached = image.with_name(f"{image.stem}.tess-{model}{models}-psm{psm}.hocr")
         if is_current(cached, image, [self._file(name) for name in model.split("+")]):
-            log.debug("tesseract %s -l %s psm %d: cached", image.name, model, psm)
-            return cached.read_text()
+            hocr = cached.read_text()
+            if _ocr_system() in hocr:
+                log.debug("tesseract %s -l %s psm %d: cached", image.name, model, psm)
+                return hocr
         start = time.monotonic()
         try:
             hocr = read_hocr(image, model, psm, self.tessdata)
