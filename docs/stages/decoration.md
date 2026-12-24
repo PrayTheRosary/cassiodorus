@@ -66,7 +66,7 @@ than 10 lines; pages with fewer than 5 are skipped):
   heights) or wider (20): without these limits the Missale's frame was taken for one on every third page, with the
   heading beside it. Pieces up to 0.4 line heights apart are one divider. Where a word was read with a confidence of 0.9 or more it is text
   ("— 12 —"). Measured on every line read in both liturgical books and the dev pages (2,728 pages): no line of
-  text has that shape. On half of both books it finds 70 dividers and four pieces of a chant's staves. (#24)
+  text has that shape. On half of both books it finds 72 dividers and four pieces of a chant's staves. (#24)
 - **Pictures**: ornaments at least 4 line heights both ways with at most one well-read word in them, 2% of the page or
   more from its edges (on dev, pictures hold 0 or 1 such words, framed newspaper notices 16 to 90). A picture takes in the
   dots, lines and frame within a line height of it, up to the next line of text. A drop cap inside one is part of it.
@@ -122,8 +122,8 @@ also one whose design says nothing, and leaves the line, or it would be printed 
 letter: then it is much narrower than the book prints that capital elsewhere (at most 0.6 of its width for its height).
 Half an "u" is as wide as a "J", though; so the capital and the next letter are measured together too, and are one
 letter's ink when they are no wider than the next letter usually is and half the capital. Or the capital's box lies in the
-drop cap's own. The two rules by width hold only where the printer set a small letter after a cap: where a capital follows
-("PRæsta"), a narrow one is the line's own, which touched the cap. In the 1888 Breviary some 750 initials had been printed
+drop cap's own. All this holds only where the printer set a small letter after a cap: where a capital follows ("PRæsta"),
+a single one is the line's own, which touched the cap. In the 1888 Breviary some 750 initials had been printed
 twice so, on hundreds of pages.
 As long as such words are taken for whole, they also speak against the letter of their cap, and a design whose words are
 whole is an ornament. On 109 pages of the Breviary with 343 caps, the last two rules brought the caps of known letter from

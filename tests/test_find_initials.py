@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from collections import Counter
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -236,9 +237,9 @@ class BookTest(unittest.TestCase):
         """ "PRæsta": the cap touched the R and took some of its ink with it."""
         widths = {"R": 0.9}
 
-        def build_book(first_words: list[tuple[str, int]]) -> Book:
+        def build_book(first_words: list[tuple[str, int]], capital_x: int = 200) -> Book:
             lines = [Line(f"l{i}", Box(200, 100 * i, 90, 30), [Word(text, Box(200, 100 * i, 90, 30), glyphs=[
-                Glyph(c, Box(200 + (width + 14 * (k - 1) if k else 0), 100 * i, 14 if k else width, 30))
+                Glyph(c, Box(200 + width + 14 * (k - 1) if k else capital_x, 100 * i, 14 if k else width, 30))
                 for k, c in enumerate(text)])]) for i, (text, width) in enumerate(first_words)]
             region = Region("r", RegionType.TEXT, Box(0, 0, 800, 900), lines=lines)
             return Book("b", "b", "b", pages=[Page(7, 800, 900, 300.0, PageImages("", "", ""), regions=[region])])
@@ -247,13 +248,18 @@ class BookTest(unittest.TestCase):
         for first_words, expected in (([("Ræsta", 12), ("Reces", 27), ("Regem", 26)], True),
                                       ([("Regem", 12), ("Rogo", 13), ("eus", 14)], False)):
             self.assertEqual(_has_capital_after_caps(build_book(first_words), beside, widths), expected)
-        book = build_book([("Reces", 12), ("Ratres", 27), ("Eus", 26), *[("Rogo", 27)] * 5,
-                           *[("preces", 14), ("fratres", 14), ("deus", 14)] * 9])
+        other_words = [*[("Rogo", 27)] * 5, *[("preces", 14), ("fratres", 14), ("deus", 14)] * 9]
         caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", (), 2.2, make_cap_picture(
             _print(shape, np.random.default_rng(3)))) for i, shape in enumerate("PFD")]
-        lines = assign_cap_letters(book, caps, [])[0].pages[0].regions[0].lines[:3]
-        self.assertEqual([(ln.initial, ln.words[0].text) for ln in lines],
-                         [("P", "Reces"), ("F", "Ratres"), ("D", "Eus")])
+        for r_width, capital_x in ((12, 200), (2, 200), (20, 165)):  # narrow, without ink, in the cap's box
+            book = build_book([("Reces", r_width), ("Ratres", 27), ("Eus", 26), *other_words])
+            first_line = build_book([("Reces", r_width)], capital_x).pages[0].regions[0].lines[0]
+            region = book.pages[0].regions[0]
+            book = replace(book, pages=[replace(book.pages[0], regions=[replace(region, lines=[first_line,
+                                                                                               *region.lines[1:]])])])
+            lines = assign_cap_letters(book, caps, [])[0].pages[0].regions[0].lines[:3]
+            self.assertEqual([(ln.initial, ln.words[0].text) for ln in lines],
+                             [("P", "Reces"), ("F", "Ratres"), ("D", "Eus")])
 
     def test_different_letters_in_frames_alike_get_their_own(self):
         """A design of ornate initials holds E, F and P; one misread word, however often it comes, does not make one."""

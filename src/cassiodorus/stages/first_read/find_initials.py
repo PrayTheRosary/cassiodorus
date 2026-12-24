@@ -100,9 +100,9 @@ def assign_cap_letters(book: Book, caps: list[Cap], lexicons: list[frozenset[str
         return book, 0
     box_by_line = {(c.page, c.line_id): c.box for c in caps}
     lines_beside = set(box_by_line)
-    letter_widths = _measure_letter_widths(book, lines_beside)
+    letter_widths: dict[str, float] | None = _measure_letter_widths(book, lines_beside)
     if _has_capital_after_caps(book, box_by_line, letter_widths):
-        letter_widths = {}  # a narrow capital beside a cap is then the line's own, which touched the cap
+        letter_widths = None  # a capital beside a cap is then the line's own, also where it touches the cap
     first_words = {(page.index, line.id): _part_read_cap(line.words[0], letter_widths,
                                                          box_by_line.get((page.index, line.id)))
                    for page in book.pages for region in page.regions for line in region.lines if line.words}
@@ -303,13 +303,14 @@ def _letter_design(letter: str, own_letters: dict[int, str], words_beside: Seque
     return {i: letter if i in fitting else own_letter for i, own_letter in own_letters.items()}
 
 
-def _part_read_cap(word: Word, letter_widths: dict[str, float], cap_box: Box | None) -> tuple[str, str]:
+def _part_read_cap(word: Word, letter_widths: dict[str, float] | None, cap_box: Box | None) -> tuple[str, str]:
     """The drop cap that a reader read into the word beside it, and the rest of the word: ("M", "Unera") for "MUnera",
     since the first letter after a drop cap is a capital and two capitals and a small letter are no word's own; and
-    ("Q", "uod") for "Quod" whose Q has no ink in the line."""
+    ("Q", "uod") for "Quod" whose Q has no ink in the line. letter_widths: how wide the book prints each letter; None
+    where it sets a capital after each cap, so that one capital is the line's own ("Uscipe" beside an S)."""
     text = word.text
     has_two_capitals = text[:1] in CAPITAL_LETTERS and text[1:2].isupper() and text[2:3].islower()
-    if has_two_capitals or _has_inkless_capital(word, letter_widths, cap_box):
+    if has_two_capitals or letter_widths is not None and _has_inkless_capital(word, letter_widths, cap_box):
         return text[0], text[1:]
     return "", text
 
@@ -472,7 +473,7 @@ def _score_beside(letter: str, word: str, counts: Counter, lexicons: list[frozen
 
 
 def _drop_doubled_letter(line: Line, letter: str, counts: Counter, lexicons: list[frozenset[str]],
-                         letter_widths: dict[str, float], cap_box: Box) -> Line:
+                         letter_widths: dict[str, float] | None, cap_box: Box) -> Line:
     """The line without its initial's letter at the head of its first word, where a reader saw the initial too and read
     it into the line ("PReces" beside a P), or read another there that the line does not print ("Cratia" beside a G)."""
     word = line.words[0]
