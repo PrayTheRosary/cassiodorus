@@ -19,6 +19,9 @@ than 10 lines; pages with fewer than 5 are skipped):
   strokes of a drawing (but not those inside a frame that runs around the page's text) and shadows: an upright stroke to one side of all text that leans by more than 1.2%, or meets no
   other rule and has no counterpart on the other side. Of 1,581 strokes inside the pages of 40 dev books and 40 pages of
   the Missale, 1,455 are drawn; the rest looked at are drawings, dark bars and shadows, and a few rules.
+  Where the page bent its print, a strip of a rule lies beside the straight line that is drawn for it. It is the rule's
+  own ink and no ornament when it is a line height long or more, reaches no farther out than 1.5 times the rule's
+  thickness, touches it over half its length, and does not go on past its end, where a frame's rounded corners begin.
 - **Blobs**: what remains, in connected pieces at least 1.7 line heights tall (or 4 wide), leaving
   out thin slivers along the rules and pieces mostly inside words read with confidence 0.6 or more.
 - **Drop caps**: blobs of a letter's proportions, 1.7 to 9 line heights tall, with two or more rows

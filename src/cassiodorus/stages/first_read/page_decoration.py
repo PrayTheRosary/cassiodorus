@@ -30,7 +30,7 @@ from cassiodorus.shared.engines.music_staves import Staff, find_staves, remove_s
 from cassiodorus.shared.engines.unread_print import keep_confident_lines, find_unread_areas
 from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType, Rule, Word,
                                       find_enclosing_box)
-from cassiodorus.shared.model.ink_claims import MAX_SPECK_INK_SQUARE_LINE_HEIGHTS, draw_rules, compute_rule_edge_px
+from cassiodorus.shared.model.ink_claims import MAX_SPECK_INK_SQUARE_LINE_HEIGHTS, compute_rule_edge_px, find_rule_area
 from cassiodorus.shared.model.line_measures import measure_page_line_height
 from .script_boundaries import label_from_text
 from .find_initials import Cap, make_cap_picture
@@ -492,15 +492,14 @@ def _remove_drawn_rules(mask: np.ndarray, rules: list[Rule], line_height: float)
     """The decoration's ink without that of the rules that are drawn, and where those are. What stands out from a rule,
     such as an ornament in its middle, stays whole."""
     edge = compute_rule_edge_px(line_height)
-    drawn = np.zeros(mask.shape, np.uint8)
-    draw_rules(drawn, rules, edge)
-    rest_ink = cv2.bitwise_and(mask, cv2.bitwise_not(drawn))
+    drawn = find_rule_area(mask > 0, rules, line_height)
+    rest_ink = np.where(drawn, 0, mask).astype(np.uint8)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(rest_ink, connectivity=8)
     large = stats[:, 4] >= MAX_SPECK_INK_SQUARE_LINE_HEIGHTS * line_height ** 2
     large[0] = False
     kernel_size = 2 * round(edge + 1) + 1
     near_large = cv2.dilate(large[labels].astype(np.uint8), np.ones((kernel_size, kernel_size), np.uint8)) > 0
-    return np.where(near_large, mask, np.where(large[labels], rest_ink, 0)).astype(np.uint8), drawn > 0
+    return np.where(near_large, mask, np.where(large[labels], rest_ink, 0)).astype(np.uint8), drawn
 
 
 def _build_layer(page: Page, mask: np.ndarray, decoration: Decoration, workspace: Workspace,

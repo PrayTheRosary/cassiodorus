@@ -19,6 +19,7 @@ from cassiodorus.stages.emit.latex_page import convert_book_to_latex
 from cassiodorus.stages.first_read.page_decoration import _remove_drawn_rules
 from cassiodorus.stages.first_read.ornaments import find_strokes
 from cassiodorus.stages.first_read.rule_measurement import find_printed_rules, measure_rules
+from cassiodorus.stages.first_read.unread_ink import find_loose_ink
 
 LH = 40
 TEXT = [Box(150, 200 + 50 * n, 600, 40) for n in range(12)]
@@ -119,6 +120,47 @@ class MeasureTest(unittest.TestCase):
         for i, y in zip(x, 500 + 9 * np.sin(x / 25)):
             image[int(y):int(y) + 4, i] = 0
         self.assertEqual(_found(image), [])
+
+
+class BentRuleTest(unittest.TestCase):
+    """A frame is drawn straight where the page bent its print: the ink beside the drawn rule is the rule's own."""
+
+    def setUp(self):
+        self.ink = np.zeros((600, 900), np.uint8)
+        self.rule = Rule(100, 300, 800, 300, 8)
+
+    def test_a_strip_beside_the_drawn_rule_is_its_own_print(self):
+        self._draw([(100, 310), (640, 303), (800, 300)], 8)
+        self.assertFalse(self._find_kept().any())
+
+    def test_a_second_rule_close_by_is_kept(self):
+        self._draw([(100, 300), (800, 300)], 8)
+        self.ink[309:312, 100:800] = 1
+        self.assertGreater(self._find_kept()[309:312, 100:800].mean(), 0.9)
+
+    def test_a_curve_past_the_end_of_the_rule_is_kept(self):
+        self._draw([(40, 340), (60, 310), (99, 305), (240, 300), (800, 300)], 8)
+        self.assertGreater(self._find_kept()[:, 40:90].sum(), 0.9 * self.ink[:, 40:90].sum())
+
+    def test_a_small_ornament_on_a_rule_is_kept(self):
+        self._draw([(100, 300), (800, 300)], 8)
+        self.ink[289:312, 435:465] = 1  # it stands out no more than a bent rule does, but is short
+        self.assertGreater(self._find_kept()[289:312, 435:465].mean(), 0.6)
+
+    def test_the_ink_checks_hold_the_strip_as_well(self):
+        self._draw([(100, 310), (640, 303), (800, 300)], 8)
+        with tempfile.TemporaryDirectory() as folder:
+            cv2.imwrite(f"{folder}/bilevel.png", np.where(self.ink > 0, 0, 255).astype(np.uint8))
+            page = Page(0, 900, 600, 300, PageImages("", bilevel="bilevel.png"), rules=[self.rule])
+            self.assertFalse(find_page_pieces(page, Path(folder), LH).free(LH).any())
+            loose_ink = find_loose_ink(page, self.ink > 0, Path(folder), LH).free
+            self.assertLess(np.count_nonzero(loose_ink), 0.02 * LH ** 2)  # specks at the bend
+
+    def _draw(self, points: list[tuple[int, int]], thickness: int) -> None:
+        cv2.polylines(self.ink, [np.array(points)], False, 1, thickness)
+
+    def _find_kept(self) -> np.ndarray:
+        return _remove_drawn_rules(self.ink * 255, [self.rule], LH)[0] > 0
 
 
 class KindTest(unittest.TestCase):

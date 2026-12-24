@@ -20,6 +20,10 @@ from .document import TEXT_REGIONS, Page, RegionType, Rule, Word
 MIN_HELD_SHARE = 0.5  # a word or an image holds a piece of ink when it covers this share of it...
 # a drawn rule holds the ink this many line heights, or pixels, around it: its ragged edges
 RULE_EDGE_LINE_HEIGHTS_AND_PX = 0.08, 2.0
+# ...and where the page bends the printed rule, which is drawn straight, the strip of it that lies beside the drawn one:
+# at least this long (line heights), as far from it as this many of its thicknesses at most...
+MIN_RULE_STRIP_LENGTH_LINE_HEIGHTS, MAX_RULE_BEND_THICKNESSES = 1.0, 1.5
+MIN_TOUCHING_LENGTH_SHARE = 0.5  # ...and touching it over this share of its length: a second rule stands apart
 # square line heights of a piece's ink outside the image that holds it: they are a piece of their own
 MIN_LOST_INK_SQUARE_LINE_HEIGHTS = 0.4
 # ...and words this share of one too tall for a letter: letters of two rows that touch, if...
@@ -120,9 +124,8 @@ def find_page_pieces(page: Page, root: Path, line_height: float, is_finished: bo
                                                       if i.letter.style_id is not None]
     for box in boxes:
         word_area[max(box.y, 0):box.bottom, max(box.x, 0):box.right] = True
-    rule_area = np.zeros(ink.shape, np.uint8)
-    draw_rules(rule_area, page.rules, compute_rule_edge_px(line_height))
-    shown_area = find_area_shown_by_images(page, root, ink.shape, is_finished) | (rule_area > 0)
+    rule_area = find_rule_area(ink, page.rules, line_height)
+    shown_area = find_area_shown_by_images(page, root, ink.shape, is_finished) | rule_area
 
     labels, stats, centers = _split_partly_shown_pieces(labels, stats, centers, word_area, shown_area, line_height)
     count = len(stats)
@@ -135,7 +138,7 @@ def find_page_pieces(page: Page, root: Path, line_height: float, is_finished: bo
     held_jointly = find_held(word_area
                              # a piece half in a word and half in an image
                              | shown_area) & ~held_by_words & ~held_by_images
-    return InkPieces(labels, stats, centers, held_by_words | held_jointly, held_by_images, find_held(rule_area > 0)
+    return InkPieces(labels, stats, centers, held_by_words | held_jointly, held_by_images, find_held(rule_area)
                      if page.rules else np.zeros(count, bool),
                      find_held(dirt > 0) if dirt is not None and dirt.shape == ink.shape else np.zeros(count, bool),
                      find_held(word_area, MIN_JOINED_LETTERS_SHARE),
@@ -148,13 +151,34 @@ def list_text_words(page: Page) -> list[Word]:
             for line in r.lines for w in line.words if w.text.strip()]
 
 
-def draw_rules(mask: np.ndarray, rules: list[Rule], margin: float = 0.0) -> None:
-    """Paint rules into a page-sized mask (uint8, 255), each wider and longer by a margin on every side."""
+def find_rule_area(ink: np.ndarray, rules: list[Rule], line_height: float) -> np.ndarray:
+    """Where the drawn rules hold the page's ink (both page-sized, of booleans): under them, at their ragged edges, and
+    in strips beside them, where the page bent their print. What goes on past the end of a rule is no such strip."""
+    edge = compute_rule_edge_px(line_height)
+    area, beside = np.zeros(ink.shape, np.uint8), np.zeros(ink.shape, np.uint8)
+    draw_rules(area, rules, edge)
+    for rule in rules:
+        draw_rules(beside, [rule], max(MAX_RULE_BEND_THICKNESSES * rule.thickness, edge), edge)
+    rest = ink & (area == 0)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(rest.view(np.uint8), connectivity=8)
+    length = stats[:, 2:4].max(axis=1)
+    is_touching = rest & (cv2.dilate(area, np.ones((3, 3), np.uint8)) > 0)
+    is_strip = (length >= MIN_RULE_STRIP_LENGTH_LINE_HEIGHTS * line_height) & (
+        np.bincount(labels[rest & (beside == 0)], minlength=count) == 0) & (
+        np.bincount(labels[is_touching], minlength=count) >= MIN_TOUCHING_LENGTH_SHARE * length)
+    is_strip[0] = False
+    return (area > 0) | is_strip[labels]
+
+
+def draw_rules(mask: np.ndarray, rules: list[Rule], margin: float = 0.0, end_margin: float | None = None) -> None:
+    """Paint rules into a page-sized mask (uint8, 255), each wider and longer by a margin on every side, or longer by
+    another."""
+    end_margin = margin if end_margin is None else end_margin
     for rule in rules:
         unit_x, unit_y = ((rule.x1 - rule.x0) / max(rule.length, 1e-6), (rule.y1 - rule.y0) / max(rule.length, 1e-6))
         half_thickness = rule.thickness / 2 + margin
-        start = np.array([rule.x0 - unit_x * margin, rule.y0 - unit_y * margin])
-        end = np.array([rule.x1 + unit_x * margin, rule.y1 + unit_y * margin])
+        start = np.array([rule.x0 - unit_x * end_margin, rule.y0 - unit_y * end_margin])
+        end = np.array([rule.x1 + unit_x * end_margin, rule.y1 + unit_y * end_margin])
         side_offset = np.array([-unit_y, unit_x]) * half_thickness
         corners = np.rint((np.stack([start + side_offset, end + side_offset, end - side_offset,
                                      start - side_offset]) - 0.5) * 16).astype(np.int32)
