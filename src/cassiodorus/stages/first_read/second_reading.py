@@ -68,6 +68,7 @@ MAX_FAILED_PAGES_IN_A_ROW = 3  # pages in a row that the second reader may fail 
 MIN_SHARED_BOX_LETTER_WIDTHS = 0.7  # width of a box, in usual letters, that a letter read for fewer others needs
 MIN_LOOSE_INK_LETTER_WIDTHS = 0.4  # width of loose ink, in usual letters, that a letter needs to be put on it
 MIN_LETTERS_IN_DECORATION = 2  # letters that may stand among a page's decoration; a single one may be the drop cap
+MIN_INNER_BLOCK_SHARE = 0.8  # share of a block within another one's box at which it is a part of that one's lines
 MIN_FREE_SPACE_LINE_HEIGHTS = 0.25  # line heights of free space that a letter needs to stand in it
 
 
@@ -208,8 +209,10 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, t
     image = (cv2.imread(str(workspace.to_absolute(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
              if page.images.bilevel else None)
     loose = find_loose_ink(page, image < 128, workspace.root, line_height) if image is not None else None
+    # rows within another block are ends of its lines, such as the numbers of a list, and are read with these
     unread_lines = {r.id: select_lines_to_ask(r, doubtful.get(r.id), line_height,
-                                              *((image < 128, loose.free) if loose is not None else ()))
+                                              *((image < 128, loose.free) if loose is not None
+                                                and not _is_inside_another(r, regions) else ()))
                     for r in page.regions
                     if is_unread(r) and (r.script is None or r.script in SECOND_READER_SCRIPTS)}
     asked_lines = [ln for asked in unread_lines.values() for ln in asked]
@@ -488,6 +491,14 @@ def _is_kept(line: Line, word_idx: int) -> bool:
     gaps += [words_after[0].box.x - word.box.right] if words_after else []
     return (bool(gaps) and min(gaps) >= MIN_WORD_APART_GAP_LINE_HEIGHTS * line.box.h
             and word.confidence >= MIN_KEPT_WORD_CONFIDENCE and any(c.isalnum() for c in word.text))
+
+
+def _is_inside_another(region: Region, others: list[Region]) -> bool:
+    """Whether most of a block stands within the box of another one."""
+    box = region.box
+    return any(max(min(box.right, o.box.right) - max(box.x, o.box.x), 0)
+               * max(min(box.bottom, o.box.bottom) - max(box.y, o.box.y), 0) >= MIN_INNER_BLOCK_SHARE * box.w * box.h
+               for o in others if o is not region)
 
 
 def _find_lines_beside(line: Line, lines: list[Line]) -> tuple[list[Line], list[Line]]:

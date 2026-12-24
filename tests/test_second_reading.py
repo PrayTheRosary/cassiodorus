@@ -373,6 +373,23 @@ class ReadAgainTest(unittest.TestCase):
                                  Workspace(Path("/nowhere")), 1)
             self.assertEqual(book.pages[0].regions[0].lines[0].text, text)
 
+    def test_the_numbers_of_a_list_are_no_rows_of_their_own(self):
+        lines = [Line(f"l{n}", Box(150, 100 + 50 * n, 300, 30), [_word("hodierna", 150)]) for n in range(2)]
+        asked = []
+        for text_x in (90, 150):  # the lines' block goes around the numbers, or it stands beside them
+            with tempfile.TemporaryDirectory() as folder:
+                bilevel = np.full((400, 500), 255, np.uint8)
+                for y in (100, 150):
+                    bilevel[y:y + 25, 104:112] = bilevel[y:y + 25, 116:124] = 0
+                cv2.imwrite(f"{folder}/bilevel.png", bilevel)
+                page = Page(0, 500, 400, 300.0, PageImages("", "", "bilevel.png"), regions=[
+                    Region("r", RegionType.TEXT, Box(text_x, 100, 450 - text_x, 80), lines, 0),
+                    Region("n", RegionType.TEXT, Box(100, 98, 30, 80), [], 1, fallback_image="")])
+                reader = Reader({})
+                read_again(Book("b", "", "", pages=[page]), reader, Workspace(Path(folder)), 1)
+                asked.append([line_id for line_id in reader.asked if "row" in line_id])
+        self.assertEqual(asked, [[], ["n-l0-row0", "n-l0-row1"]])
+
     def test_a_heading_printed_sideways_is_not_asked_for(self):
         line = Line("l0", Box(0, 100, 30, 200), [_word("avail", 0)], turned=90)
         page = Page(0, 500, 500, 300.0, PageImages("m.png"),
