@@ -18,7 +18,7 @@ from cassiodorus.stages.emit.ink_check import check_ink
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
 from cassiodorus.stages.first_read.page_decoration import _remove_drawn_rules
 from cassiodorus.stages.first_read.ornaments import find_strokes
-from cassiodorus.stages.first_read.rule_measurement import find_printed_rules
+from cassiodorus.stages.first_read.rule_measurement import find_printed_rules, measure_rules
 
 LH = 40
 TEXT = [Box(150, 200 + 50 * n, 600, 40) for n in range(12)]
@@ -57,6 +57,37 @@ class MeasureTest(unittest.TestCase):
         image[300:314, 400:440] = 0  # ink between them
         rules = sorted(_found(image), key=lambda r: r.y0)
         self.assertEqual([(r.y0, r.thickness) for r in rules], [(301.5, 3), (311, 6)])
+
+    def test_a_double_rule_is_two_where_a_third_of_its_gap_is_filled(self):
+        """A narrow gap: the strokes are found apart, each touched by the other over a third of its length."""
+        for is_upright in (False, True):
+            for x_offsets in ((300, 304), (304, 300)):
+                image = _blank()
+                for y in x_offsets:
+                    image[y:y + 3, 150:750] = 0
+                for x in range(150, 750, 60):
+                    image[303, x:x + 21] = 0
+                ink = (image.T if is_upright else image) < 128
+                own = np.zeros((3, 600), bool) | True
+                box = Box(150, x_offsets[0], 600, 3)
+                if is_upright:
+                    own, box = own.T, Box(box.y, box.x, box.h, box.w)
+                rule, = measure_rules(ink, own, box, LH)
+                self.assertEqual((rule.y0 if not is_upright else rule.x0, rule.thickness), (x_offsets[0] + 1.5, 3))
+
+    def test_a_line_that_nothing_answers_is_none_where_it_is_often_thicker(self):
+        chain, jagged, teeth_above, teeth_below = _blank(), _blank(), _blank(), _blank()
+        chain[300:303, 150:750] = jagged[300:302, 150:750] = 0
+        teeth_above[300:303, 150:750] = teeth_below[300:303, 150:750] = 0
+        for x in range(150, 750, 50):
+            chain[297:306, x:x + 18] = 0  # small ornaments on a line
+            chain[303:309, x:x + 2] = 0
+            jagged[302:304, x:x + 20] = 0  # an edge
+            teeth_above[296:300, x:x + 18] = teeth_below[303:307, x:x + 18] = 0
+        for image, thickness in ((chain, 3), (jagged, 2), (teeth_above, 3), (teeth_below, 3)):
+            ink = image < 128
+            box = Box(150, 300, 600, thickness)
+            self.assertEqual(measure_rules(ink, ink[box.y:box.bottom, box.x:box.right], box, LH), [])
 
     def test_rules_that_cross_are_each_whole(self):
         image = _blank()
