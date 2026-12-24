@@ -102,6 +102,13 @@ class BlocksTest(unittest.TestCase):
         self.assertRegex(tex, r"%\n\\cehang\{(24\.9|25\.0|25\.1)\}\{2\}\\cedrop\{-[\d.]+\}\{12\.0\}\{.*d\}nnos ")
         self.assertEqual(tex.count("\\put"), 1)
 
+    def test_a_first_line_measured_into_its_drop_cap_begins_beside_it(self):
+        letter = Glyph("d", Box(200, 330, 200, 190), origin=200.0, baseline=520.0, style_id="initials0")
+        tex = self.tex(self.full(0, "nnos matrum mens", 37), self.full(1, "nnos matrum mens", 45), self.full(2),
+                       self.full(3), initials=(Initial(letter, "l0"),))
+        self.assertIn("\\cehang", tex)
+        self.assertNotIn("\\ceindent", tex)
+
     def boxes(self, tex: str) -> list[tuple[float, float, float]]:
         """Of each box its left edge, its first baseline (down from the page's top) and its right edge."""
         found = re.findall(r"\\put\(([\d.]+),(-?[\d.]+)\)\{[^%\n]*?\\cebox\{([\d.]+)\}", tex)
@@ -137,6 +144,13 @@ class BlocksTest(unittest.TestCase):
                 self.assertAlmostEqual(first[0], second[0], delta=0.01)
                 self.assertAlmostEqual(first[2], second[2], delta=0.06)
                 self.assertNotIn("\\cefit", tex)
+
+    def test_a_verse_set_far_in_keeps_its_place_before_lines_set_in_less(self):
+        """The second line of a hymn, beside the foot of a wide drop cap."""
+        rows = [self.full(0), self.full(1), self.full(2, "nnos matrum men", 49), self.full(3, "nnos matrum mens", 29),
+                self.full(4, "nnos matrum mens", 29), self.full(5)]
+        tex = self.tex(*rows)
+        self.assertRegex(tex, r"\\cehang\{(8\.9|9\.0|9\.1)\}\{3\}\\ceindent\{(19\.9|20\.0|20\.1)\}nnos matrum men\\")
 
     def test_a_line_too_long_makes_no_column_wider(self):
         rows = [self.full(n) for n in range(6)] + [line("l6", "annos dominorum mensi", 20, 112, 127)]

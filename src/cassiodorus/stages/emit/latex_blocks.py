@@ -708,7 +708,7 @@ def _split_paragraphs(column: _Column, drop_caps: Container[str]) -> list[_Parag
         hang_width = statistics.median(r.left for r in paragraph_rows[1:hung]) - column.left if hung > 1 else 0.0
         indent = paragraph_rows[0].left - column.left - hang_width
         aligned_count = sum(abs(x - from_left[row_idx]) < EDGE_TOLERANCE_EM for x in from_left)
-        if ((not -MAX_FULL_LINE_GAP_EM < indent / em < 2 * MIN_INSET_EM)
+        if (indent <= -MAX_FULL_LINE_GAP_EM * em
             if hung > 1 else indent < EDGE_TOLERANCE_EM * em and aligned_count < 2
             and not _begins_outside(paragraph_rows[0], -indent)):
             indent = 0.0  # where a letter was measured, not where the line begins
