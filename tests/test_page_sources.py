@@ -11,6 +11,7 @@ import numpy as np
 import pikepdf
 
 from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.stages.ingest import scan_layers
 from cassiodorus.stages.ingest.page_sources import RENDER_DPI, extract_source_pages
 
 BLACK_BOX, RED_BOX = "0 0 0 rg 20 20 30 30 re f", "0.8 0.1 0.1 rg 80 20 30 30 re f"
@@ -92,6 +93,40 @@ class ScanTest(unittest.TestCase):
         image, page = _extract_page([FULL_PAGE.format("Print")], {"Print": (PRINT, None)}, rotation=90)
         np.testing.assert_array_equal(image, np.rot90(PRINT, -1))
 
+    def test_a_librarys_line_under_a_scan_does_not_change_its_resolution(self):
+        image, page = _extract_page([HALF_PAGE.format("Print"), SEEN_TEXT.replace("10 10 Td", "80 10 Td")],
+                                    {"Print": (np.full((600, 600), 255, np.uint8), None)})
+        self.assertEqual((image.shape, page.dpi), ((600, 1200), 600))
+        self.assertLess(image[:, 650:].min(), 50)
+
+    def test_a_malformed_operator_does_not_stop_the_book(self):
+        scan = {"Print": (PRINT, None)}
+        for broken in ("Tr", "/F1 Tr", "(3) Tr", "Tf", "3 Tf", "Tj", "5 Tj", "Do", "3 Do", "/None Do", "cm",
+                       "1 0 cm", "Q Q"):
+            image, _ = _extract_page([HIDDEN_TEXT * 20, FULL_PAGE.format("Print"), broken], scan)
+            np.testing.assert_array_equal(image, PRINT, err_msg=broken)
+
+    def test_a_malformed_operator_is_reported_with_its_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "book.pdf"
+            _write_pdf(source, BLACK_BOX, f"{BLACK_BOX} Tr")
+            with self.assertLogs(scan_layers.log, "WARNING") as logged:
+                scan_layers.read_page_contents(source)
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn("page 2 ", logged.output[0])
+
+    def test_a_page_that_cannot_be_examined_is_drawn_and_costs_no_other(self):
+        read = scan_layers.read_page_content
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "book.pdf"
+            _write_pdf(source, BLACK_BOX, BLACK_BOX)
+            calls = iter((True, False))
+            with mock.patch.object(scan_layers, "read_page_content",
+                                   lambda page: _fail() if next(calls) else read(page)), \
+                    self.assertLogs(scan_layers.log, "WARNING"):
+                pages = extract_source_pages(source, Workspace(Path(folder) / "work"), 1)
+        self.assertEqual([(page.width, page.dpi) for page in pages], [(800, RENDER_DPI)] * 2)
+
     def test_the_file_is_opened_once(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "book.pdf"
@@ -99,6 +134,10 @@ class ScanTest(unittest.TestCase):
             with mock.patch.object(pikepdf, "open", wraps=pikepdf.open) as open_pdf:
                 extract_source_pages(source, Workspace(Path(folder) / "work"), 3)
         self.assertEqual(open_pdf.call_count, 1)
+
+
+def _fail() -> None:
+    raise pikepdf.PdfError("broken")
 
 
 def _extract_page(contents: list[str], images: dict[str, tuple], rotation: int = 0):

@@ -14,3 +14,7 @@ Poppler's programs then decode or draw the pages, several at once.
 
 DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its own INFO chunk
 (`djvused`). A folder of images is taken in name order.
+
+A page whose description is damaged does not stop the book. An operator without what it needs is passed over, and a page
+that cannot be examined at all is drawn at 400 dpi. Poppler may leave out whatever follows such an operator, so the run
+warns with the page's number.

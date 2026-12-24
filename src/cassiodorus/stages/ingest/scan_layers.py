@@ -7,11 +7,14 @@ the resolution of the scan. Many scanned books also carry a library's small logo
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pikepdf
+
+log = logging.getLogger(__name__)
 
 # share of the page that the layers of one resolution must cover to count as the scan. In 23 layered PDFs of the
 # corpus, print covers 45% at least, logos and other small pictures 2% at most
@@ -19,9 +22,10 @@ MIN_SCAN_LAYER_SHARE = 0.1
 MIN_COVERING_SHARE = 0.9  # an image that covers so much of the page is all of it, and hides what was drawn before it
 MAX_STAMP_CHARACTERS = 60  # so little text over a whole scan is a library's stamp ("www.dacoromanica.ro"), not print
 SAME_RESOLUTION_STEP_PPI = 10  # strips of one scan differ by a few pixels per inch: they count as one resolution
-INVISIBLE_TEXT = 3  # PDF's text rendering mode for the searchable text of a scan
+INVISIBLE_TEXT_MODES = (3, 7)  # PDF's text rendering modes for the searchable text of a scan: it paints nothing
 TEXT_OPERATORS = {"Tj", "TJ", "'", '"'}
 IDENTITY_MATRIX = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+MALFORMED_OPERATOR_ERRORS = (AttributeError, IndexError, KeyError, TypeError, ValueError)
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,7 @@ class PageContent:
     rotation: int = 0  # degrees by which a viewer turns the page
     layers: list[ScanLayer] = field(default_factory=list)  # in drawing order
     visible_characters: int = 0  # of text that no image drawn later hides
+    malformed_operators: int = 0
 
     def is_covered_by(self, layer: ScanLayer) -> bool:
         return layer.area >= MIN_COVERING_SHARE * self.width * self.height
@@ -58,7 +63,7 @@ class PageContent:
 def read_page_contents(pdf: Path) -> list[PageContent]:
     """What each page draws. The file is opened once: opening a book of 800 pages takes up to a second."""
     with pikepdf.open(pdf) as document:
-        return [read_page_content(page) for page in document.pages]
+        return [_read_page_or_nothing(page, number) for number, page in enumerate(document.pages, 1)]
 
 
 def read_page_content(page: pikepdf.Page) -> PageContent:
@@ -91,42 +96,60 @@ def find_scan_resolution(content: PageContent) -> tuple[float, float] | None:
     return None
 
 
+def _read_page_or_nothing(page: pikepdf.Page, page_number: int) -> PageContent:
+    """A page whose description cannot be read counts as holding no scan, so that it is drawn as well as Poppler can."""
+    try:
+        content = read_page_content(page)
+        if content.malformed_operators:
+            log.warning("ingest: page %d has malformed operators: Poppler may leave out what follows them", page_number)
+        return content
+    except (pikepdf.PdfError, *MALFORMED_OPERATOR_ERRORS) as error:
+        log.warning("ingest: page %d cannot be examined (%s: %s)", page_number, type(error).__name__, error)
+        return PageContent(0.0, 0.0)
+
+
 def _collect_layers(stream, resources, current_matrix: tuple, text_mode: int, seen_forms: set,
                     content: PageContent) -> None:
     """Walk a content stream with its graphics state, adding each image it draws (forms are entered)."""
     xobjects = resources.get("/XObject", {}) if resources is not None else {}
     saved_states = []
     for instruction in pikepdf.parse_content_stream(stream):
-        if isinstance(instruction, pikepdf.ContentStreamInlineImage):
-            image = instruction.iimage
-            _add_layer(image.width, image.height, current_matrix, bool(image.image_mask), [], content)
-            continue
-        operator = str(instruction.operator)
-        if operator == "q":
-            saved_states.append((current_matrix, text_mode))
-        elif operator == "Q":
-            current_matrix, text_mode = saved_states.pop() if saved_states else (current_matrix, text_mode)
-        elif operator == "cm":
-            current_matrix = _multiply_matrices(tuple(float(x) for x in instruction.operands), current_matrix)
-        elif operator == "Tr":
-            text_mode = int(instruction.operands[0])
-        elif operator in TEXT_OPERATORS:
-            if text_mode != INVISIBLE_TEXT:
-                content.visible_characters += _count_characters(instruction.operands[-1])
-        elif operator == "Do":
-            xobject = xobjects.get(instruction.operands[0])
-            if xobject is None:
+        try:
+            if isinstance(instruction, pikepdf.ContentStreamInlineImage):
+                image = instruction.iimage
+                _add_layer(image.width, image.height, current_matrix, bool(image.image_mask), [], content)
                 continue
-            subtype = xobject.get("/Subtype")
-            if subtype == "/Image":
-                masks = [xobject[key] for key in ("/SMask", "/Mask") if isinstance(xobject.get(key), pikepdf.Stream)]
-                _add_layer(int(xobject.Width), int(xobject.Height), current_matrix,
-                           bool(xobject.get("/ImageMask", False)), masks, content)
-            elif subtype == "/Form" and xobject.objgen not in seen_forms:
-                form_matrix = tuple(float(x) for x in xobject.get("/Matrix", IDENTITY_MATRIX))
-                _collect_layers(xobject, xobject.get("/Resources", resources),
-                                _multiply_matrices(form_matrix, current_matrix), text_mode,
-                                seen_forms | {xobject.objgen}, content)
+            operator = str(instruction.operator)
+            if operator == "q":
+                saved_states.append((current_matrix, text_mode))
+            elif operator == "Q":
+                current_matrix, text_mode = saved_states.pop() if saved_states else (current_matrix, text_mode)
+            elif operator == "cm":
+                current_matrix = _multiply_matrices(tuple(float(x) for x in instruction.operands), current_matrix)
+            elif operator == "Tr":
+                text_mode = int(instruction.operands[0])
+            elif operator in TEXT_OPERATORS:
+                if text_mode not in INVISIBLE_TEXT_MODES:
+                    content.visible_characters += _count_characters(instruction.operands[-1])
+            elif operator == "Do":
+                _collect_drawn_object(xobjects.get(instruction.operands[0]), resources, current_matrix, text_mode,
+                                      seen_forms, content)
+        except MALFORMED_OPERATOR_ERRORS:  # it lacks what it needs
+            content.malformed_operators += 1
+
+
+def _collect_drawn_object(xobject, resources, current_matrix: tuple, text_mode: int, seen_forms: set,
+                          content: PageContent) -> None:
+    """An image, or a form with whatever that draws."""
+    subtype = xobject.get("/Subtype") if xobject is not None else None
+    if subtype == "/Image":
+        masks = [xobject[key] for key in ("/SMask", "/Mask") if isinstance(xobject.get(key), pikepdf.Stream)]
+        _add_layer(int(xobject.Width), int(xobject.Height), current_matrix, bool(xobject.get("/ImageMask", False)),
+                   masks, content)
+    elif subtype == "/Form" and xobject.objgen not in seen_forms:
+        form_matrix = tuple(float(x) for x in xobject.get("/Matrix", IDENTITY_MATRIX))
+        _collect_layers(xobject, xobject.get("/Resources", resources), _multiply_matrices(form_matrix, current_matrix),
+                        text_mode, seen_forms | {xobject.objgen}, content)
 
 
 def _add_layer(width: int, height: int, matrix: tuple, is_stencil: bool, masks: list, content: PageContent) -> None:
