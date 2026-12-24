@@ -18,13 +18,16 @@ FIGURE = b" q 300 0 0 5 72 100 cm /Im1 Do Q"  # the 600-pixel image drawn 300 po
 FULL_PAGE = b" q 612 0 0 792 0 0 cm /Im1 Do Q"
 
 
-def make_pdf(folder: Path, content: bytes) -> Path:
+def make_pdf(folder: Path, content: bytes, crop: tuple | None = None) -> Path:
     pdf = pikepdf.new()
     font = pdf.make_indirect(Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica))
+    wide_font = pdf.make_indirect(Dictionary(Type=Name.Font, Subtype=Name.Type0, BaseFont=Name.Helvetica))
     image = pdf.make_stream(bytes(6000), Type=Name.XObject, Subtype=Name.Image, Width=600, Height=10,
                             ColorSpace=Name.DeviceGray, BitsPerComponent=8)
     page = pdf.add_blank_page(page_size=(612, 792))
-    page.Resources = Dictionary(Font=Dictionary(F1=font), XObject=Dictionary(Im1=image))
+    page.Resources = Dictionary(Font=Dictionary(F1=font, F2=wide_font), XObject=Dictionary(Im1=image))
+    if crop:
+        page.CropBox = list(crop)
     page.Contents = pdf.make_stream(content)
     path = folder / "source.pdf"
     pdf.save(path)
@@ -49,6 +52,31 @@ class OwnTextTest(unittest.TestCase):
         self.assertFalse(self.own(HIDDEN + FULL_PAGE))
         self.assertFalse(self.own(TEXT + FULL_PAGE))  # painted text under a scan
         self.assertFalse(self.own(FULL_PAGE))
+
+    def test_a_footer_beside_a_scan_does_not_make_it_a_page_of_text(self):
+        scan = b" q 550 0 0 620 31 100 cm /Im1 Do Q"  # 70% of the sheet
+        footer = b"BT /F1 9 Tf 72 40 Td (Downloaded from a library on 1 March 2020) Tj ET"
+        self.assertFalse(self.own(scan + footer))
+        self.assertFalse(self.own(scan + footer * 3))
+        wide = b"BT /F2 9 Tf 72 40 Td <" + b"0041" * 200 + b"> Tj ET"  # 200 characters of two bytes each
+        self.assertFalse(self.own(scan + wide))
+        self.assertTrue(self.own(scan + footer * 10))  # a large figure on a page of text
+        self.assertTrue(self.own(FIGURE + footer))  # a small one beside a single line
+
+    def test_a_scan_is_measured_against_the_part_of_the_sheet_that_shows(self):
+        path = make_pdf(self.tmp, TEXT * 20 + b" q 300 0 0 400 100 100 cm /Im1 Do Q", crop=(100, 100, 400, 500))
+        with pikepdf.open(path) as doc:
+            self.assertFalse(has_own_text(doc, 1))
+
+    def test_malformed_operators_are_passed_over(self):
+        for broken in (b" Tr ", b" /F1 Tr ", b" (3) Tr ", b" 1.5 Tr ", b" Tf ", b" 3 Tf ", b" Tj ", b" 5 Tj "):
+            with pikepdf.open(make_pdf(self.tmp, broken + TEXT)) as doc:
+                self.assertEqual(shown_text(doc, 1), (26, 0), broken)
+
+    @unittest.skipUnless(shutil.which("pdfimages"), "Poppler not installed")
+    def test_a_malformed_operator_does_not_stop_the_book(self):
+        made = extract_pdf_page(make_pdf(self.tmp, HIDDEN + FULL_PAGE + b" BT Tr ET"), 1, self.tmp / "page")
+        self.assertEqual((made.width, made.height), (600, 10))
 
     @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler not installed")
     def test_a_text_page_with_one_figure_is_rendered_whole(self):

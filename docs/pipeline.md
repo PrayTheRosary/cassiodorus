@@ -165,8 +165,9 @@ pixels wide), `pdfimages` copies it out unchanged; otherwise `pdftoppm` renders 
 A page with text of its own is rendered too, even when it draws one image: that image is a figure on
 a born-digital page, not the page. A page has text of its own when its content stream paints text
 (not in text rendering mode 3, which is how a scan's OCR layer is set) and its images cover less than
-80% of it; painted text on a page its images cover is taken to lie under a scan. The PDF's text is
-only counted, never used: every page is read from its picture.
+80% of it; painted text on a page its images cover is taken to lie under a scan. Beside images that cover half
+of the page or more, fewer than 300 painted characters are taken for the footer some libraries print under
+their scans. The PDF's text is only counted, never used: every page is read from its picture.
 DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its own INFO chunk
 (`djvused`). A folder of images is taken in name order.
 

@@ -1,9 +1,9 @@
 """Stage 0 tools: page images out of a PDF (pikepdf, Poppler), a DjVu file (DjVuLibre) or a folder of images.
 
 Scans are copied out at their native resolution whenever the page is exactly one image; pages that
-are not (vector text, several images, text of the page's own beside a figure) are rendered at RENDER_DPI. pikepdf reads the PDF's structure
-in process (page count, the images each page draws and their resolution); Poppler's and DjVuLibre's
-programs decode and render.
+are not (vector text, several images, text of the page's own beside a figure) are rendered at RENDER_DPI.
+pikepdf reads the PDF's structure in process (page count, the images each page draws and their resolution);
+Poppler's and DjVuLibre's programs decode and render.
 """
 
 from __future__ import annotations
@@ -137,68 +137,81 @@ def page_images(pdf: pikepdf.Pdf, number: int) -> list[PdfImage]:
     return out
 
 
-MIN_OWN_TEXT = 20  # bytes of shown text below which a page is not taken to have text of its own
-SCAN_COVER = 0.8  # share of the page its images cover from which its text is taken to be a scan's OCR layer
-SHOW_TEXT = frozenset({"Tj", "TJ", "'", '"'})
-
-
-def _shown_bytes(operands) -> int:
-    n = 0
-    for operand in operands:
-        if isinstance(operand, pikepdf.String):
-            n += len(bytes(operand))
-        elif isinstance(operand, pikepdf.Array):
-            n += sum(len(bytes(part)) for part in operand if isinstance(part, pikepdf.String))
-    return n
-
-
-def _text_in(stream, resources, mode: int, seen: set, counts: list[int]) -> None:
-    """Walk a content stream with its text rendering mode, adding the bytes of text it shows to
-    counts[0] (painted) or counts[1] (invisible: mode 3, or 7, which only clips). Forms are entered."""
-    xobjects = resources.get("/XObject", {}) if resources is not None else {}
-    stack = []
-    for item in pikepdf.parse_content_stream(stream):
-        if isinstance(item, pikepdf.ContentStreamInlineImage):
-            continue
-        op = str(item.operator)
-        if op == "q":
-            stack.append(mode)
-        elif op == "Q":
-            mode = stack.pop() if stack else mode
-        elif op == "Tr":
-            mode = int(item.operands[0])
-        elif op in SHOW_TEXT:
-            counts[mode in (3, 7)] += _shown_bytes(item.operands)
-        elif op == "Do":
-            xobject = xobjects.get(item.operands[0])
-            if xobject is not None and xobject.get("/Subtype") == "/Form" and xobject.objgen not in seen:
-                _text_in(xobject, xobject.get("/Resources", resources), mode, seen | {xobject.objgen}, counts)
-
-
-def shown_text(pdf: pikepdf.Pdf, number: int) -> tuple[int, int]:
-    """Bytes of text page `number` (1-based) paints, and bytes it sets invisibly (a scan's OCR layer)."""
-    page = pdf.pages[number - 1]
-    counts = [0, 0]
-    _text_in(page, _inherited_resources(page.obj), 0, set(), counts)
-    return counts[0], counts[1]
+MIN_OWN_TEXT_CHARS = 20  # painted characters below which a page is not taken to have text of its own
+MIN_CHARS_BESIDE_SCAN = 300  # the same beside images that take up most of the page: a line or two is a footer
+MOST_OF_PAGE_COVER = 0.5  # share of the page its images cover from which they take up most of it
+SCAN_LAYER_COVER = 0.8  # share from which all of its text is taken to be a scan's OCR layer
+SHOW_TEXT_OPERATORS = frozenset({"Tj", "TJ", "'", '"'})
+INVISIBLE_MODES = (3, 7)  # text rendering modes that paint nothing: invisible, and only clipping
 
 
 def has_own_text(pdf: pikepdf.Pdf, number: int, images: list[PdfImage] | None = None) -> bool:
     """Whether page `number` (1-based) is set in text of its own (a born-digital page), not a scan.
 
-    It is when it paints text and its images cover less than SCAN_COVER of it. Painted text on a page
+    It is when it paints text and its images cover less than SCAN_LAYER_COVER of it. Painted text on a page
     its images cover is taken to lie under a scan (some OCR programs paint their text there instead
-    of setting it invisibly), so a page of text over a full-page background picture counts as a scan."""
+    of setting it invisibly), so a page of text over a full-page background picture counts as a scan.
+    Beside images that take up most of the page, a line or two is taken for the footer that some
+    libraries print under their scans: it takes MIN_CHARS_BESIDE_SCAN characters to be a page of text."""
     try:
         painted, _ = shown_text(pdf, number)
     except pikepdf.PdfError:
         return False
-    if painted < MIN_OWN_TEXT:
+    if painted < MIN_OWN_TEXT_CHARS:
         return False
-    box = [float(v) for v in pdf.pages[number - 1].mediabox]
+    box = [float(v) for v in pdf.pages[number - 1].cropbox]
     page_area = abs(box[2] - box[0]) * abs(box[3] - box[1])
     covered = sum(image.area for image in (page_images(pdf, number) if images is None else images))
-    return covered < SCAN_COVER * page_area
+    if covered >= SCAN_LAYER_COVER * page_area:
+        return False
+    return painted >= MIN_CHARS_BESIDE_SCAN or covered < MOST_OF_PAGE_COVER * page_area
+
+
+def shown_text(pdf: pikepdf.Pdf, number: int) -> tuple[int, int]:
+    """Characters of text page `number` (1-based) paints, and characters it sets invisibly (a scan's OCR layer)."""
+    page = pdf.pages[number - 1]
+    counts = [0, 0]
+    _count_text(page, _inherited_resources(page.obj), 0, 1, set(), counts)
+    return counts[0], counts[1]
+
+
+def _count_text(stream, resources, mode: int, code_bytes: int, seen: set, counts: list[int]) -> None:
+    """Walk a content stream with its text rendering mode and the bytes its font takes for a character, adding the
+    characters it shows to counts[0] (painted) or counts[1] (invisible). Forms are entered; an operator without
+    the operand it needs is passed over."""
+    xobjects = resources.get("/XObject", {}) if resources is not None else {}
+    fonts = resources.get("/Font", {}) if resources is not None else {}
+    stack = []
+    for item in pikepdf.parse_content_stream(stream):
+        if isinstance(item, pikepdf.ContentStreamInlineImage):
+            continue
+        operator, operand = str(item.operator), item.operands[0] if len(item.operands) else None
+        if operator == "q":
+            stack.append((mode, code_bytes))
+        elif operator == "Q":
+            mode, code_bytes = stack.pop() if stack else (mode, code_bytes)
+        elif operator == "Tr" and isinstance(operand, int):
+            mode = operand
+        elif operator == "Tf" and isinstance(operand, pikepdf.Name):
+            font = fonts.get(operand)
+            code_bytes = 2 if font is not None and font.get("/Subtype") == "/Type0" else 1
+        elif operator in SHOW_TEXT_OPERATORS:
+            counts[mode in INVISIBLE_MODES] += _shown_bytes(item.operands) // code_bytes
+        elif operator == "Do" and isinstance(operand, pikepdf.Name):
+            xobject = xobjects.get(operand)
+            if xobject is not None and xobject.get("/Subtype") == "/Form" and xobject.objgen not in seen:
+                _count_text(xobject, xobject.get("/Resources", resources), mode, code_bytes,
+                            seen | {xobject.objgen}, counts)
+
+
+def _shown_bytes(operands) -> int:
+    count = 0
+    for operand in operands:
+        if isinstance(operand, pikepdf.String):
+            count += len(bytes(operand))
+        elif isinstance(operand, pikepdf.Array):
+            count += sum(len(bytes(part)) for part in operand if isinstance(part, pikepdf.String))
+    return count
 
 
 def pdf_page_count(pdf: Path) -> int:
