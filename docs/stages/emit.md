@@ -81,6 +81,9 @@
   draws the others. The commands for this (`\ceat`, `\cerow`, `\celevel`, column types `E` and `U`) are explained at the
   top of the module and are in the preamble only of books with tables. The contents of each table are also written as
   data (`stages/emit/table_csv.py`): `out/tables/p0012-table0.csv` has a row for each row, as printed, without leaders.
+- **Plain text** (`stages/emit/plain_text.py`): `out/text/book.txt`, the words in reading order without their places: one
+  printed line per line, a blank line between regions, a form feed between pages. Page furniture and regions kept as
+  images are left out. Printed line breaks stay, since line ends are not analyzed yet.
 - **Quality report** (`stages/emit/quality_report.py`): every flag raised along the way, per page and region.
 - **Ink check** (`stages/emit/ink_check.py`): the last step. It gives every piece of the ink of the black-and-white page
   images to the finished book's words, to its image files (which it opens: an image that was never cut holds nothing),

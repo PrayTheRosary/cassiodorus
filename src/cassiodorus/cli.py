@@ -9,12 +9,14 @@ import argparse
 import json
 import logging
 import os
+import signal
 import sys
 from pathlib import Path
 
 from cassiodorus.shared.core.run_profiles import PROFILES, get_profile
 from cassiodorus.shared.core.memory_guard import guard_memory
 from cassiodorus.shared.core.run_settings import parse_settings
+from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.pipeline import STAGES, run_pipeline
 from cassiodorus.toolkit import build_default_toolkit, open_resources
 
@@ -30,7 +32,8 @@ SETTING_OPTION_HELP = "a setting, section.key=value (core/settings.py), e.g. pre
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     _configure_logging(args.verbose)
-    guard_memory()
+    if args.command != "batch":  # its books are guarded, each in its own process: low memory costs one book
+        guard_memory()
     return args.func(args)
 
 
@@ -54,7 +57,24 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("--workers", type=int, default=max(1, _count_usable_cpus() - 2),
                      help="pages read at once (default: the CPUs this process may use, less two)")
     run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SETTING_OPTION_HELP)
+    run.add_argument("--keep", default="all", choices=["all", "outputs"],
+                     help="outputs: once the book is done, delete the page images, stage results and caches that "
+                          "the files in out/ do not name (the book can be neither resumed nor typeset)")
     run.set_defaults(func=_run_book)
+    batch = add_command("batch", help="convert every book under a folder, each in its own process")
+    batch.add_argument("folder", help="searched for PDF and DjVu files and folders of page images")
+    batch.add_argument("--out", required=True, help="results.jsonl and one work folder per book go here")
+    batch.add_argument("--workers", type=int, default=max(1, _count_usable_cpus() - 2),
+                       help="pages read at once within a book")
+    batch.add_argument("--timeout", type=float, default=86400,
+                       help="seconds after which a book is stopped (default: one day)")
+    batch.add_argument("--keep", default="outputs", choices=["all", "outputs"],
+                       help="what a finished book's work folder keeps (default: its outputs only)")
+    batch.add_argument("--limit", type=int, default=0, help="at most this many books this time (0 = all)")
+    batch.add_argument("--retry", action="store_true",
+                       help="also run the books again that failed, were blocked, ran out of memory or time")
+    batch.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=SETTING_OPTION_HELP)
+    batch.set_defaults(func=_run_batch)
     typeset = add_command("typeset", help="make a converted book's PDF and hold its pages against the scan")
     typeset.add_argument("work", help="the book's working directory, once `cassiodorus run` is done")
     typeset.add_argument("--workers", type=int, default=max(1, _count_usable_cpus() - 2), help="pages compared at once")
@@ -155,6 +175,10 @@ def _run_book(args: argparse.Namespace) -> int:
     except ValueError as e:
         print(f"cassiodorus: {e}", file=sys.stderr)
         return 2
+    workspace = Workspace(Path(args.work))
+    if args.keep == "outputs" and (refusal := workspace.explain_keep_refusal(Path(args.source))):
+        print(f"cassiodorus: --keep outputs refused: {refusal}", file=sys.stderr)
+        return 2
     _add_run_log(Path(args.work))
     log.info("run started: stages %d-%d, settings %s", args.first, args.last, options or "default")
     try:
@@ -170,9 +194,32 @@ def _run_book(args: argparse.Namespace) -> int:
         print(f"{outcome.number} {outcome.name:11} {outcome.status}{': ' + outcome.detail if outcome.detail else ''}")
     if any(o.status == "blocked" for o in outcomes):
         return 1
-    if outcomes and outcomes[-1].name == "emit" and (missing_ink := _describe_missing_ink(Path(args.work))):
+    missing_ink = _describe_missing_ink(Path(args.work)) if outcomes and outcomes[-1].name == "emit" else ""
+    if args.keep == "outputs" and args.last == len(STAGES) - 1:
+        workspace.keep_outputs(Path(args.source))
+    if missing_ink:
         print(f"cassiodorus: {missing_ink}", file=sys.stderr)
         return 3
+    return 0
+
+
+def _run_batch(args: argparse.Namespace) -> int:
+    from cassiodorus.batch import run_batch
+
+    if not Path(args.folder).is_dir():
+        print(f"cassiodorus: no such folder: {args.folder}", file=sys.stderr)
+        return 2
+    try:
+        parse_settings(dict(kv.split("=", 1) for kv in args.set))
+    except ValueError as e:
+        print(f"cassiodorus: {e}", file=sys.stderr)
+        return 2
+    if Path(args.out).resolve() == Path(args.folder).resolve():
+        print("cassiodorus: --out has to be another folder than the one with the books", file=sys.stderr)
+        return 2
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))  # so that the running book is stopped too
+    print(run_batch(Path(args.folder), Path(args.out), args.workers, args.timeout, args.keep, args.set, args.limit,
+                    args.retry))
     return 0
 
 

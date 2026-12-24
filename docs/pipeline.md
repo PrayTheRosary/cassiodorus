@@ -74,7 +74,7 @@ source.pdf / .djvu / images
  styled, corrected text ──5 structure──▶ order, furniture ──6 assets──▶ crops
         │  7 emit
         ▼
- out/alto/*.xml   out/latex/book.tex   out/images/   out/fonts/   out/tables/*.csv   out/report/report.json
+ out/alto/*.xml   out/latex/book.tex   out/images/   out/text/   out/tables/*.csv   out/report/report.json
 ```
 
 ## The document model

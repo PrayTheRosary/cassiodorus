@@ -1,5 +1,5 @@
-"""Stage 7, emit: ALTO XML per page, the LaTeX book with its printed rules and margins made even, the tables as data
-and the run report, with a last check that no ink is missing."""
+"""Stage 7, emit: ALTO XML per page, the LaTeX book with its printed rules and margins made even, its plain text, the
+tables as data and the run report, with a last check that no ink is missing."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from .ink_check import check_ink
 from .latex_page import convert_book_to_latex
 from .page_margins import plan_sheets
 from .font_check import check_font
+from .plain_text import convert_book_to_text
 from .quality_report import build_report
 
 
@@ -33,6 +34,8 @@ def write_outputs(book: Book, environment: RunEnvironment) -> Book:
     write_tables(book, workspace.make_output_folder("tables"))
     font_faults = {font.id: check_font(workspace.to_absolute(font.path), "Latf" in font.scripts)
                    for font in book.fonts if font.path}
+    text_path = workspace.make_output_folder("text") / "book.txt"
+    text_path.write_text(convert_book_to_text(book), encoding="utf-8")
     report = build_report(book, check_ink(book, workspace, environment.workers),
                           summarize_corrections(book, corrected_book, sheets), font_faults)
     (workspace.make_output_folder("report") / "report.json").write_text(json.dumps(report, ensure_ascii=False,

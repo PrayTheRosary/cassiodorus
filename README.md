@@ -53,6 +53,11 @@ uv run cassiodorus run SOURCE --work WORKDIR [--profile local] [--from N] [--to 
     # --workers: pages read at once (default: usable CPUs less two); -v: progress; -vv: every tool call
     # exit code 1: a stage could not run; 3: the book is made, but ink of the scan is missing from it (see
     #   "ink" in out/report/report.json)
+    # --keep outputs: delete page images, stage results and caches once the book is done (it can then be neither
+    #   resumed nor typeset with `cassiodorus typeset`)
+uv run cassiodorus batch FOLDER --out DIR [--workers N] [--timeout SECONDS] [--limit N] [--retry] [--keep all|outputs]
+    # every PDF, DjVu file and folder of page images under FOLDER, each in its own process, with --keep outputs unless
+    #   told otherwise; one line per book in DIR/results.jsonl. The same command resumes; --retry runs failed books again
 uv run cassiodorus typeset WORKDIR [--workers N]
     # makes WORKDIR/out/latex/book.pdf with LuaLaTeX and holds its pages against the scan: what is missing, added or
     #   out of its place is listed in out/report/finished-pages.json; exit code 3 when print is missing

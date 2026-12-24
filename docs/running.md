@@ -9,7 +9,7 @@ DIR/
   stages/NN-name/book.json             the document model after stage NN (compact JSON)
   stages/NN-name/manifest.json         what the stage ran on
   run.log                              what every run did, with times and peak memory, and how it ended
-  out/alto, out/latex, out/images, out/fonts, out/tables, out/report
+  out/alto, out/latex (with its fonts), out/text, out/images, out/tables, out/report
 ```
 
 The code under `src/cassiodorus/` is grouped by folder:
@@ -82,6 +82,26 @@ regions and the order it was read in), `first_read.second_reader=kraken`, `first
 `preprocess.target_letter=28` or `tesseract.models=script`. The older flat names (`second_reader=kraken`) still
 work; unknown names are refused. Kraken's worker processes belong to a run: `toolkit.open_resources()` starts them
 on first use and stops them when the run ends.
+
+## Many books (`cassiodorus batch FOLDER --out DIR`)
+
+`batch.py` runs every PDF, DjVu file and folder of page images under a folder, one after another, each as a
+`cassiodorus run --keep outputs` in a process of its own, stopped after `--timeout` seconds (default one day). A book that
+crashes a tool or never ends costs that book only. Each book's result is one line of `DIR/results.jsonl`, written as
+soon as it ends: its status, wall and CPU seconds, peak memory, pages, flags and output sizes, and the end of its
+output when it did not finish.
+
+- The status is `ok`; `incomplete` (finished, but the ink check found print missing); `blocked`; `memory` (stopped by the
+  memory guard, which watches each book's process and not the batch); `failed`; or `timeout`.
+- Books with a result are skipped, so the same command resumes an interrupted batch. `--retry` also runs those again
+  that did not finish; a book's last line counts.
+- Images beside PDF or DjVu files (a cover) are not taken for a book. That is logged, as is a folder that cannot be read.
+- It ends with a summary: counts by status, seconds per page, sizes, and the failures grouped by their last line of output.
+
+`cassiodorus run --keep outputs` deletes what the run made once the last stage has run, except `out/`, the logs and the
+files outside `out/` that the LaTeX and ALTO files name: `gray.png`, to which ALTO's positions refer. The book can then be
+neither resumed nor typeset with `cassiodorus typeset`; `lualatex book.tex` still works. It is refused when the source lies
+inside the work folder, or when `pages/` or `stages/` were there before the first run.
 
 ## Whole books
 
