@@ -40,8 +40,9 @@ code is in `offline/page_review/`.
    takes about a minute for 800 pages and sends nothing out; `--rank-only` stops here.
 2. **Choose.** The worst page of each kind in turn, so that every kind is looked at, and a few pages at random (`--pages 20
    --random-pages 4`), for the faults that no measurement sees. `--only 19 26` looks at these pages of the PDF instead.
-3. **Look** (`visual_reviewer.py`). Google's Gemini gets the scan and the finished page, and the [Scope](pipeline.md#scope)
-   section's rules in short, so that it does not report white paper or level lines. It answers with a list of faults:
+3. **Look** (`visual_reviewer.py`). Google's Gemini gets the scan and the finished page, and the whole of
+   [fidelity.md](fidelity.md) as it stands: what that page accepts is no fault, what it guarantees must hold. To change what
+   the review reports, change that page; pages reviewed under other rules are asked about again. It answers with a list of faults:
    kind, place, what stands in the scan and what on the page, how bad, how sure. A page costs 2 to 5 cents;
    `--max-dollars` (1 by default) is the limit. Answers are kept: a page that did not change is not paid for again.
 4. **Write up** (`fault_issues.py`). One issue for each kind of fault, with page numbers and short quotations and no

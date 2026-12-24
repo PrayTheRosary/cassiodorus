@@ -2,7 +2,10 @@
 
 The model is Google's Gemini, over plain HTTP. Tried on pages of a breviary whose faults the maintainer had listed, it
 found all of them, and nothing on a page that was right; the cheaper Flash model found them too, but invented three
-faults on the right page. A page costs 2 to 5 cents."""
+faults on the right page. A page costs 2 to 5 cents.
+
+What may differ from the scan and what may not is written in one place, docs/fidelity.md, for people and for the model:
+it gets that page whole, as it stands when a review starts, and nothing here repeats its rules."""
 
 from __future__ import annotations
 
@@ -18,6 +21,9 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+from cassiodorus.shared.core.repository_paths import REPOSITORY_ROOT
+
+FIDELITY_RULES_FILE = REPOSITORY_ROOT / "docs" / "fidelity.md"
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 KEY_VARIABLE = "GEMINI_API_KEY"
 DEFAULT_MODEL = "gemini-4-hydrogen"
@@ -47,7 +53,7 @@ class FaultKind(StrEnum):
     OTHER = "other"
 
 
-INSTRUCTIONS = f"""You check a program that sets scanned books anew. The first picture is the scan of a printed page.
+INSTRUCTIONS = """You check a program that sets scanned books anew. The first picture is the scan of a printed page.
 The second is the same page as the program set it, with typefaces rebuilt from the book's own print. It should look as
 the printer meant the page.
 
@@ -56,12 +62,16 @@ text off its place (a centered title not centered, a wrong indent or line); the 
 capitals) or size; badly formed letters; a wrong color (red print must be red, black print black); tables, rules,
 ornaments and pictures that are broken, missing or cut off; print shown as a picture of rough letters.
 
-These differences are intended. Do not report them: the paper is white; dirt, stains, library stamps and print showing
-through are gone; lines are level and evenly inked; margins and the page's size may differ a little; shades of one
-color are evened; rules are plain even lines; handwriting is a picture. Old spelling, accents and the printer's own
-mistakes must stay as they are in the scan, so compare letter by letter and report only what differs from the scan.
+The project's own rules, between the fidelity_rules tags, say what may differ from the scan and what may not, and they
+decide. A difference that they accept is not a fault, however plain it is: do not report it. A difference that breaks a
+guarantee or a further rule is a fault. Some rules are about files or code, which a picture does not show: leave those
+out. Compare the text letter by letter, and report only what differs from the scan.
 
-Report each fault once, the most disturbing first, at most {MAX_FINDINGS_PER_PAGE}. If the same fault runs through the
+<fidelity_rules>
+{fidelity_rules}
+</fidelity_rules>
+
+Report each fault once, the most disturbing first, at most {max_findings}. If the same fault runs through the
 page, report it once and say so. If the page is right, return an empty list. Give boxes as [ymin, xmin, ymax, xmax] on
 a scale of 0 to 1000 of each picture."""
 
@@ -104,16 +114,19 @@ class VisualReviewer:
     max_dollars: float
     model: str = DEFAULT_MODEL
     spent_dollars: float = 0.0
+    _instructions: str = field(init=False)
     _awaited_answers: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self):
         if self.model not in PRICES_PER_MILLION_TOKENS:
             raise ValueError(f"no price known for {self.model}: choose from {', '.join(PRICES_PER_MILLION_TOKENS)}")
+        self._instructions = INSTRUCTIONS.format(fidelity_rules=FIDELITY_RULES_FILE.read_text(encoding="utf-8").strip(),
+                                                 max_findings=MAX_FINDINGS_PER_PAGE)
 
     def review_page(self, page: int, scan: bytes, finished: bytes) -> list[Finding]:
         """The faults of a page, from JPEG pictures of its scan and of the finished page."""
-        parts = [{"text": INSTRUCTIONS}, {"text": "The scan:"}, _build_picture_part(scan),
+        parts = [{"text": self._instructions}, {"text": "The scan:"}, _build_picture_part(scan),
                  {"text": "The finished page:"}, _build_picture_part(finished)]
         body = json.dumps({"contents": [{"role": "user", "parts": parts}], "generationConfig": {
             "responseMimeType": "application/json", "responseSchema": ANSWER_SCHEMA,

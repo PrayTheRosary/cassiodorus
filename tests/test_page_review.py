@@ -103,6 +103,18 @@ class VisualReviewerTest(unittest.TestCase):
             findings_again, reviewer, asked = self._review(folder, 1.0, [3])
             self.assertEqual((findings_again, reviewer.spent_dollars, asked), (findings, 0.0, 0))
 
+    def test_the_model_gets_the_fidelity_rules_as_they_stand(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(visual_reviewer, "_post") as post:
+            post.return_value = {"candidates": [{"content": {"parts": [{"text": "[]"}]}}]}
+            rules_file = Path(folder) / "fidelity.md"
+            for rules in (visual_reviewer.FIDELITY_RULES_FILE.read_text(encoding="utf-8"), "- Rules {1} may ſtay.\n"):
+                rules_file.write_text(rules, encoding="utf-8")
+                with mock.patch.object(visual_reviewer, "FIDELITY_RULES_FILE", rules_file):
+                    VisualReviewer(Path(folder) / "answers", 1.0).review_page(3, b"scan", b"finished")
+                sent = json.loads(post.call_args.args[1])["contents"][0]["parts"][0]["text"]
+                self.assertIn(f"<fidelity_rules>\n{rules.strip()}\n</fidelity_rules>", sent)
+        self.assertEqual(post.call_count, 2)  # an answer under other rules does not count
+
     def test_no_more_is_asked_than_the_budget_allows(self):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaises(BudgetSpentError):
