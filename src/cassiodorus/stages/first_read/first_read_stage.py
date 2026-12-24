@@ -40,7 +40,7 @@ from .table_reading import read_tables, build_table_flags
 log = logging.getLogger(__name__)
 
 
-@stage(3, "first_read", "7", slots=("recognizers", "second_reader"),
+@stage(3, "first_read", "8", slots=("recognizers", "second_reader"),
        reads=("tesseract", "first_read", "kraken", "fete"))
 def read_text(book: Book, environment: RunEnvironment) -> Book:
     router = build_router(book, environment)
@@ -58,7 +58,7 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
             book, more_flags = _read_book_tables(book, router, environment, doubtful)
             flags += more_flags
     book, flags = _read_book_again(book, environment, doubtful, flags)
-    book, line_heirs, more_flags = drop_double_reads(book)
+    book, line_heirs, more_flags = drop_double_reads(book, environment.workspace.root)
     caps = [_move_to_heirs(cap, line_heirs) for cap in caps]
     book, unread_page_flags = keep_unread_pages_whole(book)
     flags += more_flags + unread_page_flags
