@@ -33,7 +33,7 @@ Two exceptions to the license compatibility:
 | NumPy | 2.5.5 | BSD-3-Clause (bundled parts: 0BSD, MIT, Zlib, CC0-1.0) | library | image arrays everywhere |
 | OpenCV (`opencv-python-headless`) | 5.1.0.95 | Apache-2.0 | library | deskew, lighting, binarization, crops, the ink check (stages 1-4, 6 and 7, training lines) |
 | Pillow | 13.0.0 | MIT-CMU (HPND) | library | reading and writing page images (stage 0, training) |
-| fontTools | 4.69.1 | MIT | library | writing the rebuilt fonts (stage 4), and measuring their letters for the word check and the LaTeX (stages 4 and 7) |
+| fontTools | 4.69.1 | MIT | library | writing the rebuilt fonts (stage 6), and measuring their letters for the word check and the LaTeX (stages 6 and 9) |
 | pikepdf | 10.18.4 | MPL-2.0 | library | PDF structure in stage 0: page count, the images each page draws and their resolution |
 | tesserocr | 2.13.0, built from source against the system libtesseract 5.3.4 and Leptonica 1.82 (`[tool.uv] no-binary-package`) | MIT | library | Tesseract in process for the probe, layout and recognition (stages 2-3); models stay loaded per worker thread |
 | lxml (dev group) | 6.2.1 | BSD-3-Clause | library | installed for TEI/ALTO work; not used yet (the code uses Python's ElementTree) |
@@ -81,11 +81,11 @@ faster, it is listed under "Python bindings considered" below.
 | --- | --- | --- | --- |
 | Tesseract programs (`tesseract`, `combine_tessdata`, `lstmtraining`, `unicharset_extractor`, `merge_unicharsets`, `dawg2wordlist`) | `tesseract-ocr` 5.3.4 | Apache-2.0 | model alphabets and word lists (`shared/text/lexicon.py`), fine-tuning; reading pages goes through the library (tesserocr, above) |
 | libtesseract, Leptonica (headers to build tesserocr) | `libtesseract-dev` 5.3.4, `libleptonica-dev` 1.82.0 | Apache-2.0, BSD-2-Clause | linked into tesserocr |
-| Poppler (`pdfimages`, `pdftoppm`, `pdftocairo`, `pdftohtml`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction and rendering (stage 0), the finished pages (stage 7, `review`); `pdfinfo` and `pdftotext` in tests |
+| Poppler (`pdfimages`, `pdftoppm`, `pdftocairo`, `pdftohtml`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction and rendering (stage 0), the finished pages (stage 9, `review`); `pdfinfo` and `pdftotext` in tests |
 | DjVuLibre (`ddjvu`, `djvused`) | `djvulibre-bin` 3.5.28 | GPL-2.0-or-later | DjVu page extraction and page resolution (stage 0) |
-| LuaLaTeX (LuaHBTeX 1.17.0, TeX Live 2023) | `texlive-luatex` 2023.20240207 | GPL-2.0-or-later (LuaTeX); TeX Live packages under free licenses, mostly LPPL-1.3c | typesetting the emitted `.tex` (stage 7 output; not run by the pipeline) |
+| LuaLaTeX (LuaHBTeX 1.17.0, TeX Live 2023) | `texlive-luatex` 2023.20240207 | GPL-2.0-or-later (LuaTeX); TeX Live packages under free licenses, mostly LPPL-1.3c | typesetting the emitted `.tex` (stage 9 output; not run by the pipeline) |
 | polyglossia, fontspec, pict2e, array, graphicx, color | in TeX Live 2023 | LPPL-1.3c | languages, fonts, drawn rules, tables, images and inks in the emitted LaTeX |
-| potrace | `potrace` 1.16 | GPL-3.0-or-later | tracing the outlines of rebuilt letters and initials (stage 4) |
+| potrace | `potrace` 1.16 | GPL-3.0-or-later | tracing the outlines of rebuilt letters and initials (stage 6) |
 | FontForge | `fontforge` 20230101 | GPL-3.0-or-later (some parts BSD) | not used: potrace and fontTools build the fonts. It was planned for cleaning them up |
 
 ## Python bindings considered
@@ -99,7 +99,7 @@ approval before it is added.
 | python-djvulibre | GPL-2.0-or-later | `ddjvu` and `djvused` | about 0.1-0.2 s per page, and pages decoded straight to memory | needs `libdjvulibre-dev` to build; releases are infrequent | not worth it yet |
 | python-poppler (poppler-cpp) | GPL-2.0-or-later | `pdftoppm`, `pdfimages` | small: rendering time dominates, not process start | build against `libpoppler-cpp-dev`; thinly maintained | not worth it |
 | FontForge's `fontforge` module | GPL-3.0-or-later | the planned font clean-up step | none: there is no such step | the Ubuntu module is built for the system Python 3.12; the pipeline runs on Python 3.14 | only if that step is built |
-| pypotrace, potracer | GPL-2.0 | starting the `potrace` program (stage 4) | not measured | pypotrace is unmaintained; potracer is pure Python and slow | not worth it: the program is used |
+| pypotrace, potracer | GPL-2.0 | starting the `potrace` program (stage 6) | not measured | pypotrace is unmaintained; potracer is pure Python and slow | not worth it: the program is used |
 
 The Tesseract training tools (`lstmtraining`, `combine_tessdata`, `dawg2wordlist`) have no Python
 binding and stay separate programs.

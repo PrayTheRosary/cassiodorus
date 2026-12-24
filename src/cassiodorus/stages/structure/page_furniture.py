@@ -1,4 +1,4 @@
-"""Stage 5 rules (our own code): page furniture first, then side notes; headings, paragraphs and hyphens later.
+"""Stage 7 rules (our own code): page furniture first, then side notes; headings, paragraphs and hyphens later.
 
 Furniture is what a page prints for navigation or for the binder: running headers, page numbers,
 catchwords, signature marks, and verse or line numbers in the margin. They sit above or below the text block, set off by

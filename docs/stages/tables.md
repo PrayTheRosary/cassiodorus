@@ -1,7 +1,7 @@
-# Stage 3: Tables
+# Stage 4: Tables
 
-Code: `first_read/table_grid.py`, `first_read/level_ruled_tables.py`, `first_read/broken_level_rules.py`,
-`first_read/table_reading.py`. On by default; `--set first_read.tables=0` turns it off.
+Code: `special_blocks/table_grid.py`, `special_blocks/level_ruled_tables.py`, `special_blocks/broken_level_rules.py`,
+`special_blocks/table_reading.py`. On by default; `--set special_blocks.tables=0` turns it off.
 
 Tesseract takes a table's rows for lines and its columns for spaces: figures alone in their column are lost, signs stand
 with the wrong number, a rule is a letter. So tables are found on the page, and each entry is read by itself.
@@ -68,7 +68,7 @@ Ten of the tables were copied by hand (437 entries beside the names in the first
 right. What is wrong is μ, 14 times, read as "u" or another letter, and a brace read as "D". Whole and in their row, by a
 measure that knows no columns, are 95% of the entries; without tables 88%, and before the second reading 71%.
 
-**Columns of letters** (`first_read/letter_columns.py`). A calendar has a column of the week's letters, one to a row, and
+**Columns of letters** (`complete_read/letter_columns.py`). A calendar has a column of the week's letters, one to a row, and
 both readers take a "g" that stands alone for an "8" or a "B". In a column where most entries are one letter, an "8" that
 hangs below its row's baseline by a tenth of its height or more is a "g": all 31 of them did on 37 pages of the breviary,
 and two of those in other columns. Where at least half of a column's neighbours follow each other in the week, a letter
@@ -76,6 +76,6 @@ goes by the ones above and below it, but only from what is taken for it: "c" and
 for "g". That put 37 more right; the "c" and "e" were wrong in the PDF itself ([ingest.md](ingest.md)).
 
 **In the document model** a table is a region with lines, and a `Table`: the edges of its columns and rows and, for each
-entry, its row, its column, how many it spans, and its lines. The rules stay the page's. Stage 5 leaves tables whole:
+entry, its row, its column, how many it spans, and its lines. The rules stay the page's. Stage 7 leaves tables whole:
 their figures are no page or line numbers. ALTO has a `ComposedBlock` of type `table`, with a block for each entry named
 after its row and column. For LaTeX see [emit.md](emit.md).

@@ -21,12 +21,15 @@ from cassiodorus.shared.model import (
     convert_book_to_dict,
 )
 from cassiodorus.shared.core.network_guard import NetworkBlockedError, block_network
-from cassiodorus.pipeline import run_pipeline
+from cassiodorus.pipeline import STAGES, run_pipeline
 from cassiodorus.shared.text.writing_systems import split_graphemes, has_mixed_scripts, find_text_script, to_script
 from cassiodorus.shared.core.run_settings import parse_settings
 from cassiodorus.shared.core.stage_runner import RunEnvironment
+from cassiodorus.stages.first_read.doubtful_blocks import DOUBTFUL_BLOCKS
 from cassiodorus.stages.first_read.first_read_stage import read_text
 from cassiodorus.stages.first_read.script_boundaries import find_misread_words, reread_words
+from cassiodorus.stages.special_blocks.find_initials import DROP_CAPS, write_drop_caps
+from cassiodorus.stages.special_blocks.special_blocks_stage import set_special_blocks_apart
 from cassiodorus.toolkit import Toolkit
 from cassiodorus.stages.font_loop.loop_control import (
     ClusterChanges,
@@ -410,7 +413,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_full_run_with_fakes(self):
         work, outcomes = self.run_fake("local", [FakeRecognizer("local", BackendKind.LOCAL, 0.95)], page_count=2)
-        self.assertEqual([o.status for o in outcomes], ["ran"] * 8)
+        self.assertEqual([o.status for o in outcomes], ["ran"] * len(STAGES))
         report = json.loads((work / "out/report/report.json").read_text())
         self.assertEqual(report["pages"], 2)
         reasons = {r["reason"] for r in report["fallback_regions"]}
@@ -445,15 +448,33 @@ class PipelineTest(unittest.TestCase):
         first = run_pipeline(source, tmp / "w", get_profile("local"), tools, last_stage=2)
         self.assertEqual([(o.number, o.status) for o in first], [(0, "ran"), (1, "ran"), (2, "ran")])
         later = run_pipeline(source, tmp / "w", get_profile("local"), tools, first_stage=3)
-        self.assertEqual([(o.number, o.status) for o in later], [(n, "ran") for n in range(3, 8)])
+        self.assertEqual([(o.number, o.status) for o in later], [(n, "ran") for n in range(3, len(STAGES))])
         too_late = run_pipeline(source, tmp / "w2", get_profile("local"), tools, first_stage=3)
         self.assertEqual([o.status for o in too_late], ["blocked"])
+
+    def test_a_stage_runs_again_when_a_sidecar_it_reads_changes(self):
+        recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
+        work, _ = self.run_fake("local", [recognizer])
+        workspace, tools = Workspace(work), self.choose_tools([recognizer])
+        self.assertEqual(DROP_CAPS.find_path(workspace), work / "stages/04-special_blocks/drop_caps.json")
+        write_drop_caps(workspace, [], 3)  # as if misread words had gone with the decoration
+        outcomes = run_pipeline(work / "source", work, get_profile("local"), tools)
+        self.assertEqual([o.status for o in outcomes[:6]], ["cached"] * 5 + ["ran"])
+        self.assertTrue(DOUBTFUL_BLOCKS.find_path(workspace).exists())
+        DOUBTFUL_BLOCKS.find_path(workspace).unlink()
+        outcomes = run_pipeline(work / "source", work, get_profile("local"), tools, first_stage=4)
+        self.assertEqual([(o.number, o.status) for o in outcomes], [(4, "blocked")])
+        self.assertIn("needs doubtful_blocks.json of stage 3 first_read", outcomes[0].detail)
+
+    def test_every_sidecar_is_written_by_the_stage_it_names(self):
+        written = [(DOUBTFUL_BLOCKS, read_text), (DROP_CAPS, set_special_blocks_apart)]
+        for sidecar, writer in written:
+            self.assertEqual((sidecar.stage_number, sidecar.stage_name), (writer.number, writer.name))
 
     def test_stages_leave_their_input_as_it_was(self):
         from cassiodorus.shared.core.stage_runner import RunEnvironment
         from cassiodorus.shared.core.workspace import Workspace
         from cassiodorus.shared.model import convert_book_to_dict, load_book
-        from cassiodorus.pipeline import STAGES
 
         work, outcomes = self.run_fake("local", [FakeRecognizer("local", BackendKind.LOCAL, 0.95)])
         tools = self.choose_tools([FakeRecognizer("local", BackendKind.LOCAL, 0.95)])
@@ -476,7 +497,7 @@ class PipelineTest(unittest.TestCase):
         with mock.patch.object(run_module, "hash_stage_code", lambda p,
                                tools=(): real(p, tools) + ("-new" if p == "emit" else "")):
             outcomes = run_pipeline(work / "source", work, get_profile("local"), tools)
-        self.assertEqual([o.status for o in outcomes], ["cached"] * 7 + ["ran"])
+        self.assertEqual([o.status for o in outcomes], ["cached"] * (len(STAGES) - 1) + ["ran"])
 
     def test_a_kept_stage_that_other_code_made_is_named(self):
         """A benchmark on kept stages would not show what has changed in them."""
@@ -490,14 +511,19 @@ class PipelineTest(unittest.TestCase):
         real = run_module.hash_stage_code
         with mock.patch.object(run_module, "hash_stage_code", lambda p,
                                tools=(): real(p, tools) + ("-new" if p == "layout" else "")):
-            outcomes = run_pipeline(work / "source", work, get_profile("local"), tools, first_stage=7)
-        self.assertEqual([(o.number, o.status) for o in outcomes], [(2, "outdated"), (7, "cached")])
+            outcomes = run_pipeline(work / "source", work, get_profile("local"), tools, first_stage=9)
+        self.assertEqual([(o.number, o.status) for o in outcomes], [(2, "outdated"), (9, "cached")])
 
     def test_a_section_is_known_by_its_stages_old_name(self):
         chosen = parse_settings({"typography.fonts": "0", "recognize.tables": "0", "engine": "kraken"})
-        self.assertEqual(chosen.to_dict(), {"font_loop.fonts": "0", "first_read.tables": "0",
+        self.assertEqual(chosen.to_dict(), {"font_loop.fonts": "0", "special_blocks.tables": "0",
                                             "first_read.engine": "kraken"})
         self.assertEqual(chosen.get("font_loop.fonts"), "0")
+
+    def test_a_setting_is_known_by_the_stage_that_once_read_it(self):
+        chosen = parse_settings({"first_read.decoration": "0", "first_read.second_reader": "none"})
+        self.assertEqual(chosen.to_dict(), {"special_blocks.decoration": "0", "complete_read.second_reader": "none"})
+        self.assertEqual(chosen.describe(("first_read",)), "")
 
     def test_settings_by_section_and_by_old_name(self):
         chosen = parse_settings({"tesseract_image": "bilevel", "preprocess.min_rotation": "0.15"})
@@ -521,8 +547,8 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue((work / "pages/0000/gray.png").exists())
         tools = self.choose_tools([recognizer], **{"structure.enabled": "0"})
         outcomes = run_pipeline(work / "source", work, get_profile("local"), tools)
-        self.assertEqual([o.status for o in outcomes[:6]], ["cached"] * 5 + ["ran"])  # no other stage reads it
-        self.assertIn("structure skipped (structure.enabled=0)", list_flags(work, "05-structure"))
+        self.assertEqual([o.status for o in outcomes[:8]], ["cached"] * 7 + ["ran"])  # no other stage reads it
+        self.assertIn("structure skipped (structure.enabled=0)", list_flags(work, "07-structure"))
         work, _ = self.run_fake("local", [recognizer], **{"preprocess.enabled": "0"})
         self.assertFalse((work / "pages/0000/gray.png").exists())
         self.assertIn("preprocessing skipped (preprocess.enabled=0)", list_flags(work, "01-preprocess"))

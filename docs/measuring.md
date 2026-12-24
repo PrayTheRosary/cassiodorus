@@ -2,7 +2,7 @@
 
 ## The benchmark
 
-`cassiodorus bench` runs stages 0-5 on gold pages of corpus books and scores body text and page
+`cassiodorus bench` runs stages 0-7 on gold pages of corpus books and scores body text and page
 furniture separately with strict and adjusted character error rates; "perfect" means zero adjusted
 errors. Gold is the text printed on the page, so `offline/evaluation/gold_text.py` drops what a transcription adds: notes
 by Wikisource's editors (under the heading "Anmerkungen (Wikisource)"), the part of a footnote printed on the next page
@@ -18,14 +18,14 @@ quick trials of a later stage, never for the figures of a finished change. A run
 have done otherwise says so in its summary, and so does `cassiodorus compare`: a fault in such a stage does not show.
 
 Every `cassiodorus run` writes each stage's time and peak memory to `run.log` in its work folder. Run a
-change to stages 3-7 on a whole book as well as on the benchmark's 12-40 page samples: memory and time
+change to stages 3-9 on a whole book as well as on the benchmark's 12-40 page samples: memory and time
 that grow with the book do not show on a sample.
 
 `cassiodorus bench --from N --same-as RUN` reruns only the later stages on copies of another run's work
 folders, and `--typeset` also compiles the pages and looks for each word of the scan near its place on them
 (`offline/evaluation/typeset_check.py`): how well its letters fit once laid on their print measures the rebuilt fonts, how far
 they stood from it the setting. Figures called
-"line ink IoU" in these docs come from an older measure, which compared lines where they stood; the two do not compare. Experiments on stages 1-3 run faster with
+"line ink IoU" in these docs come from an older measure, which compared lines where they stood; the two do not compare. Experiments on stages 1-5 run faster with
 `--set font_loop.fonts=0`; compare only runs that agree in it, since the word check changes the text.
 
 ## Looking at finished pages (`cassiodorus review WORKDIR`)
@@ -63,7 +63,7 @@ what the font builder itself changes.
 
 `python -m cassiodorus.offline.evaluation.font_simulation FONT.otf --text TEXT.txt --out FOLDER` makes such pages and measures it:
 text set in the font, printed and scanned in ten grades (clean, worn, soft, low resolution, black and white, too much ink,
-too little, few pages, many misread letters, red print), labelled with the mistakes stage 3 makes, rebuilt, and every
+too little, few pages, many misread letters, red print), labelled with the mistakes the readers make, rebuilt, and every
 letter held against the true one. `--second FONT.otf` sets 28% of the text in another cut. "IoU" is the ink the median
 letter shares with the true one, "worst" the worst tenth's, "whole" the share of prints set with as many pieces of ink and
 of paper as the true letter. A change to the font builder should gain there and on real books: simulated soft scans once

@@ -16,7 +16,7 @@ from cassiodorus.shared.core.tool_identity import describe, find_tool_modules, h
 from cassiodorus.shared.core.repository_paths import MODELS_FOLDER as REPO_MODELS
 from cassiodorus.shared.core.run_settings import Settings, parse_settings
 from cassiodorus.stages.first_read.reader_routing import Recognizer
-from cassiodorus.stages.first_read.second_reading import PageReader
+from cassiodorus.stages.complete_read.second_reading import PageReader
 from cassiodorus.stages.font_loop.loop_control import FontLoopParts
 from cassiodorus.stages.layout.layout_stage import LayoutAnalyzer
 
@@ -62,7 +62,7 @@ class Resources:
 
 def build_default_toolkit(resources: Resources | None = None, **options: str) -> Toolkit:
     """The approved engines in their slots: Tesseract (Latin, then Fraktur) and fête, or Kraken; and the font loop,
-    whose slot is empty when its settings are off (stage 4 is then skipped).
+    whose slot is empty when its settings are off (stage 6 is then skipped).
 
     Options (strings, for benchmark variants; core/run_settings.py names them by section, as in
     tesseract.image, and accepts these older flat names): tesseract_image = gray | bilevel;
@@ -80,26 +80,26 @@ def build_default_toolkit(resources: Resources | None = None, **options: str) ->
     tessdata = folder of Tesseract models to use instead of the system ones;
     engine = tesseract | kraken (Kraken reads layout and text; the Tesseract probe still picks the typeface);
     second_reader = fete | kraken | none (default fete, when it is installed): fête reads every line again, and its
-      text is taken where it reads the same line (engines/fete_reader.py, first_read/second_reading.py); fete.device =
+      text is taken where it reads the same line (engines/fete_reader.py, complete_read/second_reading.py); fete.device =
       auto | cpu |
       cuda:0 | mps (auto: a discrete graphics card or an Apple chip's graphics, else the processor);
     second_reader = kraken: Kraken re-reads Tesseract's Latin-script lines; the more plausible reading
       (dictionary words, text/lexicon.py) is kept; kraken_device = cuda:0 | cpu; kraken_latn, kraken_latf =
       model files under models/kraken/ in place of the defaults (engines/kraken_reader.py KRAKEN_MODELS);
-    glyphs = 1|0 (default 1): stage 4 cuts and clusters glyphs by shape and corrects letters its nearest
+    glyphs = 1|0 (default 1): stage 6 cuts and clusters glyphs by shape and corrects letters its nearest
       neighbours by shape agree are another letter, where that makes a dictionary word (font_loop/glyph_clusters.py);
-    font_loop.fonts = 1|0 (default 1): stage 4 rebuilds the book's typefaces from its glyphs (font_loop/font_builder.py)
-    and holds doubtful words against the scan in them (font_loop.check = 0: not), and stage 7 sets the text in them;
-      0: the text is set in FreeSerif, and stage 4 takes a fraction of the time;
-    font_loop.initials = 1|0 (default 1): stage 4 builds fonts from the book's drop caps and stage 7 sets them as text
+    font_loop.fonts = 1|0 (default 1): stage 6 rebuilds the book's typefaces from its glyphs (font_loop/font_builder.py)
+    and holds doubtful words against the scan in them (font_loop.check = 0: not), and stage 9 sets the text in them;
+      0: the text is set in FreeSerif, and stage 6 takes a fraction of the time;
+    font_loop.initials = 1|0 (default 1): stage 6 builds fonts from the book's drop caps and stage 9 sets them as text
       (font_loop/initial_fonts.py); 0: they stay in the page's decoration, as an image;
-    decoration = 1|0 (default 1): stage 3 takes rules, frames, ornaments and drop caps out of the text
-      into an image layer per page, and puts each drop cap's letter back (first_read/page_decoration.py);
-    first_read.tables = 1|0 (default 1): stage 3 reads tables entry by entry and the book gets them as tables
-      (first_read/table_reading.py); it needs first_read.decoration;
-    first_read.leftovers = 1|0 (default 1): stage 3 looks for print that neither a word nor an image holds and reads
-      it, or keeps it as an image (first_read/unclaimed_print.py);
-    structure.enabled = 1|0 (default 1): stage 5 finds running headers, page numbers and side notes and orders columns
+    decoration = 1|0 (default 1): stage 4 takes rules, frames, ornaments and drop caps out of the text
+      into an image layer per page (special_blocks/page_decoration.py), and stage 5 puts each drop cap's letter back;
+    special_blocks.tables = 1|0 (default 1): stage 4 reads tables entry by entry and the book gets them as tables
+      (special_blocks/table_reading.py); it needs special_blocks.decoration;
+    complete_read.leftovers = 1|0 (default 1): stage 5 looks for print that neither a word nor an image holds and reads
+      it, or keeps it as an image (complete_read/unclaimed_print.py);
+    structure.enabled = 1|0 (default 1): stage 7 finds running headers, page numbers and side notes and orders columns
       (structure/page_furniture.py); 0: the text stays in the order and the regions it was read in;
     resources: from open_resources(); without them there is no second reader.
     """
@@ -118,7 +118,7 @@ def build_default_toolkit(resources: Resources | None = None, **options: str) ->
         layout, recognizers = [kraken], [KrakenRecognizer(kraken, s) for s in scripts]
     else:
         layout, recognizers = [TesseractLayout(config)], [TesseractRecognizer(config, s) for s in scripts]
-        if get("first_read.second_reader") == "kraken":
+        if get("complete_read.second_reader") == "kraken":
             from cassiodorus.shared.engines.kraken_reader import SecondReader
 
             device = get("kraken.device", "cuda:0")
@@ -127,7 +127,7 @@ def build_default_toolkit(resources: Resources | None = None, **options: str) ->
             recognizers = [SecondReader(r, device, models, pool=pool) if r.script in ("Latn", "Latf") else r
                            for r in recognizers]
     second_reader = None
-    if get("first_read.second_reader", "fete") == "fete" and resources is not None:
+    if get("complete_read.second_reader", "fete") == "fete" and resources is not None:
         from cassiodorus.shared.engines.fete_reader import FeteReader
 
         second_reader = FeteReader(get("fete.device", "auto"), resources.fete)

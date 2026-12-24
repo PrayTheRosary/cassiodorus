@@ -25,8 +25,8 @@ Then add our fine-tuned models as on Ubuntu; `fetch-models` finds the same folde
 uv run cassiodorus fetch-models
 ```
 
-Stage 4 measures letters in the rebuilt fonts with Pillow, which needs FriBidi for it. Homebrew installs FriBidi
-with Tesseract, but Pillow does not look in Homebrew's folder, and every book then stops in stage 4 with "not
+Stage 6 measures letters in the rebuilt fonts with Pillow, which needs FriBidi for it. Homebrew installs FriBidi
+with Tesseract, but Pillow does not look in Homebrew's folder, and every book then stops in stage 6 with "not
 supported without libraqm". Tell it where to look, in each shell or in your shell's profile (`/opt/homebrew` is
 Homebrew's folder on Apple chips):
 

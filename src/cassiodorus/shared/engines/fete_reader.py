@@ -1,7 +1,7 @@
 """Fête as the second reader of a page's lines (Kiessling, Zenodo 24602222, Apache-2.0): a transformer that sees the
 whole page and is asked for one line after another by their boxes. It reads far better than Tesseract in most
 languages, but gives no letter's place, so its text is fitted into Tesseract's boxes
-(stages/first_read/second_reading.py).
+(stages/complete_read/second_reading.py).
 
 It runs in Kraken's environment (.venv-kraken, fete_worker.py), on a discrete graphics card or an Apple chip's
 graphics when there is one, else on the processor. It reads each line by itself, whichever others it is asked for, so

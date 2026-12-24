@@ -1,4 +1,4 @@
-"""Stage 3's last step: printed decoration out of the text and into lines and one image layer per page.
+"""Stage 4's first step: printed decoration out of the text and into lines and one image layer per page.
 
 After the pages are read, find_decoration (ornaments.py) finds each page's rules, frames, ornaments and
 drop caps. Then, per page:
@@ -32,7 +32,7 @@ from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Prove
                                       find_enclosing_box)
 from cassiodorus.shared.model.ink_claims import MAX_SPECK_INK_SQUARE_LINE_HEIGHTS, compute_rule_edge_px, find_rule_area
 from cassiodorus.shared.model.line_measures import measure_page_line_height
-from .script_boundaries import label_from_text
+from cassiodorus.stages.first_read.script_boundaries import label_from_text
 from .find_initials import Cap, make_cap_picture
 from .ornaments import MAX_CAP_HEIGHT_LINE_HEIGHTS, Decoration, find_decoration
 from .rule_measurement import find_printed_rules
@@ -73,7 +73,7 @@ def flag_decoration(caps: list[Cap], lettered_count: int, dropped_count: int, pa
 
 
 def build_ink_region(page: Page, mask: np.ndarray, workspace: Workspace, name: str, reason: str,
-                     line_height: float = 0) -> tuple[Region, np.ndarray] | None:
+                     line_height: float = 0, stage_name: str = "special_blocks") -> tuple[Region, np.ndarray] | None:
     """The ink in the mask (page-sized, uint8 0/255) as one figure region: from the cleaned grayscale image, transparent
     elsewhere, so that it can lie over or under the text without hiding any. Also what of the page it shows. With a line
     height, solid ink whose middle the black-and-white image left white is filled."""
@@ -94,7 +94,7 @@ def build_ink_region(page: Page, mask: np.ndarray, workspace: Workspace, name: s
     shown = np.zeros(mask.shape, bool)
     shown[box.y:box.bottom, box.x:box.right] = alpha > 0
     return Region(f"p{page.index:04d}-{name}", RegionType.FIGURE, box, fallback_image=workspace.to_relative(path),
-                  fallback_reason=reason, provenance=[Provenance("first_read", f"opencv-{name}")]), shown
+                  fallback_reason=reason, provenance=[Provenance(stage_name, f"opencv-{name}")]), shown
 
 
 def decorate_page(page: Page, book_height: float, router, workspace: Workspace,
@@ -199,8 +199,8 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
 
 
 def _find_broad_strokes(bilevel: np.ndarray, gray: np.ndarray, line_height: float) -> np.ndarray | None:
-    """Strokes broader than the text's, true where there is one. The black-and-white page keeps only their outline, for its
-    threshold follows the brightness around each pixel, and an initial in pale red is in pieces there."""
+    """Strokes broader than the text's, true where there is one. The black-and-white page keeps only their outline, for
+    its threshold follows the brightness around each pixel, and an initial in pale red is in pieces there."""
     page_sample, is_ink = gray[::4, ::4], bilevel[::4, ::4] < 128
     if not is_ink.any():
         return None
@@ -498,7 +498,8 @@ def _build_picture_regions(page: Page, decoration: Decoration, workspace: Worksp
         cv2.imwrite(str(path), cv2.merge([tone, tone, tone, alpha]))
         regions.append(Region(f"p{page.index:04d}-picture{picture_idx}", RegionType.FIGURE, picture,
                               fallback_image=workspace.to_relative(path),
-                              fallback_reason="picture", provenance=[Provenance("first_read", "opencv-decoration")]))
+                              fallback_reason="picture",
+                              provenance=[Provenance("special_blocks", "opencv-decoration")]))
     return regions
 
 

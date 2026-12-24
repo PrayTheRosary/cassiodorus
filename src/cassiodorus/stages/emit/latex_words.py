@@ -1,6 +1,6 @@
 """Words as LaTeX: the fonts they are set in, their sizes, and the switches of font, size, language, direction and ink.
 
-Text is set in the fonts stage 4 rebuilt from the book (font_loop.fonts, on by default). A word without a style of
+Text is set in the fonts stage 6 rebuilt from the book (font_loop.fonts, on by default). A word without a style of
 its own takes the body style's (the book's first), when that font is for the word's script. A letter the
 book did not print often enough to rebuild is set in FreeSerif (in TeX Live, all four scripts). FreeSerif
 stays the main font: polyglossia wants the main font to cover every script the book's languages use.
@@ -247,7 +247,7 @@ def measure_line_sizes(region: Region, dpi: float, font_commands: dict[str, str]
 
     A block is set at one size, its lines' median, so a line without round letters or one touching a drop
     cap is not set smaller or larger than its neighbours. A line keeps its own size only where it has
-    letters enough to show one that clearly differs (a heading inside a block), or where stage 4 knows its type's size.
+    letters enough to show one that clearly differs (a heading inside a block), or where stage 6 knows its type's size.
     Lines of a block with no x-height letters are sized by their letters against their glyphs in a rebuilt font (a line
     of small capitals), else by their box height. So is a line without x-height letters in a block that has some, where
     it clearly differs: a heading in capitals above a line of small print."""
@@ -355,7 +355,7 @@ def _to_letters(n: int) -> str:
 
 def _measure_x_heights(line: Line) -> list[float]:
     """Ink heights of the line's x-height letters (a c e m n o r s u v w x z, unaccented), in pixels: each that of its
-    type, where stage 4 found it."""
+    type, where stage 6 found it."""
     return [line.x_height or g.box.h for w in line.words for g in w.glyphs if g.text in XHEIGHT_LETTERS and g.box.h > 0]
 
 

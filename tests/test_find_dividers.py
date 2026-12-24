@@ -1,4 +1,4 @@
-"""Ornamental dividers are told from words and rules by their shape (stages/first_read/find_dividers.py)."""
+"""Ornamental dividers are told from words and rules by their shape (stages/special_blocks/find_dividers.py)."""
 
 import unittest
 
@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import Box
-from cassiodorus.stages.first_read.find_dividers import find_dividers
+from cassiodorus.stages.special_blocks.find_dividers import find_dividers
 
 LH = 50
 

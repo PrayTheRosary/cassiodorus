@@ -41,7 +41,7 @@ class TypesetScore:
 
 
 def score_typeset(book: Book, work: Path) -> TypesetScore:
-    """Compile the run's LaTeX (stage 7 must have run) and score its words against the scan."""
+    """Compile the run's LaTeX (stage 9 must have run) and score its words against the scan."""
     pdf, moves = typeset_book(work / "out" / "latex"), read_page_moves(work)
     scores = []
     with tempfile.TemporaryDirectory() as image_dir:

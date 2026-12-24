@@ -1,1 +1,1 @@
-"""Stage 4: styles, glyph clusters and the font loop."""
+"""Stage 6: styles, glyph clusters and the font loop."""

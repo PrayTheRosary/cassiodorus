@@ -11,8 +11,8 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.first_read.isolated_unread import is_sure, is_unread, place_words_by_ink, select_lines_to_ask
-from cassiodorus.stages.first_read.second_reading import read_again
+from cassiodorus.stages.complete_read.isolated_unread import is_sure, is_unread, place_words_by_ink, select_lines_to_ask
+from cassiodorus.stages.complete_read.second_reading import read_again
 
 LH = 40.0
 

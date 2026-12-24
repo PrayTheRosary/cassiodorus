@@ -5,7 +5,7 @@ offline/ (benchmarks and training, which the pipeline never runs). A stage packa
 shared packages and the packages of earlier stages, never later ones (tests/test_imports.py checks it).
 
 A stage's result depends on the modules of its own package, the modules its tools come from, and whatever
-those import: a change to the LaTeX writer reruns stage 7 only, one to a Tesseract helper the stages that
+those import: a change to the LaTeX writer reruns stage 9 only, one to a Tesseract helper the stages that
 read. Comments and docstrings do not count. How the tools are set up (toolkit.py) and the profile's values
 are in the key themselves (core/tool_identity.py), so the modules that hold them are left out.
 """
@@ -18,7 +18,8 @@ import hashlib
 from pathlib import Path
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]  # src/cassiodorus
-STAGE_PACKAGES = ("ingest", "preprocess", "layout", "first_read", "font_loop", "structure", "assets", "emit")
+STAGE_PACKAGES = ("ingest", "preprocess", "layout", "first_read", "special_blocks", "complete_read",
+                  "font_loop", "structure", "assets", "emit")
 # modules that run stages, or whose values are in the key already, and change no stage's result
 HARNESS_MODULES = ("", "toolkit", "pipeline", "shared.core.stage_runner", "shared.core.code_fingerprint",
                    "shared.core.tool_identity", "shared.core.run_profiles", "shared.core.network_guard",

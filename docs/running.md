@@ -19,7 +19,7 @@ cli.py, pipeline.py, toolkit.py   the command line, the stages in order, the too
 shared/                         model (the book), core (runs, cache, settings), text, engines (Tesseract,
                                 Kraken): any stage may use them
 stages/                         one package per stage: ingest, preprocess, layout, first_read,
-                                font_loop, structure, assets, emit
+                                special_blocks, complete_read, font_loop, structure, assets, emit
 offline/                        evaluation (benchmarks, gold text, scoring) and training: run from the
                                 command line, never by the pipeline
 ```
@@ -35,26 +35,26 @@ it returns a new one, built with `dataclasses.replace`. Its tools keep no state 
 probe's decisions travel in the book (`Book.decisions`), and a stage binds the readers to them before
 reading.
 
-A stage is skipped when its manifest shows the same input (the previous stage's `book.json`) and the
-same key. The key holds the stage's version, the profile's values, the code the stage can run, its tools
+A stage is skipped when its manifest shows the same input (the previous stage's `book.json`, and the files that earlier
+stages left beside theirs for it) and the same key. The key holds the stage's version, the profile's values, the code the stage can run, its tools
 and the settings sections it reads.
 
 - **Code** (`shared/core/code_fingerprint.py`): the modules of its own package, those its tools come from, and
   every module these import. Comments and docstrings do not count. So editing the LaTeX writer reruns
-  stage 7 only, and editing `toolkit.py`, the command line or the runner reruns nothing by itself.
+  stage 9 only, and editing `toolkit.py`, the command line or the runner reruns nothing by itself.
 - **Tools** (`shared/core/tool_identity.py`): the name and every setting of each tool, the contents of the
   model files it may read, so a model trained again under the same name is read with, and Tesseract's version.
 
 A preprocessing setting reruns stage 1, then the later stages only if the pages came out different.
 A stage package imports only shared packages and earlier stages' packages, and `pipeline.py` and
-`toolkit.py` never import an offline package; `tests/test_imports.py` keeps it so. A cached stage's output is not loaded, only hashed: a run that resumes at stage 7 of the
+`toolkit.py` never import an offline package; `tests/test_imports.py` keeps it so. A cached stage's output is not loaded, only hashed: a run that resumes at stage 9 of the
 Missale does not read its 684 MB stage-3 book. Tesseract's hOCR is cached per page image, model
 and page-segmentation mode, so a rerun that changes only later stages does not read again; a cached read is
 used only while newer than its page image and its model files, and only by the version of Tesseract that made it (its
 first lines name it). Page
 images are rewritten only when their bytes change, so even a rerun of preprocessing keeps those reads.
 
-Stages 1-3 work on several pages at once (`--workers`, default: the CPUs the process may use, less
+Stages 1-5 work on several pages at once (`--workers`, default: the CPUs the process may use, less
 two). They use threads, since Tesseract and OpenCV do their work outside Python. Tesseract runs in
 process through tesserocr: each thread keeps up to two models loaded between pages (one thread each for
 OpenMP inside Tesseract), and its hOCR is byte for byte what the `tesseract` program writes, so earlier
@@ -78,7 +78,7 @@ through a slot of the `Toolkit`, which `toolkit.build_default_toolkit` fills: th
 recognizers (Tesseract or Kraken), the second reader, and the font loop's parts. Variants for experiments are passed
 as settings, by section (`--set section.key=value` on `run` and `bench`; `shared/core/run_settings.py` lists them):
 for example `preprocess.enabled=0` (the scans are used as they are), `structure.enabled=0` (the text stays in the
-regions and the order it was read in), `first_read.second_reader=kraken`, `first_read.engine=kraken`,
+regions and the order it was read in), `complete_read.second_reader=kraken`, `first_read.engine=kraken`,
 `preprocess.target_letter=28` or `tesseract.models=script`. The older flat names (`second_reader=kraken`) still
 work; unknown names are refused. Kraken's worker processes belong to a run: `toolkit.open_resources()` starts them
 on first use and stops them when the run ends.

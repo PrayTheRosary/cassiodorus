@@ -1,4 +1,4 @@
-"""Tables between level rules, with their upright rules broken or gone (first_read/level_ruled_tables.py)."""
+"""Tables between level rules, with their upright rules broken or gone (special_blocks/level_ruled_tables.py)."""
 
 import unittest
 from dataclasses import replace
@@ -6,8 +6,8 @@ from dataclasses import replace
 import numpy as np
 
 from cassiodorus.shared.model import Box, Line, Word
-from cassiodorus.stages.first_read.level_ruled_tables import add_level_ruled_tables
-from cassiodorus.stages.first_read.table_grid import Grid
+from cassiodorus.stages.special_blocks.level_ruled_tables import add_level_ruled_tables
+from cassiodorus.stages.special_blocks.table_grid import Grid
 
 LINE_HEIGHT = 40
 LETTER_WIDTH, LETTER_GAP, LETTER_HEIGHT = 10, 4, 20

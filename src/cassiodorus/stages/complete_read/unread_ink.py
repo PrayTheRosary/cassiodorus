@@ -4,7 +4,7 @@ The first reader leaves out a letter that touches a drop cap or is worn, and its
 space between its neighbours' boxes, a word it lacked is squeezed ("supplíciter" into the width of an "s").
 
 Some of that ink passes for decoration: what lies among the leaves of a vine and was not read is part of the vine to
-stage 3, and would be on the page twice, in its image and as text. Pieces of decoration that go on from a line, as tall
+stage 4, and would be on the page twice, in its image and as text. Pieces of decoration that go on from a line, as tall
 as its letters, are letters when the second reader reads some there; they are taken out of the image.
 """
 

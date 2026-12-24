@@ -1,7 +1,7 @@
 """Line-level ground truth for training recognizers: line images cut from scans, with their gold text.
 
 Gold transcriptions are per page; recognizers train on lines. For each training page the pipeline
-reads the page (stages 0-5), its OCR lines are aligned to the page's gold text, and the gold is cut at
+reads the page (stages 0-7), its OCR lines are aligned to the page's gold text, and the gold is cut at
 the aligned line boundaries. A line is kept only when the alignment is trustworthy: its gold segment
 and OCR text agree closely (MAX_LINE_CER) and the gold records line breaks near both ends, so a
 misaligned cut never becomes training text (nor a cut spanning two gold lines); boxes much taller than the page's lines

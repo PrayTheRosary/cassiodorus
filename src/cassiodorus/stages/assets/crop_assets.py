@@ -83,7 +83,7 @@ class AssetCropper:
 
     def finish_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], destination: Path,
                      workspace: Workspace) -> Path | None:
-        """A transparent layer of the page (stage 3's pictures and decoration, in gray) with the page's colors, and
+        """A transparent layer of the page (stage 4's pictures and decoration, in gray) with the page's colors, and
         without what shows through; None when it stays as it is."""
         image, mask = self._load_page_image(page, workspace), cv2.imread(str(layer), cv2.IMREAD_UNCHANGED)
         x, y, w, h = box_xywh

@@ -39,7 +39,7 @@ lines, baselines and text in one pass. This is done around it:
   apart, that run the width of a column; worn lines are followed over their gaps, and one too faint to be found counts
   when its place between the others has some ink. Text rows and frames are told apart by what stands on the lines.
   Tesseract gets the page and its columns with the staves painted over; the words under the notes stay, and so does a
-  drop cap that the clef's stem runs into. In stage 3 each
+  drop cap that the clef's stem runs into. In stage 4 each
   staff is kept as a picture in a region of its own: chant (4 lines or fewer) or music. On the 60 test pages of the
   Missale, lines that run across the rule between the columns fell from 91 to 5. On 1,150 pages of
   the 70 dev and check books it finds none.

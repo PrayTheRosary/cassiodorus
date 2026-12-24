@@ -1,12 +1,12 @@
-# Stage 3: Printed decoration and drop caps
+# Stage 4: Printed decoration and drop caps
 
-Code: `first_read/ornaments.py`, `first_read/find_dividers.py`, `first_read/rule_measurement.py`, `first_read/page_decoration.py`,
-`first_read/find_initials.py`.
+Code: `special_blocks/ornaments.py`, `special_blocks/find_dividers.py`, `special_blocks/rule_measurement.py`, `special_blocks/page_decoration.py`,
+`special_blocks/find_initials.py`.
 
 Tesseract's layout sees only text. On a decorated page (a missal's frames, a chapter's initial) it
 reads a frame's edges as "|", "I" or "`", an ornament as a block it cannot read, and a drop cap as a
 tall letter, often the wrong one, sometimes swallowing the word beside it ("Ratres:" read with the F
-as one "P"). So the last step of stage 3 (on by default; `--set decoration=0` turns it off) looks for
+as one "P"). So the first step of stage 4 (on by default; `--set decoration=0` turns it off) looks for
 decoration in each page's ink, in units of the page's line height (the book's, on pages with fewer
 than 10 lines; pages with fewer than 5 are skipped):
 
@@ -99,7 +99,8 @@ of its ink (`pages/NNNN/decoration.png`). The black-and-white image leaves the i
 threshold follows the brightness around each pixel), so pixels between two strokes that are about as dark as they are
 belong to the layer too: otherwise solid drop caps came out hollow.
 
-Last, over the book, the drop caps get their letters (`stages/first_read/find_initials.py`). A printer used the same few
+Last, over the book and only in stage 5, when both readers have read the words beside them, the drop caps get their
+letters (`stages/complete_read/initial_letters.py`). A printer used the same few
 sets of initials throughout, so the caps are first grouped into **designs** by shape alone: two prints are of one design
 when their pictures (32 pixels tall) correlate by 0.76 on average, and no spot of 5 x 5 pixels differs by more than 0.45
 in its share of ink. The second condition tells E from F and C from G, which share all but one spot. Without it, half of
@@ -145,7 +146,7 @@ Breviary's 2,690 initials have a letter, 1,223 before; none of the Missale's 3,9
 
 The letter is stored as the line's `initial`: the line's text, ALTO and the benchmark read the whole word, while the
 LaTeX sets the words as printed beside the cap. The prints of a design with a letter and at least three of them are
-kept with the page (`Page.initials`), for stage 4 to make a font of.
+kept with the page (`Page.initials`), for stage 6 to make a font of.
 
 On 150 pages of the Missale, 350 initials of known letter, 313 of them with a line of text beside them: 277 right, 6 wrong,
 30 left open. With every cap judged by itself, 194 were right and 11 wrong. On 60 other pages 285 of 393 caps, ornaments

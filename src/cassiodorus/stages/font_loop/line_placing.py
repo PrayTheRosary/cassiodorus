@@ -18,7 +18,7 @@ A line that its font explains poorly is also set in the book's next larger and s
 size when that explains clearly more. The height of a few pale letters tells sizes apart that lie 2 pixels from each
 other no better than this: "8 Junii" in a table, "Ad annulum cordis." in red. So is the size found of a line whose few
 letters told none. A heading in capitals is set in each of the book's founts that has its letters in the same way, and a
-letter whose font has two shapes for it takes the one that explains more, where it stands. Stage 7 sets a heading as
+letter whose font has two shapes for it takes the one that explains more, where it stands. Stage 9 sets a heading as
 wide as it is printed, letter by letter about its middle, so its letters are compared so too.
 """
 
@@ -78,7 +78,7 @@ MIN_SURE_EXPLAINED_SHARE = 0.85
 MIN_SURE_HEADING_EXPLAINED_SHARE = 0.95
 MIN_HEADING_CAPITALS = 3  # capitals of a line without small letters that is one
 MIN_MEASURED_HEADING_LETTERS = 5  # letters and figures of a heading that tell how wide it is printed...
-MIN_MAX_NATURAL_WIDTH_RATIO = 0.85, 1.2  # ...and between what widths it has its font's own, as in stage 7
+MIN_MAX_NATURAL_WIDTH_RATIO = 0.85, 1.2  # ...and between what widths it has its font's own, as in stage 9
 MAX_TRIED_SIZE_RATIO = 1.5  # times larger or smaller than a line's size that others tried for it may be
 MAX_TRIED_FOUNT_RATIO = 2.5  # times smaller or larger than a heading that type for other headings may be
 MAX_SAME_SIZE_LOG_RATIO = 0.03  # logarithm by which the heights of one size of type may differ

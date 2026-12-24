@@ -16,10 +16,10 @@ from cassiodorus.stages.assets.ink_colors import find_inks
 from cassiodorus.stages.emit.alto_xml import ALTO_NAMESPACE, convert_page_to_alto
 from cassiodorus.stages.emit.ink_check import check_ink
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
-from cassiodorus.stages.first_read.page_decoration import _remove_drawn_rules
-from cassiodorus.stages.first_read.ornaments import find_strokes
-from cassiodorus.stages.first_read.rule_measurement import find_printed_rules, measure_rules
-from cassiodorus.stages.first_read.unread_ink import find_loose_ink
+from cassiodorus.stages.special_blocks.page_decoration import _remove_drawn_rules
+from cassiodorus.stages.special_blocks.ornaments import find_strokes
+from cassiodorus.stages.special_blocks.rule_measurement import find_printed_rules, measure_rules
+from cassiodorus.stages.complete_read.unread_ink import find_loose_ink
 
 LH = 40
 TEXT = [Box(150, 200 + 50 * n, 600, 40) for n in range(12)]

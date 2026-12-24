@@ -14,11 +14,11 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Box, Line, Page, PageImages, Provenance, Region, RegionType, Word,
                                       find_enclosing_box, prepend_initial)
 from cassiodorus.stages.assets.crop_assets import AssetCropper
-from cassiodorus.stages.first_read.page_decoration import (_build_layer, _build_picture_regions,
+from cassiodorus.stages.special_blocks.page_decoration import (_build_layer, _build_picture_regions,
                                                            _fill_broad_strokes, _find_broad_strokes, _find_first_row, _find_letter_areas, _find_line_above,
                                                            _find_shading, _is_misread_cap, _part_lines_across_pictures,
                                                            _read_letters_beside, decorate_page)
-from cassiodorus.stages.first_read.ornaments import (Decoration, _find_frame_corners, _has_rule_end,
+from cassiodorus.stages.special_blocks.ornaments import (Decoration, _find_frame_corners, _has_rule_end,
                                                      _is_read_out_of_corner, find_decoration, find_strokes)
 
 LH = 40  # line height of the synthetic page

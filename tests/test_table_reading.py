@@ -17,14 +17,14 @@ from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Ink, Line, Page, P
 from cassiodorus.stages.emit.alto_xml import ALTO_NAMESPACE, convert_page_to_alto
 from cassiodorus.stages.emit.table_csv import write_tables
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
-from cassiodorus.stages.first_read.page_decoration import find_decoration
-from cassiodorus.stages.first_read.table_grid import (Grid, _add_missed_rows, _are_aligned, _check_figure_columns,
+from cassiodorus.stages.special_blocks.page_decoration import find_decoration
+from cassiodorus.stages.special_blocks.table_grid import (Grid, _add_missed_rows, _are_aligned, _check_figure_columns,
                                                       _drop_frame_sides, _drop_slivers, _find_number_row_runs,
                                                       _find_rows, _is_first_row_in_head, _join_crossed_columns,
                                                       _join_dash_columns, _join_sparse_columns, assign_rows,
                                                       drop_letter_stems, extract_print, find_tables)
-from cassiodorus.stages.first_read.rule_measurement import find_printed_rules
-from cassiodorus.stages.first_read.table_reading import (_cut_letters_between_rows, _drop_specks,
+from cassiodorus.stages.special_blocks.rule_measurement import find_printed_rules
+from cassiodorus.stages.special_blocks.table_reading import (_cut_letters_between_rows, _drop_specks,
                                                          _drop_stops_before_number, _find_short_rules, _merge_hyphens,
                                                          _read_heading, _split_head, _TablePrint, _turn_back,
                                                          read_tables)

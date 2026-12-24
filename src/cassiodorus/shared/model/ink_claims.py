@@ -1,10 +1,9 @@
 """Who holds the ink of a page: its words, its images, the lines drawn for its rules, or nobody.
 
 A finished page shows what its words say, what its images show and its drawn rules. Print that is in none of them is
-lost without a trace, so stage 3 looks for ink that nothing holds (first_read/unclaimed_print.py) and stage 7 counts it
-once more on the finished book (emit/ink_check.py). Both ask here. Ink is taken in connected pieces: a letter, a rule,
-an ornament's part.
-Where an image shows only part of a piece, the rest is one of its own.
+lost without a trace, so stage 5 looks for ink that nothing holds (complete_read/unclaimed_print.py) and stage 9
+counts it once more on the finished book (emit/ink_check.py). Both ask here. Ink is taken in connected pieces: a
+letter, a rule, an ornament's part. Where an image shows only part of a piece, the rest is one of its own.
 """
 
 from __future__ import annotations
@@ -48,7 +47,7 @@ class InkPieces:
     text: np.ndarray  # which ones a word holds...
     image: np.ndarray  # ...or an image or a drawn rule shows...
     rule: np.ndarray  # ...(those of the rules)...
-    dirt: np.ndarray  # ...or stage 3 found to be no print
+    dirt: np.ndarray  # ...or stage 5 found to be no print
     partly: np.ndarray  # those of which words cover a share...
     bare: np.ndarray  # ...and the ink of each that they do not
 

@@ -1,11 +1,11 @@
-# Stage 4: Font loop
+# Stage 6: Font loop
 
 `stages/font_loop/loop_control.py` holds the loop's control flow. Two settings choose its parts:
 
 - `font_loop.glyphs` (on by default; `--set font_loop.glyphs=0` turns it off): shape clusters and the
   neighbour corrector (`stages/font_loop/glyph_clusters.py`, below).
 - `font_loop.fonts` (on by default; `--set font_loop.fonts=0` turns it off): the font builder
-  (`stages/font_loop/font_builder.py`, [font_builder.md](font_builder.md)). It builds one font per style and stage 7 sets the text in them. The finished fonts then check the doubtful words
+  (`stages/font_loop/font_builder.py`, [font_builder.md](font_builder.md)). It builds one font per style and stage 9 sets the text in them. The finished fonts then check the doubtful words
   (`stages/font_loop/word_check.py`, below; `--set font_loop.check=0` leaves that out).
 
 With the font builder, a book has a roman style and, when at least 20 words call for them, an italic
@@ -23,7 +23,7 @@ limit of 1.4 missed. The words of plain text spread by 4 to 6%, so a bold one is
 than usual, and as one in thousands is so by chance, bold is a stretch of words with six letters or more. When these are
 at least 20 words and 0.2% of the book's, whole lines nearer to their weight than to the text's are bold too. In books without bold
 type at most 0.4% of the words are taken for it, while the headings of those with it (Canada, the Catalan ordinances,
-the Marburg newspaper) are bold. Small capitals are not told apart yet. Stage 7 falls back to FreeSerif Italic or Bold for a
+the Marburg newspaper) are bold. Small capitals are not told apart yet. Stage 9 falls back to FreeSerif Italic or Bold for a
 letter the style's font lacks.
 
 **Sizes** (`stages/font_loop/type_sizes.py`). Metal type is cut for each size: the Missale's small print has other
@@ -130,11 +130,11 @@ The good changes are the ones the scan supports: "Bölkern" to "Völkern", "Nich
 
 ## The initials' fonts (`stages/font_loop/initial_fonts.py`, on by default)
 
-Drop caps are type too: a missal has a few sets of them, used on every page. The prints of each design that stage 3
+Drop caps are type too: a missal has a few sets of them, used on every page. The prints of each design that stage 5
 found are averaged, traced and written to a font exactly as the text's letters are. Designs of one height (to within 6%)
 make a face, `initials0`, `initials1`, ...; a letter with a second design of that height goes into the next face, and the tail
-of a Q or J does not count as height. Every print gets its face, origin and baseline, stage 6 finds the ink it is printed in and takes it out
-of the page's decoration image, and stage 7 sets it as text just before the word it begins. These stay in the
+of a Q or J does not count as height. Every print gets its face, origin and baseline, stage 8 finds the ink it is printed in and takes it out
+of the page's decoration image, and stage 9 sets it as text just before the word it begins. These stay in the
 decoration image, as printed:
 
 - prints that a word reaches into ("IN" set so close that the N is in the I's box), or unlike their design's average;

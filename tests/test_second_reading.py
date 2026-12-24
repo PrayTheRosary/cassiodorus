@@ -18,8 +18,8 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines import fete_reader
 from cassiodorus.shared.engines.helper_process import JsonWorker
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Table, Word
-from cassiodorus.stages.first_read.unread_ink import LooseInk
-from cassiodorus.stages.first_read.second_reading import (
+from cassiodorus.stages.complete_read.unread_ink import LooseInk
+from cassiodorus.stages.complete_read.second_reading import (
     _drop_phantom_lines,
     _is_whole_words,
     _match_letters,

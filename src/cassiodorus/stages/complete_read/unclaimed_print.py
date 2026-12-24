@@ -1,4 +1,4 @@
-"""Stage 3's check that no print was left out: ink that neither a word nor an image holds.
+"""Stage 5's check that no print was left out: ink that neither a word nor an image holds.
 
 Recognition drops print without saying so: a word whose box was cut short lost its first letter ("entralprovinzen"), a
 figure alone in a table's column or a heading in bold was taken for noise, a word was stretched over three others. Short
@@ -42,9 +42,9 @@ from cassiodorus.shared.model.ink_claims import (
 )
 from cassiodorus.shared.model.line_measures import measure_page_line_height
 from cassiodorus.shared.text.writing_systems import SupportLevel, get_script_info
-from .script_boundaries import label_from_text
-from .page_decoration import build_ink_region
-from .reader_routing import Router
+from cassiodorus.stages.first_read.script_boundaries import label_from_text
+from cassiodorus.stages.special_blocks.page_decoration import build_ink_region
+from cassiodorus.stages.first_read.reader_routing import Router
 
 MAX_LETTER_GAP_LINE_HEIGHTS = 1.2  # line heights between letters of one stretch
 MIN_ROW_OVERLAP_SHARE = 0.5  # share of the lower one's height that two things in one row have in common
@@ -155,7 +155,7 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
             box = Box(0, 0, page.width, page.height)
         outcome.plates += 1
         plate = Region(f"p{page.index:04d}-plate{plate_idx}", RegionType.FIGURE, box,
-                       provenance=[Provenance("first_read", "leftovers")])
+                       provenance=[Provenance("complete_read", "leftovers")])
         page = replace(page, regions=[*(r for r in page.regions if box.union(r.box) != box), plate])
         x, y, w, h = pieces.stats[:, :4].T
         free &= ~plate_pieces & ~((x >= box.x) & (y >= box.y) & (x + w <= box.right) & (y + h <= box.bottom))
@@ -164,7 +164,7 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
             break
     if kept.any():
         kept_image = build_ink_region(page, _mask_kept_ink(pieces, kept, page, line_height), workspace, "leftover",
-                                      "print that could not be read, rules and marks")
+                                      "print that could not be read, rules and marks", stage_name="complete_read")
         if kept_image is None:
             kept[:] = False
         else:

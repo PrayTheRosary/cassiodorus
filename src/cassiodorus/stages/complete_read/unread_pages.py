@@ -14,8 +14,8 @@ from __future__ import annotations
 from dataclasses import replace
 
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Flag, Page, Provenance, Region, RegionType
+from cassiodorus.stages.first_read.doubtful_blocks import LOW_CONFIDENCE_REASON
 
-LOW_CONFIDENCE_REASON = "no backend read it with enough confidence"  # why a block that was not read is an image
 UNREAD_PAGE_REASON = "most of the page could not be read"  # why a whole page is an image
 MIN_UNREAD_AREA_SHARE = 0.5  # share of the area of a page's text that was not read, for the page to be an image...
 MIN_UNREAD_AREA_SHARE_BESIDE_IMAGE = 0.15  # ...and for one that follows or precedes such a page
@@ -62,8 +62,8 @@ def _find_image_pages(unread_shares: list[float]) -> set[int]:
 
 
 def _build_image_page(page: Page) -> Page:
-    """The page with one figure, cut from the scan by stage 6, in place of all that was found on it."""
+    """The page with one figure, cut from the scan by stage 8, in place of all that was found on it."""
     figure = Region(f"p{page.index:04d}-whole", RegionType.FIGURE, Box(0, 0, page.width, page.height),
                     fallback_image="", fallback_reason=UNREAD_PAGE_REASON,
-                    provenance=[Provenance("first_read", "unread-pages")])
+                    provenance=[Provenance("complete_read", "unread-pages")])
     return replace(page, regions=[figure], rules=[], initials=[])

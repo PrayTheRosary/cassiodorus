@@ -1,9 +1,9 @@
-# Stage 6: Assets
+# Stage 8: Assets
 
 Figures, and regions kept as images, are cropped into `out/images/` (`stages/assets/crop_assets.py`): from the
 master, turned and scaled as stage 1 did it, when the scan is in color (`stages/assets/page_color.py`), else from the
 cleaned grayscale image. The page's paper is made white as in stage 1, channel by channel, wherever the page is
-stained or in shadow, except on a page that shows none (a dark plate to its edges). The decoration layer of stage 3
+stained or in shadow, except on a page that shows none (a dark plate to its edges). The decoration layer of stage 4
 keeps its transparency and gets the page's colors.
 
 **Print showing through** (`stages/assets/leaf_back.py`) from the leaf's other side is taken out of pictures. Its

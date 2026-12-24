@@ -28,7 +28,7 @@ import numpy as np
 from cassiodorus.shared.model import TEXT_REGIONS, Box, Glyph, Line, Region, Word
 from cassiodorus.shared.text.writing_systems import split_graphemes
 
-from .stacked_rows import find_stacked_rows
+from cassiodorus.stages.special_blocks.stacked_rows import find_stacked_rows
 
 # mean confidence of a block's letters at which it is text (dev: 62 blocks of 179, all print but two)
 MIN_TEXT_CONFIDENCE = 0.9

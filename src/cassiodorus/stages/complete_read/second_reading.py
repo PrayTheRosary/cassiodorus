@@ -1,4 +1,4 @@
-"""Stage 3's second reading: another reader's text for lines that Tesseract found and read (engines/fete_reader.py).
+"""Stage 5's second reading: another reader's text for lines that Tesseract found and read (engines/fete_reader.py).
 
 The second reader sees the whole page and errs less, but it knows no letter's place, and now and then it reads another
 line than it was asked for, or goes on past the line's end. So:
@@ -9,7 +9,7 @@ line than it was asked for, or goes on past the line's end. So:
 - so do words it says over and over in the middle of a line that has no room for them;
 - its letters are fitted to the first reading's: the same letter keeps its box, letters read for others share theirs,
   and a letter the first reading lacked gets the ink beside its neighbours that no letter holds (unread_ink.py), else
-  the free space there, or a share of theirs. Stage 4 finds the letters' exact edges in the ink.
+  the free space there, or a share of theirs. Stage 6 finds the letters' exact edges in the ink.
 
 Other words that the second reader left out go, and their print is held by no word: unclaimed_print.py, which runs next,
 reads it again or keeps it as an image.
@@ -50,7 +50,7 @@ from cassiodorus.shared.model import (
 from cassiodorus.shared.model.line_measures import measure_book_line_height, measure_page_line_height
 from cassiodorus.shared.text.writing_systems import split_graphemes
 from .isolated_unread import is_unread, select_lines_to_ask, fill_unread_block
-from .script_boundaries import label_from_text
+from cassiodorus.stages.first_read.script_boundaries import label_from_text
 from .unread_ink import LooseInk, find_loose_ink, is_decoration
 from .misread_lines import reread_line
 

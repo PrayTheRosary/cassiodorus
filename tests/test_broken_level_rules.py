@@ -1,12 +1,12 @@
-"""Level rules in a table of which the scan kept crumbs (first_read/broken_level_rules.py)."""
+"""Level rules in a table of which the scan kept crumbs (special_blocks/broken_level_rules.py)."""
 
 import unittest
 
 import numpy as np
 
 from cassiodorus.shared.model import Box, Rule
-from cassiodorus.stages.first_read.broken_level_rules import part_broken_level_rules
-from cassiodorus.stages.first_read.table_grid import Grid
+from cassiodorus.stages.special_blocks.broken_level_rules import part_broken_level_rules
+from cassiodorus.stages.special_blocks.table_grid import Grid
 
 LINE_HEIGHT = 40
 COLUMN_WIDTH = 100

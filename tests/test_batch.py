@@ -79,14 +79,14 @@ class KeepOutputsTest(unittest.TestCase):
         """A finished book whose outputs name a font, a picture and a page image outside out/."""
         root = Path(tempfile.mkdtemp()) / "a book, (1)"
         for name in ("pages/0000/gray.png", "pages/0000/bilevel.png", "pages/0000/picture1.png",
-                     "pages/0000/crops/a.png", "stages/03-first_read/book.json", "stages/04-font_loop/book.json",
-                     "stages/04-font_loop/fonts/s0.otf", "run.log"):
+                     "pages/0000/crops/a.png", "stages/03-first_read/book.json", "stages/06-font_loop/book.json",
+                     "stages/06-font_loop/fonts/s0.otf", "run.log"):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(name)
         ws = Workspace(root)
         real = root.resolve()
         (ws.make_output_folder("latex") / "book.tex").write_text(
-            f"\\newfontfamily\\cefonta{{s0.otf}}[Path={real}/stages/04-font_loop/fonts/,Scale=1]\n"
+            f"\\newfontfamily\\cefonta{{s0.otf}}[Path={real}/stages/06-font_loop/fonts/,Scale=1]\n"
             f"\\includegraphics[width=1bp]{{{real}/pages/0000/picture1.png}}")
         (ws.make_output_folder("alto") / "0000.xml").write_text("<a:fileName>pages/0000/gray.png</a:fileName>")
         return ws
@@ -99,7 +99,7 @@ class KeepOutputsTest(unittest.TestCase):
         ws.keep_outputs(Path("elsewhere.pdf"))
         self.assertEqual(self.left(ws.root), [
             "out/alto/0000.xml", "out/latex/book.tex", "pages/0000/gray.png", "pages/0000/picture1.png", "run.log",
-            "stages/04-font_loop/fonts/s0.otf"])
+            "stages/06-font_loop/fonts/s0.otf"])
         self.assertFalse((ws.root / "stages/03-first_read").exists())
 
     def test_files_that_the_outputs_name_from_their_own_folder_stay_too(self):

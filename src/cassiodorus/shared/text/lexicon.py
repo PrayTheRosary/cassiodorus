@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import subprocess
 import tempfile
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -25,6 +26,12 @@ def count_known_words(text: str, lexicons: list[frozenset[str]]) -> tuple[int, i
     """(words found in any of the lexicons, words) for a piece of text."""
     found = split_into_words(text)
     return sum(1 for w in found if any(w in lex for lex in lexicons)), len(found)
+
+
+def fold_word(word: str) -> str:
+    """A word for counting: lower case, without accents (é, ë), long s as s."""
+    decomposed = unicodedata.normalize("NFD", word.replace("ſ", "s").lower())
+    return "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
 
 
 def split_into_words(text: str) -> list[str]:

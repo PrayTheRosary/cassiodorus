@@ -1,4 +1,4 @@
-"""Stage 4, font loop: styles, glyph clusters and letter corrections, pass after pass until they settle.
+"""Stage 6, font loop: styles, glyph clusters and letter corrections, pass after pass until they settle.
 
 The loop refines its labels and clusters pass after pass on its own copy of the book; the stage's input
 is left as it was, and every run starts from fresh loop parts.
@@ -23,7 +23,7 @@ from .loop_control import LabelPolicy, Placement, run_font_loop
 MAX_REPORTED_PAGES = 10  # pages named in the report for their doubtful words
 
 
-@stage(4, "font_loop", "2", slots=("font_loop", "recognizers"),
+@stage(6, "font_loop", "2", slots=("font_loop", "recognizers"),
        reads=("font_loop", "tesseract", "first_read", "kraken"))
 def rebuild_fonts(book: Book, environment: RunEnvironment) -> Book:
     make_parts = environment.tools.font_loop
@@ -31,7 +31,7 @@ def rebuild_fonts(book: Book, environment: RunEnvironment) -> Book:
         return add_flags(book, Flag(-1, "font loop skipped: no parts chosen for it; original fonts not rebuilt"))
     parts, book_copy, loop_flags = make_parts(workers=environment.workers), copy.deepcopy(book), []
     if missing := [program for program in parts.programs if shutil.which(program) is None]:
-        raise MissingTool(f"stage 4 rebuilds the typefaces with {', '.join(missing)}, which is not installed "
+        raise MissingTool(f"stage 6 rebuilds the typefaces with {', '.join(missing)}, which is not installed "
                           "(--set font_loop.fonts=0 --set font_loop.initials=0 does without)")
     router = build_router(book_copy, environment)
 

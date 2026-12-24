@@ -83,4 +83,4 @@ estimate is 11% off at the median. A large folio cannot be told from its pixels:
 
 The master is kept untouched. Spreads (two pages in one image) are not split yet, and a page is not
 dewarped beyond its lean and curl. Margins and page sizes are evened
-out in stage 7 ([emit.md](emit.md)).
+out in stage 9 ([emit.md](emit.md)).

@@ -3,7 +3,7 @@
 Tesseract's layout sees only text. On a decorated page (a missal's framed pages, a chapter's initial)
 it reads a frame's edges as "|" or "I", an ornament as a low-confidence block, and a drop cap as a tall
 letter, often the wrong one, sometimes swallowing the word beside it. This module finds the decoration
-in the page's ink so that stage 3 can make figure regions of it and leave it out of the text.
+in the page's ink so that stage 4 can make figure regions of it and leave it out of the text.
 
 A large ornament with no text in it is a picture. Its ink does not show it: the black-and-white image leaves broad dark
 areas white, and the dots of a stippled drawing are too small to count. So a picture is a box, shown whole.
@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import Box
-from cassiodorus.stages.first_read.find_dividers import find_dividers
+from .find_dividers import find_dividers
 
 MIN_RULE_LENGTH_SHARE = 0.12  # a rule runs at least this share of the page's width (or height)...
 MIN_RULE_LENGTH_LINE_HEIGHTS = 6.0  # ...and at least this many line heights

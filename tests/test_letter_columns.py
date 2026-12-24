@@ -14,7 +14,7 @@ from cassiodorus.shared.model import (
     Table,
     Word,
 )
-from cassiodorus.stages.first_read.letter_columns import read_letter_columns
+from cassiodorus.stages.complete_read.letter_columns import read_letter_columns
 
 ROW_HEIGHT = 50
 FOOT_ROW = 40  # of a row, where its baseline is

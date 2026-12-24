@@ -1,4 +1,4 @@
-"""Stage 7, emit: ALTO XML per page, the LaTeX book with its printed rules and margins made even, its plain text, the
+"""Stage 9, emit: ALTO XML per page, the LaTeX book with its printed rules and margins made even, its plain text, the
 tables as data and the run report, with a last check that no ink is missing."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from .plain_text import convert_book_to_text
 from .quality_report import build_report
 
 
-@stage(7, "emit", "3")
+@stage(9, "emit", "3")
 def write_outputs(book: Book, environment: RunEnvironment) -> Book:
     workspace = environment.workspace
     alto_dir = workspace.make_output_folder("alto")

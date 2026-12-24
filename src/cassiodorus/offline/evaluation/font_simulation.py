@@ -1,7 +1,7 @@
 """Printed and scanned pages made from known fonts, and how near the fonts rebuilt from them come to the truth.
 
 A real book has no known true shape for its letters. Here text is set in a font file, pressed, worn and scanned as badly
-as a Grade says, and the book model is filled in as stage 3 would leave it, with as many mistakes as the grade asks for:
+as a Grade says, and the book model is filled in as stage 5 would leave it, with as many mistakes as the grade asks for:
 wrong labels, cuts in the wrong place, prints that are no letters, and several cuts of type under one label. The font
 builder (stages/font_loop/font_builder.py) then works on it without any recognition, in seconds, and every letter it
 builds is held against the type it was printed from.
@@ -304,7 +304,7 @@ def match_letters(ours: np.ndarray, theirs: np.ndarray) -> tuple[float, float, f
 
 
 def rebuild_font(simulated: SimulatedBook, path: Path) -> Path:
-    """Stage 4's font of the simulated book."""
+    """Stage 6's font of the simulated book."""
     build_font(simulated.book, SimpleNamespace(glyphs=simulated.records), simulated.book.styles[0], path,
                Workspace(simulated.folder))
     return path

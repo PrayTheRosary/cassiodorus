@@ -1,8 +1,8 @@
 """Fonts for a book's drop caps, built from their prints like the text's fonts are (font_builder.py).
 
-Stage 3 names the prints of each design of initials and its letter. Designs of one height make a face; a letter with a
+Stage 5 names the prints of each design of initials and its letter. Designs of one height make a face; a letter with a
 second design of that height goes into the next face. Each print then has a style, and an origin and baseline in the
-face, for stage 7 to set it as text. A print that is unlike its design's average (a letter of another design), one that
+face, for stage 9 to set it as text. A print that is unlike its design's average (a letter of another design), one that
 text reaches into (the I of "IN", when the two touch), and a design that is a picture rather than a letter keep none:
 they stay in the page's decoration, as printed.
 """

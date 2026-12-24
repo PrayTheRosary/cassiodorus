@@ -494,7 +494,7 @@ def _build_row(page: Page, line: Line, size: float, font_commands: FontCommands,
 
 
 def _measure_letter_steps(word: Word, dpi: float, font_commands: FontCommands) -> list[_LetterStep]:
-    """How far each letter of a word stands from the one before. Empty where stage 4 did not measure it."""
+    """How far each letter of a word stands from the one before. Empty where stage 6 did not measure it."""
     font_path, _ = find_word_fonts(word, font_commands)
     if not font_path or not has_one_style(word) or "".join(g.text for g in word.glyphs) != word.text:
         return []

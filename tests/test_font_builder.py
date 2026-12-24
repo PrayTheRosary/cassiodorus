@@ -165,7 +165,7 @@ class _Letters:
 
 
 class OriginTest(unittest.TestCase):
-    """Stage 4 writes where each letter begins: its origin."""
+    """Stage 6 writes where each letter begins: its origin."""
 
     def setUp(self):
         self.shapes = {"o": ring("o", 90), "n": ring("n", 80)}

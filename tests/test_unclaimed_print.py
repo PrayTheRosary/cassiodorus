@@ -1,4 +1,4 @@
-"""All of a page's ink is in its text or its images: who holds it, what stage 3 does with the rest, the last check."""
+"""All of a page's ink is in its text or its images: who holds it, what stage 5 does with the rest, the last check."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Initial, Line, Pag
                                       Table, Word, build_book_from_dict, convert_book_to_dict)
 from cassiodorus.shared.model.ink_claims import find_crowded_words, find_page_pieces, list_text_words
 from cassiodorus.stages.emit.ink_check import check_ink
-from cassiodorus.stages.first_read.unclaimed_print import claim_leftovers, flag_leftovers
+from cassiodorus.stages.complete_read.unclaimed_print import claim_leftovers, flag_leftovers
 from cassiodorus.stages.first_read.reader_routing import Router
 
 W, H, ROW = 1000, 1000, 60  # the page, and the distance between its lines, in pixels

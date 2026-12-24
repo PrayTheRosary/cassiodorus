@@ -1,4 +1,4 @@
-# Stage 7: Emit
+# Stage 9: Emit
 
 - **ALTO 4** (`stages/emit/alto_xml.py`): one XML file per page with regions, lines, words, glyphs, confidences
   and the processing record. ALTO keeps color with the font (`FONTCOLOR`), so a style has one entry per ink.
@@ -66,7 +66,7 @@
 
   **Fonts and languages** (`stages/emit/latex_words.py`). Font, size, language, direction and ink switch wherever a word or part
   of a word does: directions use LuaTeX's `\textdir`, languages use polyglossia. French is declared with polyglossia's
-  `autospacing` and `autospaceguillemets` off: it put a space of its own before ; : ! ?. Words are set in the font stage 4
+  `autospacing` and `autospaceguillemets` off: it put a space of its own before ; : ! ?. Words are set in the font stage 6
   rebuilt for their style (words without one take the body style's when its script matches); a letter the font lacks, with
   its accents, is switched to FreeSerif (Italic, Bold). LuaLaTeX loads the current font afresh at every new size, and
   FreeSerif takes 10 MB each time, so each box names its rebuilt font before its size, and no font carries a fallback of
@@ -110,7 +110,7 @@
 - **Quality report** (`stages/emit/quality_report.py`): every flag raised along the way, per page and region.
 - **Ink check** (`stages/emit/ink_check.py`): the last step. It gives every piece of the ink of the black-and-white page
   images to the finished book's words, to its image files (which it opens: an image that was never cut holds nothing),
-  to the drop caps that have a font, to the drawn rules, to the dirt stage 3 set aside, or to the specks. What is left is missing from the
+  to the drop caps that have a font, to the drawn rules, to the dirt stage 5 set aside, or to the specks. What is left is missing from the
   book. The report's `ink` section says whether the book is `complete`, the shares of the ink, and per page how many
   pieces are missing and where the largest stand (where an image shows a piece only in part, the rest counts as one: a
   rule that touched the frame of a page was once lost unseen); `crowded_words` lists words over far more print than they say, whose
