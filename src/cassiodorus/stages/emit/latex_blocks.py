@@ -640,11 +640,19 @@ def _group_by_leading(rows: list[_Row], leading: float) -> list[list[_Row]]:
 
 
 def _share_edges(columns: list[_Column]) -> None:
-    """Columns above each other that nearly share an edge get the same one, that of the longest."""
+    """Columns above each other that nearly share an edge get the same one, that of the longest. So does a column with a
+    line that reaches the other's edge: two of its short lines may end at one place by chance, and its full line would
+    be squeezed into their width."""
     aligned_columns: list[_Column] = []
     for column in sorted(columns, key=lambda c: -len(c.rows)):
         if len(column.rows) > 1:
             tolerance = SHARED_EDGE_TOLERANCE_EM * column.size
+            if not column.is_centered:
+                left, right = min(r.left for r in column.rows), max(r.right for r in column.rows)
+                if any(abs(c.left - left) < tolerance for c in aligned_columns):
+                    column.left = left
+                if any(abs(c.right - right) < tolerance for c in aligned_columns):
+                    column.right = right
             column.left = next((c.left for c in aligned_columns if abs(c.left - column.left) < tolerance), column.left)
             column.right = next((c.right for c in aligned_columns if abs(c.right - column.right) < tolerance),
                                 column.right)
