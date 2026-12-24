@@ -40,7 +40,7 @@ from .table_reading import read_tables, build_table_flags
 log = logging.getLogger(__name__)
 
 
-@stage(3, "first_read", "7", slots=("recognizers", "second_reader"),
+@stage(3, "first_read", "8", slots=("recognizers", "second_reader"),
        reads=("tesseract", "first_read", "kraken", "fete"))
 def read_text(book: Book, environment: RunEnvironment) -> Book:
     router = build_router(book, environment)
