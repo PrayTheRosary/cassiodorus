@@ -45,6 +45,15 @@ Headings in capitals are sorted into founts by the height and then the width of 
 letters in the text: `c0`, `c1` and so on, each with its own font from 60 capitals up. The Missale has nine, among them a
 narrow and a wide one of the same height. A heading in the text's own capitals keeps the text's font.
 
+Before the first pass, **words cut a letter off are cut again** (`stages/font_loop/letter_widths.py`). Tesseract's boxes for
+a word's letters are often shifted by one: where the "M" of "Maji" is pale in the middle, its halves get the boxes of "M"
+and "a", and each letter after them the box of the one before. In a sample of the Breviary that held for a quarter of
+the words, and for 178 of the 184 "Maji" in its calendar, whose "a" became the font's "j". A word's letters share its
+width as they do in the book's other words, each different word counting three times at most. A word with a cut further
+than 0.3 letters from its usual place is cut there, at the column with the least ink nearby, unless that takes more ink
+than its own cuts. (Of the words 0.6 letters off, Tesseract's cuts ran through three times the ink of the usual ones; of
+those that agree, through the same.)
+
 Each pass of the loop:
 
 1. **Decides the words' styles**: italic, bold, size and fount, as above.
