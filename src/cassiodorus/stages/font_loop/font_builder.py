@@ -38,6 +38,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Baseline, Book, Font, TextStyle, fit_ink_baseline
 from .letter_evening import even_out_letters, share_bodies
 from .font_file import _Spacing, _measure_spacing, _write_font
+from .letter_wholeness import mend_letters
 from .letter_outlines import _extract_glyph_bitmap, _trace_outline, _measure_x_extent
 from .letter_positions import set_origins
 from .average_shapes import _average_prints, _measure_line_xheights, _Print, _Shape
@@ -92,14 +93,17 @@ def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Work
     shapes = _average_prints(book, workspace, prints, [p for w in words for p in w], workers)
     log.info("font %s: %d average shapes (%.1f s)", style.id, len(shapes), time.monotonic() - began)
     began = time.monotonic()
+    is_fraktur = _is_mostly_fraktur(book, style)
+    mended_count = mend_letters(shapes, is_fraktur)
     for shape in shapes.values():
         _trace_outline(shape)
-    if not _is_mostly_fraktur(book, style):  # Fraktur stands on points, and its levels are not measured yet
+    if not is_fraktur:  # Fraktur stands on points, and its levels are not measured yet
         _even_out_shapes(shapes)
     spacing = _measure_spacing(words, shapes)
     glyph_count = _write_font(path, family, style.id, shapes, spacing)
     set_origins(words, shapes, spacing)
-    log.info("font %s: traced, spaced and written (%.1f s)", style.id, time.monotonic() - began)
+    log.info("font %s: %d letters made whole; traced, spaced and written (%.1f s)", style.id, mended_count,
+             time.monotonic() - began)
     return glyph_count, shapes, spacing
 
 

@@ -66,7 +66,9 @@ ROUND_OVERSHOOT_RANGE_UPM = 5.0, 12.0, 22.0
 MAX_SNAP_DISTANCE_UPM = 32.0, 24.0  # how far from its level a flat end, or a round or point, may be to be set on it
 # bumps up to the first height are pressed to this share, those above the second left alone
 BUMP_PRESSING_LIMITS = 8.0, 15.0, 0.2
-MAX_BODY_DIFFERENCE_UPM = 40.0  # an accented letter's body is as large as the plain letter, but for so much
+# an accented letter's body is as large as the plain letter, but for so much in width, where a hairline's end may have
+# been lost in one of them, and in height
+MAX_BODY_WIDTH_DIFFERENCE_UPM, MAX_BODY_HEIGHT_DIFFERENCE_UPM = 90.0, 40.0
 # share of a letter's height that a contour must share with its largest one to be no dot or accent
 MIN_BODY_OVERLAP_SHARE = 0.25
 
@@ -90,7 +92,8 @@ def share_bodies(letters: dict[str, Contours]) -> dict[str, Contours]:
         (x0, y0, x1, y1), (u0, v0, u1, v1) = (
             (*np.min(pts, axis=0), *np.max(pts, axis=0))
             for pts in (np.vstack(_extract_body(polylines)), np.vstack(_extract_body(plain_polylines))))
-        if all(body_flags) or max(abs(x1 - x0 - u1 + u0), abs(y0 - v0), abs(y1 - v1)) > MAX_BODY_DIFFERENCE_UPM:
+        if (all(body_flags) or abs(x1 - x0 - u1 + u0) > MAX_BODY_WIDTH_DIFFERENCE_UPM
+            or max(abs(y0 - v0), abs(y1 - v1)) > MAX_BODY_HEIGHT_DIFFERENCE_UPM):
             continue
         dx = (x0 + x1 - u0 - u1) / 2
         shared[accented_key] = ([[(c[0], *((x + dx, y) for x, y in c[1:])) for c in contour]

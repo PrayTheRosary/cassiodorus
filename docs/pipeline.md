@@ -797,13 +797,22 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    four times and potrace turns it into curves, which become CFF outlines in font units (1000 per em, x-height 460).
    At the canvas's own size potrace follows the pixels: it needed a corner threshold (`alphamax`) of 0.5, which left
    the outlines faceted; enlarged, its default of 1.0 keeps the serifs.
+   Before that, letters are made whole (`stages/font_loop/letter_wholeness.py`). Published fonts agree on how many
+   pieces and holes a letter has; of the letters built from 8-page samples of 36 training books, a fifth had too many
+   pieces. Where a scan is pale, a hairline falls below half darkness for part of its way and the letter in two. Such
+   parts are joined along the darkest path between them, by a stroke with as much ink as the mean shows across it; a
+   bowl still open is closed where a hole shows at a lower darkness; specks go, and cracks are filled. An accent or a
+   dot is joined to nothing. That left 4% with too many pieces. In simulated books the share of prints set with the
+   right pieces and holes rose from 0.68 to 0.76 (pale scans 0.33 → 0.39, soft ones 0.84 → 0.91, few prints 0.60 →
+   0.74), and the overlap with the true letters stayed as it was.
    The letters are then made even among each other (`stages/font_loop/letter_evening.py`; the rules are in
    [fonts.md](fonts.md)). A letter of an upright font whose stems lean, by up to 3°, is set upright. Capitals, figures,
    tall letters, short ones and those that hang below the line have a height each, told from where most of them end;
    a flat end within 32 units of its height, or a round within 24, is moved onto it, and the letter between its ends is
    stretched with it. Flat feet by the baseline stand on it, and rounds reach 5 to 22 units past the flat ends. Small
    bumps in flat ends are pressed to a fifth. Which ends are flat is known for the Latin letters, and measured on the outline
-   for others: worn feet can look round. An accented lowercase letter gets the plain letter's body under its own accent.
+   for others: worn feet can look round. An accented lowercase letter gets the plain letter's body under its own accent,
+   if the two are of one height within 40 units and of one width within 90: the end of a hairline may be lost in one.
    On books printed and scanned by the simulator, the letters' ends lie half as far from the true font's as before (the
    median: Old Standard 2.8 → 1.1 units, Theano Didot 2.7 → 1.0, a condensed face 2.2 → 0.6, italic 2.8 → 1.0). A face
    whose own feet are uneven loses its unevenness: IM Fell, copied from prints of the 17th century, 2.4 → 6.1. Sixteen

@@ -34,7 +34,7 @@ A finished font may not break these. The exceptions below are part of them.
 | 5 | Serifs and bars are straight and level, without bumps. | 2 units | In part: slopes are levelled and bumps up to 8 units pressed to a fifth; larger ones are not |
 | 6 | The main stems of a font's lowercase letters share one thickness. | 6% | To build |
 | 7 | An accented lowercase letter is the plain letter plus an accent: é has the e of the font. | none | In force, unless the accent touches the letter |
-| 8 | Every letter is whole and clean. It has the right number of pieces and holes (o has one hole, i two pieces), and no specks, cracks or bits of its neighbour. | none | In part: neighbours' ink is cut away, but nothing counts pieces and holes |
+| 8 | Every letter is whole and clean. It has the right number of pieces and holes (o has one hole, i two pieces), and no specks, cracks or bits of its neighbour. | none | In force for Latin letters and figures; a large part or hole that does not belong stays, and capitals of Fraktur may have loose strokes |
 
 ### Spacing
 
