@@ -105,15 +105,19 @@ Stage packages are not numbered: `pipeline.STAGES` holds the order, and `tests/t
 that the stage packages are listed in that order. Packages import each other by absolute name
 (`from cassiodorus.shared.model import Book`), so each import shows which group it reaches into.
 
-Nearly all of the folder is there so that a run can resume. `--keep outputs` deletes everything but `out/` and the
-logs once the last stage has run; the book then cannot be resumed.
+Nearly all of the folder is there so that a run can resume. `--keep outputs` deletes what the run made once the last
+stage has run, except `out/`, the logs and the files that the LaTeX and ALTO files name, which stay in their places
+(pictures, fonts, and `gray.png`, which ALTO's positions refer to); the book then cannot be resumed. It is refused
+when the source lies inside the work folder, or when `pages/` or `stages/` were there before the first run.
 
 `cassiodorus batch FOLDER --out DIR` (`batch.py`) runs every PDF, DjVu file and folder of page images under a folder,
 one after another, each as a `cassiodorus run --keep outputs` in a process of its own, stopped after `--timeout`
 seconds (default one day). A book that crashes a tool or never ends costs that book only. Each book's result is one
 line of `DIR/results.jsonl`, written as soon as it ends: its status, wall and CPU seconds, peak memory, pages, flags
 and output sizes, and the end of its output when it did not finish. Books already there are skipped, so the same
-command resumes an interrupted batch. The status is `ok`; `incomplete` (finished, but the ink check found print
+command resumes an interrupted batch; `--retry` also runs those again that did not finish, and a book's last line
+counts. Images beside PDF or DjVu files (a cover) are not taken for a book, which is logged, as is a folder that cannot
+be read. The memory guard watches each book's process, not the batch. The status is `ok`; `incomplete` (finished, but the ink check found print
 missing); `blocked`; `memory` (stopped by the memory guard); `failed`; or `timeout`. It ends with a summary: counts by
 status, seconds per page, sizes, and the failures grouped by their last line of output.
 
@@ -1168,7 +1172,7 @@ not been measured: that needs pages marked by hand, from a public-domain book wi
   draws the others. The commands for this (`\ceat`, `\cerow`, `\celevel`, column types `E` and `U`) are explained at the
   top of the module and are in the preamble only of books with tables. The contents of each table are also written as
   data (`stages/emit/data.py`): `out/tables/p0012-table0.csv` has a row for each row, as printed, without leaders.
-- **Plain text** (`stages/emit/text.py`): `out/text/book.txt`, the words in reading order without their
+- **Plain text** (`stages/emit/plain_text.py`): `out/text/book.txt`, the words in reading order without their
   places: one printed line per line, a blank line between regions, a form feed between pages; page
   furniture and regions kept as images are left out. Printed line breaks stay, since line ends are
   not analyzed yet; a line known to end inside a word would be joined to the next.

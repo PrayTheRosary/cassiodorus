@@ -12,8 +12,8 @@ from .corrections import corrected
 from .data import write_tables
 from .inkcheck import check_ink
 from .latex_page import book_to_latex
+from .plain_text import book_to_text
 from .report import build_report
-from .text import book_to_text
 
 
 @stage(7, "emit", "3")

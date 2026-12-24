@@ -52,6 +52,10 @@ uv run cassiodorus run SOURCE --work WORKDIR [--profile local] [--from N] [--to 
     # then: cd WORKDIR/out/latex && lualatex book.tex   (lualatex, not luatex)
     # exit code 1: a stage could not run; 3: the book is made, but ink of the scan is missing from it (see
     #   "ink" in out/report/report.json)
+    # --keep outputs: delete page images, stage results and caches once the book is done (it cannot be resumed)
+uv run cassiodorus batch FOLDER --out DIR [--workers N] [--timeout SECONDS] [--limit N] [--retry] [--keep all|outputs]
+    # every PDF, DjVu file and folder of page images under FOLDER, each in its own process, with --keep outputs unless
+    #   told otherwise; one line per book in DIR/results.jsonl. The same command resumes; --retry runs failed books again
 uv run cassiodorus bench --name RUN [--split dev] [--strata de-fraktur,en] [--books N] [--pages 12] [--set KEY=VALUE]
     # scores the pipeline on gold pages of downloaded corpus books; results in runs/bench/RUN/
     # --same-as RUN: exactly RUN's books, to compare variants while downloads continue

@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -104,16 +105,46 @@ class Workspace:
     def abs(self, rel: str) -> Path:
         return self.root / rel
 
-    def keep_outputs(self) -> None:
-        """Delete everything a finished book no longer needs: page images, the stages' books, caches and
-        the work folder's own link or copy of the source. out/ stays; the book cannot be resumed."""
-        for name in ("pages", "stages", "cache"):
-            shutil.rmtree(self.root / name, ignore_errors=True)
-        folder = self.root / "source"
-        if folder.is_symlink():
-            folder.unlink()  # the link, not the folder of images it points to
-        for copy in self.root.glob("source.*"):
+    def keep_refusal(self, source: Path) -> str:
+        """Why keep_outputs() could delete files that no run made here; "" when it can't. Asked before the run."""
+        if source.resolve().is_relative_to(self.root.resolve()):
+            return f"the source {source} lies inside the work folder {self.root}"
+        if not (self.root / "run.log").exists():
+            for name in ("pages", "stages"):
+                if (self.root / name).exists():
+                    return f"{self.root / name} was there before the first run"
+        return ""
+
+    def keep_outputs(self, source: Path) -> None:
+        """Delete what the run made here and the finished book does not need: page images, the stages' books,
+        cached reads and its own link or copy of `source`. out/ stays, and so do the files elsewhere that the LaTeX
+        and ALTO files name (pictures, fonts, the page images ALTO's positions refer to), in their places.
+        The book cannot be resumed."""
+        named = self._named_by_outputs()
+        for parent, pattern in (("pages", "[0-9]*"), ("stages", "[0-9][0-9]-*")):
+            for folder in list((self.root / parent).glob(pattern)):
+                if folder.is_dir() and not folder.is_symlink():
+                    _delete_except(folder, named)
+            _remove_if_empty(self.root / parent)
+        link = self.root / "source"
+        if link.is_symlink():
+            link.unlink()  # the link, not the folder of images it points to
+        copy = self.root / f"source{source.suffix.lower()}"
+        if source.is_file() and copy.is_file() and (copy.samefile(source) or sha256_file(copy) == sha256_file(source)):
             copy.unlink()
+
+    def _named_by_outputs(self) -> set[Path]:
+        """The files of the work folder that the LaTeX file (by absolute path) and the ALTO files (by paths from
+        the work folder) name."""
+        root, named = self.root.resolve(), set()
+        tex = self.root / "out/latex/book.tex"
+        for name in re.findall(re.escape(f"{root}/") + r"([^{}\n,\]]+)", tex.read_text() if tex.exists() else ""):
+            path = root / name
+            named.update(path.rglob("*") if path.is_dir() else [path])
+        for alto in (self.root / "out/alto").glob("*.xml"):
+            names = re.findall(r"<(?:\w+:)?fileName>([^<]+)<", alto.read_text(encoding="utf-8"))
+            named.update(root / name for name in names)
+        return named
 
     def read_manifest(self, number: int, name: str) -> StageManifest | None:
         p = self.stage_dir(number, name) / "manifest.json"
@@ -138,3 +169,18 @@ def create_workspace(root: Path, source: Path) -> Workspace:
         except OSError:  # different filesystem
             shutil.copy2(source, dest)
     return ws
+
+
+def _delete_except(folder: Path, kept: set[Path]) -> None:
+    """Delete the folder's files but the `kept` ones (resolved paths), and the folders this leaves empty."""
+    for path in folder.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            _delete_except(path, kept)
+        elif path.parent.resolve() / path.name not in kept:
+            path.unlink()
+    _remove_if_empty(folder)
+
+
+def _remove_if_empty(folder: Path) -> None:
+    if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+        folder.rmdir()

@@ -3,13 +3,14 @@
 Each book runs in a process of its own (`cassiodorus run`), so a book that crashes a tool, runs out
 of memory or never finishes costs that book only; it is stopped after `timeout` seconds. One line per
 book goes to DIR/results.jsonl as soon as it ends, and a book with a line there is not run again, so
-an interrupted batch is resumed by giving the same command. Books run one at a time; `workers` is
-the pages read at once within a book.
+an interrupted batch is resumed by giving the same command; `retry` also runs those again that did not
+finish. A book's last line counts. Books run one at a time; `workers` is the pages read at once within a book.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import signal
@@ -24,31 +25,66 @@ from cassiodorus.shared.core.memguard import MEMORY_EXIT
 from cassiodorus.shared.core.workspace import sha256_bytes
 from cassiodorus.stages.ingest.sources import IMAGE_SUFFIXES
 
-SUFFIXES = (".pdf", ".djvu")
-OUTPUT = "output.log"  # what the book's process printed; run.log beside it is the run's own
-FINISHED = ("ok", "incomplete")
-STATUS = {0: "ok", 3: "incomplete", MEMORY_EXIT: "memory"}  # by exit code; 3: the ink check found print missing
-ERROR_TAIL = 2000  # characters of a failed run's error output kept in its result
-BLOCKED = re.compile(r"^\d+ \S+ +blocked", re.M)  # the line `cassiodorus run` prints for a blocked stage
+log = logging.getLogger(__name__)
+
+BOOK_SUFFIXES = (".pdf", ".djvu")
+RESULTS_FILE = "results.jsonl"
+WORK_FOLDERS = "books"  # the folder in DIR that holds a work folder for each book
+OUTPUT_FILE = "output.log"  # what the book's process printed; run.log beside it is the run's own
+FINISHED_STATUSES = ("ok", "incomplete")
+STATUS_BY_EXIT_CODE = {0: "ok", 3: "incomplete", MEMORY_EXIT: "memory"}  # 3: the ink check found print missing
+MAX_ERROR_CHARS = 2000  # of a failed run's output kept in its result
+BLOCKED_STAGE_LINE = re.compile(r"^\d+ \S+ +blocked", re.M)  # what `cassiodorus run` prints for a blocked stage
 
 
-def find_sources(folder: Path) -> list[Path]:
-    """The books under a folder, in path order: PDF and DjVu files, and folders holding page images
-    directly (such a folder is one book and is not searched further)."""
+def run_batch(folder: Path, out: Path, workers: int, timeout: float, keep: str = "outputs",
+              options: list[str] | None = None, limit: int = 0, retry: bool = False) -> str:
+    """Run every book under `folder` not yet in out/results.jsonl (at most `limit`, 0 = all), with `retry` also
+    those that did not finish; the summary."""
+    out.mkdir(parents=True, exist_ok=True)
+    settled = {r["source"] for r in load_results(out) if r["status"] in FINISHED_STATUSES or not retry}
+    todo = [s for s in find_sources(folder, out) if str(s) not in settled]
+    for source in todo[:limit] if limit else todo:
+        work = out / WORK_FOLDERS / book_id(source, folder)
+        result = run_book(source, work, workers, timeout, keep, options or [])
+        _add_result(out, result)
+        print(f"{result['status']:8} {result['seconds']:7.1f} s  {result.get('pages', '?'):>5} pages  {source.name}",
+              flush=True)
+    return summarize(load_results(out))
+
+
+def find_sources(folder: Path, out: Path | None = None) -> list[Path]:
+    """The books under a folder, in path order: PDF and DjVu files, and folders holding page images directly.
+    Images beside PDF or DjVu files (a cover) are no book. The batch's own work folders in `out` are passed over,
+    a folder that links lead to again is searched once, and what is left out for another reason is logged."""
     found: list[Path] = []
+    searched = {(out / WORK_FOLDERS).resolve()} if out else set()
 
-    def walk(directory: Path) -> None:
-        entries = sorted(directory.iterdir())
-        if any(e.is_file() and e.suffix.lower() in IMAGE_SUFFIXES for e in entries):
-            found.append(directory)
+    def search(directory: Path) -> None:
+        if directory.resolve() in searched:
             return
+        searched.add(directory.resolve())
+        try:
+            if not os.access(directory, os.R_OK | os.X_OK):  # is_file() would call its files no files
+                raise PermissionError(f"no permission: {directory}")
+            entries = sorted(directory.iterdir())
+            folders = {e for e in entries if e.is_dir()}
+            books = {e for e in entries if e.suffix.lower() in BOOK_SUFFIXES and e.is_file()}
+            images = [e for e in entries if e.suffix.lower() in IMAGE_SUFFIXES and e.is_file()]
+        except OSError as error:
+            log.warning("batch: folder left out, it cannot be read: %s", error)
+            return
+        if images and not books:
+            found.append(directory)
+        elif images:
+            log.warning("batch: %d images left out beside PDF or DjVu files in %s", len(images), directory)
         for entry in entries:
-            if entry.is_dir():
-                walk(entry)
-            elif entry.suffix.lower() in SUFFIXES:
+            if entry in folders:
+                search(entry)
+            elif entry in books:
                 found.append(entry)
 
-    walk(folder)
+    search(folder)
     return found
 
 
@@ -58,37 +94,15 @@ def book_id(source: Path, folder: Path) -> str:
     return f"{stem}-{sha256_bytes(str(source.relative_to(folder)).encode())[:8]}"
 
 
-def _size(path: Path) -> int:
-    if path.is_file():
-        return path.stat().st_size
-    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file() and not f.is_symlink()) if path.exists() else 0
-
-
-def _peak_memory(usage) -> int:
-    """Bytes: ru_maxrss is in bytes on macOS and in kilobytes on Linux."""
-    return usage.ru_maxrss if sys.platform == "darwin" else usage.ru_maxrss * 1024
-
-
-def _outputs(work: Path) -> dict:
-    """What a finished book left: pages, flags and regions kept as images (from its report), output sizes."""
-    out: dict = {"tex_bytes": _size(work / "out/latex/book.tex"), "text_bytes": _size(work / "out/text/book.txt"),
-                 "work_bytes": _size(work)}
-    report = work / "out/report/report.json"
-    if report.exists():
-        data = json.loads(report.read_text())
-        out.update(pages=data["pages"], flags=len(data["flags"]), fallback_regions=len(data["fallback_regions"]),
-                   text_area_read=data["text_area_read"])
-    return out
-
-
 def run_book(source: Path, work: Path, workers: int, timeout: float, keep: str, options: list[str]) -> dict:
-    """Run one book in its own process group; its result line (status ok | incomplete | blocked | memory | failed | timeout)."""
+    """Run one book in its own process group; its result line (status ok | incomplete | blocked | memory | failed |
+    timeout)."""
     work.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, "-m", "cassiodorus.cli", "run", str(source), "--work", str(work),
-           "--workers", str(workers), "--keep", keep, *(arg for o in options for arg in ("--set", o))]
+    command = [sys.executable, "-m", "cassiodorus.cli", "run", str(source), "--work", str(work),
+               "--workers", str(workers), "--keep", keep, *(arg for o in options for arg in ("--set", o))]
     start = time.monotonic()
-    with open(work / OUTPUT, "wb") as log:
-        process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    with open(work / OUTPUT_FILE, "wb") as output_file:
+        process = subprocess.Popen(command, stdout=output_file, stderr=subprocess.STDOUT, start_new_session=True)
         timed_out = threading.Event()
 
         def stop() -> None:
@@ -102,40 +116,44 @@ def run_book(source: Path, work: Path, workers: int, timeout: float, keep: str, 
         timer.start()
         try:
             _, status, usage = os.wait4(process.pid, 0)
-        except BaseException:  # Ctrl-C reaches this process only: the book has a session of its own
+        except BaseException:  # Ctrl-C and SIGTERM reach this process only: the book has a session of its own
             stop()
             process.wait()
             raise
         finally:
             timer.cancel()
-    code = os.waitstatus_to_exitcode(status)
-    process.returncode = code
+    exit_code = os.waitstatus_to_exitcode(status)
+    process.returncode = exit_code
     result = {"source": str(source), "bytes": _size(source), "seconds": round(time.monotonic() - start, 1),
               "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 1), "peak_memory": _peak_memory(usage),
-              "exit": code}
-    output = (work / OUTPUT).read_text(errors="replace")
+              "exit": exit_code}
+    output = (work / OUTPUT_FILE).read_text(errors="replace")
     if timed_out.is_set():
         result["status"] = "timeout"
-    elif code in STATUS:
-        result["status"] = STATUS[code]
-    elif BLOCKED.search(output):
+    elif exit_code in STATUS_BY_EXIT_CODE:
+        result["status"] = STATUS_BY_EXIT_CODE[exit_code]
+    elif BLOCKED_STAGE_LINE.search(output):
         result["status"] = "blocked"  # a stage could not run (a tool is missing); its line says why
     else:
         result["status"] = "failed"  # an error (Python ends with 1 too), or killed by a signal (negative)
-    if result["status"] not in FINISHED:
-        result["error"] = output[-ERROR_TAIL:]
-    result.update(_outputs(work))
+    if result["status"] not in FINISHED_STATUSES:
+        result["error"] = output[-MAX_ERROR_CHARS:]
+    result.update(_measure_outputs(work))
     return result
 
 
-def _last_line(error: str) -> str:
-    lines = [ln.strip() for ln in error.splitlines() if ln.strip()]
-    return lines[-1][:160] if lines else ""
-
-
 def load_results(out: Path) -> list[dict]:
-    path = out / "results.jsonl"
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+    """Each book's last result. A line that a crash left half written is passed over, so its book runs again."""
+    path = out / RESULTS_FILE
+    results: dict[str, dict] = {}
+    for line in path.read_text(errors="replace").split("\n") if path.exists() else []:
+        try:
+            result = json.loads(line)
+            results[result["source"]] = result
+        except (ValueError, KeyError, TypeError):
+            if line.strip():
+                log.warning("batch: unreadable line passed over in %s: %.60s", path, line)
+    return list(results.values())
 
 
 def summarize(results: list[dict]) -> str:
@@ -143,34 +161,59 @@ def summarize(results: list[dict]) -> str:
     last line of error output."""
     if not results:
         return "no books"
-    status = Counter(r["status"] for r in results)
-    done = [r for r in results if r["status"] in FINISHED and r.get("pages")]
-    lines = [f"{len(results)} books: " + ", ".join(f"{n} {s}" for s, n in status.most_common())]
-    if done:
-        pages = sum(r["pages"] for r in done)
-        seconds, cpu = sum(r["seconds"] for r in done), sum(r["cpu_seconds"] for r in done)
+    statuses = Counter(r["status"] for r in results)
+    finished = [r for r in results if r["status"] in FINISHED_STATUSES and r.get("pages")]
+    lines = [f"{len(results)} books: " + ", ".join(f"{n} {s}" for s, n in statuses.most_common())]
+    if finished:
+        pages = sum(r["pages"] for r in finished)
+        seconds, cpu_seconds = sum(r["seconds"] for r in finished), sum(r["cpu_seconds"] for r in finished)
         lines.append(f"finished: {pages} pages in {seconds:.0f} s ({seconds / pages:.2f} s/page, "
-                     f"{cpu / pages:.2f} CPU-s/page); source {sum(r['bytes'] for r in done) / 1e6:.0f} MB, "
-                     f"text {sum(r['text_bytes'] for r in done) / 1e6:.2f} MB, "
-                     f"LaTeX {sum(r['tex_bytes'] for r in done) / 1e6:.1f} MB, "
-                     f"kept {sum(r['work_bytes'] for r in done) / 1e6:.0f} MB; "
-                     f"peak memory {max(r['peak_memory'] for r in done) / 1e9:.1f} GB")
-    reasons = Counter((r["status"], _last_line(r.get("error", ""))) for r in results if r["status"] not in FINISHED)
-    for (kind, reason), n in reasons.most_common():
-        lines.append(f"{n:4d} {kind}: {reason}")
+                     f"{cpu_seconds / pages:.2f} CPU-s/page); source {sum(r['bytes'] for r in finished) / 1e6:.0f} MB, "
+                     f"text {sum(r['text_bytes'] for r in finished) / 1e6:.2f} MB, "
+                     f"LaTeX {sum(r['tex_bytes'] for r in finished) / 1e6:.1f} MB, "
+                     f"kept {sum(r['work_bytes'] for r in finished) / 1e6:.0f} MB; "
+                     f"peak memory {max(r['peak_memory'] for r in finished) / 1e9:.1f} GB")
+    reasons = Counter((r["status"], _last_line(r.get("error", ""))) for r in results
+                      if r["status"] not in FINISHED_STATUSES)
+    for (status, reason), n in reasons.most_common():
+        lines.append(f"{n:4d} {status}: {reason}")
+    if reasons:
+        lines.append("--retry runs the books that did not finish again")
     return "\n".join(lines)
 
 
-def run_batch(folder: Path, out: Path, workers: int, timeout: float, keep: str = "outputs",
-              options: list[str] | None = None, limit: int = 0) -> str:
-    """Run every book under `folder` not yet in out/results.jsonl (at most `limit`, 0 = all); the summary."""
-    out.mkdir(parents=True, exist_ok=True)
-    seen = {r["source"] for r in load_results(out)}
-    todo = [s for s in find_sources(folder) if str(s) not in seen]
-    for source in todo[:limit] if limit else todo:
-        result = run_book(source, out / "books" / book_id(source, folder), workers, timeout, keep, options or [])
-        with open(out / "results.jsonl", "a") as f:
-            f.write(json.dumps(result, ensure_ascii=False) + "\n")
-        print(f"{result['status']:8} {result['seconds']:7.1f} s  {result.get('pages', '?'):>5} pages  {source.name}",
-              flush=True)
-    return summarize(load_results(out))
+def _add_result(out: Path, result: dict) -> None:
+    with open(out / RESULTS_FILE, "ab+") as f:
+        if f.seek(0, os.SEEK_END):
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":  # a crash cut the last line short
+                f.write(b"\n")
+        f.write(json.dumps(result, ensure_ascii=False).encode() + b"\n")
+
+
+def _measure_outputs(work: Path) -> dict:
+    """What a finished book left: pages, flags and regions kept as images (from its report), output sizes."""
+    measures: dict = {"tex_bytes": _size(work / "out/latex/book.tex"), "text_bytes": _size(work / "out/text/book.txt"),
+                      "work_bytes": _size(work)}
+    report = work / "out/report/report.json"
+    if report.exists():
+        data = json.loads(report.read_text())
+        measures.update(pages=data["pages"], flags=len(data["flags"]), fallback_regions=len(data["fallback_regions"]),
+                        text_area_read=data["text_area_read"])
+    return measures
+
+
+def _size(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file() and not f.is_symlink()) if path.exists() else 0
+
+
+def _peak_memory(usage) -> int:
+    """Bytes: ru_maxrss is in bytes on macOS and in kilobytes on Linux."""
+    return usage.ru_maxrss if sys.platform == "darwin" else usage.ru_maxrss * 1024
+
+
+def _last_line(error: str) -> str:
+    lines = [line.strip() for line in error.splitlines() if line.strip()]
+    return lines[-1][:160] if lines else ""
