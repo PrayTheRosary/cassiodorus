@@ -1,7 +1,7 @@
 """Benchmark: run the pipeline on gold pages of corpus books and score the text.
 
 For each book of the chosen split, a sample of pages with gold transcriptions is copied out as page
-images, the pipeline runs on them (stages 0-5), and each page's text is scored against gold:
+images, the pipeline runs on them (stages 0-7), and each page's text is scored against gold:
 - body: running text and footnotes, in reading order, without page furniture;
 - furniture: running headers, page numbers, catchwords, signature marks (only where gold records them).
 The adjusted body CER (evaluation.adjust) is the number "perfect" is judged on.
@@ -50,7 +50,7 @@ MIN_MISMATCH_CER = 0.25  # pages scoring worse than this are checked against the
 MIN_PARTIAL_GOLD_LENGTH_RATIO = 2.0
 # share of the OCR words (4+ letters) another gold page must contain to count as the match
 MIN_MISMATCH_WORDS_SHARE = 0.5
-LAST_SCORED_STAGE = 5  # structure: furniture is marked there
+LAST_SCORED_STAGE = 7  # structure: furniture is marked there
 INGEST_MODULES = "stages.ingest.page_sources", "stages.ingest.scan_layers"  # what decides how a page's image comes out
 ARCHIVE_ITEM_URL = "https://archive.org/details/"
 

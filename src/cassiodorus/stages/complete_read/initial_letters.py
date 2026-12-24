@@ -8,16 +8,13 @@ letter that, put before the first words of the lines beside them, makes words th
 initial does has whole words beside it.
 
 The letter is kept as the line's initial (Line.initial), so the line's text reads whole while its words stay as printed.
-The page keeps the prints of each design of known letter (Page.initials), for stage 4 to build a font from.
-Kept per initial is a small picture (PICTURE_HEIGHT_PX x PICTURE_WIDTH_PX bytes), so a missal's thousands of them stay
-small.
+The page keeps the prints of each design of known letter (Page.initials), for stage 6 to build a font from.
 """
 
 from __future__ import annotations
 
 import math
 import re
-import unicodedata
 from array import array
 from collections import Counter
 from collections.abc import Sequence
@@ -28,8 +25,9 @@ import numpy as np
 
 from cassiodorus.shared.model import (TEXT_REGIONS, Book, Box, Glyph, Initial, Line, Word, find_enclosing_box,
                                       prepend_initial)
+from cassiodorus.shared.text.lexicon import fold_word
+from cassiodorus.stages.special_blocks.find_initials import PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX, Cap
 
-PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX = 32, 64  # of an initial's picture, its height scaled to PICTURE_HEIGHT_PX
 EDGE_BLUR_PX = 0.4  # pixels its edges are blurred by, so that a ragged edge is a small difference
 MAX_SHIFT_PX = 2, 2  # prints are compared at up to this many pixels to the side, and up or down
 MIN_DESIGN_CORRELATION = 0.76  # prints are of one design when their pictures correlate by this much on average...
@@ -63,19 +61,6 @@ MAX_SHARED_WIDTH_CAPITAL_SHARE = 0.5  # ...or its width with the next letter's: 
 MIN_CAPITAL_IN_CAP_SHARE = 0.5  # ...or the share of its box that lies in the drop cap's
 MIN_LETTERS_FOR_WIDTH = 5  # a letter's usual width is known from this many prints at least
 HINT_WEIGHT = 2  # each read of a cap that names a letter adds this many times its book count
-
-
-@dataclass(frozen=True)
-class Cap:
-    """A drop cap found on a page, and the line it stands beside."""
-
-    page: int
-    box: Box
-    line_id: str | None  # the line of its first row; None when no line was read there
-    hints: tuple[str, ...]  # Tesseract's reads of it as one capital letter: on the page, and alone
-    height: float  # in lines of text
-    picture: np.ndarray
-    line_id_above: str | None = None  # the line a little higher, a heading's or its first after all
 
 
 @dataclass
@@ -137,24 +122,9 @@ def assign_cap_letters(book: Book, caps: list[Cap], lexicons: list[frozenset[str
     return replace(book, pages=pages), lettered_count
 
 
-def make_cap_picture(ink: np.ndarray) -> np.ndarray:
-    """An initial's ink (true where there is some) as a small picture, 0 to 255, at the left of its canvas."""
-    width = min(max(round(ink.shape[1] * PICTURE_HEIGHT_PX / ink.shape[0]), 1), PICTURE_WIDTH_PX)
-    picture = np.zeros((PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX), np.uint8)
-    picture[:, :width] = cv2.resize(ink.astype(np.uint8) * 255, (width, PICTURE_HEIGHT_PX),
-                                    interpolation=cv2.INTER_AREA)
-    return picture
-
-
 def find_designs(pictures: Sequence[np.ndarray], heights: Sequence[float]) -> list[Design]:
     """The designs among a book's initials, the most used first: from their pictures, and heights in lines of text."""
     return sorted(_join_designs(_group_by_design(pictures, heights)), key=lambda d: -len(d.members))
-
-
-def fold_word(word: str) -> str:
-    """A word for counting: lower case, without accents (é, ë), long s as s."""
-    decomposed = unicodedata.normalize("NFD", word.replace("ſ", "s").lower())
-    return "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
 
 
 def choose_cap_letter(word: str, hints: tuple[str, ...], counts: Counter, lexicons: list[frozenset[str]]) -> str:

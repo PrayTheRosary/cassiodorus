@@ -1,10 +1,10 @@
-"""Pages kept whole as images because most of their print could not be read (stages/first_read/unread_pages.py)."""
+"""Pages kept whole as images because most of their print could not be read (stages/complete_read/unread_pages.py)."""
 
 import unittest
 
 from cassiodorus.shared.model import (Book, Box, Glyph, Initial, Line, Page, PageImages, Region, RegionType, Rule,
                                       Word)
-from cassiodorus.stages.first_read.unread_pages import (LOW_CONFIDENCE_REASON, keep_unread_pages_whole,
+from cassiodorus.stages.complete_read.unread_pages import (LOW_CONFIDENCE_REASON, keep_unread_pages_whole,
                                                         measure_unread_share)
 
 

@@ -1,4 +1,4 @@
-"""Where each letter of a font stands on its page: its origin and its baseline, for stage 7 to set it there.
+"""Where each letter of a font stands on its page: its origin and its baseline, for stage 9 to set it there.
 
 A print's place is measured by aligning it to its letter's average shape. Metal type stands unevenly, by about 0.02
 x-heights up and down and along the line, and that is what most of the measured differences are: taken from the left

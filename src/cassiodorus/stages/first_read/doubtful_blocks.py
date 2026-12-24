@@ -10,9 +10,14 @@ import re
 from collections.abc import Container
 from dataclasses import replace
 
+from cassiodorus.shared.core.stage_sidecar import Sidecar
+from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Region
-from .find_initials import fold_word
+from cassiodorus.shared.model.book_json import build_regions_from_json, encode_book_json
+from cassiodorus.shared.text.lexicon import fold_word
 
+DOUBTFUL_BLOCKS = Sidecar(3, "first_read", "doubtful_blocks.json")  # what was read of the blocks kept as images
+LOW_CONFIDENCE_REASON = "no backend read it with enough confidence"  # why a block that was not read is an image
 # confidence under which a block is a picture whatever was read (dev: a third of the letters wrong or more)
 MIN_DOUBTFUL_CONFIDENCE = 0.45
 # share of a block's letters in known words at which it is text (dev: 20 blocks, one of them bad; 9% of the letters
@@ -44,8 +49,17 @@ def settle_doubtful_blocks(book: Book, doubtful: dict[str, Region],
     return replace(book, pages=pages), text_ids
 
 
+def write_doubtful_blocks(workspace: Workspace, doubtful: dict[str, Region]) -> None:
+    DOUBTFUL_BLOCKS.write(workspace, encode_book_json(list(doubtful.values())))
+
+
+def read_doubtful_blocks(workspace: Workspace) -> dict[str, Region]:
+    """What the first reader read, too unsure, of the blocks that the book keeps as images, by region id."""
+    return {region.id: region for region in build_regions_from_json(DOUBTFUL_BLOCKS.read(workspace))}
+
+
 def is_text(region: Region, known_words: Container[str]) -> bool:
-    """Whether most of the block's letters stand in known words (folded, see initials.fold)."""
+    """Whether most of the block's letters stand in known words (folded, see fold_word)."""
     line_texts = [" ".join(w.text for w in line.words) for line in region.lines]
     letter_counts = [sum(c.isalnum() for c in line) for line in line_texts]
     known_letter_counts = [sum(len(m) for m in WORD_PATTERN.findall(line) if fold_word(m) in known_words)

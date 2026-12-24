@@ -362,7 +362,7 @@ class PaperTest(unittest.TestCase):
             self.assertLess(float(np.abs(got - want)[60:-60, 60:-60].max()), 14)
 
     def test_a_white_page_is_not_changed_again(self):
-        """Stage 6 whitens a gray scan's page that stage 1 made white: its pictures must not grow lighter."""
+        """Stage 8 whitens a gray scan's page that stage 1 made white: its pictures must not grow lighter."""
         page = _page()
         page[500:1400, 300:1100] = np.tile(np.linspace(60, 140, 800, dtype=np.uint8), (900, 1))
         once = flatten(self._shade(page, 0.8))

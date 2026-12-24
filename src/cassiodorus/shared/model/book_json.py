@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
-from .document import MODEL_VERSION, Book
+from .document import MODEL_VERSION, Book, Region
 
 
 def load_book(path: Path) -> Book:
@@ -25,6 +25,10 @@ def build_book_from_dict(data: dict) -> Book:
     return _make_builder(Book)(data)
 
 
+def build_regions_from_json(text: str) -> list[Region]:
+    return _make_builder(list[Region])(json.loads(text))
+
+
 def convert_book_to_dict(book: Book) -> dict:
     return asdict(book)
 
@@ -36,8 +40,8 @@ def dump_book(book: Book, path: Path) -> None:
     temporary_path.replace(path)  # atomic: an interrupted stage never leaves a half-written book
 
 
-def encode_book_json(book: Book) -> str:
-    """The book as compact JSON: whitespace made a stage's book.json more than twice the size."""
+def encode_book_json(book: Book | list[Region]) -> str:
+    """The book, or regions of it, as compact JSON: whitespace made a stage's book.json more than twice the size."""
     return json.dumps(book, ensure_ascii=False, separators=(",", ":"), default=_to_shallow_dict)
 
 

@@ -1,4 +1,4 @@
-"""Stage 6, assets: crops of figures and of regions that fell back to an image, and the inks the text is in."""
+"""Stage 8, assets: crops of figures and of regions that fell back to an image, and the inks the text is in."""
 
 from __future__ import annotations
 
@@ -9,14 +9,14 @@ from cassiodorus.shared.core.page_workers import map_pages
 from cassiodorus.shared.core.stage_runner import RunEnvironment, stage
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Page, Provenance, Region, RegionType
-from cassiodorus.stages.first_read.table_reading import PICTURE_ID_PART
-from cassiodorus.stages.first_read.unread_pages import UNREAD_PAGE_REASON
+from cassiodorus.stages.special_blocks.table_reading import PICTURE_ID_PART
+from cassiodorus.stages.complete_read.unread_pages import UNREAD_PAGE_REASON
 from .crop_assets import AssetCropper
 from .ink_colors import find_inks
 from .leaf_back import LeafBack, find_leaf_back
 
 
-@stage(6, "assets", "3")
+@stage(8, "assets", "3")
 def crop_images(book: Book, environment: RunEnvironment) -> Book:
     leaf_backs = _find_leaf_backs(book, environment)
     cropper, dest_dir = AssetCropper(leaf_backs), environment.workspace.make_output_folder("images")
@@ -28,8 +28,8 @@ def crop_images(book: Book, environment: RunEnvironment) -> Book:
 
 
 def _find_leaf_backs(book: Book, environment: RunEnvironment) -> dict[int, LeafBack]:
-    """For the pages with pictures, the page that shows through them, by page index. The other layers of stage 3 hold
-    ink alone."""
+    """For the pages with pictures, the page that shows through them, by page index. The other layers of stages 4 and 5
+    hold ink alone."""
     neighbors = {page.index: book.pages[max(page_idx - 1, 0):page_idx] + book.pages[page_idx + 1:page_idx + 2]
                  for page_idx, page in enumerate(book.pages)}
     pages = [page for page in book.pages

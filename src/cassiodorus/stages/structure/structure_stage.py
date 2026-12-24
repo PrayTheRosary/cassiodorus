@@ -1,4 +1,4 @@
-"""Stage 5, structure: page furniture (running headers, page numbers) and, later, the book's structure."""
+"""Stage 7, structure: page furniture (running headers, page numbers) and, later, the book's structure."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from .page_furniture import arrange_regions
 from .repeated_lines import settle_repeated_fonts
 
 
-@stage(5, "structure", "3", reads=("structure",))
+@stage(7, "structure", "3", reads=("structure",))
 def mark_structure(book: Book, environment: RunEnvironment) -> Book:
     if environment.tools.settings.get("structure.enabled", "1") != "1":
         return add_flags(book, Flag(-1, "structure skipped (structure.enabled=0)"))

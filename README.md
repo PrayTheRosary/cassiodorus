@@ -4,17 +4,17 @@ Cassiodorus is a program intended to vertically integrate and automate all steps
 a raw scanned book into an OCRed and typeset document that can be stored and consumed more efficiently while 
 not losing any of the visual integrity of a well-designed typeset.
 
-Status: first working pipeline. All eight stages run with real tools (Poppler, DjVuLibre, OpenCV, Tesseract, fête,
+Status: first working pipeline. All ten stages run with real tools (Poppler, DjVuLibre, OpenCV, Tesseract, fête,
 potrace, fontTools), and the text is scored against gold transcriptions with `cassiodorus bench`. On the dev books the
 adjusted character error rate is 0.65%, on 18 newer and harder books kept to confirm changes 4.6% (December 2026).
-Stage 4 corrects misread letters by glyph shape by default (`--set glyphs=0` turns
+Stage 6 corrects misread letters by glyph shape by default (`--set glyphs=0` turns
 it off), rebuilds the book's typefaces and holds doubtful words, set in those fonts, against the scan
-(`--set font_loop.fonts=0` turns both off, for quicker runs with the text in FreeSerif). Stage 3 takes printed
+(`--set font_loop.fonts=0` turns both off, for quicker runs with the text in FreeSerif). Stage 4 takes printed
 decoration (frames, ornaments, drop caps) out of the text into an image layer and puts each drop cap's
 letter back into its word (`--set decoration=0` turns it off); drop caps that a book uses again and again
 become text in fonts of their own (`--set font_loop.initials=0` leaves them as images). Tables are read entry by entry
-and set as LaTeX tables of their printed size (`--set first_read.tables=0` turns it off). Print that no word and no
-image holds is read again or kept as an image (`--set first_read.leftovers=0` turns it off), and the last stage checks
+and set as LaTeX tables of their printed size (`--set special_blocks.tables=0` turns it off). Print that no word and no
+image holds is read again or kept as an image (`--set complete_read.leftovers=0` turns it off), and the last stage checks
 that all of the scan's ink is in the finished book. What is still missing is in
 [docs/status.md](docs/status.md).
 
@@ -37,7 +37,7 @@ recognition model for the whole book (e.g.
 `models/tessdata_mixed` (`toolkit.FINE_TUNED_MODELS_BY_SETTING`).
 
 Then [fête](https://zenodo.org/records/24602222), a transformer that sees the whole page, reads every line again, and its
-text is taken where it reads the same line (`--set second_reader=none` turns it off; [docs/stages/first_read.md](docs/stages/first_read.md)).
+text is taken where it reads the same line (`--set second_reader=none` turns it off; [docs/stages/complete_read.md](docs/stages/complete_read.md)).
 
 Instead of it (`--set second_reader=kraken`) Kraken re-reads every Latin-script line Tesseract found,
 and where the two readings differ, the one with more dictionary words is kept (`shared/text/lexicon.py`: word
@@ -84,7 +84,7 @@ uv run cassiodorus train-tess --lines corpus/lines/NAME --base models/tessdata_b
     # fine-tunes a Tesseract float model on those lines; writes models/tessdata_mixed/NEW.traineddata
 uv run cassiodorus confusions RUN    # which letters are read for others, from a bench run of train books:
     # rewrites the word check's table, stages/font_loop/letter_confusions.py
-uv run cassiodorus stages            # the eight stages
+uv run cassiodorus stages            # the ten stages
 uv run cassiodorus profiles          # the run profiles (local)
 PYTHONPATH=src:tests .venv/bin/python -m unittest discover -s tests
 ```
@@ -204,7 +204,7 @@ the dev split and score the test split only at checkpoints.
 
 | Path | What |
 | --- | --- |
-| `src/cassiodorus/pipeline.py` | The pipeline: the eight stage functions called in order |
+| `src/cassiodorus/pipeline.py` | The pipeline: the ten stage functions called in order |
 | `src/cassiodorus/shared/model/` | Document model (geometry + meaning) and its JSON round trip |
 | `src/cassiodorus/shared/core/` | Shared plumbing: the `@stage` decorator (cache, `--from`/`--to`, network guard, logs), per-stage code fingerprints, tool and model identities, settings, the work folder, page-parallel work, GPU choice, profiles |
 | `src/cassiodorus/shared/text/` | Scripts (support level, direction, LaTeX language), language identification from function words, word lists |
@@ -212,11 +212,13 @@ the dev split and score the test split only at checkpoints.
 | `src/cassiodorus/stages/ingest/` | Stage 0: page images at the scan's own resolution from a PDF (pikepdf, Poppler), DjVu (DjVuLibre) or image folder |
 | `src/cassiodorus/stages/preprocess/` | Stage 1: scaling, deskewing, evening out the lighting, black-and-white copy (OpenCV) |
 | `src/cassiodorus/stages/layout/` | Stage 2: the book probe's decisions, then regions and reading order |
-| `src/cassiodorus/stages/first_read/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script), the second reading, blocks read with doubt, printed decoration and rules, staves of music, tables, print that nothing holds |
-| `src/cassiodorus/stages/font_loop/` | Stage 4: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts), the glyph clusterer and corrector (`glyph_clusters.py`), the font builder (`font_builder.py` over `average_shapes.py`, `letter_outlines.py`, `font_file.py`), the word check (`word_check.py`), the move of every line to its ink (`line_placing.py`) and signs told by their shape (`accent_marks.py`, `versicles.py`) |
-| `src/cassiodorus/stages/structure/` | Stage 5 rules: reading order (torn lines, columns that go on past a figure, side notes) and page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
-| `src/cassiodorus/stages/assets/` | Stage 6: crops of figures and of regions kept as images |
-| `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX: text as justified boxes of plain text (`latex_blocks.py`), its tables, and the fonts fitted to it (`latex_fonts.py`), the tables as CSV, the check that no ink is missing, quality report |
+| `src/cassiodorus/stages/first_read/` | Stage 3: the router, script boundaries (first estimate from text, look-alike letters, re-reading words in a new script), blocks read with doubt, specks read as letters |
+| `src/cassiodorus/stages/special_blocks/` | Stage 4: printed decoration and rules, drop caps, pictures, staves of music, tables |
+| `src/cassiodorus/stages/complete_read/` | Stage 5: the second reading, words read twice, unreadable pages, print that nothing holds, daggers, the drop caps' letters |
+| `src/cassiodorus/stages/font_loop/` | Stage 6: font-loop control flow (each pass re-decides word styles and scripts, refines glyph clusters, rebuilds fonts), the glyph clusterer and corrector (`glyph_clusters.py`), the font builder (`font_builder.py` over `average_shapes.py`, `letter_outlines.py`, `font_file.py`), the word check (`word_check.py`), the move of every line to its ink (`line_placing.py`) and signs told by their shape (`accent_marks.py`, `versicles.py`) |
+| `src/cassiodorus/stages/structure/` | Stage 7 rules: reading order (torn lines, columns that go on past a figure, side notes) and page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
+| `src/cassiodorus/stages/assets/` | Stage 8: crops of figures and of regions kept as images |
+| `src/cassiodorus/stages/emit/` | Stage 9: ALTO 4, page-for-page LuaLaTeX: text as justified boxes of plain text (`latex_blocks.py`), its tables, and the fonts fitted to it (`latex_fonts.py`), the tables as CSV, the check that no ink is missing, quality report |
 | `src/cassiodorus/toolkit.py` | The engines a run reads with and its settings (`Toolkit`), `build_default_toolkit` (the approved ones) and `open_resources` |
 | `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the typeset pages' ink against the scan, rebuilt fonts against reference fonts and on simulated bad scans of known fonts (`font_simulation.py`), the benchmark runner |
 | `src/cassiodorus/offline/page_review/` | The review of finished pages: which look wrong, a vision model's comparison with the scan, faults written up as issues |

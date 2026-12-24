@@ -1,4 +1,4 @@
-"""What stage 6 keeps of a page of writing: its ink, on white paper."""
+"""What stage 8 keeps of a page of writing: its ink, on white paper."""
 
 import tempfile
 import unittest
@@ -11,7 +11,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Page, PageImages, Region, RegionType, Box
 from cassiodorus.stages.assets.assets_stage import _crop_region
 from cassiodorus.stages.assets.crop_assets import AssetCropper, _clear_paper
-from cassiodorus.stages.first_read.unread_pages import UNREAD_PAGE_REASON
+from cassiodorus.stages.complete_read.unread_pages import UNREAD_PAGE_REASON
 
 BLACK, RED, FAINT_RED = (30, 30, 30), (90, 80, 200), (228, 226, 246)  # inks (blue, green, red)
 STAIN, SHOW_THROUGH = (170, 200, 230), (225, 225, 222)

@@ -1,4 +1,4 @@
-"""The pipeline: the eight stages called in order, each on the previous one's result.
+"""The pipeline: the ten stages called in order, each on the previous one's result.
 
 A stage is skipped when its cached output was made from the same input (the previous stage's output)
 under the same key: profile, stage version, the code the stage can run, its tools and the settings it
@@ -20,14 +20,16 @@ from cassiodorus.stages.ingest.ingest_stage import extract_pages
 from cassiodorus.stages.layout.layout_stage import find_regions
 from cassiodorus.stages.preprocess.preprocess_stage import clean_pages
 from cassiodorus.stages.first_read.first_read_stage import read_text
+from cassiodorus.stages.special_blocks.special_blocks_stage import set_special_blocks_apart
+from cassiodorus.stages.complete_read.complete_read_stage import complete_text
 from cassiodorus.stages.structure.structure_stage import mark_structure
 from cassiodorus.toolkit import Toolkit
 from cassiodorus.stages.font_loop.font_loop_stage import rebuild_fonts
 
 log = logging.getLogger(__name__)
 
-STAGES = (extract_pages, clean_pages, find_regions, read_text, rebuild_fonts, mark_structure, crop_images,
-          write_outputs)
+STAGES = (extract_pages, clean_pages, find_regions, read_text, set_special_blocks_apart, complete_text, rebuild_fonts,
+          mark_structure, crop_images, write_outputs)
 
 
 def run_pipeline(source: Path, work_dir: Path, profile: Profile, tools: Toolkit,
@@ -42,6 +44,8 @@ def run_pipeline(source: Path, work_dir: Path, profile: Profile, tools: Toolkit,
     book = clean_pages(book, environment)
     book = find_regions(book, environment)
     book = read_text(book, environment)
+    book = set_special_blocks_apart(book, environment)
+    book = complete_text(book, environment)
     book = rebuild_fonts(book, environment)
     book = mark_structure(book, environment)
     book = crop_images(book, environment)

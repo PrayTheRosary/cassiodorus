@@ -13,11 +13,11 @@ is the exception, "e" read for "c" or "c" for "e" where a scan lost the hairline
 (stages/ingest/reused_letters.py): the ink cannot tell and the reader is sure, so there the words decide
 (LikelierReadings.is_lost_hairline).
 
-Where the two readers of stage 3 disagree, the second one's word stands (Word.first keeps the other): it is right seven
-times in eight. But it drops accents ("venc" for "venç"), takes a digit for a letter, and now and then makes a word that
-is none ("eloaks" for "cloaks"). So the first reader's word is held against the scan too, and takes its place when it
-tells one of these apart (is_first_reading_printed). On 28 training books that mended 48 of 1,090 such words and broke
-6.
+Where the two readers (stages 3 and 5) disagree, the second one's word stands (Word.first keeps the other): it is
+right seven times in eight. But it drops accents ("venc" for "venç"), takes a digit for a letter, and now and then
+makes a word that is none ("eloaks" for "cloaks"). So the first reader's word is held against the scan too, and takes
+its place when it tells one of these apart (is_first_reading_printed). On 28 training books that mended 48 of 1,090
+such words and broke 6.
 
 Drawing is done by Pillow (FreeType), a page at a time; pages are shared among processes in large books.
 """

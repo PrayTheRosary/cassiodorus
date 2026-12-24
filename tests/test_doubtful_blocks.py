@@ -1,10 +1,15 @@
 """Blocks read with little confidence (stages/first_read/doubtful_blocks.py)."""
 
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 
-from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.first_read.doubtful_blocks import is_text, settle_doubtful_blocks
+from cassiodorus.shared.core.workspace import Workspace
+from cassiodorus.shared.model import Book, Box, Flag, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.stages.first_read.doubtful_blocks import (is_text, read_doubtful_blocks, settle_doubtful_blocks,
+                                                           write_doubtful_blocks)
+from cassiodorus.stages.first_read.first_read_stage import _settle_doubtful_blocks
 
 BOX = Box(0, 0, 100, 20)
 
@@ -41,6 +46,17 @@ class DoubtfulTest(unittest.TestCase):
         got, kept = settle_doubtful_blocks(book, doubtful, [])
         self.assertEqual(kept, {"a"})
         self.assertEqual([bool(r.fallback_reason) for r in got.pages[0].regions], [False, False, True])
+        _, left, flags = _settle_doubtful_blocks(book, doubtful, [Flag(0, "image fallback", name) for name in "ab"])
+        self.assertEqual(list(left), ["b"])  # what the later stages are told of
+        self.assertEqual(["kept as text" in f.reason for f in flags], [True, False])
+
+    def test_what_was_read_comes_back_from_its_file(self):
+        doubtful = {name: _region("Dvmjnjca pqſt", 0.5, name) for name in ("p0001-r2", "p0003-r0")}
+        with tempfile.TemporaryDirectory() as folder:
+            write_doubtful_blocks(Workspace(Path(folder)), doubtful)
+            self.assertEqual(read_doubtful_blocks(Workspace(Path(folder))), doubtful)
+            write_doubtful_blocks(Workspace(Path(folder)), {})
+            self.assertEqual(read_doubtful_blocks(Workspace(Path(folder))), {})
 
 
 if __name__ == "__main__":

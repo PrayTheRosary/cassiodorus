@@ -37,7 +37,7 @@ log = logging.getLogger(__name__)
 
 
 UNITS_PER_EM = 1000
-XHEIGHT_EM = 0.46  # x-height per em of every font built here; stage 7 sizes text by this same ratio
+XHEIGHT_EM = 0.46  # x-height per em of every font built here; stage 9 sizes text by this same ratio
 XHEIGHT_LETTERS = frozenset("acemnorsuvwxz")
 # letters with an ascender, and with a descender
 ASCENDER_LETTERS, DESCENDER_LETTERS = frozenset("bdfhkl"), frozenset("gpqy")

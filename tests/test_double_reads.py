@@ -1,4 +1,4 @@
-"""Words read twice at one place are in the book once (stages/first_read/double_reads.py)."""
+"""Words read twice at one place are in the book once (stages/complete_read/double_reads.py)."""
 
 import tempfile
 import unittest
@@ -8,9 +8,9 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word, find_enclosing_box
-from cassiodorus.stages.first_read.double_reads import drop_double_reads
-from cassiodorus.stages.first_read.find_initials import Cap
-from cassiodorus.stages.first_read.first_read_stage import _move_to_heirs
+from cassiodorus.stages.complete_read.double_reads import drop_double_reads
+from cassiodorus.stages.special_blocks.find_initials import Cap
+from cassiodorus.stages.complete_read.complete_read_stage import _move_to_heirs
 
 
 def _line(line_id: str, y: int, *words: tuple[str, int]) -> Line:

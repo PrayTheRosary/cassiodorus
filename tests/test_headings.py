@@ -86,7 +86,7 @@ class HeadingTest(unittest.TestCase):
                                                                  {})[2])
 
     def test_letters_set_apart_are_not_widened(self):
-        """Stage 4 leaves each letter's box as wide as its room, so both kinds of line have wide boxes."""
+        """Stage 6 leaves each letter's box as wide as its room, so both kinds of line have wide boxes."""
         class CastFont(_Font):
             def advance(self, text: str) -> float:
                 return sum({"I": 0.4, "M": 1.0}.get(c, 0.7) for c in text)

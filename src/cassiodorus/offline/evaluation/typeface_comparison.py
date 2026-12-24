@@ -378,7 +378,7 @@ def _find_corners(mask: np.ndarray) -> np.ndarray:
 
 def _sample_prints(work: Path, book: Book, style: str, ours: Face) -> dict[str, list[np.ndarray]]:
     """Up to MAX_PRINTS_PER_LETTER prints of each letter, spread evenly over the book, as masks like a font's: at the
-    size stage 7 sets our font, whose own letters may be a little taller or shorter than the x-height it aims at."""
+    size stage 9 sets our font, whose own letters may be a little taller or shorter than the x-height it aims at."""
     scale = ours.xheight / (XHEIGHT_EM * ours.upm)
     placed_prints = _collect_placed_prints(book, style)
     by_page = defaultdict(list)
@@ -496,7 +496,7 @@ def _compute_canvas_size() -> tuple[int, int]:
 
 
 def _load_font_loop_book(work: Path) -> Book:
-    return load_book(work / "stages/04-font_loop/book.json")
+    return load_book(work / "stages/06-font_loop/book.json")
 
 
 def _shift_mask(mask: np.ndarray, dx: int, dy: int) -> np.ndarray:

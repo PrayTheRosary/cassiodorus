@@ -1,18 +1,19 @@
 """Running a stage: the result cache, the --from/--to range, the network guard, timing and logs.
 
 A stage is a function `(book, env) -> book` decorated with `@stage(number, name, version, ...)`.
-pipeline.py calls the stages in order, each on the previous one's result. What passes between them is a
-BookReference: a stage's output file, with the book itself when it was just made. A stage whose cached output
-was made from the same input under the same key is not run and its output is not loaded: the next stage
-gets the file, and loads it only if it has to run. A stage's key: the profile, the stage's version, the
-code it can run (core/code_fingerprint.py), the tools in the slots it uses with their setup and models
-(core/tool_identity.py), and the settings sections it reads.
+pipeline.py calls the stages in order, each on the previous one's result. What passes between them is a BookReference:
+a stage's output file, with the book itself when it was just made. A stage whose cached output was made from the same
+input (the book, and the sidecars it reads) under the same key is not run and its output is not loaded: the next stage
+gets the file, and loads it only if it has to run. A stage's key: the profile, the stage's version, the code it can
+run (core/code_fingerprint.py), the tools in the slots it uses with their setup and models (core/tool_identity.py),
+and the settings sections it reads.
 """
 
 from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
 import logging
 import time
 from collections.abc import Callable
@@ -26,6 +27,7 @@ from .code_fingerprint import hash_stage_code
 from .tool_identity import describe
 from .memory_guard import read_peak_memory_bytes, reset_peak_memory
 from .network_guard import block_network
+from .stage_sidecar import Sidecar
 from .workspace import StageManifest, Workspace, hash_file, hash_source
 
 if TYPE_CHECKING:
@@ -106,10 +108,12 @@ class BookReference:
         return self.book
 
 
-def stage(number: int, name: str, version: str, slots: tuple[str, ...] = (), reads: tuple[str, ...] = ()):
+def stage(number: int, name: str, version: str, slots: tuple[str, ...] = (), reads: tuple[str, ...] = (),
+          sidecars: tuple[Sidecar, ...] = ()):
     """Make `fn(book, env) -> book` a pipeline stage taking and returning a BookReference. slots: the toolkit
-    slots it uses; reads: the settings sections it reads. Bump `version` when the stage's behaviour
-    changes in a way its key does not see (a new version of an outside program, say)."""
+    slots it uses; reads: the settings sections it reads; sidecars: the files of earlier stages it reads. Bump
+    `version` when the stage's behaviour changes in a way its key does not see (a new version of an outside
+    program, say)."""
 
     def wrap(stage_function: Callable[[Book, RunEnvironment], Book]) -> Callable[[BookReference,
                                                                                   RunEnvironment], BookReference]:
@@ -141,7 +145,12 @@ def stage(number: int, name: str, version: str, slots: tuple[str, ...] = (), rea
 
             if previous.missing:
                 return block(f"stage {number} needs stage {number - 1}'s output; run from an earlier stage")
-            input_hash = previous.compute_hash()
+            missing_sidecar = next((s for s in sidecars if not s.find_path(workspace).exists()), None)
+            if missing_sidecar is not None:
+                return block(f"stage {number} needs {missing_sidecar.file_name} of stage "
+                             f"{missing_sidecar.stage_number} {missing_sidecar.stage_name}; run from that stage "
+                             "(--force if it counts as unchanged)")
+            input_hash = _hash_input(previous, [s.find_path(workspace) for s in sidecars])
             stage_key = build_key(environment)
             wanted_manifest = StageManifest(name, version, input_hash, stage_key, "")
             cached_manifest = workspace.read_manifest(number, name)
@@ -180,3 +189,11 @@ def add_flags(book: Book, *flags: Flag) -> Book:
     for flag in flags:
         log.debug("flag p%s %s: %s", flag.page, flag.region_id, flag.reason)
     return replace(book, flags=[*book.flags, *flags])
+
+
+def _hash_input(previous: BookReference, sidecar_paths: list[Path]) -> str:
+    """The hash of what a stage is given: the book, and the sidecars it reads."""
+    if not sidecar_paths:
+        return previous.compute_hash()
+    hashes = [previous.compute_hash(), *(hash_file(path) for path in sidecar_paths)]
+    return hashlib.sha256("\n".join(hashes).encode()).hexdigest()

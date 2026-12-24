@@ -1,4 +1,4 @@
-"""Stage 4 parts that work on glyph images: cutting, clustering by shape, and correcting misreads.
+"""Stage 6 parts that work on glyph images: cutting, clustering by shape, and correcting misreads.
 
 Findings behind the choices (docs/research.md, "Telling misread letters by shape"):
 - Tesseract's glyph boxes drift at ligatures and some letter pairs, and worn print both touches and
@@ -255,7 +255,7 @@ class ClusterFitComparer:
 
 def build_font_loop_parts(has_corrector: bool = True, has_fonts: bool = False, workers: int = 1,
                           has_word_check: bool = True, has_initials: bool = False) -> FontLoopParts:
-    """Stage 4 parts for one book run: shape clusters; the neighbour corrector when `has_corrector`; when
+    """Stage 6 parts for one book run: shape clusters; the neighbour corrector when `has_corrector`; when
     `has_fonts`, roman, italic and bold styles told from the words' pixels (font_loop/text_styles.py) and fonts
     traced from the clusters (font_loop/font_builder.py), and, when `has_word_check`, doubtful words held against the
     scan in them (font_loop/word_check.py) and the letters moved to their ink (font_loop/line_placing.py); else one

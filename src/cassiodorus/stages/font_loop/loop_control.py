@@ -1,11 +1,11 @@
-"""Stage 4's font loop: rebuild the book's fonts, use them to correct the text and its boundaries, repeat.
+"""Stage 6's font loop: rebuild the book's fonts, use them to correct the text and its boundaries, repeat.
 
 Each pass:
 1. re-decide every word's text style (face, size, italic, bold, small caps) and script, letting a
-   style change inside a word; the first pass starts from stage 3's labels, later passes use the
+   style change inside a word; the first pass starts from stage 5's labels, later passes use the
    fonts the previous pass built;
 2. read again the words whose script changed, with a recognizer for the new script;
-3. refine the glyph clusters, one per distinct printed shape: the first pass seeds them from stage 3's
+3. refine the glyph clusters, one per distinct printed shape: the first pass seeds them from stage 5's
    labels and styles; later passes take the previous pass's fonts as prototypes and its line matches
    as a map of where the fit is poor, and reassign glyphs to their best prototype, split clusters
    holding two shapes, merge clusters whose prototypes converged, re-cut glyphs that are touching or
@@ -67,7 +67,7 @@ class BoundaryLabeler(Protocol):
         """Decide each word's style and script; set Word.style_id, Word.script, and Glyph.style_id for
         changes inside a word.
 
-        First pass (no fonts yet): start from stage 3's labels and the words' pixels. Later passes: render
+        First pass (no fonts yet): start from stage 5's labels and the words' pixels. Later passes: render
         each word in each candidate style's font and keep the best match. Guard against self-reinforcement
         by scoring a word against fonts built without its own glyphs, and against flip-flopping by switching
         only when another label wins by policy.margin.

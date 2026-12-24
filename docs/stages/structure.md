@@ -1,4 +1,4 @@
-# Stage 5: Structure
+# Stage 7: Structure
 
 `stages/structure/page_furniture.py` marks page furniture so it is kept out of the running text. Lines are first grouped
 into rows. A short row set off above the text near where the book's pages usually begin is marked as

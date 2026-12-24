@@ -109,7 +109,7 @@ def _build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--from", dest="first", type=int, default=0, metavar="N",
                        help="run only stages N and later, on copies of the --same-as run's work folders")
     bench.add_argument("--typeset", action="store_true",
-                       help="also typeset the pages (stages 6-7, LuaLaTeX) and hold their words against the "
+                       help="also typeset the pages (stages 8-9, LuaLaTeX) and hold their words against the "
                             "scan, which measures the rebuilt fonts and the setting")
     bench.add_argument("--corpus", default="corpus")
     bench.add_argument("--list", default="milestone1.csv",
@@ -231,7 +231,7 @@ def _typeset_book(args: argparse.Namespace) -> int:
     from cassiodorus.stages.emit.finished_pages import check_finished_pages, typeset_book
 
     work_folder = Path(args.work)
-    book_file, latex_folder = work_folder / "stages" / "06-assets" / "book.json", work_folder / "out" / "latex"
+    book_file, latex_folder = work_folder / "stages" / "08-assets" / "book.json", work_folder / "out" / "latex"
     if not book_file.exists() or not (latex_folder / "book.tex").exists():
         print(f"cassiodorus: no finished run in {work_folder}", file=sys.stderr)
         return 2

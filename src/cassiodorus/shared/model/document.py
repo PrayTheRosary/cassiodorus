@@ -122,7 +122,7 @@ class Word:
     language: str | None = None  # BCP 47 ("ru", "la"); None = not known
     ink: str | None = None  # one of Book.inks; None = the ink most of the book is printed in
     # the first reader's word, where the second reader's differs and took its place
-    # (stages/first_read/second_reading.py)
+    # (stages/complete_read/second_reading.py)
     first: Reading | None = None
 
 
@@ -139,7 +139,7 @@ class Line:
     # leave out (the cap is in the page's decoration, and in Page.initials once its letter is known)
     initial: str = ""
     turned: int = 0  # degrees it is printed turned by, against the clock: 90 reads upwards, 270 downwards
-    # set by stage 4: the x-height of the type it is printed in, in page pixels, finer than one and the same for all
+    # set by stage 6: the x-height of the type it is printed in, in page pixels, finer than one and the same for all
     # lines of a size on a page; for a line in capitals, the one that goes with their height. None = not known
     x_height: float | None = None
 
@@ -213,7 +213,7 @@ class PageImages:
     master: str  # native-resolution image from the PDF, untouched
     gray: str = ""  # cleaned grayscale: figure crops and glyph shapes come from here
     bilevel: str = ""  # cleaned black-and-white: OCR input
-    dirt: str = ""  # white where the black-and-white image has ink that is no print: a shadow, a stain (stage 3)
+    dirt: str = ""  # white where the black-and-white image has ink that is no print: a shadow, a stain (stage 5)
 
 
 @dataclass

@@ -1,4 +1,4 @@
-"""Stage 3's tables: their entries read one by one, and the table laid out as it is printed.
+"""Stage 4's tables: their entries read one by one, and the table laid out as it is printed.
 
 A page's reader takes a table's rows for lines and its columns for spaces: figures alone in their column are lost, signs
 stand with the wrong number, a rule is a letter. table_grid.py finds where the rows and columns run. Here:
@@ -29,7 +29,7 @@ from cassiodorus.shared.model import (TEXT_REGIONS, Baseline, Box, Cell, Flag, G
                                       Rule, Table, Word, find_enclosing_box)
 from cassiodorus.shared.model.line_measures import measure_page_line_height
 from .broken_level_rules import part_broken_level_rules
-from .script_boundaries import label_from_text
+from cassiodorus.stages.first_read.script_boundaries import label_from_text
 from .level_ruled_tables import add_level_ruled_tables
 from .table_grid import (
     LEADER_DOT_SIZE_AND_GAP_LINE_HEIGHTS,

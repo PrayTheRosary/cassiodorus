@@ -2,7 +2,7 @@
 
 A local tool, our own model on a rented GPU and an external API all return the same RegionRead, so the router can try
 them in turn and compare them. What a stage asks of its tools stands beside the stage: LayoutAnalyzer in
-layout/layout_stage.py, Recognizer in first_read/reader_routing.py, PageReader in first_read/second_reading.py.
+layout/layout_stage.py, Recognizer in first_read/reader_routing.py, PageReader in complete_read/second_reading.py.
 """
 
 from __future__ import annotations

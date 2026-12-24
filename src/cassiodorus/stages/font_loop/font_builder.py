@@ -1,4 +1,4 @@
-"""Stage 4's font builder: one OpenType font per text style, rebuilt from the book's own glyphs.
+"""Stage 6's font builder: one OpenType font per text style, rebuilt from the book's own glyphs.
 
 For each glyph cluster (for now: one per letter label):
 1. Instances are resampled from the gray page image onto a common canvas, at CANVAS_XH pixels per
@@ -9,7 +9,7 @@ For each glyph cluster (for now: one per letter label):
 3. The mean is cut at half darkness, ink outside the glyph's own cut is removed (neighbours that often
    stand beside it, "u" after "q"), and potrace traces the outline. letter_evening.py then stands the letters
    upright, sets them on common levels and gives accented ones the plain letter's body (docs/fonts.md).
-4. Outlines are scaled so that x-height letters measure XHEIGHT_EM of the em, the ratio stage 7 assumes
+4. Outlines are scaled so that x-height letters measure XHEIGHT_EM of the em, the ratio stage 9 assumes
    when it sizes text from the scan's x-height, so a rebuilt font and the placeholder are sized alike.
 5. Side bearings come from the scan: every gap between two neighbouring letters is the right bearing of
    the first plus the left bearing of the second, solved for all letters at once by least squares.
@@ -42,6 +42,7 @@ from .letter_gaps import separate_letters
 from .letter_wholeness import mend_letters, merge_incomplete_shapes
 from .letter_outlines import _extract_glyph_bitmap, _trace_outline, _measure_x_extent
 from .letter_positions import set_origins
+from .loop_files import find_font_path
 from .average_shapes import _average_prints, _measure_line_xheights, _Print, _Shape
 
 
@@ -68,7 +69,7 @@ class TracedFonts:
         glyphs = self.clusterer.glyphs()
         if glyphs is None:
             return Font(f"placeholder-{style.id}", "placeholder", iteration=iteration)
-        path = workspace.make_stage_folder(4, "font_loop") / "fonts" / f"{style.id}-pass{iteration}.otf"
+        path = find_font_path(workspace, f"{style.id}-pass{iteration}.otf")
         glyph_count, _, _ = build_font(book, glyphs, style, path, workspace, workers=self.workers)
         log.info("font loop: font %s, %d glyphs", path.name, glyph_count)
         scripts = Counter(w.script for p in book.pages for r in p.regions for ln in r.lines for w in ln.words

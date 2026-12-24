@@ -9,7 +9,7 @@ counterpart nearby is sorted into three lists:
 - **added**: ink of the page that is not on the scan;
 - **displaced**: print that stands on the page, but farther from its place than letters in a line of plain text do.
 
-What stage 3 set aside as dirt is left out, and so are pieces too small to be more than a point or an accent."""
+What stage 5 set aside as dirt is left out, and so are pieces too small to be more than a point or an accent."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def typeset_book(latex_dir: Path) -> Path:
 
 
 def check_finished_pages(book: Book, workspace: Workspace, pdf: Path, workers: int = 1) -> dict:
-    """Compares every page of the finished PDF with its scan. Stage 7 must have run: its report says where the print
+    """Compares every page of the finished PDF with its scan. Stage 9 must have run: its report says where the print
     of each page moved."""
     moves = read_page_moves(workspace.root)
     pdf_page_numbers = {page.index: number for number, page in enumerate(book.pages, 1)}
@@ -87,7 +87,7 @@ def check_finished_pages(book: Book, workspace: Workspace, pdf: Path, workers: i
 
 
 def read_page_moves(work_folder: Path) -> dict[int, tuple[float, float]]:
-    """How far right and down each page's print moved for even margins, in points, by the report of stage 7."""
+    """How far right and down each page's print moved for even margins, in points, by the report of stage 9."""
     report = json.loads((work_folder / "out" / "report" / "report.json").read_text())
     return {s["page"]: tuple(s["moved_pt"]) for s in (report.get("corrections") or {}).get("sheets", [])}
 

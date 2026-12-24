@@ -1,8 +1,8 @@
-# Stage 4: The font builder
+# Stage 6: The font builder
 
 Code: `stages/font_loop/font_builder.py`. The rules a finished font has to keep are in [../fonts.md](../fonts.md).
 
-One font per style, from every glyph stage 3 and the clusterer labelled with a single letter:
+One font per style, from every glyph the readers and the clusterer labelled with a single letter:
 
 1. **Measure.** Each print is warped from the gray page onto a canvas of fixed scale: its line's
    x-height (its type's, above; else the median height of the line's glyph boxes, its region's or page's) becomes
@@ -49,7 +49,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    prints beside each neighbour (or beside none, at a word's start) must have it too: the Missale's j mostly follows e
    and ú, whose strokes stand at the same distance, and it carried a piece of them.
    On the canvas, rows beyond the print's line box (plus 0.05 x-height) are paper: averaged, the lines above and below
-   left a faint band, which stage 7 then drew along the baseline of the line above. The glyph is the component with most
+   left a faint band, which stage 9 then drew along the baseline of the line above. The glyph is the component with most
    ink between the median cut lines, plus components (accents, the dot of i) whose centre lies over it. It is enlarged
    four times and potrace turns it into curves, which become CFF outlines in font units (1000 per em, x-height 460).
    At the canvas's own size potrace follows the pixels: it needed a corner threshold (`alphamax`) of 0.5, which left
@@ -93,10 +93,10 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    are joined sorts: a printer with a joined ff and a joined fi sets "Officium" as f and fi, and an ff averaged from its
    first two letters would hold the i too. On a 6-page Fraktur book the joined ch, ck
    and ſſ raised the line ink IoU from 0.486 to 0.499. (Fraktur ſt and tz are separate in that face.)
-6. **Write.** fontTools writes an OpenType CFF font to `stages/04-font_loop/fonts/<style>-pass<n>.otf`
+6. **Write.** fontTools writes an OpenType CFF font to `stages/06-font_loop/fonts/<style>-pass<n>.otf`
    with its name, metrics (x-height, cap height), kerning and ligature features.
 7. **Place** (`stages/font_loop/letter_positions.py`). Every print's glyph origin in the font is written to its `Glyph.origin`
-   (a ligature's on its first letter), and the baseline it stands on to `Glyph.baseline`; stage 7 takes the type's size and spacing from them.
+   (a ligature's on its first letter), and the baseline it stands on to `Glyph.baseline`; stage 9 takes the type's size and spacing from them.
    Metal type stands unevenly, by about 0.02 x-heights up and down and along the line. Those differences are printed,
    not mismeasured: the left and the right half of a letter, measured apart, agree on them, and so do its upper and its
    lower. So a letter stands where it measured, unless it measured wrong (a thin l aligned onto the stem of the i beside
@@ -143,7 +143,7 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    pages they are 81 of 39,481 ("xwv", "Tais", "osténio"). A misread word whose letters look like the right ones ("lorga"
    for "Iorga") is not found this way: the list holds 8% of all misread words.
 
-On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 4 takes about 55 s
+On the 12 dev pages of Darien, *La Belle France* (21,262 glyphs), stage 6 takes about 55 s
 with one page worker and 22 s with eight (`--workers`): the font builder's passes over the pages run in
 threads, since OpenCV, which does nearly all of their work, runs outside Python; each pass's per-page sums are added in page order, so a
 build is the same however many workers there are. From 100,000 prints on, centring and aligning run in worker

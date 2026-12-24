@@ -1,1 +1,1 @@
-"""Stage 5: running headers, page numbers and other page furniture."""
+"""Stage 7: running headers, page numbers and other page furniture."""

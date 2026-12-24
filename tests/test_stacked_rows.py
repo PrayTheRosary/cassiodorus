@@ -1,12 +1,12 @@
-"""Rows of print in one block (first_read/stacked_rows.py), and which of them the second reader is asked for."""
+"""Rows of print in one block (special_blocks/stacked_rows.py), and which of them the second reader is asked for."""
 
 import unittest
 
 import numpy as np
 
 from cassiodorus.shared.model import Box, Line, Region, RegionType, Word
-from cassiodorus.stages.first_read.isolated_unread import select_lines_to_ask
-from cassiodorus.stages.first_read.stacked_rows import find_stacked_rows
+from cassiodorus.stages.complete_read.isolated_unread import select_lines_to_ask
+from cassiodorus.stages.special_blocks.stacked_rows import find_stacked_rows
 
 LINE_HEIGHT = 48.0
 

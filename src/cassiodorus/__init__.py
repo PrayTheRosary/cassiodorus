@@ -5,7 +5,7 @@ import os as _os
 
 def _import_numpy_single_threaded() -> None:
     # The pipeline runs pages in threads of its own; NumPy's OpenBLAS starting a thread per core inside
-    # each of them made small matrix products several times slower (stage 4 on a 12-page book: 72 s
+    # each of them made small matrix products several times slower (stage 6 on a 12-page book: 72 s
     # against 320 s). OpenBLAS reads OPENBLAS_NUM_THREADS once, when it is loaded; the variable is put
     # back so that programs started later keep theirs.
     before = _os.environ.get("OPENBLAS_NUM_THREADS")

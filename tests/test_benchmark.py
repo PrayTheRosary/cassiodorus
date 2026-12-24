@@ -23,7 +23,7 @@ class RerunTest(unittest.TestCase):
     def test_the_copy_keeps_earlier_stages_only_and_leaves_the_base_alone(self):
         with tempfile.TemporaryDirectory() as d:
             base, out = Path(d) / "base", Path(d) / "out"
-            for stage in ("03-first_read", "04-font_loop", "05-structure"):
+            for stage in ("03-first_read", "06-font_loop", "07-structure"):
                 (base / "work/stages" / stage).mkdir(parents=True)
                 (base / "work/stages" / stage / "book.json").write_text(stage)
             (base / "src").mkdir()
