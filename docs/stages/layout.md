@@ -52,9 +52,10 @@ lines, baselines and text in one pass. This is done around it:
   as the columns' tall ones stand level and near each other across its line, with no rule printed between them (titles
   on 12 of 825 pages of the Missale; none on 937 dev pages). Letters no larger than the columns' own end it when they
   stand nearer to each other than 0.6 of the space between the columns ("EJUSDEM PRO SANCTIS AD LIBITUM." in a breviary
-  of 1888). The cut is moved into the nearest blank row; lines of a frame around the page do not count there. A printed
-  line across all columns ends them too: under it
-  a newspaper's serial story starts again at the left. Rules close together, or one beside a picture or at a frame,
+  of 1888); where the columns are less than 1.5 letter heights apart, as in many newspapers, this tells nothing, since a
+  word space is as narrow. The cut is moved into the nearest blank row; lines of a frame around the page do not count
+  there. A printed line across all columns ends them too: under it a newspaper's serial story starts again at the left.
+  Rules close together, or one beside a picture or at a frame,
   divide nothing, so tables stay whole, also inside a column. Columns with only white space between them are left to
   Tesseract: a gutter cannot be told from chance by its width alone.
 - **Footnotes under a column go behind the other columns** (`shared/engines/footnotes.py`), as the text runs on in the

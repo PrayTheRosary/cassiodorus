@@ -160,6 +160,17 @@ class ColumnsTest(unittest.TestCase):
         ink[930:970, 680:720] = 0  # the same print in two columns, with the rule worn away between them
         self.assertEqual(len(split_page_into_parts(ink)), 3)
 
+    def test_a_word_space_over_a_worn_rule_between_near_columns_is_no_title(self):
+        ink = _page()
+        ink[200:1850, 681:719] = 0
+        _text(ink, 120, 688, 200, 1850, seed=1)  # columns 24 pixels apart, as wide as a letter is tall
+        _text(ink, 712, 1280, 200, 1850, seed=2)
+        ink[200:1850, 699:702] = 1
+        ink[1080:1124, 689:712] = 0  # the rule is worn beside one line, whose ends come near it
+        ink[1080:1104, 685:695] = ink[1080:1104, 705:715] = 1
+        self.assert_columns(ink, 1)
+        self.assertEqual(len(split_page_into_parts(ink)), 3)
+
     def test_a_cut_beside_a_frame_does_not_touch_the_title(self):
         ink = _page()
         ink[200:900, 699:702] = ink[1000:1850, 699:702] = 1

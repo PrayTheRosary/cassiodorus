@@ -44,6 +44,7 @@ MAX_TITLE_GAP_HEIGHTS = 2.5  # ...at most so many of their own heights apart
 MAX_TITLE_STEP_HEIGHTS = 0.15  # ...and heads and feet within this share of it on one level
 # ...or a title's letters are as high as the columns' small ones, and this share of the space between the columns apart
 MAX_NEAR_TITLE_GAP_SHARE = 0.6
+MIN_TELLING_COLUMN_GAP_HEIGHTS = 1.5  # ...where that space is as many tall letters wide: else a word space is as near
 USUAL_COLUMN_GAP_PERCENTILE = 25  # of the space between the columns, line by line: a paragraph's last line is short
 LINE_HEIGHT_SHARE = 1 / 80  # share of the page's height taken for a line there
 # share of the page's width an unbroken piece of a printed line across a rule has at least
@@ -324,7 +325,9 @@ def _find_title_rows(ink: np.ndarray, rule: Rule) -> np.ndarray:
     letter_heights = _measure_letter_heights(ink[rule.box.y:rule.box.bottom, x0:x1])
     if letter_heights is None:
         return is_title
-    max_near_gap = MAX_NEAR_TITLE_GAP_SHARE * _measure_column_gap(ink, rule, x0, x1)
+    column_gap = _measure_column_gap(ink, rule, x0, x1)
+    is_telling_gap = column_gap >= MIN_TELLING_COLUMN_GAP_HEIGHTS * letter_heights[1]
+    max_near_gap = MAX_NEAR_TITLE_GAP_SHARE * column_gap if is_telling_gap else 0
     _, _, stats, _ = cv2.connectedComponentsWithStats(ink[:, x0:x1], connectivity=8)
     letters = [Box(x + x0, y, w, h) for x, y, w, h, _ in stats[1:].tolist()
                if h >= letter_heights[0]
