@@ -312,6 +312,20 @@ class BlocksTest(unittest.TestCase):
     def test_a_bracket_is_no_option_of_the_font(self):
         self.assertIn("{[}", latex_words.escape_tex("[Enter"))
 
+    def test_a_line_by_itself_has_the_words_as_far_apart_as_the_book(self):
+        letters = 95.0  # points of "annos dominorum mensi"
+        for gap, expected in ((8.0, "{\\spaceskip=8.0bp\\relax annos dominorum mensi}"), (3.5, "annos dominorum mensi"),
+                              (1.6, "{\\spaceskip=1.6bp\\relax annos dominorum mensi}")):
+            tex = self.tex(line("l0", "annos dominorum mensi", 20, 40, 20 + letters + 2 * gap))
+            self.assertIn(expected, tex)
+            self.assertEqual("spaceskip" in tex, "spaceskip" in expected)
+        uneven = line("l0", "annos dominorum mensi", 20, 40, 20 + letters + 16)
+        for glyph in uneven.words[1].glyphs:
+            glyph.origin, glyph.box = glyph.origin - 4 * K, replace(glyph.box, x=round(glyph.box.x - 4 * K))
+        uneven.words[1].box = replace(uneven.words[1].box, x=round(uneven.words[1].box.x - 4 * K))
+        self.assertNotIn("spaceskip", self.tex(uneven))
+        self.assertNotIn("spaceskip", self.tex(self.full(0), self.full(1), self.full(2)))  # justified lines
+
     def test_letterspaced_words_have_a_wider_face(self):
         spaced = line("l1", "dominorum", 20, 52)
         for i, g in enumerate(spaced.words[0].glyphs):

@@ -81,6 +81,9 @@ MIN_WIDE_GAP_BESIDE_ONE_EM = 0.8  # ...where the line has only one other gap
 MIN_LINES_FOR_WORD_SPACE = 4  # lines not justified that a column needs to tell how far their words stand apart
 # em more than the usual space from which on words are parted in a line that is not justified
 MIN_PARTED_EXTRA_SPACE_EM = 0.25
+# em by which the words of a heading, a verse or a last line stand farther apart or closer than their column's to have a
+# word space of their own, if their widest gap is at most so many times the narrowest and none is wider than this
+MIN_OWN_SPACE_CHANGE_EM, MAX_EVEN_GAPS_RATIO, MAX_OWN_SPACE_EM = 0.1, 1.5, 2.0
 SENTENCE_ENDS = ".:;!?\"')»«”“’—–-"
 # ...and from which on it is a double space after a sentence; em of a usual one
 MIN_SENTENCE_GAP_RATIO, MIN_USUAL_GAP_EM = 1.6, 0.2
@@ -312,7 +315,9 @@ def _build_row_tex(row: _Row, room: float, is_filled: bool, word_space: float, b
             tex += color_tex(ink, build_run_tex(key, text, Direction.LTR) if key else text)
         text = ""
 
-    gaps = _choose_gaps(row, dpi, is_filled, word_space, font_commands)
+    own_space = None if is_filled else _measure_own_space(row, dpi, word_space, font_commands)
+    word_space = own_space or word_space
+    gaps = [" "] * (len(row.words) - 1) if own_space else _choose_gaps(row, dpi, is_filled, word_space, font_commands)
     space_count = len(gaps) + sum(gap.startswith("\\cegap") for gap in gaps)
     for word, gap in zip(row.words, ["", *gaps]):
         for piece_idx, (key, ink, piece) in enumerate(_split_word(word, row, base_command, font_commands, styles, dpi)):
@@ -325,6 +330,8 @@ def _build_row_tex(row: _Row, room: float, is_filled: bool, word_space: float, b
     close()
     if row.wide != 1.0:
         tex = f"\\scalebox{{{row.wide:.3f}}}[1]{{{tex}}}"
+    if own_space:
+        tex = f"{{\\spaceskip={own_space * row.size:.1f}bp\\relax {tex}}}"
     if row.letters is None:  # in a font whose widths are not the book's
         return f"\\cefit{{{max(row.right - row.left, 0.5):.1f}}}{{{tex}}}"
     if (not is_filled
@@ -335,16 +342,36 @@ def _build_row_tex(row: _Row, room: float, is_filled: bool, word_space: float, b
     return tex
 
 
+def _measure_own_space(row: _Row, dpi: float, word_space: float, font_commands: FontCommands) -> float | None:
+    """The space between a line's words, in em of its font, where they stand evenly apart but clearly farther or closer
+    than those of its column: what the line's letters leave of its width."""
+    if row.letters is None or len(row.words) < 2:
+        return None
+    gaps = _measure_word_gaps(row, dpi, font_commands)
+    last_word = row.words[-1]
+    paper_after = (load_metrics(find_word_fonts(last_word, font_commands)[0]).right(last_word.text)
+                   * row.size * row.wide)  # the line's right end is its ink's
+    space = (row.right + paper_after - row.left - row.letters) / len(gaps) / row.size / row.wide
+    if (min(gaps) <= 0 or max(gaps) > MAX_EVEN_GAPS_RATIO * min(gaps)
+            or not MIN_WORD_SPACE_EM < space < MAX_OWN_SPACE_EM):
+        return None
+    return space if abs(space - word_space) >= MIN_OWN_SPACE_CHANGE_EM else None
+
+
+def _measure_word_gaps(row: _Row, dpi: float, font_commands: FontCommands) -> list[float]:
+    """The spaces between a line's words (bp), without the room that their letters bring."""
+    fonts = [load_metrics(find_word_fonts(w, font_commands)[0]) for w in row.words]
+    return [to_points(w.box.x - v.box.right, dpi) - (a.right(v.text) + b.left(w.text)) * row.size * row.wide
+            for a, b, v, w in zip(fonts, fonts[1:], row.words, row.words[1:])]
+
+
 def _choose_gaps(row: _Row, dpi: float, is_filled: bool, word_space: float, font_commands: FontCommands) -> list[str]:
     """What stands between the row's words: a space, or a wide gap."""
     gaps = [to_points(b.box.x - a.box.right, dpi) for a, b in zip(row.words, row.words[1:])]
     if not gaps:
         return []
     if not is_filled and row.letters is not None:  # syllables under the notes of a chant stand where their notes do
-        fonts = [load_metrics(find_word_fonts(w, font_commands)[0]) for w in row.words]
-        side_bearings = [(a.right(v.text) + b.left(w.text)) * row.size * row.wide
-                         for a, b, v, w in zip(fonts, fonts[1:], row.words, row.words[1:])]
-        wide_gaps = [gap - paper for gap, paper in zip(gaps, side_bearings)]
+        wide_gaps = _measure_word_gaps(row, dpi, font_commands)
         if any(gap > (word_space + MIN_PARTED_EXTRA_SPACE_EM) * row.size for gap in wide_gaps):
             return [f"\\hspace{{{gap / row.wide:.1f}bp}}"
                     if gap > (word_space + MIN_PARTED_EXTRA_SPACE_EM) * row.size else " " for gap in wide_gaps]
