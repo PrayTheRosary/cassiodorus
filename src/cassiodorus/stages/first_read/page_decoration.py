@@ -119,8 +119,7 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
     if len(lines) < MIN_LINES_ON_PAGE or line_height <= 0:
         return page, [], 0
     gray = cv2.imread(str(workspace.to_absolute(page.images.gray)), cv2.IMREAD_GRAYSCALE) if page.images.gray else None
-    if gray is not None:
-        bilevel = _blacken_broad_strokes(bilevel, gray, line_height)
+    broad_strokes = _find_broad_strokes(bilevel, gray, line_height) if gray is not None else None
     ink = bilevel < 128
     words = [(w.box, w.text, w.confidence) for ln in lines for w in ln.words]
     shading = _find_shading(words, gray, line_height) if gray is not None else [False] * len(words)
@@ -134,7 +133,7 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
         words = [(w.box, w.text, w.confidence) for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines
                  for w in ln.words]
         return find_decoration(bilevel, line_height, [w for w, no in zip(words, shading) if not no],
-                               count_printed_words(page))
+                               count_printed_words(page), broad_strokes)
 
     whole_page = page
     page, decoration = _cut_caps_off_words(page, ink, line_height, find_page_decoration)
@@ -199,22 +198,16 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
     return replace(page, regions=regions, rules=rules), caps, dropped_count
 
 
-def _blacken_broad_strokes(bilevel: np.ndarray, gray: np.ndarray, line_height: float) -> np.ndarray:
-    """The black-and-white page with the inside of its broad strokes black. Its threshold follows the brightness around
-    each pixel, so an initial in pale red comes out as an outline in pieces, none of them as tall as an initial.
-    Rules, shadows and plates, larger than any initial, stay as they are."""
+def _find_broad_strokes(bilevel: np.ndarray, gray: np.ndarray, line_height: float) -> np.ndarray | None:
+    """Strokes broader than the text's, true where there is one. The black-and-white page keeps only their outline, for its
+    threshold follows the brightness around each pixel, and an initial in pale red is in pieces there."""
     page_sample, is_ink = gray[::4, ::4], bilevel[::4, ::4] < 128
     if not is_ink.any():
-        return bilevel
+        return None
     ink_tone, paper_tone = np.median(page_sample[is_ink]), np.percentile(page_sample, PAPER_BRIGHTNESS_PERCENTILE)
     is_dark = (gray < (ink_tone + paper_tone) / 2).view(np.uint8)
     kernel_size = max(3, round(MIN_BROAD_STROKE_LINE_HEIGHTS * line_height) | 1)  # odd, or the opening shifts them
-    broad_strokes = cv2.morphologyEx(is_dark, cv2.MORPH_OPEN, np.ones((kernel_size, kernel_size), np.uint8))
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(broad_strokes, connectivity=8)
-    longer_sides = stats[:, [cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT]].max(axis=1)
-    is_small = longer_sides <= MAX_CAP_HEIGHT_LINE_HEIGHTS * line_height
-    is_small[0] = False  # the page around them
-    return np.where(is_small[labels], 0, bilevel).astype(np.uint8)
+    return cv2.morphologyEx(is_dark, cv2.MORPH_OPEN, np.ones((kernel_size, kernel_size), np.uint8)) > 0
 
 
 def _find_shading(words: list[tuple[Box, str, float]], gray: np.ndarray, line_height: float) -> list[bool]:

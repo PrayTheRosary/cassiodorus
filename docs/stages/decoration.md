@@ -31,9 +31,10 @@ than 10 lines; pages with fewer than 5 are skipped):
   A fleuron touching the initial below it is cut off at the
   narrow waist between them.
   An initial in pale red comes out of the black-and-white image as an outline in pieces, since the threshold there follows
-  the brightness around each pixel, and no piece is as tall as an initial. So strokes at least 0.3 line heights broad (a
-  bold stem has 0.2) and nearer in tone to the ink than to the paper are first made black, unless they are larger than an
-  initial can be.
+  the brightness around each pixel, and no piece is as tall as an initial. So where nothing was found, strokes at least
+  0.3 line heights broad (a bold stem has 0.2) and nearer in tone to the ink than to the paper are filled, and a whole
+  piece that then stands like an initial is one. This only adds initials: with the strokes filled from the start, the
+  flowers in the corners of the Missale's frames ran together with its thick rules into one ornament on 25 pages or more.
   A word beside or under an initial is sometimes read with a box that reaches over it ("cum" beside an S), and the
   ink in a well-read word is no decoration, so the initial was lost. Such a word first gets the box of its own letters:
   those right of a piece of ink at its start that is 1.8 line heights tall or more and stands with two fifths of its

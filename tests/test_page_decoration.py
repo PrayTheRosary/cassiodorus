@@ -14,9 +14,8 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Box, Line, Page, PageImages, Provenance, Region, RegionType, Word,
                                       find_enclosing_box, prepend_initial)
 from cassiodorus.stages.assets.crop_assets import AssetCropper
-from cassiodorus.stages.first_read.page_decoration import (_blacken_broad_strokes, _build_layer,
-                                                           _build_picture_regions, _fill_broad_strokes,
-                                                           _find_first_row, _find_letter_areas, _find_line_above,
+from cassiodorus.stages.first_read.page_decoration import (_build_layer, _build_picture_regions,
+                                                           _fill_broad_strokes, _find_broad_strokes, _find_first_row, _find_letter_areas, _find_line_above,
                                                            _find_shading, _is_misread_cap, _part_lines_across_pictures,
                                                            _read_letters_beside, decorate_page)
 from cassiodorus.stages.first_read.ornaments import (Decoration, _find_frame_corners, _has_rule_end,
@@ -523,14 +522,39 @@ class PaleCapTest(unittest.TestCase):
     def test_its_pieces_are_one_cap(self):
         self.assertEqual(self._find_caps(110), [Box(100, 200, 76, 91)])
 
-    def test_a_thick_rule_is_left(self):
+    def test_the_inside_of_a_broad_stroke_is_found_where_it_stands(self):
         gray = np.full((400, 900), 235, np.uint8)
-        gray[100:120, 50:850] = gray[200:240, 50:90] = 110
+        gray[200:240, 50:90] = 110
+        gray[300:306, 50:850] = 110  # a thin rule
         bilevel = np.where(gray == 110, 0, 255).astype(np.uint8)
-        bilevel[105:115, 55:845] = bilevel[210:230, 60:80] = 255
-        blackened = _blacken_broad_strokes(bilevel, gray, LH)
-        self.assertTrue((blackened[100:120] == bilevel[100:120]).all())
-        self.assertFalse(blackened[200:240, 50:90].any())
+        bilevel[210:230, 60:80] = 255
+        rows, columns = np.nonzero(_find_broad_strokes(bilevel, gray, LH))
+        self.assertEqual((rows.min(), rows.max(), columns.min(), columns.max()), (200, 239, 50, 89))
+
+    def test_what_was_found_without_them_stays_as_it_was(self):
+        """A flower that a filled rule would join to the frame, and the drop cap beside it."""
+        img, words = _page()
+        cv2.circle(img, (700, 700), 45, 0, 5)
+        broad_strokes = np.zeros(img.shape, bool)
+        broad_strokes[36:1164, 36:60] = broad_strokes[690:710, 40:900] = broad_strokes[195:296, 90:180] = True
+        plain, filled = find_decoration(img, LH, words, []), find_decoration(img, LH, words, [], broad_strokes)
+        self.assertEqual((len(plain.ornaments), len(plain.caps)), (1, 1))
+        self.assertEqual((filled.ornaments, filled.caps), (plain.ornaments, plain.caps))
+        self.assertTrue((filled.mask == plain.mask).all())
+
+    def test_broad_strokes_that_are_no_initial_add_nothing(self):
+        img, words = _page()
+        img[200:291, 100:176] = 255
+        for rows, columns in ((slice(200, 600), slice(100, 176)),  # taller than an initial
+                              (slice(200, 220), slice(100, 176)),  # lower
+                              (slice(205, 290), slice(190, 260)),  # the ink of two words
+                              (slice(800, 891), slice(500, 576))):  # with no lines beside it
+            broad_strokes = np.zeros(img.shape, bool)
+            broad_strokes[rows, columns] = True
+            self.assertEqual(find_decoration(img, LH, words, [], broad_strokes).caps, [], (rows, columns))
+        broad_strokes = np.zeros(img.shape, bool)
+        broad_strokes[200:291, 100:176] = True
+        self.assertEqual(find_decoration(img, LH, words, [], broad_strokes).caps, [Box(100, 200, 76, 91)])
 
     def test_a_faint_stain_and_thin_strokes_are_left(self):
         self.assertEqual(self._find_caps(190), [])  # nearer to the paper than to the ink

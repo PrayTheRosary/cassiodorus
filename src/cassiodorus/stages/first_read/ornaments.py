@@ -83,13 +83,14 @@ class Decoration:
 
 
 def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[Box, str, float]],
-                    lines: list[tuple[Box, int]] = ()) -> Decoration:
+                    lines: list[tuple[Box, int]] = (), broad_strokes: np.ndarray | None = None) -> Decoration:
     """Rules, ornaments and drop caps on a page.
 
     bilevel: the page in black (0) and white (255); line_height: the median height of its text lines in
     pixels; words: every word read on the page as (box, text, confidence), which tells text from
     decoration: ink mostly inside well-read words is text; lines: every line read as (box, number of
-    words): a blob inside a line of three or more words may be a large letter of that line (handwriting).
+    words): a blob inside a line of three or more words may be a large letter of that line (handwriting);
+    broad_strokes: where the page has strokes broader than the text's, of which `bilevel` may lack the inside.
     """
     ink = np.where(bilevel < 128, 255, 0).astype(np.uint8)
     rule_mask, rules, strokes = find_strokes(ink, line_height)
@@ -148,6 +149,8 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
             caps.append(cap)
         elif ornament_above is None:
             ornaments.append(blob)
+    if broad_strokes is not None:
+        caps += _find_broken_caps(other_ink, broad_strokes, caps + ornaments, line_height, words, text_mask, rule_mask)
     shown = np.zeros(piece_count, bool)
     shown[[i for i in large_pieces if any(_is_inside(stats[i], b) for b in caps + ornaments)]] = True
     shown[[i for box in corner_boxes for i in np.unique(labels[box.y:box.bottom, box.x:box.right])
@@ -262,6 +265,24 @@ def _split_cap(blob: Box, line_height: float, words, ink: np.ndarray,
         if _is_cap(lower, line_height, words, ink, rule_mask):
             return Box(blob.x, blob.y, blob.w, y), lower
     return None, blob if _is_cap(blob, line_height, words, ink, rule_mask) else None
+
+
+def _find_broken_caps(ink: np.ndarray, broad_strokes: np.ndarray, found_boxes: list[Box], line_height: float,
+                      words: list[tuple[Box, str, float]], text_mask: np.ndarray, rule_mask: np.ndarray) -> list[Box]:
+    """Drop caps that are in pieces, none as tall as one, until the inside of their strokes is black too."""
+    whole_ink = np.where(broad_strokes, 255, ink).astype(np.uint8)
+    piece_count, labels, stats, _ = cv2.connectedComponentsWithStats(whole_ink, connectivity=8)
+    caps = []
+    for piece_idx in np.flatnonzero(stats[:, cv2.CC_STAT_HEIGHT] >= MIN_BLOB_HEIGHT_LINE_HEIGHTS * line_height):
+        x, y, w, h, area = stats[piece_idx]
+        box = _to_box(x, y, w, h)
+        if piece_idx == 0 or any(_measure_overlap_area(box, b) for b in found_boxes):
+            continue
+        own_pixels = labels[y:y + h, x:x + w] == piece_idx
+        if (np.count_nonzero(text_mask[y:y + h, x:x + w][own_pixels]) < MIN_TEXT_INK_SHARE * area
+                and _is_cap(box, line_height, words, whole_ink, rule_mask)):
+            caps.append(box)
+    return caps
 
 
 def _is_cap(blob: Box, line_height: float, words: list[tuple[Box, str, float]], ink: np.ndarray,
