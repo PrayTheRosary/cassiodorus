@@ -23,6 +23,7 @@ INK_TINT_BLUR_PX = 1.2  # pixels a page is blurred by before its tints are measu
 MIN_INK_CHROMA = 28  # difference between a pixel's strongest and weakest channel, of 255, for it to be colored ink...
 MIN_FAINT_INK_CHROMA = 14  # ...and beside colored ink...
 MAX_FAINT_INK_DISTANCE_PX = 20  # ...at most this many pixels away
+MAX_WRITING_INK_SHARE = 0.165  # share of a written page that is ink, at most; engravings have 0.18 to 0.25
 MIN_COLORED_INK_AREA_PX = 60  # pixels: smaller spots of color are paper
 
 
@@ -38,7 +39,8 @@ class AssetCropper:
     def crop(self, page: Page, box_xywh: tuple[int, int, int, int], destination: Path, workspace: Workspace,
              print_only: bool = False, ink_only: bool = False) -> Path:
         """print_only: the box holds print on paper, not a picture whose light parts have tones of their own.
-        ink_only: it holds writing, of which only the ink is kept, without the paper's stains and show-through."""
+        ink_only: if it holds writing and not a plate, only its ink is kept, without the paper's stains and
+        show-through."""
         image = self._load_page_image(page, workspace)
         x, y, w, h = box_xywh
         x0, y0 = max(x, 0), max(y, 0)
@@ -50,7 +52,9 @@ class AssetCropper:
             part = _whiten_paper(part)  # its own corner of the page may be darker than the page's paper
         if ink_only and part.ndim == 3:
             bilevel = cv2.imread(str(workspace.to_absolute(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
-            part = _clear_paper(part, bilevel[y0:y1, x0:x1] < 128)
+            is_ink = bilevel[y0:y1, x0:x1] < 128
+            if is_ink.mean() <= MAX_WRITING_INK_SHARE:
+                part = _clear_paper(part, is_ink)
         destination.parent.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(destination), part)
         return destination

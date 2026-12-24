@@ -32,7 +32,15 @@ class PageOfWritingTest(unittest.TestCase):
         for y, x in ((130, 304), (130, 204), (130, 244), (302, 92), (20, 20)):
             self.assertEqual(cleared[y, x].tolist(), [255, 255, 255], (y, x))
 
-    def test_only_a_page_kept_whole_is_cleared(self):
+    def test_only_a_page_of_writing_kept_whole_is_cleared(self):
+        self.assertEqual(self._crop_stains(), {"whole": [255, 255, 255], "picture": list(STAIN)})
+
+    def test_an_engraved_page_keeps_its_tones(self):
+        self.is_ink |= np.arange(400)[:, None] % 40 < 8  # hatched all over
+        self.assertEqual(self._crop_stains()["whole"], list(STAIN))
+
+    def _crop_stains(self) -> dict[str, list[int]]:
+        """What becomes of a stain on a page kept whole and in a picture."""
         with tempfile.TemporaryDirectory() as folder:
             workspace = Workspace(Path(folder))
             cv2.imwrite(f"{folder}/color.png", self.image)
@@ -46,7 +54,7 @@ class PageOfWritingTest(unittest.TestCase):
                 region = Region(name, kind, Box(0, 0, 400, 400), fallback_image="", fallback_reason=reason)
                 _crop_region(cropper, page, region, workspace.make_output_folder("images"), workspace)
                 stains[name] = cv2.imread(f"{folder}/out/images/{name}.png")[130, 204].tolist()
-        self.assertEqual(stains, {"whole": [255, 255, 255], "picture": list(STAIN)})
+        return stains
 
 
 if __name__ == "__main__":

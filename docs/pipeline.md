@@ -614,7 +614,9 @@ Stage 6 cuts such a page from the color scan and keeps only its ink, so that the
 edges or writing that shows through from the other side (`crop_assets.py`): what stage 1's black-and-white page has as
 ink, and colored ink too faint for that, told from the paper's stains by not being brown. Pale red rubrics that were gone
 from the black-and-white page stay this way. Blocks that could not be read on a printed page keep their paper: their
-print may be too faint for this.
+print may be too faint for this. An engraving over a whole page, whose lettering cannot be read either, is
+told from writing by its ink: 18 to 25% of the page is black, against 3% of a written one and 15% at most of a page of
+dense writing. It keeps its tones: by its ink alone a breviary's frontispiece was bare black strokes.
 
 Still missing: single handwritten notes on a printed page, and pencil too faint for the black-and-white page.
 
