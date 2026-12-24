@@ -307,7 +307,10 @@ lines, baselines and text in one pass. This is done around it:
   stand close by. A title over the columns can be spaced so wide that the cut would pass between two of its letters,
   and was read in halves ("ORDO", "MINN" for "ORDO MISSÆ."). So the rule also ends where two letters 1.8 times as tall
   as the columns' tall ones stand level and near each other across its line, with no rule printed between them (titles
-  on 12 of 825 pages of the Missale; none on 937 dev pages). A printed line across all columns ends them too: under it
+  on 12 of 825 pages of the Missale; none on 937 dev pages). Letters no larger than the columns' own end it when they
+  stand nearer to each other than 0.6 of the space between the columns ("EJUSDEM PRO SANCTIS AD LIBITUM." in a breviary
+  of 1888). The cut is moved into the nearest blank row; lines of a frame around the page do not count there. A printed
+  line across all columns ends them too: under it
   a newspaper's serial story starts again at the left. Rules close together, or one beside a picture or at a frame,
   divide nothing, so tables stay whole, also inside a column. Columns with only white space between them are left to
   Tesseract: a gutter cannot be told from chance by its width alone.

@@ -42,6 +42,9 @@ MIN_TITLE_LETTER_RATIO = 1.8  # times the height of the columns' tall letters th
 MIN_MAX_TITLE_LETTER_ASPECT_RATIO = 0.2, 2.0  # ...with a width in this range, as a share of their height
 MAX_TITLE_GAP_HEIGHTS = 2.5  # ...at most so many of their own heights apart
 MAX_TITLE_STEP_HEIGHTS = 0.15  # ...and heads and feet within this share of it on one level
+# ...or a title's letters are as high as the columns' small ones, and this share of the space between the columns apart
+MAX_NEAR_TITLE_GAP_SHARE = 0.6
+USUAL_COLUMN_GAP_PERCENTILE = 25  # of the space between the columns, line by line: a paragraph's last line is short
 LINE_HEIGHT_SHARE = 1 / 80  # share of the page's height taken for a line there
 # share of the page's width an unbroken piece of a printed line across a rule has at least
 MIN_LEVEL_LINE_PIECE_SHARE = 0.06
@@ -51,6 +54,7 @@ MIN_FOOTNOTE_RULE_WIDTH_SHARE = 0.15  # share of a column's width a line over it
 MAX_FOOTNOTE_TYPE_RATIO = 0.94  # height of the letters under it, as a share of those above, at most
 MIN_LETTERS_TO_COMPARE = 15  # letters on each side of it to tell by
 MIN_BLANK_BAND_SHARE = 1 / 400  # share of the page's height of a blank band at which a part may end
+MIN_FRAME_LINE_ROWS_SHARE = 0.9  # share of the rows looked at there in which a line of the page's frame has ink
 
 
 @dataclass(frozen=True, eq=False)
@@ -183,14 +187,19 @@ def _divide_part(ink: np.ndarray, part: PagePart, rules: list[Rule]) -> list[Pag
 
 def _find_blank_row(ink: np.ndarray, area: Box, y: int) -> int:
     """The row nearest to y where a blank band crosses the area: a part ends between lines. y itself when there is
-    none within a line of it: the next one may lie past the columns' first line."""
+    none within a line of it: the next one may lie past the columns' first line. Upright lines that run through, like
+    those of a frame around the page, do not count."""
     height = ink.shape[0]
     band, reach = max(int(height * MIN_BLANK_BAND_SHARE), 2), int(height * LINE_HEIGHT_SHARE)
     if y - area.y <= band or area.bottom - y <= band:
         return area.y if y - area.y <= band else area.bottom
-    for blank_row in sorted(range(max(y - reach, area.y + band), min(y + reach, area.bottom - band) + 1),
-                            key=lambda row: abs(row - y)):
-        if not ink[blank_row - band:blank_row + band, area.x:area.right].any():
+    first_row, last_row = max(y - reach, area.y + band), min(y + reach, area.bottom - band)
+    nearby_ink = ink[first_row - band:last_row + band, area.x:area.right]
+    broad_ink = cv2.dilate(nearby_ink, np.ones((1, 2 * RULE_CLEARANCE_PX + 1), np.uint8))  # a line may lean a little
+    is_frame_line = broad_ink.mean(axis=0) >= MIN_FRAME_LINE_ROWS_SHARE
+    is_inked = nearby_ink[:, ~is_frame_line].any(axis=1)
+    for blank_row in sorted(range(first_row, last_row + 1), key=lambda row: abs(row - y)):
+        if not is_inked[blank_row - first_row:blank_row - first_row + 2 * band].any():
             return blank_row
     return y
 
@@ -305,8 +314,8 @@ def _measure_distance(a: Rule, b: Rule, y: int) -> float:
 
 def _find_title_rows(ink: np.ndarray, rule: Rule) -> np.ndarray:
     """Which rows of the page hold a title that runs on across a rule's line. A title is set so wide that the line may
-    pass between two of its letters. So two are looked for with the line somewhere across them, that are far taller than
-    the columns' letters, level with each other, near, and have no rule between them."""
+    pass between two of its letters. So two are looked for with the line somewhere across them, that are level with each
+    other, have no rule between them, and are far taller than the columns' letters or much nearer than the columns."""
     height, width = ink.shape
     is_title = np.zeros(height, bool)
     middle = float(rule.middle(np.array([rule.box.y + rule.box.h // 2]))[0])
@@ -315,10 +324,15 @@ def _find_title_rows(ink: np.ndarray, rule: Rule) -> np.ndarray:
     letter_heights = _measure_letter_heights(ink[rule.box.y:rule.box.bottom, x0:x1])
     if letter_heights is None:
         return is_title
+    max_near_gap = MAX_NEAR_TITLE_GAP_SHARE * _measure_column_gap(ink, rule, x0, x1)
     _, _, stats, _ = cv2.connectedComponentsWithStats(ink[:, x0:x1], connectivity=8)
     letters = [Box(x + x0, y, w, h) for x, y, w, h, _ in stats[1:].tolist()
-               if h >= MIN_TITLE_LETTER_RATIO * letter_heights[1]
+               if h >= letter_heights[0]
                and MIN_MAX_TITLE_LETTER_ASPECT_RATIO[0] * h <= w <= MIN_MAX_TITLE_LETTER_ASPECT_RATIO[1] * h]
+
+    def is_near(left: Box, right: Box) -> bool:
+        is_large = min(left.h, right.h) >= MIN_TITLE_LETTER_RATIO * letter_heights[1]
+        return right.x - left.right <= max(max_near_gap, MAX_TITLE_GAP_HEIGHTS * left.h if is_large else 0)
 
     def has_rule_between(left: Box, right: Box) -> bool:
         gap = ink[left.y:left.bottom, left.right:right.x]
@@ -326,11 +340,25 @@ def _find_title_rows(ink: np.ndarray, rule: Rule) -> np.ndarray:
 
     for left in letters:
         for right in letters:
-            if (left.x < middle < right.right and left.right <= right.x <= left.right + MAX_TITLE_GAP_HEIGHTS * left.h
+            if (left.x < middle < right.right and left.right <= right.x and is_near(left, right)
                     and max(abs(left.y - right.y), abs(left.bottom - right.bottom)) <= MAX_TITLE_STEP_HEIGHTS * left.h
                     and not has_rule_between(left, right)):
                 is_title[min(left.y, right.y):max(left.bottom, right.bottom)] = True
     return is_title
+
+
+def _measure_column_gap(ink: np.ndarray, rule: Rule, x0: int, x1: int) -> float:
+    """The usual space between the columns' lines on both sides of a rule, in pixels; 0 where there are none."""
+    line_height = max(int(LINE_HEIGHT_SHARE * ink.shape[0]), 5)
+    gaps = []
+    for top in range(rule.box.y, rule.box.bottom - line_height, line_height):
+        inked_columns = x0 + np.flatnonzero(ink[top:top + line_height, x0:x1].any(axis=0))
+        middle, clearance = float(rule.middle(np.array([top]))[0]), rule.half_breadth + RULE_CLEARANCE_PX
+        left = inked_columns[inked_columns < middle - clearance]
+        right = inked_columns[inked_columns > middle + clearance]
+        if left.size and right.size:
+            gaps.append(int(right[0] - left[-1]))
+    return float(np.percentile(gaps, USUAL_COLUMN_GAP_PERCENTILE)) if gaps else 0.0
 
 
 def _trace_bends(strokes: np.ndarray, rule: Rule) -> Rule:
