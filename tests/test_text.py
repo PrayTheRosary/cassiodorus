@@ -449,6 +449,31 @@ class SideNoteTest(unittest.TestCase):
                             _block("n2", 3, 1760, 905, 300, ["Garanzia"]))
         self.assertEqual(order, [("n1", "marginalia"), ("a", "text"), ("n2", "marginalia"), ("b", "text")])
 
+    def test_a_block_is_cut_at_the_paragraph_a_note_stands_beside(self):
+        articles = _block("a", 0, 200, 300, 1500, ["Art. 16. Tanto i frutti", "due rate", "Art. 17. La Società",
+                                                   "nè sugli", "Art. 18. Le azioni", "quindi tutti"])
+        for line in articles.lines[::2]:
+            line.box = replace(line.box, x=280, w=1420)
+        height = articles.lines[1].box.y - articles.lines[0].box.y
+        notes = [_block(f"n{i}", i + 1, 1760, 300 + 2 * i * height, 300, ["Pagamenti"]) for i in range(3)]
+        page, _ = place_side_notes(Page(0, 2400, 3000, 300.0, PageImages("m.png"), regions=[articles, *notes]))
+        read = [(r.type.value, [ln.text[:7] for ln in r.lines]) for r in sorted(page.regions,
+                                                                                key=lambda r: r.reading_order)]
+        note = ("marginalia", ["Pagamen"])
+        self.assertEqual(read, [note, ("text", ["Art. 16", "due rat"]), note, ("text", ["Art. 17", "nè sugl"]),
+                                note, ("text", ["Art. 18", "quindi "])])
+        self.assertEqual(len({r.id for r in page.regions}), len(page.regions))
+
+    def test_an_indented_list_does_not_hide_where_paragraphs_begin(self):
+        articles = _block("a", 0, 200, 300, 1500, ["Art. 20. Il Comitato", "resta in carica", *["Paolo Lampronti."] * 5,
+                                                   "Art. 21. In caso di", "Membri che lo"])
+        for i in (0, *range(2, 8)):
+            articles.lines[i].box = replace(articles.lines[i].box, x=280 if i in (0, 7) else 500)
+        note = _block("n", 1, 1760, articles.lines[7].box.y, 300, ["Elezione"])
+        page, _ = place_side_notes(Page(0, 2400, 3000, 300.0, PageImages("m.png"), regions=[articles, note]))
+        read = [r.lines[0].text[:8] for r in sorted(page.regions, key=lambda r: r.reading_order)]
+        self.assertEqual(read, ["Art. 20.", "Elezione", "Art. 21."])
+
     def test_columns_headings_and_numbers_stay(self):
         columns = [_block("a", 0, 200, 300, 900, ["links"] * 9), _block("b", 1, 1200, 300, 900, ["rechts"] * 9)]
         self.assertEqual([i for i, _ in self._order(*columns)], ["a", "b"])

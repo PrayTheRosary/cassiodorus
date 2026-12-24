@@ -1062,7 +1062,8 @@ transcription gives the tables in another order, but 27 of the 28 numbers moved 
 other crossed a printed column rule, which this stage does not see yet.
 
 `stages/structure/side_notes.py` finds **side notes**: narrow regions of letters that stand clear of the text column,
-level with it. They are typed as marginalia and read just before the paragraph they stand beside. Layout had put them
+level with it. They are typed as marginalia and read just before the paragraph they stand beside; a block of several
+paragraphs is cut in two there, at the indented line the paragraph begins with. Layout had put them
 after all of the page's text; on dev an Italian book of statutes went from 9.41% to 2.70% CER, and the core from
 3.886% to 3.798%. On photographed pages whose lines layout tears apart, a torn-off half of a line can pass for one (the
 Vietnamese dev book: 16.1% → 16.4%).
