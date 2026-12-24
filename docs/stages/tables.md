@@ -24,7 +24,9 @@ row that has a number but nothing in the first column ("2.5 cm.").
 
 Rows may overlap where a table is set unevenly, as in the Missale's calendar. All letters of a word go to one row, the
 nearest, and dots and accents go with the letter beside them. On 19 pages of tables in both books 459 letters had been in
-two rows and 131 in none; now 6 are in none.
+two rows and 131 in none; now 6 are in none. Letters of two rows that touch, such as a "p" and the "l" under it, are one
+piece of ink: it is cut where it is thinnest between the rows (69 times on those pages), or one of them would lose its
+letter.
 
 A page set in columns of running text is searched column by column, so that a table in one of them does not take in the
 text beside it; a table whose rules cross the space between them is looked for on the whole page. An index has no running

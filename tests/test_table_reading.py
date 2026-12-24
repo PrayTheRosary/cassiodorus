@@ -24,9 +24,10 @@ from cassiodorus.stages.first_read.table_grid import (Grid, _add_missed_rows, _a
                                                       _join_dash_columns, _join_sparse_columns, assign_rows,
                                                       drop_letter_stems, extract_print, find_tables)
 from cassiodorus.stages.first_read.rule_measurement import find_printed_rules
-from cassiodorus.stages.first_read.table_reading import (_drop_specks, _drop_stops_before_number, _find_short_rules,
-                                                         _merge_hyphens, _read_heading, _split_head, _TablePrint,
-                                                         _turn_back, read_tables)
+from cassiodorus.stages.first_read.table_reading import (_cut_letters_between_rows, _drop_specks,
+                                                         _drop_stops_before_number, _find_short_rules, _merge_hyphens,
+                                                         _read_heading, _split_head, _TablePrint, _turn_back,
+                                                         read_tables)
 from cassiodorus.stages.structure.page_furniture import mark_furniture
 from cassiodorus.stages.structure.reading_order import cut_apart, order_columns
 
@@ -241,6 +242,40 @@ class GridTest(unittest.TestCase):
         rows = [(100, 126), (160, 186)]
         other_end = [(200 + 22 * n, 131, 20, 26, 400) for n in range(3)]
         self.assertEqual(len(add(end + other_end)), 3)  # one row in two columns
+
+    def test_letters_of_two_rows_that_touch_are_parted(self):
+        """The tail of a "p" reaches the "l" under it."""
+        def find_parts(rows: list[tuple[int, int]], piece: Box, tail: Box | None) -> list[tuple[int, int]]:
+            ink = np.zeros((140, 400), bool)
+            for x in range(20, 180, 20):
+                ink[24:50, x:x + 14] = True
+            ink[piece.y:piece.bottom, piece.x:piece.right] = True
+            if tail is not None:
+                ink[tail.y:tail.bottom, piece.x:piece.right] = False
+                ink[tail.y:tail.bottom, tail.x:tail.right] = True
+            grid = Grid(Box(0, 0, 400, 140), [(0, 400)], rows, 0, [], False)
+            table_print = _TablePrint(*extract_print(ink, grid.box, [], [], 36), grid.box)
+            _cut_letters_between_rows(table_print, grid, 36)
+            self.assertEqual(len(table_print.pieces), len(table_print.is_entry))
+            self.assertEqual(len(table_print.pieces), len(table_print.is_leader_dot))
+            parts = [i for i in np.flatnonzero(table_print.is_entry) if table_print.pieces[i, 0] >= 300]
+            for i in parts:
+                x, y, w, h, count = table_print.pieces[i]
+                self.assertEqual((table_print.mask(i).sum(), table_print.mask(i).shape), (count, (h, w)))
+            return sorted((int(table_print.pieces[i, 1]), int(table_print.pieces[i, 3])) for i in parts)
+
+        rows, tail = [(20, 50), (58, 88)], Box(304, 46, 4, 14)
+        top, bottom = find_parts(rows, Box(300, 24, 24, 62), tail)
+        self.assertEqual((top[0], sum(bottom)), (24, 86))
+        self.assertTrue(46 <= sum(top) == bottom[0] <= 60, (top, bottom))
+        three_rows = [*rows, (96, 126)]
+        self.assertEqual(len(find_parts(three_rows, Box(300, 24, 24, 100), tail)), 2)  # no waist between the lower two
+        for name, more_rows, piece, waist in (("no waist", rows, Box(300, 24, 24, 62), None),
+                                              ("rows too near", [(20, 70), (30, 80)], Box(300, 24, 24, 62), tail),
+                                              ("a tall letter", [(20, 40), (44, 64)], Box(300, 28, 24, 32),
+                                               Box(304, 40, 4, 6)),
+                                              ("one row", rows[:1], Box(300, 24, 24, 62), tail)):
+            self.assertEqual(find_parts(more_rows, piece, waist), [(piece.y, piece.h)], name)
 
     def test_every_word_goes_to_one_row(self):
         rows = [(100, 140), (125, 165), (200, 230)]  # the first two overlap
@@ -545,8 +580,11 @@ class ReadTest(unittest.TestCase):
             self.assertEqual((line.text, line.turned), ("L. D.", degrees))
             self.assertEqual([w.box for w in line.words], [first, second])
 
-    def _read(self, ruled: bool, unsure: bool = False) -> tuple[Page, int]:
+    def _read(self, ruled: bool, unsure: bool = False, has_touching_rows: bool = False) -> tuple[Page, int]:
         image, lines = _draw(ruled)
+        if has_touching_rows:  # two letters after numbers under each other, and a tail between them
+            x = XS[2] + 110
+            image[438:460, x:x + 24] = image[488:510, x:x + 24] = image[460:488, x + 10:x + 14] = 0
         with tempfile.TemporaryDirectory() as tmp:
             cv2.imwrite(f"{tmp}/page.png", image)
             shown = [Region("r0", RegionType.TEXT, Box(100, 40, 750, 1100), [] if unsure else lines, 0, "Latin",
@@ -565,6 +603,11 @@ class ReadTest(unittest.TestCase):
             for r in range(5):
                 self.assertEqual([cells[r + 1, c] for c in range(4)], [LABELS[r], *(_number(r, c) for c in (1, 2, 3))])
             self.assertEqual([cells.get((0, c)) for c in range(4)], [None, "Ochse", "Kalb", "Schaf"])
+
+    def test_rows_that_touch_have_words_of_their_own_height(self):
+        page, _ = self._read(ruled=True, has_touching_rows=True)
+        table, = (r for r in page.regions if r.table)
+        self.assertLess(max(w.box.h for ln in table.lines for w in ln.words), 45)
 
     def test_a_stop_before_a_number_is_a_crumb(self):
         def drop(*texts: str) -> list[str]:

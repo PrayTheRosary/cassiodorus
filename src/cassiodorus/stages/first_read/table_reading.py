@@ -69,6 +69,10 @@ MAX_RULE_END_GAP_LINE_HEIGHTS = 0.7
 MIN_RULE_END_HEIGHT_SHARE = 0.55  # share of a row's height over which the end of an upright rule shows unbroken ink
 MIN_KNOWN_RULE_SHARE = 0.5  # share of a rule that is on the page's list already
 MIN_LETTER_HEIGHT_LINE_HEIGHTS = 0.5  # letters this tall show where a row's baseline is
+TALL_LETTER_PERCENTILE = 90  # of the heights of a table's letters: its capitals and those with a stem
+MIN_ROW_PITCH_TO_CUT_LINE_HEIGHTS = 0.6  # letters of two rows this far apart are parted where they touch...
+MIN_TOUCHING_HEIGHT_RATIO = 1.3  # ...when they are together this many times as tall as the table's tall letters...
+MAX_TOUCH_INK_SHARE = 0.5  # ...in a row of pixels with at most this share of the ink of the fullest one
 
 
 def build_table_flags(counts: list[int]) -> list[Flag]:
@@ -389,6 +393,7 @@ def _find_headings(table_print: _TablePrint, piece_ids: list[int], middles: list
 def _read_body(table_print: _TablePrint, grid: Grid, gray: np.ndarray, reader, line_height: float, name: str,
                first_row: int) -> tuple[list[Line], list[Cell]]:
     """The entries below the head."""
+    _cut_letters_between_rows(table_print, grid, line_height)
     entries = _group_pieces_by_entry(table_print, grid, line_height)
     leader_dots = _sort_pieces_into_entries(table_print, grid, line_height, table_print.is_leader_dot)
     rows = [[_read_entry(table_print, own, gray, reader, line_height, n == 0) if own else []
@@ -408,6 +413,45 @@ def _read_body(table_print: _TablePrint, grid: Grid, gray: np.ndarray, reader, l
                 lines.append(line)
                 cells.append(Cell(first_row + row_idx, column_idx, [line.id]))
     return lines, cells
+
+
+def _cut_letters_between_rows(table_print: _TablePrint, grid: Grid, line_height: float) -> None:
+    """Part the letters of two rows that touch, a "p" and the "l" under it, where the piece has least ink: whole, it
+    would leave one of the rows without its letter."""
+    middles = [(top + bottom) / 2 for top, bottom in grid.rows]
+    is_in_body = table_print.is_entry & (table_print.pieces[:, 1] >= grid.head)
+    is_letter = is_in_body & (table_print.pieces[:, 3] >= MIN_LETTER_HEIGHT_LINE_HEIGHTS * line_height)
+    if not is_letter.any():
+        return
+    min_height = MIN_TOUCHING_HEIGHT_RATIO * np.percentile(table_print.pieces[is_letter, 3], TALL_LETTER_PERCENTILE)
+    parts = []
+    for piece_id in np.flatnonzero(is_in_body & (table_print.pieces[:, 3] >= min_height)):
+        x, y, w, h, _ = (int(value) for value in table_print.pieces[piece_id])
+        held_middles = [middle - y for middle in middles if y <= middle < y + h]
+        mask = table_print.mask(piece_id)
+        row_ink = mask.sum(axis=1)
+        cuts = [0]
+        for upper, lower in zip(held_middles, held_middles[1:]):
+            if lower - upper >= MIN_ROW_PITCH_TO_CUT_LINE_HEIGHTS * line_height:
+                between = row_ink[int(upper) + 1:int(lower)]
+                thinnest_rows = np.flatnonzero(between == between.min())
+                cut = int(upper) + 1 + int(thinnest_rows[len(thinnest_rows) // 2])
+                if row_ink[cut] <= MAX_TOUCH_INK_SHARE * row_ink.max():
+                    cuts.append(cut)
+        for top, bottom in zip(cuts, [*cuts[1:], h]):
+            if len(cuts) > 1:
+                rows, columns = np.nonzero(mask[top:bottom])
+                part_id = piece_id if top == 0 else len(table_print.pieces) + len(parts)
+                table_print.labels[y + top + rows - table_print.area.y, x + columns - table_print.area.x] = part_id
+                box = [x + columns.min(), y + top + rows.min(), np.ptp(columns) + 1, np.ptp(rows) + 1, len(rows)]
+                if top == 0:
+                    table_print.pieces[piece_id] = box
+                else:
+                    parts.append(box)
+    if parts:
+        table_print.pieces = np.concatenate([table_print.pieces, np.array(parts, table_print.pieces.dtype)])
+        table_print.is_entry = np.append(table_print.is_entry, np.ones(len(parts), bool))
+        table_print.is_leader_dot = np.append(table_print.is_leader_dot, np.zeros(len(parts), bool))
 
 
 def _group_pieces_by_entry(table_print: _TablePrint, grid: Grid, line_height: float) -> list[list[list[int]]]:
