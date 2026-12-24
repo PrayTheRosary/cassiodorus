@@ -32,6 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cassiodorus.shared.core.code_fingerprint import hash_module_code
 from cassiodorus.shared.core.run_profiles import get_profile
 from cassiodorus.stages.ingest.page_sources import extract_djvu_page, extract_pdf_page
 from cassiodorus.shared.model import FURNITURE_REGIONS, TEXT_REGIONS, Page, load_book
@@ -50,6 +51,7 @@ MIN_PARTIAL_GOLD_LENGTH_RATIO = 2.0
 # share of the OCR words (4+ letters) another gold page must contain to count as the match
 MIN_MISMATCH_WORDS_SHARE = 0.5
 LAST_SCORED_STAGE = 5  # structure: furniture is marked there
+INGEST_MODULES = "stages.ingest.page_sources", "stages.ingest.scan_layers"  # what decides how a page's image comes out
 ARCHIVE_ITEM_URL = "https://archive.org/details/"
 
 
@@ -451,7 +453,8 @@ def _copy_base_run(base_dir: Path, book_dir: Path, first_stage: int) -> None:
 
 
 def _extract_page_image(book: BenchmarkBook, page_number: int) -> Path:
-    """The scan of page n (1-based) as an image file, extracted once and kept with the book."""
+    """The scan of page n (1-based) as an image file, extracted once by each version of ingest and kept with the book.
+    Earlier versions' images stay, for the runs that link to them."""
     if book.scan is not None:
         return book.scan.image(page_number)
     if book.source == "dta":
@@ -468,7 +471,7 @@ def _extract_page_image(book: BenchmarkBook, page_number: int) -> Path:
         return image_files[0]
     if scan.suffix.lower() in (".jpg", ".jpeg", ".png", ".tif", ".tiff"):  # a one-page book: the scan is its page
         return scan
-    page_dir = book.directory / "pages" / f"{page_number:04d}"
+    page_dir = book.directory / "pages" / f"ingest-{hash_module_code(*INGEST_MODULES)}" / f"{page_number:04d}"
     image_files = sorted(page_dir.glob("master.*")) if page_dir.exists() else []
     if image_files:
         return image_files[0]

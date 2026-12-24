@@ -161,12 +161,18 @@ on first use and stops them when the run ends.
 
 ## Stage 0: Ingest
 
-`stages/ingest/page_sources.py` turns the source into one master image per page, at native resolution where
-possible. pikepdf reads the PDF in process: the page count, and the images each page draws with
-their resolution, from the page's content stream. When a page draws exactly one image (at least 500
-pixels wide), `pdfimages` copies it out unchanged; otherwise `pdftoppm` renders the page at 400 dpi, in color if it has
-any. (Until 2026-12-23 it rendered in gray. The Internet Archive's PDFs lay the print over a picture of the paper, two
-images a page, so a breviary of 1888 lost its red.) Pages are extracted several at once.
+`stages/ingest/page_sources.py` turns the source into one master image per page, at the scan's own resolution, in
+color if it has any. pikepdf opens a PDF once and reads what every page draws (`stages/ingest/scan_layers.py`);
+Poppler's programs then decode or draw the pages, several at once.
+
+- **A page that is one image** (at least 500 pixels wide) is copied out unchanged by `pdfimages`. A library's stamp
+  over it, up to 60 characters of drawn text such as a web address, is left behind.
+- **A scan in layers** is drawn by `pdftoppm` at the resolution of its finest layer, so that every pixel of the print
+  comes out in its place. The Internet Archive's PDFs lay the print, a mask of 300 dpi or more, over a coarse
+  picture of the paper. Only layers that cover a tenth of the page count: the small logos that some libraries add
+  have resolutions of their own.
+- **A page made on a computer** (drawn text, no scan behind it finer than 1200 pixels across) is drawn at 400 dpi.
+
 DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its own INFO chunk
 (`djvused`). A folder of images is taken in name order.
 

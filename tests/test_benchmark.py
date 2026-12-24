@@ -6,9 +6,11 @@ import unittest
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
+from cassiodorus.offline.evaluation import benchmark
 from cassiodorus.offline.evaluation.benchmark import (ArchiveScan, _copy_base_run, _extract_page_image, compare_runs,
                                                       find_books,
                                                       run_benchmark)
@@ -78,6 +80,23 @@ class PageImageTest(unittest.TestCase):
             (book / "meta.json").write_text(json.dumps({"scan_file": "scan.jpg"}))
             found = _extract_page_image(SimpleNamespace(scan=None, source="wikisource", directory=book), 1)
             self.assertEqual(found, book / "scan.jpg")
+
+    def test_pages_are_extracted_again_when_ingest_changes(self):
+        def extract(pdf, page_number, page_dir):
+            page_dir.mkdir(parents=True)
+            (page_dir / "master.png").touch()
+            return SimpleNamespace(image=page_dir / "master.png")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "meta.json").write_text(json.dumps({"scan_file": "scan.pdf"}))
+            (Path(tmp) / "scan.pdf").touch()
+            book = SimpleNamespace(scan=None, source="wikisource", directory=Path(tmp))
+            with (mock.patch.object(benchmark, "extract_pdf_page", side_effect=extract) as extract_mock,
+                  mock.patch.object(benchmark, "hash_module_code", side_effect=["a", "a", "b"])):
+                first, again, after_change = (_extract_page_image(book, 1) for _ in range(3))
+                self.assertTrue(first.exists(), "earlier runs link to the images of their version")
+            self.assertEqual((first, extract_mock.call_count), (again, 2))
+            self.assertNotEqual(first, after_change)
 
 
 class CompareTest(unittest.TestCase):

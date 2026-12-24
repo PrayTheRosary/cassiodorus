@@ -56,6 +56,14 @@ def hash_stage_code(package: str, tool_modules: tuple[str, ...] = ()) -> str:
     return digest.hexdigest()[:16]
 
 
+def hash_module_code(*modules: str) -> str:
+    """Hash of these modules' own code (`stages.ingest.page_sources`), without what they import."""
+    digest = hashlib.sha256()
+    for module in sorted(modules):
+        digest.update(module.encode() + b"\0" + _read_module(_find_module_file(module))[0].encode())
+    return digest.hexdigest()[:16]
+
+
 def find_imported_packages(package: str) -> set[str]:
     """Packages and top-level modules of cassiodorus that `package`'s modules import at run time."""
     packages = set()
