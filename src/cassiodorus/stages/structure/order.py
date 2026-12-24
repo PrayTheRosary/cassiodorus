@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from cassiodorus.shared.model import TEXT_REGIONS, Box, Line, Page, Region, enclosing
+from cassiodorus.shared.model import TEXT_REGIONS, Box, Line, Page, Region, Rule, enclosing
 
 SAME_COLUMN = 0.5  # two blocks are in one column when they share this much of the wider one's width: a block across
 # two columns of a newspaper is in neither...
@@ -29,6 +29,19 @@ def _is_text(region: Region) -> bool:
     return region.type in TEXT_REGIONS and bool(region.lines) and region.fallback_image is None
 
 
+def _is_running(region: Region) -> bool:
+    """Text whose lines follow each other; a table is laid out already."""
+    return _is_text(region) and region.table is None
+
+
+def _divided(a: Box, b: Box, rules: list[Rule]) -> bool:
+    """Whether a printed upright rule stands between two boxes beside each other."""
+    left, right = sorted((a, b), key=lambda box: box.x)
+    y = b.y + b.h / 2
+    return any(r.upright and min(r.y0, r.y1) <= y <= max(r.y0, r.y1)
+               and left.x + left.w / 2 < (r.x0 + r.x1) / 2 < right.x + right.w / 2 for r in rules)
+
+
 def _rest_of_line(piece: Line, block: Region) -> Line | None:
     """The line of the block that the piece was torn off, if it stands in the block and beside one line only."""
     b, around = piece.box, block.box
@@ -48,12 +61,12 @@ def join_split_lines(page: Page) -> tuple[Page, int]:
     """The page with each line that layout tore in two made whole, where one part is a block of its own and would be
     read before or after the whole column; and how many were joined."""
     regions, joined = list(page.regions), 0
-    for piece in [r for r in page.regions if _is_text(r) and len(r.lines) == 1]:
+    for piece in [r for r in page.regions if _is_running(r) and len(r.lines) == 1]:
         for i, block in enumerate(regions):
-            if block is piece or not _is_text(block) or len(block.lines) < 2:
+            if block is piece or not _is_running(block) or len(block.lines) < 2:
                 continue
             rest = _rest_of_line(piece.lines[0], block)
-            if rest is None:
+            if rest is None or _divided(rest.box, piece.lines[0].box, page.rules):
                 continue
             torn = piece.lines[0]
             words = [*torn.words, *rest.words] if torn.box.x < rest.box.x else [*rest.words, *torn.words]
@@ -73,7 +86,7 @@ def cut_apart(page: Page) -> Page:
     blocks = [r for r in page.regions if _is_text(r)]
     regions: list[Region] = []
     for region in page.regions:
-        pieces = [[region.lines[0]]] if _is_text(region) else []
+        pieces = [[region.lines[0]]] if _is_running(region) else []
         between = [o.box for o in blocks if o is not region and _same_column(o.box, region.box)] if pieces else []
         for a, b in zip(region.lines, region.lines[1:]) if between else ():
             if any(a.box.bottom <= o.y + o.h / 2 <= b.box.y for o in between):

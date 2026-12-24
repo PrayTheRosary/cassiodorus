@@ -7,7 +7,8 @@ For each glyph cluster (for now: one per letter label):
    dropped, and the rest averaged again. Averaging dozens of aligned prints cancels wear, ink spread and
    paper noise, and the sub-pixel offsets between them recover detail finer than one scan pixel.
 3. The mean is cut at half darkness, ink outside the glyph's own cut is removed (neighbours that often
-   stand beside it, "u" after "q"), and potrace traces the outline.
+   stand beside it, "u" after "q"), and potrace traces the outline. evening.py then stands the letters
+   upright, sets them on common levels and gives accented ones the plain letter's body (docs/fonts.md).
 4. Outlines are scaled so that x-height letters measure XHEIGHT_EM of the em, the ratio stage 7 assumes
    when it sizes text from the scan's x-height, so a rebuilt font and the placeholder are sized alike.
 5. Side bearings come from the scan: every gap between two neighbouring letters is the right bearing of
@@ -15,8 +16,8 @@ For each glyph cluster (for now: one per letter label):
    The space is the median gap between words less the bearings either side; pairs whose gaps stay off
    the solution by more than KERN_MIN in KERN_PAIRS or more prints become kerning pairs.
 
-Steps 1 and 2 are in shapes.py, 3 and 4 in outlines.py, 5 and the font file in fontfile.py; this module
-chooses the prints, finds the ligatures and places every letter on its page.
+Steps 1 and 2 are in shapes.py, 3 and 4 in outlines.py, 5 and the font file in fontfile.py; setting.py
+places every letter on its page; this module chooses the prints and finds the ligatures.
 
 Fonts are CFF-flavoured OpenType (potrace draws cubic curves), written with fontTools.
 """
@@ -35,9 +36,11 @@ import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Baseline, Book, Font, TextStyle, ink_baseline
-from .fontfile import _left_bearing, _Spacing, _spacing, _write_font
-from .outlines import _glyph_bitmap, _trace
-from .shapes import CANVAS_XH, UPM, XHEIGHT_EM, _average, _is_alt, _line_xheights, _Print, _Shape
+from .evening import even_letters, share_bodies
+from .fontfile import _Spacing, _spacing, _write_font
+from .outlines import _glyph_bitmap, _trace, _x_extent
+from .setting import set_origins
+from .shapes import _average, _line_xheights, _Print, _Shape
 
 
 log = logging.getLogger(__name__)
@@ -47,9 +50,9 @@ SAMPLE_SEED = 0  # the sample of prints averaged per cluster is drawn the same w
 # becomes a ligature glyph when its prints, averaged, are one joined shape
 LIGATURE_CANDIDATES = frozenset({"ch", "ck", "tz", "ſt", "ſſ", "ſi", "ſl", "ſch", "ff", "fi", "fl", "ft", "ffi", "ffl"})
 MIN_LIGATURE = 5  # prints
+FEW = 8  # prints of a letter; with fewer, a style borrows some from its kin (TextStyle.kin)...
+BORROWED = 60  # ...so many at most
 JOINED_SHARE = 0.85  # the largest piece of ink spans this share of the pair's ink
-MISPLACED = 0.1  # em a letter may stand from where the font's advances put it, both ways, before it is
-MISPLACED_LAST = 0.3  # ...taken to be misaligned and set by them (a word's last letter: this far)
 
 
 def _merge(word: list[_Print], ligatures: frozenset[str]) -> list[_Print]:
@@ -64,6 +67,7 @@ def _merge(word: list[_Print], ligatures: frozenset[str]) -> list[_Print]:
             if label in ligatures:
                 first = run[0]
                 out.append(replace(first, label=label, x0=min(p.x0 for p in run), x1=max(p.x1 for p in run),
+                                   beside=(first.beside[0], run[-1].beside[1]),
                                    glyphs=tuple(g for p in run for g in p.glyphs)))
                 i += n
                 break
@@ -71,6 +75,17 @@ def _merge(word: list[_Print], ligatures: frozenset[str]) -> list[_Print]:
             out.append(word[i])
             i += 1
     return out
+
+
+def _borrowed(order: list, xh: dict[int, float], letters: set[str], kin: list[str]) -> dict[str, list[_Print]]:
+    """Prints of these letters from the styles named, the nearest first."""
+    found: dict[tuple[str, str], list[_Print]] = defaultdict(list)
+    for g in order:
+        label, style = unicodedata.normalize("NFC", g.label), g.line.words[g.word].style_id
+        if label in letters and style in kin and len(found[label, style]) < BORROWED and xh.get(id(g.line), 0) > 0:
+            found[label, style].append(_Print(g.page, g.line, label, g.x0, g.x1, xh[id(g.line)], False,
+                                              ink_baseline(g.line)))
+    return {label: [p for style in kin for p in found.get((label, style), ())][:BORROWED] for label in letters}
 
 
 def _prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = frozenset()
@@ -98,6 +113,10 @@ def _prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = fr
             words.append([])
             current = key
         words[-1].append(p)
+    for word in words:
+        labels = ["", *(p.label for p in word), ""]
+        for p, before, after in zip(word, labels, labels[2:]):
+            p.beside = before, after
     whole = words
     if ligatures:
         words = [_merge(w, ligatures) for w in words]
@@ -113,6 +132,10 @@ def _prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = fr
         for p in word:
             if p.label in rare and p not in by_label[p.label]:
                 by_label[p.label].append(replace(p, clipped=True))
+    if style.kin:
+        letters = {label for label, ps in by_label.items() if len(label) == 1 and len(ps) < FEW}
+        for label, ps in _borrowed(order, xh, letters, style.kin).items():
+            by_label[label] += ps
     rng = np.random.default_rng(SAMPLE_SEED)
     for label, ps in by_label.items():
         if len(ps) > MAX_INSTANCES:
@@ -146,80 +169,18 @@ def _ligatures(book: Book, glyphs, style: TextStyle, workspace: Workspace, worke
     return frozenset(label for label, s in shapes.items() if _joined(s))
 
 
-def _advance(shapes: dict[str, _Shape], spacing: _Spacing, label: str, after: str | None) -> float:
-    """The pen's move from one glyph's origin to the next's in the font, in font units, with kerning."""
-    s = shapes[label]
-    return (_left_bearing(spacing, label) + (s.x_max - s.x_min) + spacing.rsb.get(label, 0.08 * XHEIGHT_EM * UPM)
-            + (spacing.kerning.get((label, after), 0.0) if after else 0.0))
+def _broken_script(book: Book, style: TextStyle) -> bool:
+    """Whether most words of the style are in Fraktur."""
+    scripts = Counter(w.script or ln.script for p in book.pages for r in p.regions for ln in r.lines for w in ln.words
+                      if w.style_id in (None, style.id))
+    return 2 * scripts["Latf"] > scripts.total()
 
 
-def _print_baseline(p: _Print) -> float:
-    """Page y of the baseline the print stands on: its line's, moved by its vertical alignment."""
-    line_y = p.base.y_at(p.centre) if p.base else float(p.line.box.bottom)
-    return line_y - p.shift[1] * p.xh / CANVAS_XH
-
-
-def _misplaced(off: list[float | None]) -> set[int]:
-    """Letters whose alignment put them far from both neighbours, by off[i], how far letter i stands from
-    where the font's advance from letter i - 1 puts it (None where either is unmeasured): more than
-    MISPLACED one way from the letter before and the other way from the one after; or, with one
-    measured neighbour (not misplaced itself), more than MISPLACED_LAST from it."""
-    n = len(off)
-    left = [off[i] if i >= 1 else None for i in range(n)]
-    right = [off[i + 1] if i + 1 < n else None for i in range(n)]
-    out = {i for i in range(n) if left[i] is not None and right[i] is not None
-           and abs(left[i]) > MISPLACED and abs(right[i]) > MISPLACED and left[i] * right[i] < 0}
-    for i in range(n):
-        if i in out:
-            continue
-        if right[i] is None and left[i] is not None and i - 1 not in out:
-            if abs(left[i]) > MISPLACED_LAST:
-                out.add(i)
-        elif left[i] is None and right[i] is not None and i + 1 not in out:
-            if abs(right[i]) > MISPLACED_LAST:
-                out.add(i)
-    return out
-
-
-def _set_origins(words: list[list[_Print]], shapes: dict[str, _Shape], spacing: _Spacing) -> None:
-    """Each print's glyph origin on the page, from its alignment to its cluster's traced shape, and the
-    baseline it stands on, on the book's Glyph: stage 7 sets each letter there. A ligature's later
-    letters get none (set with the first). A letter its alignment put far from its neighbours (a thin
-    letter aligned onto the next one's stem) goes where the font's advance from a neighbour puts it, on
-    its line's baseline."""
-    for word in words:
-        origins: list[float | None] = []
-        for p in word:
-            s = shapes.get(p.key)
-            if s is None or not s.contours:
-                origins.append(None)
-                continue
-            # the font draws the outline with its leftmost ink at the left bearing: its origin lies that far
-            # left of the ink
-            origins.append(p.page_x(s.canvas_u(s.x_min - _left_bearing(spacing, p.key))))
-        steps = [_advance(shapes, spacing, a.key, b.key) / UPM * a.xh / XHEIGHT_EM
-                 if a.key in shapes and shapes[a.key].contours else None for a, b in zip(word, word[1:])]
-        off: list[float | None] = [None] * len(word)
-        for i in range(1, len(word)):
-            if origins[i - 1] is not None and origins[i] is not None and steps[i - 1] is not None:
-                off[i] = (origins[i] - origins[i - 1] - steps[i - 1]) / (word[i - 1].xh / XHEIGHT_EM)
-        misplaced = _misplaced(off)
-        for i in sorted(misplaced):  # left to right, each from a neighbour already in place
-            if i >= 1 and origins[i - 1] is not None and steps[i - 1] is not None:
-                origins[i] = origins[i - 1] + steps[i - 1]
-            elif i + 1 < len(word) and origins[i + 1] is not None and steps[i] is not None:
-                origins[i] = origins[i + 1] - steps[i]
-            else:
-                origins[i] = None
-        for i, (p, origin) in enumerate(zip(word, origins)):
-            if p.glyphs:
-                p.glyphs[0].origin = round(origin, 2) if origin is not None else None
-                measured = origin is not None and i not in misplaced
-                p.glyphs[0].baseline = round(_print_baseline(p), 2) if measured else None
-                p.glyphs[0].variant = int(origin is not None and _is_alt(p.key))
-                for g in p.glyphs[1:]:
-                    g.origin = g.baseline = None
-                    g.variant = 0
+def _even(shapes: dict[str, _Shape]) -> None:
+    """Make the traced letters of a font even among each other."""
+    for label, contours in share_bodies(even_letters({k: s.contours for k, s in shapes.items() if s.contours})).items():
+        shapes[label].contours = contours
+        shapes[label].x_min, shapes[label].x_max = _x_extent(contours)
 
 
 def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Workspace,
@@ -240,9 +201,11 @@ def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Work
     began = time.monotonic()
     for shape in shapes.values():
         _trace(shape)
+    if not _broken_script(book, style):  # Fraktur stands on points, and its levels are not measured yet
+        _even(shapes)
     spacing = _spacing(words, shapes)
     count = _write_font(path, family, style.id, shapes, spacing)
-    _set_origins(words, shapes, spacing)
+    set_origins(words, shapes, spacing)
     log.info("font %s: traced, spaced and written (%.1f s)", style.id, time.monotonic() - began)
     return count, shapes, spacing
 

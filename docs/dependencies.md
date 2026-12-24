@@ -31,9 +31,9 @@ Two exceptions to the license compatibility:
 | Package | Version | License | Runs as | Used for |
 | --- | --- | --- | --- | --- |
 | NumPy | 2.5.5 | BSD-3-Clause (bundled parts: 0BSD, MIT, Zlib, CC0-1.0) | library | image arrays everywhere |
-| OpenCV (`opencv-python-headless`) | 5.1.0.95 | Apache-2.0 | library | deskew, lighting, binarization, crops (stages 1-3, training lines) |
+| OpenCV (`opencv-python-headless`) | 5.1.0.95 | Apache-2.0 | library | deskew, lighting, binarization, crops, the ink check (stages 1-4, 6 and 7, training lines) |
 | Pillow | 13.0.0 | MIT-CMU (HPND) | library | reading and writing page images (stage 0, training) |
-| fontTools | 4.69.1 | MIT | library | installed for the font loop's font builder (stage 4); not used yet |
+| fontTools | 4.69.1 | MIT | library | writing the rebuilt fonts (stage 4), and measuring their letters for the word check and the LaTeX (stages 4 and 7) |
 | pikepdf | 10.18.4 | MPL-2.0 | library | PDF structure in stage 0: page count, the images each page draws and their resolution |
 | tesserocr | 2.13.0, built from source against the system libtesseract 5.3.4 and Leptonica 1.82 (`[tool.uv] no-binary-package`) | MIT | library | Tesseract in process for the probe, layout and recognition (stages 2-3); models stay loaded per worker thread |
 | lxml (dev group) | 6.2.1 | BSD-3-Clause | library | installed for TEI/ALTO work; not used yet (the code uses Python's ElementTree) |
@@ -84,9 +84,9 @@ faster, it is listed under "Python bindings considered" below.
 | Poppler (`pdfimages`, `pdftoppm`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction and rendering (stage 0); `pdfinfo` and `pdftotext` in tests |
 | DjVuLibre (`ddjvu`, `djvused`) | `djvulibre-bin` 3.5.28 | GPL-2.0-or-later | DjVu page extraction and page resolution (stage 0) |
 | LuaLaTeX (LuaHBTeX 1.17.0, TeX Live 2023) | `texlive-luatex` 2023.20240207 | GPL-2.0-or-later (LuaTeX); TeX Live packages under free licenses, mostly LPPL-1.3c | typesetting the emitted `.tex` (stage 7 output; not run by the pipeline) |
-| polyglossia, fontspec, pict2e | in TeX Live 2023 | LPPL-1.3c | languages, fonts and drawn rules in the emitted LaTeX |
+| polyglossia, fontspec, pict2e, array, graphicx, color | in TeX Live 2023 | LPPL-1.3c | languages, fonts, drawn rules, tables, images and inks in the emitted LaTeX |
 | potrace | `potrace` 1.16 | GPL-3.0-or-later | tracing the outlines of rebuilt letters and initials (stage 4) |
-| FontForge | `fontforge` 20230101 | GPL-3.0-or-later (some parts BSD) | planned: font clean-up and checks in the font loop; not used yet |
+| FontForge | `fontforge` 20230101 | GPL-3.0-or-later (some parts BSD) | not used: potrace and fontTools build the fonts. It was planned for cleaning them up |
 
 ## Python bindings considered
 
@@ -98,8 +98,8 @@ approval before it is added.
 | tesserocr | MIT (binds Apache-2.0 libtesseract) | starting the `tesseract` program for each page read and crop | 0.5 s per full-page read (1.58 s to 1.08 s on one page); the Missale check sample 50 s to 43 s; output byte-identical on all seven check samples | a compiled extension built against `libtesseract-dev` and `libleptonica-dev` | adopted (December 2026) |
 | python-djvulibre | GPL-2.0-or-later | `ddjvu` and `djvused` | about 0.1-0.2 s per page, and pages decoded straight to memory | needs `libdjvulibre-dev` to build; releases are infrequent | not worth it yet |
 | python-poppler (poppler-cpp) | GPL-2.0-or-later | `pdftoppm`, `pdfimages` | small: rendering time dominates, not process start | build against `libpoppler-cpp-dev`; thinly maintained | not worth it |
-| FontForge's `fontforge` module | GPL-3.0-or-later | the planned font clean-up step | none yet: not used | the Ubuntu module is built for the system Python 3.12; the pipeline runs on Python 3.14 | revisit with the font loop |
-| pypotrace, potracer | GPL-2.0 | the planned potrace step | none yet: not used | pypotrace is unmaintained; potracer is pure Python and slow | revisit with the font loop |
+| FontForge's `fontforge` module | GPL-3.0-or-later | the planned font clean-up step | none: there is no such step | the Ubuntu module is built for the system Python 3.12; the pipeline runs on Python 3.14 | only if that step is built |
+| pypotrace, potracer | GPL-2.0 | starting the `potrace` program (stage 4) | not measured | pypotrace is unmaintained; potracer is pure Python and slow | not worth it: the program is used |
 
 The Tesseract training tools (`lstmtraining`, `combine_tessdata`, `dawg2wordlist`) have no Python
 binding and stay separate programs.
@@ -108,7 +108,7 @@ binding and stay separate programs.
 
 | Font | Source | License | Used for |
 | --- | --- | --- | --- |
-| FreeSerif (GNU FreeFont) | TeX Live; also `fonts-freefont-otf` 20211204 | GPL-3.0-or-later with the font exception (embedding in documents does not make them GPL) | placeholder text font in the LaTeX output until rebuilt fonts exist |
+| FreeSerif (GNU FreeFont) | TeX Live; also `fonts-freefont-otf` 20211204 | GPL-3.0-or-later with the font exception (embedding in documents does not make them GPL) | main font of the LaTeX output: letters that the rebuilt fonts lack, and all text with `typography.fonts=0` |
 
 Fonts that rebuilt fonts are compared with (`offline/evaluation/typefaces.py`, `corpus/typefaces.csv`). None is part of
 the project or needed to run it; those from the Google Fonts repository are loaded from a downloaded file.

@@ -10,7 +10,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
 from cassiodorus.stages.typography import styles
 from cassiodorus.stages.typography.loop import LabelPolicy
-from cassiodorus.stages.typography.styles import word_slant, word_stroke
+from cassiodorus.stages.typography.styles import _bold_words, word_slant, word_stroke
 
 
 def _strokes(angle: float) -> np.ndarray:
@@ -55,6 +55,26 @@ class WordStroke(unittest.TestCase):
         self.assertEqual(word_stroke(np.ones((4, 30), np.uint8)), 0.0)
 
 
+class BoldWordsTest(unittest.TestCase):
+    """Bold is heavier than its size of type and its page."""
+
+    def test_a_heavily_inked_page_is_not_bold(self):
+        weights = {n: 0.25 + 0.002 * (n % 5) for n in range(300)}
+        weights.update({n: 0.31 + 0.002 * (n % 5) for n in range(300, 400)})  # one page of four
+        weights[7], weights[8], weights[307], weights[308] = 0.40, 0.33, 0.40, 0.47
+        pages = [list(range(k, k + 100)) for k in range(0, 400, 100)]
+        self.assertEqual(_bold_words(weights, {}, pages), {7, 308})
+
+    def test_a_page_of_bold_type_is_bold(self):
+        weights = {n: 0.25 for n in range(300)} | {n: 0.50 for n in range(300, 330)}
+        self.assertEqual(_bold_words(weights, {}, [list(range(300)), list(range(300, 330))]), set(range(300, 330)))
+
+    def test_each_size_has_its_own_weight(self):
+        weights = {n: 0.25 for n in range(100)} | {n: 0.36 for n in range(100, 140)}
+        size = {n: int(n >= 100) for n in weights}
+        self.assertEqual(_bold_words(weights, size, [list(weights)]), set())
+
+
 class SlantStylesTest(unittest.TestCase):
     def test_italic_words_get_their_style_with_one_worker_or_two(self):
         found = []
@@ -65,7 +85,8 @@ class SlantStylesTest(unittest.TestCase):
                     words = [Word("nunc", Box(160 * i, 0, 160, 40)) for i in range(4)]
                     ink = np.hstack([_strokes(15 if i == n else 0) for i in range(4)])
                     cv2.imwrite(str(Path(d) / f"{n}.png"), np.where(ink >= 0.5, 0, 255).astype(np.uint8))
-                    region = Region(f"r{n}", RegionType.TEXT, Box(0, 0, 640, 40), lines=[Line("l", Box(0, 0, 640, 40), words)])
+                    line = Line("l", Box(0, 0, 640, 40), words)
+                    region = Region(f"r{n}", RegionType.TEXT, Box(0, 0, 640, 40), lines=[line])
                     book.pages.append(Page(n, 640, 40, 300.0, PageImages(f"{n}.png", bilevel=f"{n}.png"),
                                            regions=[region]))
                 labels = styles.SlantStyles(workers).assign(book, [], LabelPolicy(0.02, 2), Workspace(Path(d)))

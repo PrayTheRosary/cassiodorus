@@ -61,7 +61,9 @@ class Recognizer(Protocol):
 
     # Optional: `for_book(decisions) -> recognizer`, the recognizer bound to the book probe's decisions;
     # `read_alone(page, image, area, name, workspace) -> list[Line]`, the words in a gray image (an array) of the one
-    #   line of print that stands in an area of the page, for print that was left out (recognize/leftovers.py).
+    #   line of print that stands in an area of the page, for print that was left out (recognize/leftovers.py);
+    # `read_entry(image, x, y, block=False) -> list[list[Line]]`, several readings of a table's entry, from a gray image
+    #   whose corner is at x, y on the page; block: one reading of an entry of several lines (recognize/tables.py).
 
 
 @runtime_checkable

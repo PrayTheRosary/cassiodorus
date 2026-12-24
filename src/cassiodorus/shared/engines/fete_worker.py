@@ -1,7 +1,7 @@
 """Fête (a page-level text recognizer, Zenodo 24602222) as a long-lived process: run by the Kraken environment's Python
 (python -I), not imported by Cassiodorus. It imports nothing from Cassiodorus.
 
-Started with a model path, a device (cpu, cuda:0) and a number of threads, it loads the model once, then reads one JSON
+Started with a model path, a device (cpu, cuda:0, mps) and a number of threads, it loads the model once, then reads one JSON
 job per stdin line:
   {"image": path, "language": ISO 639-3 code or "und", "lines": [{"id": str, "box": [x0, y0, x1, y1]}]}
 and writes one JSON line back:
@@ -13,6 +13,7 @@ import json
 import os
 import sys
 
+LINES = 128  # read at once; their number changes no text, only the time: 32 took a fifth longer
 ROWS = 2 ** 27  # scores of an attention held at once: all of a page's 17,000 places against each other take 8 GB
 
 
@@ -35,11 +36,11 @@ def _load(model: str, device: str, threads: int):
     torch.set_num_threads(threads)
     network.attend = _sliced(network.attend, torch)
     net = load_models(model)[0]
-    where = {"accelerator": "cpu", "device": "auto"} if device == "cpu" else {
+    where = {"accelerator": device, "device": "auto"} if device in ("cpu", "mps") else {
         "accelerator": "gpu", "device": [int(device.partition(":")[2] or 0)]}
     net.prepare_for_inference(FeteRecognitionInferenceConfig(
         **where, precision="32-true", prompt_mode="boxes", add_lang_token=True, decoder_head="ar",
-        bidi_reordering=False, batch_size=32))
+        bidi_reordering=False, batch_size=LINES))
     return net
 
 

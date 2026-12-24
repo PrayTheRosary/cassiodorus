@@ -2,8 +2,10 @@
 whole page and is asked for one line after another by their boxes. It reads far better than Tesseract in most
 languages, but gives no letter's place, so its text is fitted into Tesseract's boxes (stages/recognize/second.py).
 
-It runs in Kraken's environment (.venv-kraken, fete_worker.py), on a discrete graphics card when there is one, else on
-the processor. A page's read is kept in its work folder, so a run that was stopped goes on where it was.
+It runs in Kraken's environment (.venv-kraken, fete_worker.py), on a discrete graphics card or an Apple chip's
+graphics when there is one, else on the processor. It reads each line by itself, whichever others it is asked for, so
+every line's text is kept in the page's work folder by its box: a run that was stopped goes on where it was, and after a
+change of layout only the lines that changed are read again.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from pathlib import Path
 from typing import IO
 
 from cassiodorus.shared.core.config import BackendKind
-from cassiodorus.shared.core.gpu import gpu_env, take_turn
+from cassiodorus.shared.core.gpu import best_device, gpu_env, take_turn
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Line, Page
 from .kraken_lines import KRAKEN, MODELS
@@ -44,7 +46,7 @@ class FetePool:
 
     def worker(self, device: str, threads: int) -> JsonWorker:
         if self._worker is None:
-            where, env = gpu_env("cuda:0" if device == "auto" else device, dict(os.environ))
+            where, env = gpu_env(best_device() if device == "auto" else device, dict(os.environ))
             log.info("fête: starting on %s", where if where != "cpu" else f"the processor, {threads} threads")
             if where != "cpu":
                 self._turn = take_turn()
@@ -65,7 +67,7 @@ class FetePool:
 
 @dataclass(frozen=True)
 class FeteReader:
-    device: str = "auto"  # auto: a discrete graphics card, else the processor; or cpu, cuda:0
+    device: str = "auto"  # auto: a graphics card or Apple chip, else the processor; or cpu, cuda:0, mps
     pool: FetePool | None = field(default=None, repr=False)
     kind = BackendKind.LOCAL
     name = "fete"
@@ -89,16 +91,20 @@ class FeteReader:
                    threads: int = 1) -> dict[str, tuple[str, list[float]]]:
         """Line id -> its text and a confidence for each character of it."""
         image, model = workspace.abs(page.images.gray), (MODELS / MODEL).stat()
-        job = {"language": LANGUAGES.get(languages[0], "und") if languages else "und",
-               "lines": [{"id": ln.id, "box": [ln.box.x, ln.box.y, ln.box.right, ln.box.bottom]} for ln in lines
-                         if ln.box.w > 0 and ln.box.h > 0]}
+        language = LANGUAGES.get(languages[0], "und") if languages else "und"
+        boxes = {ln.id: [ln.box.x, ln.box.y, ln.box.right, ln.box.bottom] for ln in lines if ln.box.w > 0 and ln.box.h > 0}
         key = hashlib.sha256(image.read_bytes())
-        key.update(json.dumps([job, model.st_size, model.st_mtime_ns]).encode())
-        kept = workspace.page_dir(page.index) / "fete.json"
-        if kept.exists() and (old := json.loads(kept.read_text())).get("key") == key.hexdigest():
-            return {i: (r["text"], r["confidences"]) for i, r in old["lines"].items()}
-        found = self.pool.worker(self.device, threads).ask({"image": str(image), **job})["lines"]
-        part = kept.with_suffix(".part")
-        part.write_text(json.dumps({"key": key.hexdigest(), "lines": found}, ensure_ascii=False))
-        part.replace(kept)
-        return {i: (r["text"], r["confidences"]) for i, r in found.items()}
+        key.update(json.dumps([language, model.st_size, model.st_mtime_ns]).encode())
+        path = workspace.page_dir(page.index) / "fete.json"
+        kept = json.loads(path.read_text()) if path.exists() else {}
+        read = kept["boxes"] if kept.get("page") == key.hexdigest() else {}
+        new = {i: box for i, box in boxes.items() if json.dumps(box) not in read}
+        if new:
+            job = {"image": str(image), "language": language, "lines": [{"id": i, "box": box} for i, box in new.items()]}
+            found = self.pool.worker(self.device, threads).ask(job)["lines"]
+            read |= {json.dumps(new[i]): line for i, line in found.items()}
+            part = path.with_suffix(".part")
+            part.write_text(json.dumps({"page": key.hexdigest(), "boxes": read}, ensure_ascii=False))
+            part.replace(path)
+        answers = {i: read.get(json.dumps(box)) for i, box in boxes.items()}
+        return {i: (line["text"], line["confidences"]) for i, line in answers.items() if line}

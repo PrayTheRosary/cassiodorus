@@ -50,6 +50,16 @@ class FootnotesTest(unittest.TestCase):
         mark.box = Box(mark.box.x, mark.box.y, 8, 16)
         self.assertEqual(len(footnotes_last([left, self.right])), 3)
 
+    def test_a_note_from_the_page_before_goes_too_when_another_follows(self):
+        left = self._left("von der vorigen Seite")
+        left[1][0][2].append(_line("1 Siehe oben", 10, 900))
+        self.assertEqual(len(footnotes_last([left, self.right])), 2)  # an article may have such a line
+        mark = left[1][0][2][4].words[0]
+        mark.box = Box(mark.box.x, mark.box.y, 8, 16)
+        self.assertEqual(_texts(footnotes_last([left, self.right])),
+                         [["Der Text", "im Haupttheil"], ["geht hier weiter"],
+                          ["von der vorigen Seite", "und ihr Ende", "1 Siehe oben"]])
+
     def test_an_article_or_a_table_under_a_line_stays(self):
         for text in ("Verloren wurde gestern", "1 86.5 75.2 .86", "a Dog was found"):
             got = footnotes_last([self._left(text), self.right])

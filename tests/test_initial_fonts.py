@@ -137,10 +137,9 @@ class OutputTest(unittest.TestCase):
             (Path(d) / "i.otf").touch()
             self.assertEqual({i.letter.ink for i in book.pages[0].initials}, {"ink1"})
             self.assertEqual(book_from_dict(book_to_dict(book)), book)
-            tex = [row for row in book_to_latex(book, Path(d)).splitlines() if row.startswith("\\put")]
-        self.assertIn("\\textcolor{ink1}{I}", tex[0])
-        self.assertIn("{40.00bp}", tex[0])
-        self.assertEqual(sum("\\textcolor{ink1}{I}" in row for row in tex), 24)
+            tex = [row for row in book_to_latex(book, Path(d)).splitlines() if "\\textcolor{ink1}{I}" in row]
+        self.assertRegex(tex[0], r"\\cedrop\{.*\\fontsize\{40\.00bp\}.*\\textcolor\{ink1\}\{I\}\}.*a a a")
+        self.assertEqual(len(tex), 24)
 
 
 if __name__ == "__main__":

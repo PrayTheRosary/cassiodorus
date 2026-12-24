@@ -10,6 +10,8 @@ is found, every piece of ink larger than a speck is accounted for (shared/model/
   less, in the row of a line, or in a line of their own. The other words stay as they were;
 - a word that says as much as is printed there was read right and only its box was short: the box grows;
 - other print between the text's sides, or beside decoration, is kept as an image of its ink, as it is printed;
+- ink over a large part of the page is a picture: a plate on a leaf without text, or a frame whose
+  side runs off the scan. A shadow or a stain never is as large;
 - what stands outside the text's sides and cannot be read, touches the scan's edge or is paler than print is a
   shadow, dust or a stain. It is left out and marked in the page's `dirt` image, so that the check at the end
   (emit/inkcheck.py) knows that it was seen.
@@ -20,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -27,7 +30,8 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.hocr import mean_confidence
 from cassiodorus.shared.engines.unread import add_lines
-from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Region, RegionType, Word, enclosing)
+from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType, Word,
+                                      enclosing)
 from cassiodorus.shared.model.claims import Pieces, crowded, own_letters, page_pieces, text_words
 from cassiodorus.shared.model.measure import page_line_height
 from cassiodorus.shared.text.scripts import Support, script_info
@@ -44,6 +48,9 @@ CONTEXT = 1.0  # line heights to both sides within which words are read along wi
 OUTSIDE = 2.0  # line heights beside a region within which a stretch still belongs to its line
 ONE_LETTER = 1.3  # line heights that a letter is tall at most
 ONE_ROW = 1.6  # line heights that a row is tall at most; a taller box took in two rows, which cannot be read as one
+BRIDGE = 0.16  # line heights that the place is thick at most where a letter touches what is no text...
+LETTER_LEAST = 0.4, 0.15  # ...those that the letter is tall and wide at least...
+IN_WORD, OFF_LINE = 0.8, 0.12  # ...the share of it that lies in its word's box, and how far it stands off the line
 SIDES, MARGIN = 0.4, 0.25  # line heights around a stretch that is read alone
 SURE, SURE_LETTER = 0.75, 0.9  # confidence that several letters, or one alone, are read with to become text...
 LIKELY, LIKELY_LETTERS = 0.5, 4  # confidence that is enough for this many letters when as many pieces are printed
@@ -55,6 +62,9 @@ LINE_LETTERS, LINE_TRUST = 3, 0.6  # a line of this many letters, read this well
 BESIDE_TEXT = 1.0  # line heights outside the text's sides that are still inside
 BESIDE_IMAGE = 0.5  # line heights from decoration within which ink belongs to it
 PALE = 0.5  # ink whose darkness is under this share of the text's is no print
+PLATE = 0.05  # share of the page that a picture covers at least (dirt: 0.021 at most on 784 pages; pictures: 0.31)
+PLATE_SIDE = 0.05  # share of the page's width that it is wide and high at least: shadows at an edge are narrower
+PLATE_GAP = 1 / 60  # share of the page's width across which its ink belongs together
 STROKES = frozenset("1lIi")  # one of these alone is as likely a piece of a rule or a shadow
 
 ReadAlone = Callable[[np.ndarray, Box, str], list[Line]]  # an image of part of the page, where it is, a name
@@ -67,6 +77,7 @@ class Leftovers:
     words: int = 0  # words found or completed
     boxes: int = 0  # words whose box grew
     images: int = 0  # pieces kept as an image
+    plates: int = 0  # pictures that take up a large part of the page
     dirt: int = 0  # pieces that are no print
     crowded: list[str] = field(default_factory=list)  # words over more print than they say, which could not be read
 
@@ -185,14 +196,19 @@ def _replaced(row: _Stretch, near: list[Word], new: list[Word]) -> list[Word]:
     return sorted(out, key=lambda w: w.box.x)
 
 
+def _says_all(word: Word, box: Box, pieces: Pieces, size: float) -> bool:
+    """Whether a word has at least as many letters as are printed in a box."""
+    x, y = pieces.centres[pieces.letters(size)].T
+    printed = (x >= box.x) & (x < box.right) & (y >= box.y) & (y < box.bottom)
+    return len(_letters([word])) >= np.count_nonzero(printed)
+
+
 def _widened(row: _Stretch, near: list[Word], pieces: Pieces, size: float) -> tuple[Word, Word] | None:
     """The word next to the stretch, as it was and with its box over the stretch, when it says all that is printed in
     both."""
     word = min(near, key=lambda w: _gap(w.box, row.box))
     grown = word.box.union(row.box)
-    x, y = pieces.centres[pieces.letters(size)].T
-    printed = (x >= grown.x) & (x < grown.right) & (y >= grown.y) & (y < grown.bottom)
-    return (word, replace(word, box=grown)) if len(_letters([word])) >= np.count_nonzero(printed) else None
+    return (word, replace(word, box=grown)) if _says_all(word, grown, pieces, size) else None
 
 
 def _shared(a: str, b: str) -> int:
@@ -327,6 +343,28 @@ def _dark(pieces: Pieces, gray: np.ndarray) -> np.ndarray:
     return paper - tone >= PALE * (paper - float(np.average(tone[text], weights=pieces.stats[text, 4])))
 
 
+def _meet(a: Box, b: Box) -> bool:
+    return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
+
+
+def _plates(pieces: Pieces, free: np.ndarray) -> list[tuple[Box, np.ndarray]]:
+    """The large areas of ink that nothing holds, each with its pieces."""
+    height, width = pieces.labels.shape
+    if pieces.stats[free, 4].sum() < PLATE * PLATE_SIDE * height * width:  # far less than any picture has
+        return []
+    k = max(round(PLATE_GAP * width), 3) | 1
+    ink = free[pieces.labels]
+    _, areas, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(ink.astype(np.uint8), np.ones((k, k), np.uint8)))
+    out = []
+    for n in range(1, len(stats)):
+        if (stats[n, 2] - k) * (stats[n, 3] - k) >= PLATE * height * width:
+            ys, xs = np.nonzero(ink & (areas == n))
+            box = Box(int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1)
+            if min(box.w, box.h) >= PLATE_SIDE * width:
+                out.append((box, np.bincount(pieces.labels[ys, xs], minlength=len(free)) > 0))
+    return out
+
+
 def _with_wider_boxes(page: Page, pieces: Pieces, left: np.ndarray, size: float) -> tuple[Page, list[int]]:
     """The page with boxes over the pieces left that are parts of words, and those pieces: a loop that broke off its
     letter, or a letter that touches one of the next row, which leaves both words without it."""
@@ -358,6 +396,33 @@ def _with_wider_boxes(page: Page, pieces: Pieces, left: np.ndarray, size: float)
     return replace(page, regions=[replace(r, lines=[
         replace(line, words=[replace(w, box=grown.get(id(w), w.box)) for w in line.words]) for line in r.lines])
         for r in page.regions]), held
+
+
+def _with_lost_letters(page: Page, before: Pieces, root: Path, size: float) -> tuple[Page, Pieces, np.ndarray]:
+    """The page after words were replaced: a letter that the words before held and the new ones do not goes to the word
+    beside it, if that says as much. Also the pieces of its ink as they are held now, and those still free."""
+    pieces = page_pieces(page, root, size)
+    was_held = before.text if len(before.text) == len(pieces.text) else np.zeros(len(pieces.text), bool)
+    letters = pieces.letters(size)
+    free = pieces.free(size)
+    grown: dict[int, Box] = {}  # id(word) -> its box now
+    lines = [line for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None for line in r.lines]
+    for i in np.flatnonzero(free & was_held & letters):
+        box = _box(pieces, i)
+        near = [w for line in lines for w in line.words
+                if _gap(w.box, box) <= TOUCH * size and _row_share(w.box, box) >= SAME_ROW]
+        if near:
+            word = min(near, key=lambda w: _gap(grown.get(id(w), w.box), box))
+            wide = grown.get(id(word), word.box).union(box)
+            if _says_all(word, wide, pieces, size):
+                grown[id(word)] = wide
+    if grown:
+        page = replace(page, regions=[replace(r, lines=[
+            replace(line, words=[replace(w, box=grown.get(id(w), w.box)) for w in line.words]) for line in r.lines])
+            for r in page.regions])
+        pieces = page_pieces(page, root, size)
+        free = pieces.free(size)
+    return page, pieces, free
 
 
 def _read_rows(page: Page, pieces: Pieces, rows: list[_Stretch], gray: np.ndarray, between: np.ndarray, size: float,
@@ -427,6 +492,66 @@ def _reader(page: Page, router: Router, workspace: Workspace) -> ReadAlone | Non
     return None if reader is None else lambda image, box, name: reader.read_alone(page, image, box, name, workspace)
 
 
+def _entries(regions: list[Region]) -> set[str]:
+    """The lines of the entries in tables' bodies. Each was read with all of its print and nothing else (tables.py), so
+    what is left beside it, the end of a rule say, is no letter of it."""
+    return {i for r in regions if r.table is not None for c in r.table.cells if c.row >= r.table.head
+            for i in c.line_ids}
+
+
+def _around(box: Box, size: float) -> tuple[slice, slice]:
+    """The part of the page two line heights around a box."""
+    reach = round(2 * size)
+    return slice(max(box.y - reach, 0), box.bottom + reach), slice(max(box.x - reach, 0), box.right + reach)
+
+
+def _touching_letter(ink: np.ndarray, box: Box, foot: float, size: float) -> np.ndarray:
+    """What of the ink around a word's box is a letter in it that touches something larger beside it, as a mask of the
+    page's part `_around`. Thin bridges are broken, and what they held goes with the part it is nearest to. A letter
+    stands where the others of its line do, at `foot`; an ornament's part that reaches into the box does not."""
+    y, x = (s.start for s in _around(box, size))
+    around = ink[_around(box, size)].astype(np.uint8)
+    inside = np.s_[max(box.y, 0) - y:box.bottom - y, max(box.x, 0) - x:box.right - x]
+    k = 2 * round(BRIDGE * size / 2) + 1  # they are serifs: thin up and down, and as long as you like
+    opened = cv2.morphologyEx(around, cv2.MORPH_OPEN, np.ones((k, 1), np.uint8))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
+    low, wide = LETTER_LEAST
+    parts = (stats[:, 3] >= low * size) & (stats[:, 2] >= wide * size)
+    parts[0] = False
+    if not parts.any():
+        return np.zeros_like(around, bool)
+    within = np.bincount(labels[inside].ravel(), minlength=count) >= IN_WORD * stats[:, 4]
+    stands = np.abs(stats[:, 1] + stats[:, 3] + y - foot) <= OFF_LINE * size
+    letters = parts & within & stands & (stats[:, 3] <= ONE_LETTER * size)
+    seeds = np.where(parts[labels], 0, 1).astype(np.uint8)
+    _, nearest = cv2.distanceTransformWithLabels(seeds, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    part_of = np.zeros(int(nearest.max()) + 1, int)
+    part_of[nearest[seeds == 0]] = labels[seeds == 0]
+    return letters[part_of[nearest]] & (around > 0)
+
+
+def _shown(pieces: Pieces, kept: np.ndarray, page: Page, size: float) -> np.ndarray:
+    """The ink of the kept pieces, as a mask, without the letters of words that touch them: those are set as text, and
+    would be printed twice (the N of "IN" beside a drop cap)."""
+    ink = kept[pieces.labels]
+    x, y = pieces.centres[letters := pieces.letters(size)].T
+    feet = pieces.stats[letters, 1] + pieces.stats[letters, 3]
+    set_as_text = {id(w) for w in text_words(page)}
+    for line in (line for region in page.regions for line in region.lines):
+        touched = [w.box for w in line.words if id(w) in set_as_text
+                   and ink[max(w.box.y, 0):w.box.bottom, max(w.box.x, 0):w.box.right].any()]
+        if not touched:
+            continue
+        of_line = np.zeros(len(feet), bool)
+        for box in (w.box for w in line.words):
+            of_line |= (x >= box.x) & (x < box.right) & (y >= box.y) & (y < box.bottom)
+        if of_line.any():
+            foot = float(np.median(feet[of_line]))
+            for box in touched:
+                ink[_around(box, size)] &= ~_touching_letter(ink, box, foot, size)
+    return np.where(ink, 255, 0).astype(np.uint8)
+
+
 def claim_leftovers(page: Page, book_height: float, router: Router, workspace: Workspace) -> tuple[Page, Leftovers]:
     """The page with all of its print in words or images, and what was done for that."""
     size = page_line_height(page, book_height)
@@ -445,14 +570,34 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
     if read is not None:
         texts = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.lines]
         rows = _stretches(pieces, free & dark, texts, over, size)
+        entries = _entries(texts)
+        rows = [r for r in rows if r.line is None or r.line.id not in entries]
         page, done, held = _read_rows(page, pieces, rows, gray, between, size, read)
-        free[held] = False
+        if held:
+            page, pieces, free = _with_lost_letters(page, pieces, workspace.root, size)
+            between, dark = _between(pieces, _sides(page), size), _dark(pieces, gray)
         page, held = _with_wider_boxes(page, pieces, free & dark, size)
         free[held] = False
         done.boxes += len(held)
     kept = free & (dark & between | _beside_decoration(pieces, size))
+    words = text_words(page)
+    for n, (box, parts) in enumerate(_plates(pieces, free & ~kept)):
+        if any(_meet(w.box, box) for w in words):  # a frame around the text: only its ink is shown
+            kept |= parts
+            continue
+        if not words:  # a leaf of its own: whole, with the thin frame and the engraver's name, which are often paler
+            box = Box(0, 0, page.width, page.height)
+        done.plates += 1
+        plate = Region(f"p{page.index:04d}-plate{n}", RegionType.FIGURE, box,
+                       provenance=[Provenance("recognize", "leftovers")])
+        page = replace(page, regions=[*(r for r in page.regions if box.union(r.box) != box), plate])
+        x, y, w, h = pieces.stats[:, :4].T
+        free &= ~parts & ~((x >= box.x) & (y >= box.y) & (x + w <= box.right) & (y + h <= box.bottom))
+        kept &= free
+        if not words:
+            break
     if kept.any():
-        shown = ink_region(page, np.where(kept[pieces.labels], 255, 0).astype(np.uint8), workspace, "leftover",
+        shown = ink_region(page, _shown(pieces, kept, page, size), workspace, "leftover",
                            "print that could not be read, rules and marks")
         if shown is None:
             kept[:] = False
@@ -470,9 +615,11 @@ def claim_leftovers(page: Page, book_height: float, router: Router, workspace: W
 def leftover_flags(pages: list[Page], done: list[Leftovers]) -> list[Flag]:
     words, boxes = sum(d.words for d in done), sum(d.boxes for d in done)
     images, dirt = sum(d.images for d in done), sum(d.dirt for d in done)
-    if not (words or boxes or images or dirt):
+    plates = [p.index for p, d in zip(pages, done) if d.plates]
+    if not (words or boxes or images or plates or dirt):
         return []
     return [Flag(-1, f"print that nothing held: {words} words read, {boxes} words' boxes widened, {images} pieces "
                      f"kept as images, {dirt} pieces taken for shadows and stains"),
+            *(Flag(i, "a picture on a page of its own, or that nothing else held") for i in plates),
             *(Flag(p.index, f"more is printed under {d.crowded} than these words say") for p, d in zip(pages, done)
               if d.crowded)]

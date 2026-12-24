@@ -5,7 +5,8 @@ run of ink across it. A plain rule's runs lie on a straight line and are equally
 are a double rule, which makes two. A stroke that is anything else (wavy, swelling towards its middle, a chain of small
 ornaments, a leaf's edge) is not measured and stays an image of its print.
 
-Breaks, where the scan or the type is worn, are mended by drawing the whole line.
+Short breaks, where the scan or the type is worn, are mended by drawing the whole line. A wide one parts two rules, such
+as those under two headings of a table with a third between them.
 
 A straight stroke may still be no rule: one inside a picture is part of the drawing, and an upright one beside the text
 that nothing answers is the shadow of the gutter or a leaf's edge. Both stay in the image too.
@@ -16,6 +17,7 @@ from __future__ import annotations
 import numpy as np
 
 from cassiodorus.shared.model import Box, Rule
+from .ornaments import rule_thickness
 
 STRAIGHT = 0.06, 1.5  # a rule's middle stays within this many line heights, or pixels, of a straight line...
 BOW = 0.002  # ...or this share of its length, which scans bend rules by...
@@ -23,14 +25,17 @@ EVEN = 0.35, 1.5  # ...and its thickness within this share, or these pixels, of 
 MOST = 0.85  # ...in this share of the steps that show it alone...
 TOUCHED = 0.25  # ...while in at most this share it is thicker, where something touches it
 SOLID = 0.7  # share of its length that shows ink
-THICKEST = 0.6  # line heights: a run of ink thicker than this is something the rule touches or crosses
 LEVEL = 0.75  # a rule whose ends are out of level by less than this many times its thickness is level
 STROKES = 3  # most strokes side by side in one rule...
 PARTED = 0.3  # ...and the share of its length where they stand apart, for they run together where ink filled the gap
 MIN_STEPS = 20
-WORN = 1.0  # line heights of a break after which a worn rule may go on
+WORN = 1.0  # line heights of a break after which a worn rule may go on...
+GOES_ON = 0.4  # ...with a piece this long, which the strokes of letters are not
+BREAK = 1.5  # line heights of a break that parts two rules
 MEET = 1.0  # line heights between the end of a side of a frame and what it meets there
 LEAN = 0.012  # an upright stroke beside the text that leans by more than this is no rule: the page stands straight
+FRAMED = 0.8  # share of the page's lines of text inside a frame, which a drawing with words in it does not have...
+FILLED = 0.1  # ...and the share of its area that they cover
 ANSWER = 0.6  # share of an upright rule's length beside which its counterpart on the text's other side runs
 
 
@@ -75,15 +80,17 @@ def _crossed_end(ink: np.ndarray, own: np.ndarray, end: int, step: int, start: f
 def _worn_end(ink: np.ndarray, end: int, step: int, start: float, slope: float, usual: float, near: float,
               gap: float) -> int:
     """How far the stroke goes on from its end, a column, in the direction of `step`, past breaks up to `gap` wide."""
-    last, found, x = end, 0, end + step
+    last, found, whole, x = end, 0, 0, end + step
     while 0 <= x < ink.shape[1] and abs(x - last) <= gap:
         row = start + slope * (x + 0.5)
         top, bottom = max(round(row - usual / 2 - near), 0), min(round(row + usual / 2 + near) + 1, ink.shape[0])
         here = np.flatnonzero(ink[top:bottom, x]) if bottom > top else []
         if len(here) and here[-1] - here[0] + 1 <= usual + max(EVEN[0] * usual, EVEN[1]):
-            found += 1
-            if found >= SOLID * abs(x - end):
+            found, whole = found + 1, whole + 1
+            if found >= SOLID * abs(x - end) and (whole >= GOES_ON / WORN * gap or last == x - step):
                 last = x
+        else:
+            whole = 0
         x += step
     return last
 
@@ -117,11 +124,34 @@ def _stroke(at: np.ndarray, first: np.ndarray, last: np.ndarray, line_height: fl
     return x0, y0, x1, y1, usual
 
 
+def _unbroken(stroke: tuple[float, float, float, float, float], ink: np.ndarray,
+              line_height: float) -> list[tuple[float, float, float, float, float]]:
+    """The stroke in parts, where wide breaks part it."""
+    x0, y0, x1, y1, thickness = stroke
+    at = np.arange(int(x0), int(x1))
+    rows = y0 + (y1 - y0) * (at + 0.5 - x0) / max(x1 - x0, 1.0)
+    reach = max(round(thickness / 2 + STRAIGHT[1]), 1)
+    shown = np.zeros(len(at), bool)
+    for d in range(-reach, reach + 1):
+        shown |= ink[np.clip(np.floor(rows + d).astype(int), 0, ink.shape[0] - 1), at]
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], shown, [False])).astype(np.int8)))
+    parts: list[list[int]] = []
+    for a, b in zip(edges[::2], edges[1::2]):
+        if parts and a - parts[-1][1] < BREAK * line_height:
+            parts[-1][1] = int(b)
+        else:
+            parts.append([int(a), int(b)])
+    if len(parts) < 2:
+        return [stroke]
+    slope = (y1 - y0) / max(x1 - x0, 1.0)
+    return [(x0 + a, y0 + slope * a, x0 + b, y0 + slope * b, thickness) for a, b in parts if b - a >= MIN_STEPS]
+
+
 def _level(ink: np.ndarray, own: np.ndarray, line_height: float,
            length: int) -> list[tuple[float, float, float, float, float]]:
     """The strokes of a level rule that was found this long; none when it is not a plain one."""
     columns, starts, ends = _runs(ink, own)
-    thin = ends - starts <= THICKEST * line_height
+    thin = ends - starts <= rule_thickness(line_height, length)  # thicker: something the rule touches or crosses
     crossed = len(np.unique(columns[~thin]))  # where another rule or a letter touches it, it cannot be measured
     columns, starts, ends = columns[thin], starts[thin], ends[thin]
     length -= crossed
@@ -140,15 +170,15 @@ def _level(ink: np.ndarray, own: np.ndarray, line_height: float,
                 break
             found.append(stroke)
         else:
-            return found
+            return [part for stroke in found for part in _unbroken(stroke, ink > 0, line_height)]
     return []
 
 
-def _measured(ink: np.ndarray, own: np.ndarray, box: Box, line_height: float) -> list[Rule]:
+def measured(ink: np.ndarray, own: np.ndarray, box: Box, line_height: float) -> list[Rule]:
     """A long stroke as drawn lines, two for a double rule; none when it is not a plain straight one.
 
     ink: the page's ink (bool); own: the stroke's own pixels in `box`, as found (bool); box: where it is."""
-    m = max(2, round(THICKEST * line_height))
+    m = max(2, round(rule_thickness(line_height, max(box.w, box.h))))
     upright = box.h > box.w
     if upright:
         x, y, right, bottom = max(box.x - m, 0), 0, box.right + m, ink.shape[0]
@@ -192,18 +222,27 @@ def _is_shadow(rule: Rule, strokes: list[Rule], ornaments: list[Box], lines: lis
                    and min(r.y1, rule.y1) - max(r.y0, rule.y0) >= ANSWER * rule.length for r in strokes)
 
 
+def _runs_around(ornament: Box, lines: list[Box]) -> bool:
+    """Whether an ornament is a frame around the page's text."""
+    within = [b for b in lines if ornament.x <= b.x and ornament.y <= b.y and ornament.right >= b.right
+              and ornament.bottom >= b.bottom]
+    return (len(within) >= max(FRAMED * len(lines), 1)
+            and sum(b.w * b.h for b in within) >= FILLED * ornament.w * ornament.h)
+
+
 def printed_rules(ink: np.ndarray, boxes: list[Box], own: list[np.ndarray], ornaments: list[Box], lines: list[Box],
                   line_height: float) -> tuple[list[Rule], list[int]]:
     """The rules among a page's long strokes, and which strokes they are.
 
-    ink: the page's ink (bool); boxes, own: each stroke's place and its pixels there; ornaments: ornaments and pictures;
-    lines: the lines of text."""
-    found = [_measured(ink, pixels, box, line_height) for pixels, box in zip(own, boxes)]
+    ink: the page's ink (bool); boxes, own: each stroke's place and its pixels there; ornaments: ornaments and pictures,
+    whose strokes are their own, but for those inside a frame; lines: the lines of text."""
+    found = [measured(ink, pixels, box, line_height) for pixels, box in zip(own, boxes)]
     strokes = [r for rules in found for r in rules]
+    solid = [o for o in ornaments if not _runs_around(o, lines)]
     out, taken = [], []
     for i, rules in enumerate(found):
         b = boxes[i]
-        inside = any(o.x <= b.x and o.y <= b.y and o.right >= b.right and o.bottom >= b.bottom for o in ornaments)
+        inside = any(o.x <= b.x and o.y <= b.y and o.right >= b.right and o.bottom >= b.bottom for o in solid)
         if rules and not inside and not any(_is_shadow(r, strokes, ornaments, lines, line_height) for r in rules):
             out += rules
             taken.append(i)

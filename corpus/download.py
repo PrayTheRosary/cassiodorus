@@ -31,7 +31,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -119,15 +119,18 @@ def wikisource_index(row: dict) -> tuple[str, str]:
     return wiki, title
 
 
+def wikisource_file_url(wiki: str, name: str) -> str:
+    pages = api(wiki, action="query", titles="File:" + name, prop="imageinfo", iiprop="url")["query"]["pages"]
+    info = pages[0].get("imageinfo") if pages else None
+    if not info:
+        raise RuntimeError(f"no scan file found for {name}")
+    return info[0]["url"]
+
+
 def wikisource_scan_url(wiki: str, index_title: str, row: dict) -> str:
     if row["scan_url"]:
         return row["scan_url"].split("?", 1)[0]
-    file_title = "File:" + index_title.split(":", 1)[1]
-    pages = api(wiki, action="query", titles=file_title, prop="imageinfo", iiprop="url")["query"]["pages"]
-    info = pages[0].get("imageinfo") if pages else None
-    if not info:
-        raise RuntimeError(f"no scan file found for {index_title}")
-    return info[0]["url"]
+    return wikisource_file_url(wiki, index_title.split(":", 1)[1])
 
 
 QUALITY = re.compile(r'<pagequality\s+level="(\d)"')
@@ -153,6 +156,20 @@ def wikisource_pages(wiki: str, index_title: str) -> list[dict]:
             pages.append({"n": p["pageoffset"], "label": p.get("formattedPageNumber", ""), "title": p["title"],
                           "revid": rev[0]["revid"], "quality": int(m.group(1)) if m else None, "wikitext": text})
     return pages
+
+
+PAGE_IN_SCAN = re.compile(r"[^:]+:(.+\.(?:pdf|djvu))/0*([1-9]\d*)", re.I)
+
+
+def pages_in_scan(pages: list[dict]) -> tuple[str, list[dict]]:
+    """For an index not named after its scan: the PDF or DjVu that its pages' titles name ("Page:<file>/<number>")
+    and the pages, numbered as in that file. Of several volumes, the one with the most pages. ("", []) when the
+    pages are separate images."""
+    found = [(m.group(1), {**p, "n": int(m.group(2))}) for p in pages if (m := PAGE_IN_SCAN.fullmatch(p["title"]))]
+    if not found:
+        return "", []
+    name = Counter(name for name, _ in found).most_common(1)[0][0]
+    return name, [p for of, p in found if of == name]
 
 
 GOLD_SAMPLE = 12  # pages per dev/test book
@@ -231,7 +248,11 @@ def get_wikisource(row: dict) -> Path:
     pages = wikisource_pages(wiki, index_title)
     try:
         url = wikisource_scan_url(wiki, index_title, row)
-    except RuntimeError:  # an index of separate page images, one file per Page: only the pages used
+    except RuntimeError:  # the index is not named after a scan file
+        name, in_scan = pages_in_scan(pages)
+        url = wikisource_file_url(wiki, name) if name else ""
+        pages = in_scan or pages
+    if not url:  # an index of separate page images, one file per Page: only the pages used
         scan = book / "images"
         wanted = sample_pages(pages) if row["split"] in ("dev", "test") else sample_pages(pages, TRAIN_IMAGES)
         get_page_images(wiki, wanted, scan)

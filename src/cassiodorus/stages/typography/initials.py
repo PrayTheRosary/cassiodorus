@@ -19,8 +19,8 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Baseline, Book, Box, Font, Glyph, Line, Page, TextStyle
 from .fontfile import _spacing, _write_font
-from .fonts import _set_origins
 from .outlines import _trace
+from .setting import set_origins
 from .shapes import XHEIGHT_EM, _average, _Print, _Shape
 
 log = logging.getLogger(__name__)
@@ -118,7 +118,7 @@ def _build(book: Book, face: _Face, style: TextStyle, path: Path, workspace: Wor
     words = [[p] for p in every if p.key in shapes and p.score >= LIKENESS]
     spacing = _spacing(words, shapes)
     _write_font(path, "Cassiodorus", style.id, shapes, spacing)
-    _set_origins(words, shapes, spacing)
+    set_origins(words, shapes, spacing)
     done = 0
     for (p,) in words:
         if p.glyphs[0].origin is not None:

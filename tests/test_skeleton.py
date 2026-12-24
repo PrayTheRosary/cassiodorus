@@ -353,7 +353,7 @@ class WriterTest(unittest.TestCase):
     def test_latex_one_size_per_block_from_x_height(self):
         """Lines of a block share the size its letters' x-height gives, whatever their box heights; a
         heading with letters enough of another size keeps its own."""
-        from cassiodorus.stages.emit.latex_page import XHEIGHT_EM, _line_sizes
+        from cassiodorus.stages.emit.words import XHEIGHT_EM, line_sizes
         from cassiodorus.shared.model import Region, RegionType
 
         def line(line_id: str, text: str, x_height: int, box_h: int):
@@ -365,19 +365,19 @@ class WriterTest(unittest.TestCase):
 
         body = [line("a", "comes", 20, 60), line("b", "nunc", 20, 30), line("c", "sumus", 20, 140)]
         heading = line("h", "commemoratio", 30, 70)
-        sizes = _line_sizes(Region("r", RegionType.TEXT, Box(0, 0, 900, 500), body + [heading]), 72.0)
+        sizes = line_sizes(Region("r", RegionType.TEXT, Box(0, 0, 900, 500), body + [heading]), 72.0)
         self.assertAlmostEqual(sizes["a"], 20 / XHEIGHT_EM, places=2)
         self.assertEqual(sizes["a"], sizes["b"])
         self.assertEqual(sizes["b"], sizes["c"])
         self.assertAlmostEqual(sizes["h"], 30 / XHEIGHT_EM, places=2)
 
-    def test_latex_places_each_word_at_its_box(self):
+    def test_latex_sets_a_block_as_a_box_of_text(self):
         book = sample_book()
         with tempfile.TemporaryDirectory() as d:
             tex = book_to_latex(book, Path(d))
         line = next(l for l in tex.splitlines() if "Hello" in l)
-        self.assertIn("\\cew{", line)
-        self.assertNotIn("fill", line)
+        self.assertRegex(line, r"^(\\cefit\{[\d.]+\}\{)?Hello wor-\}?\\cebr$")
+        self.assertEqual(tex.split("\\begin{document}")[1].count("\\cebox{"), 1)
 
 
 class PipelineTest(unittest.TestCase):

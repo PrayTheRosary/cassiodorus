@@ -67,6 +67,17 @@ class DecorationTest(unittest.TestCase):
         ink = img[464:536, 290:680] < 128
         self.assertTrue((deco.mask[464:536, 290:680][ink] > 0).all())
 
+    def test_an_ornament_read_into_the_line_beside_it_is_no_letter_of_it(self):
+        for tall, letter in ((140, False), (100, True)):  # the frame's corner beside the page's title; a primer's capital
+            with self.subTest(tall=tall):
+                img, words = _page()
+                cv2.ellipse(img, (150, 120), (45, tall // 2), 0, 0, 360, 0, 6)
+                blob = Box(105, 120 - tall // 2, 90, tall)
+                title = [(Box(x, 104, 110, 32), "Festa", 0.95) for x in (300, 440, 580)]
+                line = Box(105, blob.y, 585, tall)
+                deco = find_decoration(img, LH, [*words, (blob, "C", 0.3), *title], [(line, 4)])
+                self.assertEqual(any(b.x < 200 and b.y < 180 for b in deco.ornaments), not letter)
+
     def test_a_rubric_beside_an_ornament_stays_text(self):
         img, words = _page()
         cv2.ellipse(img, (450, 500), (150, 32), 0, 0, 360, 0, 6)
@@ -265,6 +276,37 @@ class BesideTest(unittest.TestCase):
         self.free[:] = False
         self.free[100:104, 300:304] = True
         self.assertEqual(self._regions(0.9), [])
+
+
+class SwallowedCapTest(unittest.TestCase):
+    """A word beside a drop cap whose box, as it was read, reaches over the cap."""
+
+    def _decorated(self, text: str, box: Box) -> tuple[list[Word], int]:
+        img, words = _page()
+        words = [(box, text, 0.95) if b == Box(190, 250, 110, 32) else (b, t, c) for b, t, c in words]
+        lines = [Line(f"l{y}", Box(100, y, 700, 32), [Word(t, b, c) for b, t, c in words if abs(b.bottom - y - 32) < 9])
+                 for y in (205, 250, 300)]
+        lines += [Line(f"k{k}", Box(100, 700 + 40 * k, 110, 32), [Word("verba", Box(100, 700 + 40 * k, 110, 32), 0.9)])
+                  for k in range(3)]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("gray.png", "bilevel.png"):
+                cv2.imwrite(str(Path(tmp) / name), img)
+            page = Page(0, 900, 1200, 300.0, PageImages("gray.png", "gray.png", "bilevel.png"),
+                        regions=[Region("text", RegionType.TEXT, Box(100, 200, 700, 620), lines=lines)])
+            got, caps, _ = decorate_page(page, LH, SimpleNamespace(read=lambda *_: None, candidates=lambda _: []),
+                                         Workspace(Path(tmp)))
+        return got.regions[0].lines[1].words, len(caps)
+
+    def test_the_word_ends_where_the_cap_does(self):
+        words, caps = self._decorated("verba", Box(98, 198, 202, 92))
+        self.assertEqual(caps, 1)
+        self.assertEqual((words[0].text, words[0].box), ("verba", Box(190, 254, 103, 27)))
+        self.assertEqual(words[1].box, Box(330, 250, 110, 32))
+
+    def test_a_large_letter_that_the_word_needs_is_its_own(self):
+        box = Box(98, 198, 202, 92)
+        words, caps = self._decorated("Deverbales", box)
+        self.assertEqual((words[0].box, caps), (box, 0))
 
 
 class MisreadCapTest(unittest.TestCase):

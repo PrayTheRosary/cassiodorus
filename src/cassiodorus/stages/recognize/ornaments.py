@@ -22,7 +22,8 @@ from cassiodorus.shared.model import Box
 
 RULE_LENGTH = 0.12  # a rule runs at least this share of the page's width (or height)...
 RULE_MIN_LINES = 6.0  # ...and at least this many line heights
-RULE_THICKNESS = 0.6  # at most this many line heights thick (a bold rule, two close lines)
+RULE_THICKNESS = 0.6  # at most this many line heights thick (a bold rule, two close lines)...
+RULE_SLENDER = 1 / 80, 1.2  # ...or this share of its length, up to so many line heights: a table's print may be small
 BIG = 1.7  # a blob this many line heights tall (or BIG_WIDE wide) is not body text
 BIG_WIDE = 4.0
 MERGE = 0.0  # blobs closer than this many line heights are one piece of decoration
@@ -30,6 +31,8 @@ CAP_MAX = 9.0  # a drop cap is at most this many line heights tall...
 CAP_ASPECT = (0.35, 2.6)  # ...with a width/height ratio in this range
 CAP_GAP = 1.6  # text starts at most this many line heights right of a drop cap
 MIN_ORNAMENT = 0.8  # an ornament is at least this many line heights on its longer side
+LARGE_LETTER = 3.6  # a large letter in a line is at most this many times as tall as the words beside it (a primer's
+# capitals: 3.2; the corners of a page's frame: 4 to 6)
 SLIVER = 0.25  # a blob thinner than this many line heights is a rule's ragged edge, not an ornament
 TEXT_SHARE = 0.5  # a blob with this share of its ink inside well-read words is text
 MISREAD = 0.6  # a word with this share of its ink in decoration was read out of it
@@ -61,6 +64,12 @@ def _box(x, y, w, h) -> Box:
     return Box(int(x), int(y), int(w), int(h))
 
 
+def rule_thickness(line_height: float, length: float) -> float:
+    """How thick a rule of this length may be, in pixels."""
+    share, most = RULE_SLENDER
+    return max(line_height * RULE_THICKNESS, min(share * length, most * line_height), 4)
+
+
 def find_strokes(ink: np.ndarray, line_height: float) -> tuple[np.ndarray, list[Box], list[np.ndarray]]:
     """Long straight horizontal and vertical strokes: the mask of their ink, and each one's box and
     own pixels in it."""
@@ -81,7 +90,7 @@ def find_strokes(ink: np.ndarray, line_height: float) -> tuple[np.ndarray, list[
         for i in range(1, n):
             x, y, w, h, _ = stats[i]
             long_side, thickness = (w, h) if horizontal else (h, w)
-            if long_side >= length and thickness <= max(line_height * RULE_THICKNESS, 4):
+            if long_side >= length and thickness <= rule_thickness(line_height, long_side):
                 boxes.append(_box(x, y, w, h))
                 own.append(labels[y:y + h, x:x + w] == i)
                 mask[y:y + h, x:x + w][own[-1]] = 255
@@ -235,6 +244,14 @@ def _pictures(ornaments: list[Box], ink: np.ndarray, text: np.ndarray, words: li
     return _merge(grown, 0)
 
 
+def _is_letter(blob: Box, words: list[tuple[Box, str, float]]) -> bool:
+    """Whether a blob in a line of text is a large letter of it, by the words in its row. An ornament that was read as
+    letters makes its line as tall as itself; the words beside it are small."""
+    beside = [b for b, t, _ in words if sum(map(str.isalpha, t)) >= 2 and _overlap(b, blob) < 0.5 * b.w * b.h
+              and blob.y <= b.y + b.h / 2 <= blob.bottom]
+    return len(beside) >= 2 and blob.h <= LARGE_LETTER * float(np.median([b.h for b in beside]))
+
+
 def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[Box, str, float]],
                     lines: list[tuple[Box, int]] = ()) -> Decoration:
     """Rules, ornaments and drop caps on a page.
@@ -242,7 +259,7 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
     bilevel: the page in black (0) and white (255); line_height: the median height of its text lines in
     pixels; words: every word read on the page as (box, text, confidence), which tells text from
     decoration: ink mostly inside well-read words is text; lines: every line read as (box, number of
-    words): a blob inside a line of three or more words is a large letter of that line (handwriting).
+    words): a blob inside a line of three or more words may be a large letter of that line (handwriting).
     """
     ink = np.where(bilevel < 128, 255, 0).astype(np.uint8)
     rule_mask, rules, strokes = find_strokes(ink, line_height)
@@ -269,7 +286,8 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
         if max(blob.w, blob.h) < MIN_ORNAMENT * line_height:
             continue
         top, cap = _split_cap(blob, line_height, words, rest, rule_mask)
-        if cap is None and any(n >= 3 and _overlap(b, blob) >= 0.6 * blob.w * blob.h for b, n in lines):
+        if cap is None and any(n >= 3 and _overlap(b, blob) >= 0.6 * blob.w * blob.h for b, n in lines) \
+                and _is_letter(blob, words):
             continue
         if top is not None:
             ornaments.append(top)

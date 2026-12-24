@@ -4,8 +4,9 @@ Words labelled with a script their recognizer does not read are read again by on
 typography loop revisits every one of these decisions. Blocks read with little confidence stay text only when
 their words are known (doubtful.py). Then printed decoration (rules, frames,
 ornaments, drop caps) is taken out of the text into an image layer per page (decorate.py; off with
-`--set decoration=0`). Then a second reader reads the lines again (second.py). Last, print that neither a word nor
-an image holds is read, or kept as an image (leftovers.py; off with `--set recognize.leftovers=0`).
+`--set decoration=0`). Tables are read entry by entry (tables.py; off with `--set recognize.tables=0`). Then a second
+reader reads the lines again (second.py). Print that neither a word nor an image holds is read, or kept as an
+image (leftovers.py; off with `--set recognize.leftovers=0`). Last, crosses are told from plus signs (daggers.py).
 """
 
 from __future__ import annotations
@@ -17,16 +18,19 @@ from cassiodorus.shared.core.pages import map_pages
 from cassiodorus.shared.core.run import RunEnv, stage, with_flags
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.base import for_book
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Flag, Page, Region, RegionType
+from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Flag, Page, Region, RegionType
 from cassiodorus.shared.model.measure import book_line_height
 from cassiodorus.shared.text.scripts import Support, script_info
+from .alone import is_unread
 from .boundaries import label_from_text, misread_scripts, reread_words, with_words
+from .daggers import read_daggers
 from .decorate import decorate_page, decoration_flags
 from .doubtful import LEAST, settle
 from .initials import Cap, letter_caps
 from .leftovers import claim_leftovers, leftover_flags
 from .router import Router
 from .second import read_again
+from .tables import read_tables, table_flags
 
 log = logging.getLogger(__name__)
 UNSURE = "no backend read it with enough confidence"
@@ -45,8 +49,8 @@ def _fall_back(page: Page, region: Region, reason: str) -> tuple[Region, list[Fl
 
 def _read_region(router: Router, tagger, page: Page, region: Region, workspace: Workspace) -> tuple[Region, list[Flag]]:
     """The region as it was read, also with too little confidence (see _read_page), or kept as an image."""
-    if region.type in (RegionType.FIGURE, RegionType.TABLE):
-        return region, []  # figures are assets; tables wait for their own recognizer
+    if region.type == RegionType.FIGURE:
+        return region, []
     if tagger is not None and region.type in TEXT_REGIONS and region.script is None:
         region = replace(region, script=tagger.region_script(page, region, workspace))
     if region.type in TEXT_REGIONS and region.script:
@@ -123,13 +127,36 @@ def _letter(book: Book, caps: list[Cap], dropped: int) -> tuple[Book, list[Flag]
     return book, decoration_flags(caps, lettered, dropped, found)
 
 
-def _second_reading(book: Book, env: RunEnv) -> tuple[Book, list[Flag]]:
+def _tables(book: Book, router: Router, env: RunEnv, doubtful: dict[str, Region]) -> tuple[Book, list[Flag]]:
+    """The tables read entry by entry. doubtful: what was read of the blocks kept as images, which show where one is."""
+    height = book_line_height(book)
+
+    def read(page: Page) -> tuple[Page, int]:
+        script = next((r.script for r in page.regions if r.type in TEXT_REGIONS and r.lines), None)
+        reader = next((r for r in router.candidates(Region("", RegionType.TEXT, Box(0, 0, 0, 0), script=script))
+                       if hasattr(r, "read_entry")), None)
+        unsure = [ln for r in page.regions if r.fallback_image == "" and r.id in doubtful
+                  for ln in doubtful[r.id].lines]
+        return (page, 0) if reader is None else read_tables(page, height, reader, env.workspace.root, unsure)
+
+    done = map_pages(env.workers, "tables", book.pages, read)
+    return replace(book, pages=[page for page, _ in done]), table_flags([n for _, n in done])
+
+
+def _second_reading(book: Book, env: RunEnv, doubtful: dict[str, Region],
+                    flags: list[Flag]) -> tuple[Book, list[Flag]]:
+    """The book read again, blocks kept as images too; the flags say which of those are text now."""
     reader = env.tools.second_reader
     if reader is None or not reader.reads(book.languages):
-        return book, []
+        return book, flags
     if not reader.available():
-        return book, [Flag(-1, f"no second reading: {reader.name} is not installed; the text is Tesseract's alone")]
-    return read_again(book, reader, env.workspace, env.workers)
+        return book, [*flags, Flag(-1, f"no second reading: {reader.name} is not installed; the text is Tesseract's "
+                                       "alone")]
+    images = {r.id for page in book.pages for r in page.regions if is_unread(r)}
+    book, more = read_again(book, reader, env.workspace, env.workers, doubtful)
+    kept = {r.id: r.confidence for page in book.pages for r in page.regions if r.id in images and not is_unread(r)}
+    return book, [replace(f, reason=f"read by the second reader alone ({kept[f.region_id]:.2f}): kept as text")
+                  if f.region_id in kept else f for f in flags] + more
 
 
 def _claim(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
@@ -141,7 +168,7 @@ def _claim(book: Book, router: Router, env: RunEnv) -> tuple[Book, list[Flag]]:
     return replace(book, pages=pages), leftover_flags(pages, [d for _, d in done])
 
 
-@stage(3, "recognize", "6", slots=("recognizers", "second_reader", "script_tagger", "judge"),
+@stage(3, "recognize", "7", slots=("recognizers", "second_reader", "script_tagger", "judge"),
        reads=("tesseract", "recognize", "kraken", "fete"))
 def read_text(book: Book, env: RunEnv) -> Book:
     router = readers(book, env)
@@ -151,15 +178,19 @@ def read_text(book: Book, env: RunEnv) -> Book:
     if tagger is None:
         flags.append(Flag(-1, "no script tagger chosen: first script estimate from recognized text only"))
     book = replace(book, pages=[page for page, _, _ in read])
-    book, flags = _settle(book, {i: region for _, _, doubtful in read for i, region in doubtful.items()}, flags)
+    doubtful = {i: region for _, _, unsure in read for i, region in unsure.items()}
+    book, flags = _settle(book, doubtful, flags)
     decorated, caps, dropped = env.tools.settings.get("recognize.decoration", "1") == "1", [], 0
     if decorated:
         book, caps, dropped = _decorate(book, router, env)
-    book, more = _second_reading(book, env)
-    flags += more
+        if env.tools.settings.get("recognize.tables", "1") == "1":  # they need the page's rules
+            book, more = _tables(book, router, env, doubtful)
+            flags += more
+    book, flags = _second_reading(book, env, doubtful, flags)
     if env.tools.settings.get("recognize.leftovers", "1") == "1":
         book, more = _claim(book, router, env)
         flags += more
+    book = read_daggers(book, env.workspace, env.workers)
     if decorated:  # once every word beside a drop cap is read
         book, more = _letter(book, caps, dropped)
         flags += more
