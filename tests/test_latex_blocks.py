@@ -13,7 +13,8 @@ from pathlib import Path
 from cassiodorus.shared.model import (Book, Box, Font, Glyph, Initial, Line, Page, PageImages, Region, RegionType,
                                       TextStyle)
 from cassiodorus.stages.emit import latex_words
-from cassiodorus.stages.emit.latex_blocks import measure_type_sizes
+from cassiodorus.stages.emit.latex_blocks import (_build_row, _find_word_letterspacing, _LetterStep,
+                                                     _measure_letterspacings, measure_type_sizes)
 from cassiodorus.stages.emit.latex_fonts import Faces
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
 from cassiodorus.stages.emit.latex_words import FontCommands
@@ -346,6 +347,67 @@ class BlocksTest(unittest.TestCase):
         face = re.search(r"\{(\\cefontAwide[A-Z]+) dominorum\}", tex)
         self.assertTrue(face, tex[-600:])
         self.assertIn(f"\\newfontfamily{face[1]}", tex)
+
+    def test_letters_that_do_not_all_stand_apart_alike_are_not_letterspaced(self):
+        """Gaps between the syllables under chant, or a letter measured in a drop cap, are no letterspacing."""
+        def is_spaced(text: str, gaps: list[float]) -> bool:
+            spaced = line("l1", text, 20, 52)
+            shift = 0.0
+            for glyph, gap in zip(spaced.words[0].glyphs, [0.0, *gaps]):
+                shift += gap * SIZE * K
+                glyph.origin, glyph.box = glyph.origin + shift, Box(round(glyph.box.x + shift), glyph.box.y,
+                                                                    glyph.box.w, glyph.box.h)
+            word = spaced.words[0]
+            word.box = spaced.box = Box(word.box.x, word.box.y, word.glyphs[-1].box.right - word.box.x, word.box.h)
+            return "wide" in self.tex(self.full(0), spaced, self.full(2))
+
+        self.assertTrue(is_spaced("mensium", [0.13, 0.11, 0.13, 0.15, 0.14, 0.12]))
+        self.assertTrue(is_spaced("annos", [0.13, 0.11, 0.13, 0.15]))
+        self.assertFalse(is_spaced("mensium", [0.0, 0.0, 0.22, 0.12, 0.23, 0.25]))
+        self.assertFalse(is_spaced("annos", [0.69, 0.11, 0.02, 0.12]))
+        self.assertFalse(is_spaced("annos", [1.0, 1.0, 1.0, 1.0]))  # a piece of a frame
+
+    def test_a_heading_in_capitals_may_measure_unevenly(self):
+        uneven_gaps = [0.1, 0.3, 0.02, 0.2, 0.35, 0.19]
+        steps = [_LetterStep(10.0 * (0.5 + gap), 0.5, True) for gap in uneven_gaps]
+        self.assertAlmostEqual(_measure_letterspacings([steps[:3], steps[3:]], [10.0] * 2, True)[0], 0.195)
+        self.assertEqual(_measure_letterspacings([steps[:3], steps[3:]], [10.0] * 2, False)[0], 0.0)
+
+    def test_letters_that_all_stand_apart_are_spaced_though_their_font_is_uneven(self):
+        self.assertAlmostEqual(_find_word_letterspacing([0.37, 0.12, 0.14, 0.29, 0.34, 0.48]), 0.315)
+        self.assertAlmostEqual(_find_word_letterspacing([0.37, 0.02, 0.14, 0.29, 0.34, 0.48]), 0.315)
+        self.assertEqual(_find_word_letterspacing([0.02, 0.2, 0.0, 0.1, 0.25, 0.25]), 0.0)  # syllables under chant
+        self.assertEqual(_find_word_letterspacing([0.69, 0.62, 0.11, 0.11, 0.3]), 0.0)  # begins in a drop cap
+        self.assertEqual(_find_word_letterspacing([0.1, 0.45, 0.2]), 0.0)
+
+    def test_a_period_close_to_a_spaced_word_does_not_hide_the_spacing(self):
+        def steps(*gaps: float) -> list[_LetterStep]:  # the last is a punctuation mark's
+            return [_LetterStep(10.0 * (0.5 + gap), 0.5, idx < len(gaps) - 1) for idx, gap in enumerate(gaps)]
+
+        self.assertAlmostEqual(_measure_letterspacings([steps(0.15, 0.13, 0.0)], [10.0], False)[0], 0.14)
+        self.assertAlmostEqual(_measure_letterspacings([steps(0.22, 0.21, 0.04, 0.21, 0.0)], [10.0], False)[0], 0.21)
+        self.assertEqual(_measure_letterspacings([steps(0.02, 0.23, 0.0, 0.22, 0.0)], [10.0], False), [0.0])
+
+    def test_a_spaced_word_takes_its_width_in_the_line(self):
+        widths = []
+        for shift in (0.0, 1.5 * K):
+            spaced = line("l1", "dominorum", 20, 52)
+            for glyph_idx, glyph in enumerate(spaced.words[0].glyphs):
+                glyph.origin += shift * glyph_idx
+            book = self.book(spaced)
+            row = _build_row(book.pages[0], spaced, SIZE, FontCommands(book, self.root, Faces()),
+                             {style.id: style for style in book.styles})
+            widths.append(row.letters)
+        self.assertAlmostEqual(widths[1] - widths[0], 1.5 * len("dominorum"), delta=0.3)
+
+    def test_two_letters_are_spaced_as_the_word_beside_them(self):
+        spaced, ordinary = [_LetterStep(6.5, 0.5, True)] * 3, [_LetterStep(5.0, 0.5, True)] * 5
+        for gap, expected in ((6.4, 0.15), (5.1, 0.0)):
+            pair = [_LetterStep(gap, 0.5, True)]
+            found = _measure_letterspacings([ordinary, ordinary, pair, spaced], [10.0] * 4, False)
+            self.assertAlmostEqual(found[2], expected)
+            self.assertAlmostEqual(found[3], 0.15)
+            self.assertEqual(_measure_letterspacings([ordinary, ordinary, pair, ordinary], [10.0] * 4, False)[2], 0.0)
 
     def test_a_line_too_wide_for_its_box_is_scaled(self):
         tight = self.full(1, "annos dominorum mensium")  # 105 points of letters
