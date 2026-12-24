@@ -148,7 +148,8 @@ class BentRuleTest(unittest.TestCase):
         self.assertGreater(self._find_kept()[289:312, 435:465].mean(), 0.6)
 
     def test_the_ink_checks_hold_the_strip_as_well(self):
-        self._draw([(100, 310), (640, 303), (800, 300)], 8)
+        self._draw([(100, 310), (400, 308)], 8)  # a piece of its own, that lies mostly beside the drawn rule
+        self._draw([(410, 306), (640, 303), (800, 300)], 8)
         with tempfile.TemporaryDirectory() as folder:
             cv2.imwrite(f"{folder}/bilevel.png", np.where(self.ink > 0, 0, 255).astype(np.uint8))
             page = Page(0, 900, 600, 300, PageImages("", bilevel="bilevel.png"), rules=[self.rule])
