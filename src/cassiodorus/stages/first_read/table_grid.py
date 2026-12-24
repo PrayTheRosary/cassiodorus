@@ -908,6 +908,10 @@ def _is_drawing(ink: np.ndarray, area: Box, strokes: list[Box], rules: list[Box]
     several letters as high, those of an advertisement in its frame."""
     _, pieces, _, _ = extract_print(ink, area, [b for g in _find_whole_lines(strokes, area, line_height) for b in g],
                                     rules, line_height)
+    return _has_drawn_shapes(pieces, line_height)
+
+
+def _has_drawn_shapes(pieces: np.ndarray, line_height: float) -> bool:
     w, h = pieces[:, 2], pieces[:, 3]
     return bool((np.minimum(w, h) >= MIN_DRAWING_SIZE_LINE_HEIGHTS * line_height).any()
                 or np.count_nonzero((h >= MIN_DRAWING_SIZE_LINE_HEIGHTS * line_height)

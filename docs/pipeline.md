@@ -586,7 +586,8 @@ its calendar has columns of feasts beside those of numbers. Between such rules a
 strips in which at most 3% of the rows print, and a strip must be wide or have an upright rule in it, or a day and its
 month ("4 Febr.") would be two columns. An upright rule is drawn whole from a quarter of its length on. A table goes on
 over a rule between two groups of rows, but not over a title; and where the columns come twice, as in a calendar with
-two months beside each other, it is two. Where two ways find a table in one place, the one with more columns is taken. In
+two months beside each other, it is two. Where two ways find a table in one place, the one
+that found upright rules is taken, or else the one with more columns. In
 the breviary this finds the calendar's six pages as two tables each and both Easter tables; on the dev pages nothing
 changes.
 

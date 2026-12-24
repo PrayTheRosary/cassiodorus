@@ -1,6 +1,7 @@
 """Tables between level rules, with their upright rules broken or gone (first_read/level_ruled_tables.py)."""
 
 import unittest
+from dataclasses import replace
 
 import numpy as np
 
@@ -87,8 +88,8 @@ class LevelRuledTableTest(unittest.TestCase):
         sheet = Sheet()
         for y in (100, 180, 1100):
             sheet.draw_level_rule(y)
-        sheet.write_rows({120: ["eorum adversus nos in"], 480: ["adversus eorum in nos"], 840: ["in nos eorum adversus"]},
-                         210, 20)
+        sheet.write_rows({120: ["eorum adversus nos in"], 480: ["adversus eorum in nos"],
+                          840: ["in nos eorum adversus"]}, 210, 20)
         self.assertEqual(sheet.find(), [])
         narrow = Sheet()
         for y in (100, 180, 1100):
@@ -101,6 +102,14 @@ class LevelRuledTableTest(unittest.TestCase):
         sheet.write("xxv", 420, 610)
         sheet.write("xxv", 420, 650)
         self.assertEqual(len(sheet.find()[0].columns), 5)
+
+    def test_rules_that_hang_together_are_no_picture(self):
+        sheet = _draw_feasts()
+        for y in (237, 877):
+            sheet.ink[y:y + 3, 230:633] = True
+        for x in (230, 630):
+            sheet.ink[237:880, x:x + 3] = True
+        self.assertEqual([len(g.columns) for g in sheet.find()], [5])
 
     def test_a_picture_is_no_table(self):
         sheet = _draw_feasts()
@@ -151,11 +160,12 @@ class LevelRuledTableTest(unittest.TestCase):
             return Grid(box, [(box.x + n * width, box.x + (n + 1) * width) for n in range(column_count)],
                         [(210 + 40 * n, 230 + 40 * n) for n in range(20)], 182)
 
-        fine = make(6)
+        fine = replace(make(6), strokes=[Box(230, 105, 3, 890)])
         self.assertEqual(sheet.find((fine,)), [fine])
+        self.assertEqual([len(g.columns) for g in sheet.find((make(6),))], [5])  # without the printed rule
         self.assertEqual([len(g.columns) for g in sheet.find((make(3, Box(100, 105, 1000, 390)),
                                                                    make(4, Box(100, 500, 1000, 480))))], [5])
-        larger = make(4, Box(0, 0, 1200, 1500))  # of which this one would be a part
+        larger = make(6, Box(0, 0, 1200, 1500))  # of which this one would be a part
         self.assertEqual(sheet.find((larger,)), [larger])
 
     def test_a_table_found_without_its_head_takes_the_one_under_the_rule(self):

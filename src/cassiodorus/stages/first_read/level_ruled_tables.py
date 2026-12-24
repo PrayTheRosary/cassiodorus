@@ -25,8 +25,8 @@ from .table_grid import (
     _find_columns_between,
     _find_empty_strips,
     _find_rows,
+    _has_drawn_shapes,
     _has_table_cells,
-    _is_drawing,
     extract_print,
 )
 
@@ -53,6 +53,7 @@ MAX_LEVEL_PIECE_HEIGHT_LINE_HEIGHTS, MIN_LEVEL_PIECE_WIDTH_LINE_HEIGHTS = 0.15, 
 MIN_RULE_IN_STRIP_SHARE = 0.1  # share of the height that pieces of an upright rule cover in a strip that has one...
 MIN_UPRIGHT_RULE_SHARE = 0.25  # ...and from which on it is drawn
 MIN_LETTER_HEIGHT_LINE_HEIGHTS = 0.4
+MIN_DRAWING_INK_SHARE = 0.03  # share of its box that a drawing's shape inks at least: rules that hang together ink less
 MIN_WIDEST_COLUMN_RATIO = 2.0  # times that columns differ in width in two tables side by side...
 MAX_REPEATED_WIDTH_DIFFERENCE = 0.25  # ...whose columns repeat: share by which a width differs, or...
 MAX_REPEATED_WIDTH_OFFSET_LINE_HEIGHTS = 0.7  # ...this much
@@ -62,16 +63,16 @@ MIN_REPLACED_AREA_SHARE = 0.8  # share of the tables found otherwise that one in
 
 def add_level_ruled_tables(grids: list[Grid], ink: np.ndarray, lines: list[Line], rules: list[Box],
                            line_height: float) -> list[Grid]:
-    """`grids` and the page's tables between level rules. Of two ways to see one table, the one with more columns is
-    taken: the others find parts of these."""
+    """`grids` and the page's tables between level rules. Of two ways to see one table, the one that found
+    upright rules is taken, or the one with more columns: the others find parts of these."""
     for outline in reversed(_find_outlines(ink.shape[1], rules, line_height)):  # a page's frame comes before its table
         grid = _build_level_ruled_grid(ink, outline, rules, line_height)
-        if (grid is None or not _has_table_cells(lines, grid)
-            or _is_drawing(ink, grid.box, grid.strokes, rules, line_height)):
+        if grid is None or not _has_table_cells(lines, grid):
             continue
         inner = [g for g in grids if _measure_overlap(g.box, grid.box) > 0]
         covered_area = sum(_measure_overlap(g.box, grid.box) for g in inner)
-        if (len(grid.columns) > _count_columns_side_by_side(inner)
+        is_only_ruled = bool(grid.strokes) and not any(g.strokes for g in inner)
+        if ((is_only_ruled or len(grid.columns) > _count_columns_side_by_side(inner))
             and covered_area >= MIN_REPLACED_AREA_SHARE * sum(g.box.w * g.box.h for g in inner)):
             grids = [g for g in grids if g not in inner] + _split_side_by_side(ink, grid, rules, line_height)
     return [_take_head_under_rule(g, lines, rules, line_height) for g in grids]
@@ -112,7 +113,7 @@ def _build_level_ruled_grid(ink: np.ndarray, outline: list[Box], rules: list[Box
             or strips and _runs_across(longer_pieces[longer_pieces[:, 1] > bottom], strips, line_height)):
             break
         pieces, strips, bottom = longer_pieces, longer_strips, lower_rule.y - 1
-    if pieces is None:
+    if pieces is None or _has_drawn_shapes(_drop_rule_webs(pieces), line_height):
         return None
     box = Box(top_rule.x, top_rule.bottom + 1, top_rule.w, bottom - top_rule.bottom - 1)
     upright_rules = [_find_broken_rule(ink, box, strip, rules, line_height, MIN_UPRIGHT_RULE_SHARE) for strip in strips]
@@ -226,7 +227,8 @@ def _find_broken_rule(ink: np.ndarray, box: Box, strip: tuple[int, int], rules: 
                       min_share: float) -> Box | None:
     """The upright rule in a strip between columns, whole, where the scan kept pieces of it over this share of the
     height."""
-    pieces = extract_print(ink, Box(strip[0], box.y, strip[1] - strip[0], box.h), [], rules, line_height)[1][1:]
+    pieces = extract_print(ink, Box(strip[0], box.y, strip[1] - strip[0], box.h), [], [r for r in rules if r.w > r.h],
+                                 line_height)[1][1:]
     pieces = pieces[_is_rule_piece(pieces, line_height)]
     if pieces[:, 3].sum() < min_share * box.h:
         return None
@@ -234,6 +236,11 @@ def _find_broken_rule(ink: np.ndarray, box: Box, strip: tuple[int, int], rules: 
     middle = statistics.median(np.repeat(pieces[:, 0] + pieces[:, 2] / 2, pieces[:, 3]).tolist())
     top, bottom = int(pieces[:, 1].min()), int((pieces[:, 1] + pieces[:, 3]).max())
     return Box(round(middle - width / 2), top, max(width, 1), bottom - top)
+
+
+def _drop_rule_webs(pieces: np.ndarray) -> np.ndarray:
+    """The pieces without rules that hang together with others."""
+    return pieces[pieces[:, 4] >= MIN_DRAWING_INK_SHARE * pieces[:, 2] * pieces[:, 3]]
 
 
 def _is_rule_piece(pieces: np.ndarray, line_height: float) -> np.ndarray:
