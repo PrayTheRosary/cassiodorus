@@ -137,6 +137,30 @@ class BookTest(unittest.TestCase):
         got = assign_cap_letters(book, caps, LEXICONS)[0].pages[0].regions[0].lines[:2]
         self.assertEqual([(ln.initial, ln.words[0].text) for ln in got], [("D", "Eus"), ("", "Meus")])
 
+    def test_a_capital_without_ink_in_the_line_is_the_caps(self):
+        """The second reader reads the whole word beside a cap, whose letter then gets a sliver or shared ink."""
+        rng = np.random.default_rng(3)
+        reads = [("Quod", [(200, 1), (201, 20), (221, 20), (241, 20)], "Q", ("Q", "uod")),
+                 ("Nunc", [(200, 13), (213, 14), (200, 57), (257, 23)], "N", ("N", "unc")),
+                 ("Vix", [(200, 2), (202, 9), (211, 20)], "V", ("V", "ix")),  # not printed elsewhere
+                 ("Meus", [(200, 25), (222, 20), (242, 20), (262, 20)], "S", ("", "Meus")),  # it has ink of its own
+                 ("ratio", [(200, 1), (201, 10), (211, 10), (221, 10), (231, 20)], "O", ("", "ratio")),
+                 ("Cratia", [(200, 1), (201, 10), (211, 10), (221, 10), (231, 10), (241, 20)], "G", ("G", "ratia")),
+                 *[("ratia", [(200 + 20 * k, 20) for k in range(5)], "G", ("G", "ratia"))] * 4]
+        lines = []
+        for i, (text, spans, _, _) in enumerate(reads):
+            glyphs = [Glyph(c, Box(x, 100 * i, w, 30)) for c, (x, w) in zip(text, spans)]
+            box = Box(200, 100 * i, 90, 30)
+            lines.append(Line(f"l{i}", box, [Word(text, box, glyphs=glyphs)]))
+        printed = Line("t", Box(0, 990, 800, 40), [Word(w, Box(300, 990, 50, 20))
+                                                   for w in "quod nunc meus ratio gratia".split() * 9])
+        region = Region("r", RegionType.TEXT, Box(0, 0, 800, 1100), lines=[*lines, printed])
+        book = Book("b", "b", "b", pages=[Page(7, 800, 1100, 300.0, PageImages("", "", ""), regions=[region])])
+        caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", (), 2.2, make_cap_picture(_print(shape, rng)))
+                for i, (_, _, shape, _) in enumerate(reads)]
+        got = assign_cap_letters(book, caps, [])[0].pages[0].regions[0].lines[:-1]
+        self.assertEqual([(ln.initial, ln.words[0].text) for ln in got], [case[3] for case in reads])
+
     def _letter_lines(self, printed: str, first_words: list[str], lines_above: list[str], letter: str) -> list[Line]:
         """The lines beside prints of one initial, with the words above them, after lettering in a book that prints the
         words of `printed` nine times."""

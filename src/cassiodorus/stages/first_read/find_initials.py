@@ -25,7 +25,8 @@ from dataclasses import dataclass, replace
 import cv2
 import numpy as np
 
-from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Glyph, Initial, Line, find_enclosing_box, prepend_initial
+from cassiodorus.shared.model import (TEXT_REGIONS, Book, Box, Glyph, Initial, Line, Word, find_enclosing_box,
+                                      prepend_initial)
 
 PICTURE_HEIGHT_PX, PICTURE_WIDTH_PX = 32, 64  # of an initial's picture, its height scaled to PICTURE_HEIGHT_PX
 EDGE_BLUR_PX = 0.4  # pixels its edges are blurred by, so that a ragged edge is a small difference
@@ -48,6 +49,8 @@ MIN_PRINTS_FOR_FONT = 3  # a design has at least this many prints for a font: a 
 MIN_SCORE_LEAD_RATIO = 2.0  # a single cap's letter has this many times the next letter's score
 MIN_LETTERS_TO_RESTORE = 3  # letters read of a word at least, for the capital it lost to be known by them
 CAPITAL_WIDTH_RATIO = 0.8  # width of a capital that touches a cap, as a share of the height of the word it begins
+MAX_INKLESS_LETTER_WIDTH_RATIO = 0.1  # width of a letter without ink of its own, as a share of its word's height...
+MIN_INKLESS_LETTER_OVERLAP_SHARE = 0.5  # ...or the share of its box that lies in the next letters' boxes
 HINT_WEIGHT = 2  # each read of a cap that names a letter adds this many times its book count
 
 
@@ -84,11 +87,11 @@ def assign_cap_letters(book: Book, caps: list[Cap], lexicons: list[frozenset[str
     letters were set."""
     if not caps:
         return book, 0
-    first_words = {(page.index, line.id): line.words[0].text for page in book.pages for region in page.regions
-                   for line in region.lines if line.words}
+    first_words = {(page.index, line.id): _part_read_cap(line.words[0]) for page in book.pages
+                   for region in page.regions for line in region.lines if line.words}
     counts = _count_words(book, {(c.page, c.line_id) for c in caps})
-    letters, design_names = _choose_letters(caps, [first_words.get((c.page, c.line_id), "") for c in caps], counts,
-                                            lexicons)
+    letters, design_names = _choose_letters(caps, [first_words.get((c.page, c.line_id), ("", "")) for c in caps],
+                                            counts, lexicons)
     caps = [_move_to_line_above(cap, letter, first_words, counts, lexicons) for cap, letter in zip(caps, letters)]
     cap_by_line = {(c.page, c.line_id): i for i, c in enumerate(caps) if c.line_id}
     cap_pages = {c.page for c in caps}
@@ -197,11 +200,11 @@ def _count_words(book: Book, skipped_lines: set[tuple[int, str]]) -> Counter:
     return counts
 
 
-def _choose_letters(caps: list[Cap], words_beside: list[str], counts: Counter,
+def _choose_letters(caps: list[Cap], parted_words: list[tuple[str, str]], counts: Counter,
                     lexicons: list[frozenset[str]]) -> tuple[list[str], dict[int, str]]:
-    """Each cap's letter: its design's, or where that is not clear, the one its own word and reads give. Also the names
-    of the designs of known letter, by cap."""
-    read_caps, words_beside = zip(*map(_part_read_cap, words_beside))
+    """Each cap's letter: its design's, or where that is not clear, the one its own word and reads give, or else the one
+    read into the word beside it. Also the names of the designs of known letter, by cap."""
+    read_caps, words_beside = zip(*parted_words)
     hints_by_cap = [(*cap.hints, letter) if letter else cap.hints for cap, letter in zip(caps, read_caps)]
     first_words = [m.group() if (m := LEADING_LETTERS.search(word)) else "" for word in words_beside]
     # most printers set the letter after an initial as a has_capital_next: a small one there is of another line, or
@@ -218,15 +221,30 @@ def _choose_letters(caps: list[Cap], words_beside: list[str], counts: Counter,
                                 if letter is None else letter)
             if letter and len(design.members) >= MIN_PRINTS_FOR_FONT:
                 design_names[cap_idx] = f"initial{design_idx}"
-    return letters, design_names
+    return [letter or read_cap for letter, read_cap in zip(letters, read_caps)], design_names
 
 
-def _part_read_cap(word: str) -> tuple[str, str]:
-    """The drop cap that a reader read into the word beside it, and the rest of the word: ("M", "Unera") for "MUnera".
-    The first letter after a drop cap is a capital, so two capitals and a small letter are no word's own."""
-    if word[:1] in CAPITAL_LETTERS and word[1:2].isupper() and word[2:3].islower():
-        return word[0], word[1:]
-    return "", word
+def _part_read_cap(word: Word) -> tuple[str, str]:
+    """The drop cap that a reader read into the word beside it, and the rest of the word: ("M", "Unera") for "MUnera",
+    since the first letter after a drop cap is a capital and two capitals and a small letter are no word's own; and
+    ("Q", "uod") for "Quod" whose Q has no ink in the line."""
+    text = word.text
+    if text[:1] in CAPITAL_LETTERS and text[1:2].isupper() and text[2:3].islower() or _has_inkless_capital(word):
+        return text[0], text[1:]
+    return "", text
+
+
+def _has_inkless_capital(word: Word) -> bool:
+    """Whether the word begins with a capital that the line does not print: its box is next to nothing, or shared with
+    the letters after it."""
+    if len(word.glyphs) < 2 or word.glyphs[0].text != word.text[0] or not word.text[0].isupper():
+        return False
+    if not word.text[1].isalpha():
+        return False
+    capital, others = word.glyphs[0].box, find_enclosing_box([glyph.box for glyph in word.glyphs[1:]])
+    overlap = min(capital.right, others.right) - max(capital.x, others.x)
+    return (capital.w <= MAX_INKLESS_LETTER_WIDTH_RATIO * word.box.h
+            or overlap >= MIN_INKLESS_LETTER_OVERLAP_SHARE * capital.w)
 
 
 def _join_designs(found_designs: list[Design]) -> list[Design]:
@@ -317,13 +335,14 @@ def _group_by_design(pictures: Sequence[np.ndarray], heights: Sequence[float]) -
     return found_designs
 
 
-def _move_to_line_above(cap: Cap, letter: str, first_words: dict[tuple[int, str], str], counts: Counter,
+def _move_to_line_above(cap: Cap, letter: str, first_words: dict[tuple[int, str], tuple[str, str]], counts: Counter,
                         lexicons: list[frozenset[str]]) -> Cap:
     """The cap with the line above for its first, if that makes a word with its letter and its own line does not: an
     ornate cap can begin lower than the middle of its first line ("S" beside "Edérunt" and, under it, "advérsum")."""
     if not letter or cap.line_id_above is None:
         return cap
-    own_score, score_above = (_score_beside(letter, first_words.get((cap.page, line_id), ""), counts, lexicons)
+    own_score, score_above = (_score_beside(letter, first_words.get((cap.page, line_id), ("", ""))[1], counts,
+                                               lexicons)
                               for line_id in (cap.line_id, cap.line_id_above))
     return replace(cap, line_id=cap.line_id_above) if own_score == 0 and score_above >= MIN_WORD_SCORE else cap
 
@@ -364,21 +383,22 @@ def _score_beside(letter: str, word: str, counts: Counter, lexicons: list[frozen
 
 def _drop_doubled_letter(line: Line, letter: str, counts: Counter, lexicons: list[frozenset[str]]) -> Line:
     """The line without its initial's letter at the head of its first word, where a reader saw the initial too and read
-    it into the line ("PReces" beside a P)."""
+    it into the line ("PReces" beside a P), or a capital that the line does not print ("Cratia" beside a G)."""
     word = line.words[0]
     match = LEADING_LETTERS.match(word.text)
+    is_inkless = _has_inkless_capital(word)
     if (
         match is None
         or len(match.group()) < 2
-        or fold_word(match.group()[0]) != fold_word(letter)
+        or fold_word(match.group()[0]) != fold_word(letter) and not is_inkless
         or len(word.glyphs) < 2
         or word.glyphs[0].text != word.text[0]
     ):
         return line
-    once_score, twice_score = (_score_word(w, counts, lexicons)
-                               for w in (match.group(), prepend_initial(letter, match.group())))
+    once_score, twice_score = (_score_word(prepend_initial(letter, w), counts, lexicons)
+                               for w in (match.group()[1:], match.group()))
     # an initial is followed by one capital, seldom by two
-    if once_score < twice_score or (once_score == twice_score and not match.group()[:2].isupper()):
+    if once_score < twice_score or (once_score == twice_score and not is_inkless and not match.group()[:2].isupper()):
         return line
     first_glyph, second_glyph, *other_glyphs = word.glyphs
     second_glyph = replace(second_glyph,
