@@ -50,6 +50,8 @@ models (`catmus-ce1.mlmodel`, `frk-ce1.mlmodel`) did worse as second readers tha
 ```
 uv run cassiodorus run SOURCE --work WORKDIR [--profile local] [--from N] [--to N] [--workers N] [-v|-vv]
     # SOURCE: a PDF, a DjVu file, or a folder of page images
+    #   where the library offers page photographs too (archive.org: "Single Page Processed JP2 ZIP"), take those: some
+    #   PDFs swap letters that look alike, and the run warns of them (docs/stages/ingest.md)
     # --workers: pages read at once (default: usable CPUs less two); -v: progress; -vv: every tool call
     # exit code 1: a stage could not run; 3: the book is made, but ink of the scan is missing from it (see
     #   "ink" in out/report/report.json)
