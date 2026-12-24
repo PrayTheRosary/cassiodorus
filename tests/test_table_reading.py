@@ -18,11 +18,11 @@ from cassiodorus.stages.emit.alto_xml import ALTO_NAMESPACE, convert_page_to_alt
 from cassiodorus.stages.emit.table_csv import write_tables
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
 from cassiodorus.stages.first_read.page_decoration import find_decoration
-from cassiodorus.stages.first_read.table_grid import (Grid, _are_aligned, _check_figure_columns, _find_number_row_runs,
-                                                      _drop_slivers, _is_first_row_in_head, _find_rows,
-                                               _join_dash_columns, _join_crossed_columns, _drop_frame_sides,
-                                                      _join_sparse_columns,
-                                               find_tables, extract_print, drop_letter_stems)
+from cassiodorus.stages.first_read.table_grid import (Grid, _add_missed_rows, _are_aligned, _check_figure_columns,
+                                                      _drop_frame_sides, _drop_slivers, _find_number_row_runs,
+                                                      _find_rows, _is_first_row_in_head, _join_crossed_columns,
+                                                      _join_dash_columns, _join_sparse_columns, assign_rows,
+                                                      drop_letter_stems, extract_print, find_tables)
 from cassiodorus.stages.first_read.rule_measurement import find_printed_rules
 from cassiodorus.stages.first_read.table_reading import (_drop_specks, _drop_stops_before_number, _find_short_rules,
                                                          _merge_hyphens, _read_heading, _split_head, _TablePrint,
@@ -183,6 +183,79 @@ class GridTest(unittest.TestCase):
         self.assertIsNone(_drop_slivers(columns, make_pieces(28), 36))  # wide enough for no letter of this table
         self.assertEqual(_drop_slivers([(0, 98), (100, 102), (104, 400)], make_pieces(20), 36), [(0, 98), (104, 400)])
         self.assertEqual(_drop_slivers(columns, make_pieces(20)[:0], 36), [(0, 98), (132, 400)])
+
+    def test_small_lines_that_touch_in_one_column_are_rows_of_their_own(self):
+        """A table of years in small type: 1879 and 1880 touch, and are no taller together than a line of the text."""
+        tops = [100 + 26 * n for n in range(8)]
+        years = [(100, y, 48, 17, 400) for y in tops[:3] + tops[5:]] + [(100, tops[3], 48, 43, 800)]
+        days = [(x, y, 20, 18, 200) for x in (200, 300) for y in tops]
+        rows = _find_rows(np.array(years + days), [(90, 180), (180, 280), (280, 400)], 36)
+        self.assertEqual(rows, [(y, y + 18) for y in tops])
+        # a tall letter beside a dot over its stem, and beside a figure, is no two rows
+        entries = [(x, 100 + 50 * n + y, w, h, 100) for n in range(4)
+                   for x, y, w, h in ((100, 0, 30, 40), (200, 2, 8, 8), (200, 16, 8, 24), (300, 14, 20, 20))]
+        rows = _find_rows(np.array(entries), [(90, 180), (180, 280), (280, 400)], 36)
+        self.assertEqual(rows, [(100 + 50 * n, 140 + 50 * n) for n in range(4)])
+
+    def test_a_line_of_a_column_that_shows_no_gap_does_not_join_two_rows(self):
+        ink = np.zeros((400, 500), bool)
+        tops = [100 + 26 * n for n in range(8)]
+        entries = [Box(x, y, 16, 18) for y in tops for x in (200, 220, 240, 300, 320, 340)]
+        for entry in entries:
+            ink[entry.y:entry.bottom, entry.x:entry.right] = True
+        for top in tops[:7]:  # tails between all lines of one column, and all is black between the last two
+            ink[top + 18:top + 26, 202:206 if top < tops[6] else 256] = True
+        _, _, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
+        rows = _find_rows(stats[1:], [(180, 280), (280, 400)], 24, ink)
+        self.assertEqual(len(rows), 8)
+        self.assertLessEqual(max(abs((a + b) / 2 - y - 9) for (a, b), y in zip(rows, tops)), 2)
+
+    def test_a_line_of_large_type_is_one_row(self):
+        """The name of a month over its days."""
+        ink = np.zeros((500, 500), bool)
+        days = [(200, 200 + 32 * n, 20, 26, 400) for n in range(6)]
+        name = [(300, 100, 30, 39, 900), (335, 113, 20, 38, 500), (360, 113, 20, 26, 400), (385, 100, 12, 39, 400)]
+        columns = [(180, 280), (280, 480)]
+        for shift, row_count in ((0, 7), (30, 8)):  # the last two letters lower: two lines that touch
+            print_ = [(x, y + shift * (n > 1), w, h, area) for n, (x, y, w, h, area) in enumerate(name)]
+            self.assertEqual(len(_find_rows(np.array(print_ + days), columns, 36, ink)), row_count)
+        braces = [(300, 100, 10, 66, 900), (335, 100, 10, 66, 900)]  # say nothing of lines
+        self.assertEqual(len(_find_rows(np.array(braces + days), columns, 36, ink)), 8)
+
+    def test_a_word_that_no_row_holds_is_one(self):
+        """The end of a feast's name, set lower than its beginning."""
+        rows, columns = [(100, 126), (160, 186)], [(180, 280), (280, 480)]
+        name = [(300 + 22 * n, 100, 20, 26, 400) for n in range(4)]
+
+        def add(letters: list[tuple[int, ...]], pitch: float = 40) -> list[tuple[int, int]]:
+            return _add_missed_rows(rows, np.array(name + letters), columns, pitch, 36)
+
+        end = [(400 + 22 * n, 130, 20, 26, 400) for n in range(3)]
+        self.assertEqual(add(end), [(100, 126), (130, 156), (160, 186)])
+        self.assertEqual(add(end, pitch=60), rows)  # too near the row above for rows so far apart
+        self.assertEqual(add(end[:2]), rows)
+        self.assertEqual(add([(x, y - 18, *rest) for x, y, *rest in end]), rows)  # its middle is in the first row
+        self.assertEqual(add([(x, y, w, 12, area) for x, y, w, _, area in end]), rows)  # dots and strokes
+        rows = [(60, 160), (190, 216)]  # a tall one takes in what is far from its middle
+        self.assertEqual(add(end), rows)
+        rows = [(100, 126), (160, 186)]
+        other_end = [(200 + 22 * n, 131, 20, 26, 400) for n in range(3)]
+        self.assertEqual(len(add(end + other_end)), 3)  # one row in two columns
+
+    def test_every_word_goes_to_one_row(self):
+        rows = [(100, 140), (125, 165), (200, 230)]  # the first two overlap
+        word = [(300, 112, 20, 26, 400), (322, 118, 20, 38, 500), (344, 112, 20, 26, 400)]  # a "p" hangs lower
+        self.assertEqual(assign_rows(np.array(word), rows, 36).tolist(), [0, 0, 0])
+        lower_word = [(x, y + 14, w, h, area) for x, y, w, h, area in word]  # in both rows, nearer to the second
+        self.assertEqual(assign_rows(np.array(lower_word), rows, 36).tolist(), [1, 1, 1])
+        next_word = [(x + 90, *rest) for x, *rest in lower_word]
+        self.assertEqual(assign_rows(np.array(word + next_word), rows, 36).tolist(), [0, 0, 0, 1, 1, 1])
+        dot, accent = (366, 134, 5, 5, 20), (305, 126, 8, 5, 30)
+        self.assertEqual(assign_rows(np.array([*word, dot]), rows, 36).tolist(), [0, 0, 0, 0])
+        self.assertEqual(assign_rows(np.array([*lower_word, accent]), rows, 36).tolist(), [1, 1, 1, 1])
+        far, near = (300, 260, 20, 26, 400), (300, 222, 20, 26, 400)
+        self.assertEqual(assign_rows(np.array([far, near]), rows, 36).tolist(), [-1, 2])
+        self.assertEqual(assign_rows(np.zeros((0, 5), int), rows, 36).tolist(), [])
 
     def test_no_touching_line_is_lost_beside_numbers_set_far_apart(self):
         ink = np.zeros((900, 700), bool)

@@ -78,6 +78,9 @@ MAX_FIRST_ROW_HEIGHT_RATIO = 1.25  # a first row this many times as tall as the 
 MIN_ROW_PITCH_RATIO = 0.6  # rows nearer than this many times the usual distance are one: a figure set between two rows
 # from row to row, where they touch
 MAX_TOUCHING_ROW_PITCH_LINE_HEIGHTS, USUAL_TOUCHING_ROW_PITCH_LINE_HEIGHTS = 1.8, 1.2
+MAX_LETTER_GAP_RATIO = 0.35  # letters of a word stand this near each other, by their height...
+MIN_SHARED_LETTER_HEIGHT = 0.5  # ...and beside each other over this share of the smaller one's height
+MIN_LETTERS_ON_LINE_SHARE = 0.9  # one height is in this share of the letters of a line of large type
 MIN_LABELED_ROW_SHARE = 0.8  # rows with an entry in the first column, where one without it is not the body's first
 # a row at either end leaves a table when there are this many times the columns without it
 MIN_COLUMN_RATIO_TO_TRIM = 1.3
@@ -158,6 +161,37 @@ def find_tables(ink: np.ndarray, lines: list[Line], rules: list[Box], pictures: 
                 if (grid := _build_plain_grid(ink, part, run, rules, line_height)) is not None:
                     grids.append(grid)
     return grids
+
+
+def assign_rows(pieces: np.ndarray, rows: list[tuple[int, int]], line_height: float) -> np.ndarray:
+    """The number of the row that each piece of print of one column belongs to, -1 for one far from all rows. Rows may
+    overlap where a table is set unevenly; all letters of a word go to one of them, and dots and accents to that of the
+    letter beside them."""
+    if not len(pieces):
+        return np.zeros(0, int)
+    tops, bottoms = np.array(rows, float).T
+
+    def find_nearest_row(middle: float) -> int:
+        distances = np.maximum(np.maximum(tops - middle, middle - bottoms), 0)
+        row_idx = int(np.argmin(distances + 1e-3 * abs(middle - (tops + bottoms) / 2)))
+        return row_idx if distances[row_idx] <= MAX_ROW_OFFSET_LINE_HEIGHTS * line_height else -1
+
+    middles = pieces[:, 1] + pieces[:, 3] / 2
+    row_idxs = np.array([find_nearest_row(middle) for middle in middles], int)
+    letter_idxs = np.flatnonzero(pieces[:, 3] >= MIN_LETTER_SIZE_LINE_HEIGHTS * line_height)
+    if not len(letter_idxs):
+        return row_idxs
+    letters = pieces[letter_idxs]
+    for word in _group_letters_by_word(letters):
+        row_idxs[letter_idxs[word]] = find_nearest_row(float(np.median(middles[letter_idxs[word]])))
+    for idx in np.setdiff1d(np.arange(len(pieces)), letter_idxs):
+        x, y, w, h = pieces[idx, :4]
+        gaps_x = np.maximum(np.maximum(letters[:, 0] - x - w, x - letters[:, 0] - letters[:, 2]), 0)
+        gaps_y = np.maximum(np.maximum(letters[:, 1] - y - h, y - letters[:, 1] - letters[:, 3]), 0)
+        distances = np.hypot(gaps_x, gaps_y)
+        if distances.min() <= MAX_LETTER_GAP_RATIO * line_height:
+            row_idxs[idx] = row_idxs[letter_idxs[int(np.argmin(distances))]]
+    return row_idxs
 
 
 def find_upright_strokes(ink: np.ndarray, line_height: float) -> list[Box]:
@@ -821,10 +855,13 @@ def _find_rows(pieces: np.ndarray, columns: list[tuple[int, int]], line_height: 
         is_inked = np.concatenate(([False], np.cumsum(coverage_steps) > 0, [False]))
         edges = np.flatnonzero(np.diff(is_inked.astype(np.int8)))
         column_runs = [(int(p) + top, int(q) + top) for p, q in zip(edges[::2], edges[1::2])]
-        runs += column_runs
-        touching_runs += [(run, column_idx, column_pieces) for run in column_runs
-                          if run[1] - run[0] > 1.25 * line_height]
-    single_rows = sorted((r for r in runs if 0.12 * line_height <= r[1] - r[0] <= 1.25 * line_height), key=sum)
+        for run in column_runs:
+            if run[1] - run[0] <= 1.25 * line_height or _is_line_of_large_type(column_pieces, *run, line_height):
+                runs.append(run)
+            else:
+                touching_runs.append((run, column_idx, column_pieces))
+    single_rows = sorted((r for r in runs if r[1] - r[0] >= 0.12 * line_height), key=sum)
+    single_rows = [r for r in single_rows if not _holds_two_rows(r, single_rows, line_height)]
     row_runs: list[list[tuple[int, int]]] = []
     for span in single_rows:
         if (row_runs and sum(span) / 2 - np.mean([sum(o) / 2 for o in row_runs[-1]]) <= MAX_ROW_OFFSET_LINE_HEIGHTS
@@ -865,7 +902,8 @@ def _find_rows(pieces: np.ndarray, columns: list[tuple[int, int]], line_height: 
     text_lines: list[tuple[tuple[int, int], int]] = []  # and their columns
     for ((start, end), column_idx, _), lines_in_ink in zip(touching_runs, lines_by_run):
         if lines_in_ink:
-            text_lines += [(line, column_idx) for line in lines_in_ink]
+            text_lines += [(line, column_idx) for line in lines_in_ink
+                           if not _holds_two_rows(line, single_rows, line_height)]
             continue
         middles = [sum(r) / 2 for r in rows if start <= sum(r) / 2 <= end]
         row_count = round((end - start) / pitch)
@@ -884,7 +922,59 @@ def _find_rows(pieces: np.ndarray, columns: list[tuple[int, int]], line_height: 
         else:
             merged.append(span)
             line_columns.append(column_idx)
-    return merged
+    return _add_missed_rows(merged, pieces, columns, pitch, line_height)
+
+
+def _add_missed_rows(rows: list[tuple[int, int]], pieces: np.ndarray, columns: list[tuple[int, int]], pitch: float,
+                     line_height: float) -> list[tuple[int, int]]:
+    """The rows with those that stand in one column only and that no row holds: the end of a feast's name, set lower
+    than its beginning."""
+    x, y = pieces[:, 0] + pieces[:, 2] / 2, pieces[:, 1] + pieces[:, 3] / 2
+    is_letter = pieces[:, 3] >= MIN_LETTER_SIZE_LINE_HEIGHTS * line_height
+    missed_rows: list[tuple[int, int]] = []
+    for start, end in columns:
+        letters = pieces[is_letter & (x >= start) & (x < end)]
+        for letter_idxs in _group_letters_by_word(letters):
+            word = letters[letter_idxs]
+            top, bottom = int(word[:, 1].min()), int((word[:, 1] + word[:, 3]).max())
+            middle = float(np.median(word[:, 1] + word[:, 3] / 2))
+            if (len(word) >= MIN_LETTERS_OF_ENTRY and not any(a <= middle < b for a, b in rows)
+                and all(abs(middle - sum(row) / 2) >= MIN_ROW_PITCH_RATIO * pitch for row in rows + missed_rows)):
+                missed_rows.append((top, bottom))
+    return sorted(rows + missed_rows, key=sum)
+
+
+def _group_letters_by_word(letters: np.ndarray) -> list[list[int]]:
+    """The numbers of the letters (x, y, w, h, ...) of each word: those close beside each other."""
+    group_idxs = np.arange(len(letters))
+    x, y, w, h = letters[:, :4].T.astype(float)
+    for idx in np.argsort(x):
+        shared_height = np.minimum(y + h, y[idx] + h[idx]) - np.maximum(y, y[idx])
+        is_next = ((x > x[idx]) & (x - x[idx] - w[idx] <= MAX_LETTER_GAP_RATIO * h[idx])
+                   & (shared_height >= MIN_SHARED_LETTER_HEIGHT * np.minimum(h, h[idx])))
+        for joined_idx in {int(i) for i in group_idxs[is_next]}:
+            group_idxs[group_idxs == joined_idx] = group_idxs[idx]
+    return [np.flatnonzero(group_idxs == i).tolist() for i in np.unique(group_idxs)]
+
+
+def _is_line_of_large_type(column_pieces: np.ndarray, start: int, end: int, line_height: float) -> bool:
+    """Whether the print of a column between these rows of pixels is one line of large letters, such as a month's name:
+    some height is in nearly all of its letters. The letters of two lines that touch have none in common."""
+    letters = column_pieces[(column_pieces[:, 1] >= start) & (column_pieces[:, 1] < end)
+                            & (column_pieces[:, 3] >= MIN_LETTER_SIZE_LINE_HEIGHTS * line_height)]
+    if len(letters) < MIN_LETTERS_OF_ENTRY:
+        return False
+    middle = np.median(letters[:, 1] + letters[:, 3] / 2)
+    is_crossed = (letters[:, 1] <= middle) & (middle < letters[:, 1] + letters[:, 3])
+    return is_crossed.mean() >= MIN_LETTERS_ON_LINE_SHARE
+
+
+def _holds_two_rows(run: tuple[int, int], runs: list[tuple[int, int]], line_height: float) -> bool:
+    """Whether other columns show two rows, one above the other, where this run of print stands: small type whose lines
+    touch is no taller than a line of the page's text."""
+    held_runs = [r for r in runs if r[1] - r[0] >= MIN_LETTER_SIZE_LINE_HEIGHTS * line_height
+                 and run[0] <= sum(r) / 2 < run[1] and r[1] - r[0] < run[1] - run[0]]
+    return bool(held_runs) and max(r[0] for r in held_runs) >= min(r[1] for r in held_runs)
 
 
 def _find_touching_lines(ink: np.ndarray | None, column_pieces: np.ndarray, start: int, end: int,

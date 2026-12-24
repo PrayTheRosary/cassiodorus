@@ -35,6 +35,7 @@ from .table_grid import (
     LEADER_DOT_SIZE_AND_GAP_LINE_HEIGHTS,
     MAX_SIGN_WIDTH_OR_GAP_LINE_HEIGHTS,
     Grid,
+    assign_rows,
     find_tables,
     extract_print,
     find_upright_strokes,
@@ -389,16 +390,17 @@ def _read_body(table_print: _TablePrint, grid: Grid, gray: np.ndarray, reader, l
                first_row: int) -> tuple[list[Line], list[Cell]]:
     """The entries below the head."""
     entries = _group_pieces_by_entry(table_print, grid, line_height)
+    leader_dots = _sort_pieces_into_entries(table_print, grid, line_height, table_print.is_leader_dot)
     rows = [[_read_entry(table_print, own, gray, reader, line_height, n == 0) if own else []
              for n, own in enumerate(row)]
             for row in entries]
     _unify_decimal_marks(rows)
     lines, cells = [], []
-    for row_idx, (row, (y0, y1)) in enumerate(zip(rows, grid.rows)):
+    for row_idx, row in enumerate(rows):
         baseline = _fit_row_baseline(table_print, entries[row_idx], grid.box, line_height)
-        for column_idx, (words, (x0, x1)) in enumerate(zip(row, grid.columns)):
+        for column_idx, words in enumerate(row):
             words = sorted(words + [_build_sign_word(".", table_print.box([i]))
-                                    for i in table_print.find_within(x0, x1, y0, y1, table_print.is_leader_dot)],
+                                    for i in leader_dots[row_idx][column_idx]],
                            key=lambda w: w.box.x)
             if words:
                 line = Line(f"{name}-r{first_row + row_idx}-c{column_idx}", find_enclosing_box([w.box for w in words]),
@@ -411,8 +413,7 @@ def _read_body(table_print: _TablePrint, grid: Grid, gray: np.ndarray, reader, l
 def _group_pieces_by_entry(table_print: _TablePrint, grid: Grid, line_height: float) -> list[list[list[int]]]:
     """The pieces of each entry of the body, row by row."""
     rows = []
-    for y0, y1 in grid.rows:
-        row = [table_print.find_within(x0, x1, y0, y1, table_print.is_entry) for x0, x1 in grid.columns]
+    for row in _sort_pieces_into_entries(table_print, grid, line_height, table_print.is_entry):
         for column_idx, (entry, next_entry) in enumerate(zip(row, row[1:])):
             if (not entry or not next_entry or (column_idx and len(entry) == 1)
                 or not _identify_sign(table_print, entry[-1], line_height)):
@@ -424,6 +425,18 @@ def _group_pieces_by_entry(table_print: _TablePrint, grid: Grid, line_height: fl
                 and x - previous_right >= MIN_SIGN_GAP_LINE_HEIGHTS * line_height):
                 next_entry.insert(0, entry.pop())
         rows.append(row)
+    return rows
+
+
+def _sort_pieces_into_entries(table_print: _TablePrint, grid: Grid, line_height: float,
+                              is_wanted: np.ndarray) -> list[list[list[int]]]:
+    """The wanted pieces of each entry of the body from left to right, row by row; none is in two entries."""
+    rows: list[list[list[int]]] = [[[] for _ in grid.columns] for _ in grid.rows]
+    for column_idx, (x0, x1) in enumerate(grid.columns):
+        piece_ids = table_print.find_within(x0, x1, grid.head, grid.box.bottom + 1, is_wanted)
+        for piece_id, row_idx in zip(piece_ids, assign_rows(table_print.pieces[piece_ids], grid.rows, line_height)):
+            if row_idx >= 0:
+                rows[row_idx][column_idx].append(piece_id)
     return rows
 
 

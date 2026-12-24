@@ -16,8 +16,15 @@ between two groups of rows, which is drawn whole (`broken_level_rules.py`). The 
 the row next to them, over or under all of its letters: in the breviary's Easter tables 13 such rows were read as
 signs without sense. Crumbs over less than 70% of the width show a rule no longer than they are. Where tails and tops of a column's lines touch,
 the rows are parted where the ink shows a valley between them (`stacked_rows.py`), and never two lines of one column joined:
-a line of the breviary's note beside February was lost so. What stands above is the head, with a first
+a line of the breviary's note beside February was lost so. Print that covers two rows of the other columns makes no row:
+"1879" and "1880" touch in the Missale's table of years, in type so small that both together are no taller than a line of
+the text, and 1879 was read as 1880. A line of large type, such as a month's name, is one row, however tall: some height is
+in nearly all of its letters. A word that no row holds makes one. What stands above is the head, with a first
 row that has a number but nothing in the first column ("2.5 cm.").
+
+Rows may overlap where a table is set unevenly, as in the Missale's calendar. All letters of a word go to one row, the
+nearest, and dots and accents go with the letter beside them. On 19 pages of tables in both books 459 letters had been in
+two rows and 131 in none; now 6 are in none.
 
 A page set in columns of running text is searched column by column, so that a table in one of them does not take in the
 text beside it; a table whose rules cross the space between them is looked for on the whole page. An index has no running
