@@ -8,6 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from cassiodorus.cli import _list_pdf_pages
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Page, PageImages, Rule
 from cassiodorus.stages.emit.correction_summary import summarize_corrections
@@ -65,6 +66,14 @@ class ComparePageTest(unittest.TestCase):
         summary = summarize_pages([little, compare_page(5, blank, blank), much])
         self.assertEqual([row["page"] for row in summary["missing"]], [4, 3])
         self.assertEqual((summary["pages"], summary["added"], summary["displaced"]), (3, [], []))
+
+
+class ListPagesTest(unittest.TestCase):
+    def test_the_terminal_names_pages_of_the_pdf(self):
+        self.assertEqual(_list_pdf_pages([{"page": 0}, {"page": 20}]), "1, 21 (pages of the PDF)")
+        self.assertEqual(_list_pdf_pages([{"page": n} for n in range(11)]),
+                         "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ... (pages of the PDF)")
+        self.assertEqual(_list_pdf_pages([]), "")
 
 
 class ScanTest(unittest.TestCase):

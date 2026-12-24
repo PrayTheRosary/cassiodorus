@@ -51,8 +51,44 @@ class BrokenLevelRuleTest(unittest.TestCase):
             self._write_row(top, marks)
         self.assertEqual(len(self._part()[0].rows), 5)  # as many letters as dashes: a row
 
-    def _part(self) -> tuple[Grid, list[Box], list[Rule]]:
-        grid = Grid(Box(0, 0, COLUMN_COUNT * COLUMN_WIDTH, 500), self._columns(), self.rows, 0)
+    def test_crumbs_that_stand_in_a_row_of_letters_are_taken_out_of_it(self):
+        for letters_top, dashes_top in ((114, 100), (100, 135)):
+            self.rows, self.ink[:] = [], False
+            for top, marks in ((20, "xxxxxx"), (60, "xxxxxx"), (letters_top, "xx xxx"), (dashes_top, "------")):
+                self._write_row(top, marks)
+            self.rows[2:] = [(100, 139)]
+            grid, remains, (rule,) = self._part()
+            self.assertEqual(grid.rows, [(20, 45), (60, 85), (letters_top, letters_top + 25)])
+            self.assertEqual((len(remains), rule.x0, rule.x1, rule.thickness), (6, 0, 600, 4))
+            self.assertAlmostEqual(rule.y0, dashes_top + 2, delta=0.1)
+
+    def test_a_rule_over_a_row_that_leans_with_it_is_found_whole(self):
+        for top, marks, lean in ((20, "xxxxxx", 0), (60, "xxxxxx", 0), (100, "------", 4), (110, "xxxxxx", 4)):
+            self._write_row(top, marks, lean)
+        self.rows[2:] = [(100, 160)]
+        _, remains, (rule,) = self._part()
+        self.assertEqual(len(remains), 6)
+        self.assertAlmostEqual(rule.y1 - rule.y0, 24, delta=0.5)
+
+    def test_crumbs_in_neighbouring_columns_show_no_rule_beyond_them(self):
+        for top, marks in ((20, "xxxxxx"), (60, "xxxxxx"), (100, "   ---"), (114, "xxxxxx")):
+            self._write_row(top, marks)
+        self.rows[2:] = [(100, 139)]
+        rule, = self._part()[2]
+        self.assertEqual((rule.x0, rule.x1), (320, 550))
+
+    def test_dashes_dots_and_print_cut_off_are_no_rule_in_a_row(self):
+        for marks, dashes_top, box_bottom in (("xx----", 110, 500), ("...   ", 92, 500), ("------", 126, 128)):
+            self.rows, self.ink[:] = [], False
+            for top, row_marks in ((20, "xxxxxx"), (60, "xxxxxx"), (100, "xx    " if marks[0] == "x" else "xxxxxx")):
+                self._write_row(top, row_marks)
+            self._write_row(dashes_top, marks.replace("x", " "))
+            self.rows[2:] = [(90, 130)]
+            grid, remains, rules = self._part(box_bottom)
+            self.assertEqual((grid.rows, remains, rules), (self.rows, [], []), marks)
+
+    def _part(self, box_bottom: int = 500) -> tuple[Grid, list[Box], list[Rule]]:
+        grid = Grid(Box(0, 0, COLUMN_COUNT * COLUMN_WIDTH, box_bottom), self._columns(), self.rows, 0)
         return part_broken_level_rules(grid, self.ink, [], LINE_HEIGHT)
 
     def _columns(self) -> list[tuple[int, int]]:

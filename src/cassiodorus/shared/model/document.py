@@ -138,7 +138,7 @@ class Line:
     # a drop cap printed beside the line: the first letter of its first word, which the line's words
     # leave out (the cap is in the page's decoration, and in Page.initials once its letter is known)
     initial: str = ""
-    turned: int = 0  # degrees it is printed turned by, against the clock: 90 for a heading that reads upwards
+    turned: int = 0  # degrees it is printed turned by, against the clock: 90 reads upwards, 270 downwards
     # set by stage 4: the x-height of the type it is printed in, in page pixels, finer than one and the same for all
     # lines of a size on a page; for a line in capitals, the one that goes with their height. None = not known
     x_height: float | None = None

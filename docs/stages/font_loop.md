@@ -171,6 +171,13 @@ Once the fonts are built, the word check takes whole words:
    prints it, but never when it is farther. A reading that only takes an accent away must be nearer by 20%: that is the
    direction in which old spellings ("cêra") would be modernized. The new letters take the place of the old ones by
    their widths.
+   **"e" and "c"** are the exception. Where a scan lost the hairline of an "e", or its PDF shows one letter by the
+   other's picture ([ingest.md](ingest.md)), the drawn readings are about equally far or the wrong one is nearer, and
+   both readers are sure of it ("elassis", "dicbus"). So the likelier word is taken,
+   however sure the reader was, unless it is more than 10% farther: when the word lists know it and not the word read, or
+   know neither and the book prints it five times as often. A word that is in the lists stays: "eum" is one, and so is
+   "cum". In 64 training books that was right 9 times and wrong once ("Academie" in an English book); for other letters
+   the lists were mostly wrong.
 4. **Between the two readers.** Where they differ, fête is right seven times as often, so Tesseract's word returns only
    for a reason that the two are known to give. It must have been read with a confidence of 0.7 or more. If the words
    differ in accents alone, or in a figure read as a letter ("1." and "l."), its word must be nearer by 8%; if they

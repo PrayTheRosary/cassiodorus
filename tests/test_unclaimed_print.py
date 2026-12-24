@@ -223,6 +223,33 @@ class LeftoversTest(unittest.TestCase):
         self.assertEqual([line.text for line in found.regions[0].lines], ["abcd", "15"])
         self._all_held(drawn, found)  # as an image
 
+    def test_print_lost_from_a_tables_head_joins_the_heading_it_stands_in(self):
+        """Rules part headings: neither the one beside it in its row, nor one printed sideways, takes it in."""
+        rows = [[("cyclus", 110), ("dies", 310), ("mensis", 500)], [("epact", 110)]] + [
+            [("ab", 110), ("cd", 310), ("efgh", 500)] for _ in range(8)]
+        drawn = _Page(self, rows)
+        page = drawn.page()
+        lines = [replace(ln, id=f"l{row}-{column}", words=[word], box=word.box)
+                 for row, ln in enumerate(page.regions[0].lines) for column, word in enumerate(ln.words)]
+        cells = [Cell(0, column, ["l0-2"] if column == 2 else ["l1-0"] if column == 0 else ["side"])
+                 for column in range(3)]
+        cells += [Cell(row - 1, column, [f"l{row}-{column}"]) for row in range(2, 10) for column in range(3)]
+        side = Line("side", Box(410, 52, 28, 85), [Word("L.", Box(410, 52, 28, 40)), Word("D.", Box(410, 97, 28, 40))],
+                    turned=270)
+        said = {0: [_word("cyclus", 110, 0), _word("dies", 310, 0)]}
+        for is_sideways_there in (True, False):
+            kept = [ln for ln in lines if ln.id not in ("l0-0", "l0-1")] + [side] * is_sideways_there
+            table = Table([100, 290, 490, 900], [40, *range(160, 650, 60)], 1,
+                          [c for c in cells if is_sideways_there or c.line_ids != ["side"]])
+            region = replace(page.regions[0], type=RegionType.TABLE, lines=kept, table=table)
+            found, _ = drawn.claim(Reader(said), replace(page, regions=[region]))
+            region, = (r for r in found.regions if r.table)
+            text = {ln.id: ln.text for ln in region.lines}
+            head = {c.column: [text[i] for i in c.line_ids] for c in region.table.cells if c.row == 0}
+            self.assertEqual(head, {0: ["cyclus", "epact"], 1: ["dies", "L. D."] if is_sideways_there else ["dies"],
+                                    2: ["mensis"]})
+            self.assertEqual(sum(len(c.line_ids) for c in region.table.cells), len(region.lines))
+
     def test_a_loop_that_broke_off_its_letter_belongs_to_the_word(self):
         drawn = _Page(self, ROWS)
         y = 50 + 4 * ROW

@@ -14,7 +14,8 @@ than 10 lines; pages with fewer than 5 are skipped):
   12% of the page and 6 line heights long, at most 0.6 line heights or 1/80 of their length thick). Each is then measured
   (`rule_measurement.py`): its ends, slope and thickness, step by step along its length. A plain straight one becomes a `Rule` of
   the page, which is drawn as a line; breaks are mended, a worn end is followed as far as it goes, and a double rule makes
-  two. One that swells, waves or has ornaments strung on it is no plain line and stays in the image, and so do the
+  two, also where ink fills up to 45% of the gap between its lines, unless they run together: that is an ornament that
+  tapers. One that swells, waves or has ornaments strung on it is no plain line and stays in the image, and so do the
   strokes of a drawing (but not those inside a frame that runs around the page's text) and shadows: an upright stroke to one side of all text that leans by more than 1.2%, or meets no
   other rule and has no counterpart on the other side. Of 1,581 strokes inside the pages of 40 dev books and 40 pages of
   the Missale, 1,455 are drawn; the rest looked at are drawings, dark bars and shadows, and a few rules.
@@ -103,6 +104,10 @@ missing, the higher line is its first. On the Missale 28 caps moved, 23 of which
 capital after a cap may touch it and go with it into its image: where the word beside a cap makes no word with it
 ("J" + "dica") and one capital alone between them does ("Judica"), that capital is put back; so is an I read as l
 ("D" + "lléctus"). Ten were restored, nine rightly.
+The second reader sees the cap with the line and often reads the whole word ("Quod"), though the line prints "uod" only.
+Such a capital has no ink of its own: its box is a pixel or two wide, or lies in the next letters' boxes. It names the cap,
+also one whose design says nothing, and leaves the line, or it would be printed twice.
+
 The letter is stored as the line's `initial`: the line's text, ALTO and the benchmark read the whole word, while the
 LaTeX sets the words as printed beside the cap. The prints of a design with a letter and at least three of them are
 kept with the page (`Page.initials`), for stage 4 to make a font of.

@@ -22,6 +22,7 @@ from cassiodorus.toolkit import build_default_toolkit, open_resources
 
 
 log = logging.getLogger("cassiodorus.cli")
+MAX_LISTED_PAGES = 10  # pages with something amiss that are named on the terminal
 LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 THREAD_COUNT_VARIABLES = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 
@@ -241,8 +242,7 @@ def _typeset_book(args: argparse.Namespace) -> int:
     print(f"{pdf}: {summary['pages']} pages")
     for kind, meaning in (("missing", "print of the scan is missing"), ("added", "something is not on the scan"),
                           ("displaced", "print stands off its place")):
-        pages = [str(row["page"]) for row in summary[kind]]
-        print(f"  {meaning} on {len(pages)}: {', '.join(pages[:10])}{', ...' if pages[10:] else ''}")
+        print(f"  {meaning} on {len(summary[kind])}: {_list_pdf_pages(summary[kind])}")
     print(f"  see {summary_file}")
     return 3 if summary["missing"] else 0
 
@@ -299,11 +299,17 @@ def _describe_missing_ink(work_folder: Path) -> str:
     ink_report = json.loads(report_path.read_text()).get("ink") if report_path.exists() else None
     if not ink_report or ink_report["complete"]:
         return ""
-    missing_pages = [m["page"] for m in ink_report["missing"]]
     return (
-        f"ink of the scan is missing from the finished book on {len(missing_pages)} of {ink_report['pages']} pages "
-        f"({', '.join(map(str, missing_pages[:10]))}{', ...' if len(missing_pages) > 10 else ''}); see {report_path}"
+        f"ink of the scan is missing from the finished book on {len(ink_report['missing'])} of {ink_report['pages']} "
+        f"pages ({_list_pdf_pages(ink_report['missing'])}); see {report_path}"
     )
+
+
+def _list_pdf_pages(rows: list[dict]) -> str:
+    """The first pages of a report's list, by their numbers in the finished PDF: reports count pages from 0."""
+    pages = [str(row["page"] + 1) for row in rows]
+    return (", ".join(pages[:MAX_LISTED_PAGES]) + (", ..." if pages[MAX_LISTED_PAGES:] else "")
+            + " (pages of the PDF)" * bool(pages))
 
 
 def _run_benchmark(args: argparse.Namespace) -> int:

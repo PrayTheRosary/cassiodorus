@@ -7,7 +7,8 @@ ornaments, drop caps) is taken out of the text into an image layer per page (pag
 `--set decoration=0`). Tables are read entry by entry (table_reading.py; off with `--set first_read.tables=0`). Then a
 second reader reads the lines again (second_reading.py). A page that is mostly unread even so, such as a handwritten
 leaf, is one image (unread_pages.py). Print that neither a word nor an image holds is read, or kept as an image
-(unclaimed_print.py; off with `--set first_read.leftovers=0`). Last, crosses are told from plus signs (daggers.py).
+(unclaimed_print.py; off with `--set first_read.leftovers=0`). Last, crosses are told from plus signs (daggers.py) and
+a lone "g" from an "8" (letter_columns.py).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from .page_decoration import decorate_page, flag_decoration
 from .doubtful_blocks import MIN_DOUBTFUL_CONFIDENCE, settle_doubtful_blocks
 from .double_reads import drop_double_reads
 from .find_initials import Cap, assign_cap_letters
+from .letter_columns import read_letter_columns
 from .unclaimed_print import claim_leftovers, flag_leftovers
 from .unread_pages import LOW_CONFIDENCE_REASON, keep_unread_pages_whole
 from .reader_routing import Router
@@ -63,7 +65,7 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
     if environment.tools.settings.get("first_read.leftovers", "1") == "1":
         book, more_flags = _claim_book_leftovers(book, router, environment)
         flags += more_flags
-    book = read_daggers(book, environment.workspace, environment.workers)
+    book = read_letter_columns(read_daggers(book, environment.workspace, environment.workers))
     if is_decorated:  # once every word beside a drop cap is read
         image_page_idxs = {flag.page for flag in unread_page_flags}
         caps = [cap for cap in caps if cap.page not in image_page_idxs]

@@ -20,9 +20,12 @@
   second does when the first begins with such a title, goes to the one whose last line it stands under. A gap after a sentence is a double space where the printer made it one (`\cegap`: it stretches with the line's
   other spaces), one three times as wide as the others an `\hfill`
   ("Introitus.     Ps. 33."); in lines that are not justified, words stand as far
-  apart as in the book (verse is often set wide), and clearly wider gaps are kept (`\hspace`), so that the syllables of a
+  apart as in the book (verse is often set wide; a heading, whose words stand evenly but by 0.1 em or more farther apart or
+  closer than its column's, has a word space of its own, `\spaceskip`), and clearly wider gaps are kept (`\hspace`), so that the syllables of a
   chant stand under their notes. Words printed with their letters apart have a wider face of their font,
-  capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. A line that would not
+  capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. Which of the two a wide
+  line is, its letters' places tell: a wide cut widens an M more than an I, spacing adds the same to both. Of 112 lines of
+  the 1852 Missale that were scaled wider, 97 are spaced or as wide as their font. A line that would not
   fit even with narrow spaces is scaled to its width (`\cefit`), as is all text in a font that was not rebuilt.
 
   *The type's size* comes from how far the letters of its words stand from each other, compared with the font: on 115
@@ -135,4 +138,4 @@ holds all ink; it cannot see what LaTeX makes of that. `cassiodorus typeset` mak
 the scan moved as the page was for its margins. What has no counterpart within 2.4 pt is *displaced* when the same print stands
 up to 14 pt aside or 9 pt above or below, else *missing* from the page or *added* to it; dirt and pieces smaller than half a
 letter of a heading do not count. `out/report/finished-pages.json` lists the pages by kind, the worst first, with boxes in
-points. It takes about a minute for 825 pages, after LuaLaTeX's six. The exit code is 3 when print is missing.
+points; it counts them from 0, as all reports do, while the terminal names pages of the PDF, from 1. It takes about a minute for 825 pages, after LuaLaTeX's six. The exit code is 3 when print is missing.

@@ -12,6 +12,14 @@ Poppler's programs then decode or draw the pages, several at once.
   have resolutions of their own.
 - **A page made on a computer** (drawn text, no scan behind it finer than 1200 pixels across) is drawn at 400 dpi.
 
+**Letters that share a picture** (`stages/ingest/reused_letters.py`). JBIG2, which many scanned PDFs use for the print, can
+store one picture for all marks that look alike. Then a "c" may be shown by the picture of an "e", and nothing in the
+page's ink tells. archive.org's PDF of the 1888 Breviary shows 2.4 million marks with 436,000 pictures: "Eccl. Doct."
+is "Eeel. Doet." there, and the red is a coarse, pale layer. Ingest counts both and warns when there are two marks or more
+for each picture; of 93 PDFs in the corpus, 31 were looked at and 8 are so. What helps is the source: archive.org
+keeps the page photographs beside the PDF (`…_jp2.zip`, "Single Page Processed JP2 ZIP"). Unpack them and give the
+folder to `cassiodorus run`.
+
 DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its own INFO chunk
 (`djvused`). A folder of images is taken in name order.
 

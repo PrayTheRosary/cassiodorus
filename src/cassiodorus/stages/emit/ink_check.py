@@ -49,8 +49,8 @@ def check_ink(book: Book, workspace: Workspace, workers: int = 1) -> dict:
     if summary["complete"]:
         log.info("ink check: all ink of %d pages is in the text or an image", summary["pages"])
     else:
-        log.warning("ink check: ink is missing on %d of %d pages: %s", len(summary["missing"]), summary["pages"],
-                    ", ".join(str(m["page"]) for m in summary["missing"][:MAX_REPORTED_PIECES]))
+        log.warning("ink check: ink is missing on %d of %d pages: %s (pages of the PDF)", len(summary["missing"]),
+                    summary["pages"], ", ".join(str(m["page"] + 1) for m in summary["missing"][:MAX_REPORTED_PIECES]))
     return summary
 
 

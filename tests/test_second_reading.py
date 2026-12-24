@@ -17,9 +17,10 @@ from cassiodorus.shared.core.run_profiles import BackendKind
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines import fete_reader
 from cassiodorus.shared.engines.helper_process import JsonWorker
-from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
+from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Table, Word
 from cassiodorus.stages.first_read.unread_ink import LooseInk
 from cassiodorus.stages.first_read.second_reading import (
+    _drop_phantom_lines,
     _is_whole_words,
     _match_letters,
     read_again,
@@ -357,6 +358,42 @@ class ReadAgainTest(unittest.TestCase):
         self.assertIn("1 of 2 lines read otherwise and taken, 1 read as something else", flags[0].reason)
         self.assertEqual(page.regions[0].lines[0].text, "avail")
 
+
+    def test_a_line_read_out_of_specks_goes(self):
+        def build_line(line_id: str, text: str, letter_width: float, turned: int = 0) -> Line:
+            words, x = [], 0
+            for word in text.split():
+                width = max(round(letter_width * len(word)), 1)
+                words.append(Word(word, Box(x, 100, width, 30), 0.9, glyphs=[
+                    Glyph(c, Box(round(x + letter_width * k), 100, max(round(letter_width), 1), 30))
+                    for k, c in enumerate(word)], script="Latn"))
+                x += 100
+            return Line(line_id, Box(0, 100, x, 30), words, turned=turned)
+
+        def build_region(name: str, *lines: Line, table: Table | None = None, image: str | None = None) -> Region:
+            return Region(name, RegionType.TEXT, Box(0, 100, 300, 30), list(lines), 0, script="Latn", table=table,
+                          fallback_image=image)
+
+        specks = "Deus in ætérnum."
+        text = [build_line(f"t{n}", "hodierna die", 10) for n in range(9)]
+        read = [build_region("text", *text, build_line("l1", specks, 0.7)),
+                build_region("foot", build_line("l2", specks, 0.7)),
+                build_region("narrow", build_line("l3", specks, 2.0)),
+                build_region("short", build_line("l4", "in", 0.5)),
+                build_region("head", build_line("l5", specks, 0.7, turned=90)),
+                build_region("table", build_line("l6", specks, 0.7), table=Table([0, 300], [100, 130])),
+                build_region("picture", build_line("l7", specks, 0.7))]
+        images = [*read[:-1], build_region("picture", image="")]
+        kept = _drop_phantom_lines(read, images)
+        self.assertEqual([(r.id, [ln.id for ln in r.lines]) for r in kept],
+                         [("text", [ln.id for ln in text]), ("narrow", ["l3"]), ("short", ["l4"]), ("head", ["l5"]), ("table", ["l6"]),
+                          ("picture", [])])
+        self.assertIs(kept[-1], images[-1])
+        self.assertEqual(_drop_phantom_lines(read[3:4], read[3:4]), read[3:4])
+        page = Page(0, 500, 500, 300.0, PageImages("m.png"), regions=read[:2])
+        reader = Reader({**{ln.id: ln.text for ln in text}, "l1": specks, "l2": specks})
+        book, _ = read_again(Book("b", "", "", pages=[page]), reader, Workspace(Path("/nowhere")), 1)
+        self.assertEqual([len(r.lines) for r in book.pages[0].regions], [9])
 
     def test_letters_in_the_decoration_move_to_the_text(self):
         line = _line(("hodierna", 300))

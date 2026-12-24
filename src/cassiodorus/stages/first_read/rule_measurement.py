@@ -25,7 +25,11 @@ MAX_BOW_LENGTH_SHARE = 0.002  # ...or this share of its length, which scans bend
 # ...and its thickness within this share, or these pixels, of its usual one...
 MAX_THICKNESS_SPREAD_SHARE_OR_PX = 0.35, 1.5
 MIN_PLAIN_STEP_SHARE = 0.85  # ...in this share of the steps that show it alone...
-MAX_TOUCHED_STEP_SHARE = 0.25  # ...while in at most this share it is thicker, where something touches it
+MAX_TOUCHED_STEP_SHARE = 0.25  # ...while in at most this share it is thicker, where something touches it...
+# ...or this one, where that is the other line of a double rule, the gap between them filled with ink...
+MAX_STEP_SHARE_TOUCHED_BY_PARTNER = 0.45
+MIN_PARTNER_SHARE = 0.7  # ...which stands at the same distance in this share of the steps that show the rule alone
+MAX_PARTNER_DRIFT_SHARE = 0.35  # the distance changes by at most this share of it from the first third to the last
 MIN_INKED_LENGTH_SHARE = 0.7  # share of its length that shows ink
 # a rule whose ends are out of level by less than this many times its thickness is level
 MAX_LEVEL_DROP_THICKNESS_RATIO = 0.75
@@ -142,10 +146,14 @@ def _measure_stroke(columns: np.ndarray, starts: np.ndarray, ends: np.ndarray, l
     usual_thickness = float(np.median(thicknesses))
     max_spread = max(MAX_THICKNESS_SPREAD_SHARE_OR_PX[0] * usual_thickness, MAX_THICKNESS_SPREAD_SHARE_OR_PX[1])
     alone = thicknesses <= usual_thickness + max_spread
-    if np.mean(alone) < 1 - MAX_TOUCHED_STEP_SHARE:
+    if np.mean(alone) < 1 - MAX_STEP_SHARE_TOUCHED_BY_PARTNER:
         return None
     start, slope = _fit_line(columns[alone], middles[alone], tolerance)
-    straight = np.abs(middles - start - slope * columns) <= tolerance
+    line_ys = start + slope * columns
+    if np.mean(alone) < 1 - MAX_TOUCHED_STEP_SHARE and not _has_partner(ink, columns, starts - line_ys, ends - line_ys,
+                                                                       line_ys, alone, usual_thickness):
+        return None
+    straight = np.abs(middles - line_ys) <= tolerance
     if np.mean((straight & (thicknesses >= usual_thickness - max_spread))[alone]) < MIN_PLAIN_STEP_SHARE:
         return None
     straight &= alone
@@ -160,6 +168,22 @@ def _measure_stroke(columns: np.ndarray, starts: np.ndarray, ends: np.ndarray, l
     if abs(y1 - y0) < MAX_LEVEL_DROP_THICKNESS_RATIO * max(usual_thickness, 2.0):
         y0 = y1 = (y0 + y1) / 2
     return x0, y0, x1, y1, usual_thickness
+
+
+def _has_partner(ink: np.ndarray, columns: np.ndarray, run_tops: np.ndarray, run_bottoms: np.ndarray,
+                 line_ys: np.ndarray, alone: np.ndarray, thickness: float) -> bool:
+    """Whether what touches the stroke is the other line of a double rule: it shows beside the stroke at the same
+    distance where the two stand apart. run_tops, run_bottoms: edges of the runs of ink, from the stroke's middle."""
+    top, bottom = np.median(run_tops[~alone]), np.median(run_bottoms[~alone])
+    if max(bottom, -top) < thickness / 2 + 2.5:  # only its own uneven edge
+        return False
+    distances = run_bottoms[~alone] if bottom > -top else -run_tops[~alone]  # to the far side of the other line
+    third = max(len(distances) // 3, 1)
+    if abs(np.median(distances[:third]) - np.median(distances[-third:])) > MAX_PARTNER_DRIFT_SHARE * max(bottom, -top):
+        return False  # they run together: an ornament that tapers
+    partner_ys = np.round(line_ys[alone] + (bottom - 1.5 if bottom > -top else top + 0.5)).astype(int)
+    is_inked = [ink[np.clip(partner_ys + dy, 0, len(ink) - 1), columns[alone]] > 0 for dy in (-1, 0, 1)]
+    return bool(np.mean(np.any(is_inked, axis=0)) >= MIN_PARTNER_SHARE)
 
 
 def _fit_line(columns: np.ndarray, middles: np.ndarray, tolerance: float) -> tuple[float, float]:

@@ -151,6 +151,22 @@ class LevelRuledTableTest(unittest.TestCase):
         self.assertEqual(first.box.right, second.box.x)
         self.assertEqual([len(g.strokes) for g in (first, second)], [4, 3])
 
+    def test_two_months_found_as_one_table_by_their_upright_rules_are_parted(self):
+        edges = {x: [x, x + 48, x + 108, x + 180, x + 480] for x in (110, 590)}
+        for second_y, missing_edge in ((226, None), (226, 218), (226, 698), (226, 638), (210, None), (210, 158)):
+            sheet = Sheet()
+            for x, first_y in ((110, 210), (590, second_y)):
+                sheet.write_rows({x + 4: ["xv", "iv"], x + 62: ["g", "d"], x + 118: ["18", "19"],
+                                  x + 200: ["Cyrilli", "Benedicti", "Joseph"]}, first_y, 20)
+            xs = [x for x in sorted({*edges[110], *edges[590]}) if x != missing_edge]
+            rows = [(210 + 40 * n, 236 + 40 * n) for n in range(20)]
+            grid = Grid(Box(110, 100, 960, 930), list(zip(xs, xs[1:])), rows, 182, [Box(x, 100, 3, 930) for x in xs],
+                        True)
+            grids = sorted(sheet.find((grid,)), key=lambda g: g.box.x)
+            self.assertEqual([(len(g.columns), len(g.rows)) for g in grids], [(4, 20), (4, 20)], missing_edge)
+            for grid, x in zip(grids, (110, 590)):
+                self.assertEqual([start for start, _ in grid.columns], edges[x][:4], missing_edge)
+
     def test_the_way_that_sees_more_columns_is_taken(self):
         sheet = _draw_feasts()
         whole = Box(100, 105, 1000, 890)

@@ -77,6 +77,9 @@ MIN_LOOSE_INK_LETTER_WIDTHS = 0.4  # width of loose ink, in usual letters, that 
 MIN_LETTERS_IN_DECORATION = 2  # letters that may stand among a page's decoration; a single one may be the drop cap
 MIN_INNER_BLOCK_SHARE = 0.8  # share of a block within another one's box at which it is a part of that one's lines
 MAX_EMPTY_WORD_EDGE_LETTER_WIDTHS = 2.0  # width, in the word's letters, that its box may reach beyond them on a side
+# room for a letter, as a share of the usual on its page, under which a line was read out of specks (the second reader
+# sees the page and repeats another line of it), told by so many letters and more, and by lines of so many
+MIN_LETTER_ROOM_SHARE, MIN_LETTERS_IN_PHANTOM_LINE, MIN_LETTERS_FOR_USUAL_ROOM = 0.1, 3, 8
 MIN_FREE_SPACE_LINE_HEIGHTS = 0.25  # line heights of free space that a letter needs to stand in it
 
 
@@ -337,12 +340,40 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, t
             new_lines.append(line_read)
         region, _ = label_from_text(replace(region, lines=new_lines))
         new_regions.append(region)
+    new_regions = _drop_phantom_lines(new_regions, page.regions)
     if loose is not None:
         loose.claim_letters_of_words([w for r in new_regions if r.type in TEXT_REGIONS and r.fallback_image is None
                                       for ln in r.lines for w in ln.words])
         for region in filter(is_decoration, page.regions):
             loose.clear_letters_from(region, workspace.root)
     return replace(page, regions=new_regions), len(lines), changed_count, other_count
+
+
+def _drop_phantom_lines(new_regions: list[Region], old_regions: list[Region]) -> list[Region]:
+    """The regions without lines whose words have next to no room for their letters; a block that was an image, and has
+    no others, stays one."""
+    letter_rooms = [room for r in new_regions for ln in r.lines
+                    if (room := _measure_letter_room(ln, MIN_LETTERS_FOR_USUAL_ROOM)) is not None]
+    if not letter_rooms:
+        return new_regions
+    min_room = MIN_LETTER_ROOM_SHARE * float(np.median(letter_rooms))
+    kept_regions = []
+    for region, old_region in zip(new_regions, old_regions):
+        lines = [ln for ln in region.lines if ln.turned
+                 or (room := _measure_letter_room(ln, MIN_LETTERS_IN_PHANTOM_LINE)) is None or room >= min_room]
+        if len(lines) == len(region.lines) or region.table is not None:
+            kept_regions.append(region)
+        elif lines:
+            kept_regions.append(replace(region, lines=lines))
+        elif is_unread(old_region):
+            kept_regions.append(old_region)
+    return kept_regions
+
+
+def _measure_letter_room(line: Line, min_letters: int) -> float | None:
+    """The width that a line's words have for each of their letters, in pixels; None where it has too few of them."""
+    letter_count = sum(c.isalnum() for w in line.words for c in w.text)
+    return sum(w.box.w for w in line.words) / letter_count if letter_count >= min_letters else None
 
 
 def _split_into_letters(text: str, confidences: list[float]) -> tuple[list[str], list[float]]:

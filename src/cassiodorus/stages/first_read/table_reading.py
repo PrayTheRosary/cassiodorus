@@ -32,6 +32,7 @@ from .broken_level_rules import part_broken_level_rules
 from .script_boundaries import label_from_text
 from .level_ruled_tables import add_level_ruled_tables
 from .table_grid import (
+    LEADER_DOT_SIZE_AND_GAP_LINE_HEIGHTS,
     MAX_SIGN_WIDTH_OR_GAP_LINE_HEIGHTS,
     Grid,
     find_tables,
@@ -53,6 +54,9 @@ MIN_HEADING_GAP_LINE_HEIGHTS = 0.52  # space between the headings of one row; wo
 # share of a table's figures that may have another decimal mark, for it to be a misreading
 MAX_ODD_DECIMAL_MARK_SHARE = 0.15
 # words of a heading read with less confidence than this are dirt, or print for unclaimed_print.py
+MIN_SIDEWAYS_HEIGHT_LINE_HEIGHTS = 1.5  # a heading higher than wide, and this high, may be printed sideways
+# ink of a leader's dot, as a share of the usual full stop's in the same table (leaders: 1 to 1.5, specks: 0.3 to 0.7)
+MIN_LEADER_DOT_INK_RATIO, MIN_FULL_STOPS_FOR_USUAL_SIZE = 0.65, 10  # where it has so many
 MIN_HEADING_WORD_CONFIDENCE = 0.5
 MAX_CRUMB_SIZE_LINE_HEIGHTS = 0.35  # a piece smaller than this and farther than this from a word is dirt
 # a piece this narrow and this near an upright rule is a crumb of it
@@ -191,6 +195,7 @@ def _find_rule_ends(ink: np.ndarray, grid: Grid, line_height: float) -> list[Box
 def _read_table(ink: np.ndarray, gray: np.ndarray, grid: Grid, rules: list[Box], short_rules: list[Box], reader,
                 line_height: float, name: str, script: str | None) -> Region | None:
     table_print = _TablePrint(*extract_print(ink, grid.box, grid.strokes, rules + short_rules, line_height), grid.box)
+    _drop_specks(table_print, line_height)
     for stroke in grid.strokes:
         x = table_print.pieces[:, 0] + table_print.pieces[:, 2] / 2
         table_print.is_entry &= ~((table_print.pieces[:, 2] <= MAX_RULE_CRUMB_WIDTH_LINE_HEIGHTS * line_height)
@@ -243,6 +248,15 @@ def _read_ruled_head(table_print: _TablePrint, grid: Grid, strokes: list[Box], l
     return lines, cells, tops
 
 
+def _drop_specks(table_print: _TablePrint, line_height: float) -> None:
+    """Without the specks among the leaders' dots: a leader's are as large as the full stops beside the letters."""
+    is_dot, ink_sizes = table_print.is_leader_dot, table_print.pieces[:, 4]
+    is_small = table_print.pieces[:, 2:4].max(axis=1) <= LEADER_DOT_SIZE_AND_GAP_LINE_HEIGHTS[0] * line_height
+    is_full_stop = table_print.is_entry & is_small
+    if np.count_nonzero(is_full_stop) >= MIN_FULL_STOPS_FOR_USUAL_SIZE:
+        is_dot &= ink_sizes >= MIN_LEADER_DOT_INK_RATIO * np.median(ink_sizes[is_full_stop])
+
+
 def _split_head(area: Box, strokes: list[Box], level_rules: list[Box], line_height: float) -> list[Box]:
     """A head with rules, cut where one runs all through it (of several, the one that does so most fully), and its parts
     again."""
@@ -270,12 +284,13 @@ def _read_heading(table_print: _TablePrint, piece_ids: list[int], gray: np.ndarr
     image, x0, y0 = table_print.cut_out(gray, piece_ids)
     lines = reader.read_entry(image, x0, y0, block=True)[0]
     box = table_print.box(piece_ids)
-    if box.h > max(box.w, 2 * line_height):
-        turned_lines = reader.read_entry(np.rot90(image, -1), 0, 0, block=True)[0]
-        if compute_mean_confidence(turned_lines) * len(_join_text(turned_lines)) > compute_mean_confidence(lines) * len(
-            _join_text(lines)
-        ):
-            lines = [_turn_back(ln, image.shape[0], x0, y0) for ln in turned_lines]
+    if box.h > max(box.w, MIN_SIDEWAYS_HEIGHT_LINE_HEIGHTS * line_height):
+        best_score = _score_letters(lines)
+        for degrees in (90, 270):  # against the clock: it reads upwards, or downwards
+            turned_lines = reader.read_entry(np.rot90(image, -degrees // 90), 0, 0, block=True)[0]
+            score = _score_letters(turned_lines)
+            if score > best_score:
+                best_score, lines = score, [_turn_back(ln, degrees, image.shape, x0, y0) for ln in turned_lines]
     lines = [ln for ln in lines if ln.words]
     is_sideways = any(ln.turned for ln in lines)
     sure_lines = []
@@ -291,13 +306,15 @@ def _read_heading(table_print: _TablePrint, piece_ids: list[int], gray: np.ndarr
     return sure_lines
 
 
-def _turn_back(line: Line, image_height: int, x0: int, y0: int) -> Line:
-    """A line that was read from an image turned with the clock, where it stands on the page. Its letters' places are
-    of no use to later stages, which know level letters."""
+def _turn_back(line: Line, degrees: int, image_shape: tuple[int, ...], x0: int, y0: int) -> Line:
+    """A line printed turned by so many degrees against the clock, which was read from the image turned level, where it
+    stands on the page. Its letters' places are of no use to later stages, which know level letters."""
     def turn_box(b: Box) -> Box:
-        return Box(x0 + b.y, y0 + image_height - b.right, b.h, b.w)
+        if degrees == 90:
+            return Box(x0 + b.y, y0 + image_shape[0] - b.right, b.h, b.w)
+        return Box(x0 + image_shape[1] - b.bottom, y0 + b.x, b.h, b.w)
 
-    return replace(line, box=turn_box(line.box), baseline=None, turned=90,
+    return replace(line, box=turn_box(line.box), baseline=None, turned=degrees,
                    words=[replace(w, box=turn_box(w.box), glyphs=[]) for w in line.words])
 
 
@@ -629,6 +646,12 @@ def _find_missing_rules(ink: np.ndarray, strokes: list[Box], known_rules: list[R
 def _build_sign_word(text: str, box: Box) -> Word:
     """A word of one sign that was known by its shape."""
     return Word(text, box, 1.0, glyphs=[Glyph(text, box, 1.0)])
+
+
+def _score_letters(lines: list[Line]) -> float:
+    """How many letters and figures a reading has, each as good as its word is sure: signs are read out of letters that
+    stand on their side."""
+    return sum(w.confidence * sum(c.isalnum() for c in w.text) for ln in lines for w in ln.words)
 
 
 def _join_text(lines: list[Line]) -> str:

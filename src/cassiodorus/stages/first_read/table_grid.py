@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import Box, Line, Word, find_enclosing_box
+from .stacked_rows import find_stacked_rows
 
 MIN_STROKE_LENGTH_LINE_HEIGHTS = 1.5  # an upright stroke of a table is at least this long...
 MAX_STROKE_WIDTH_LINE_HEIGHTS = 0.3  # ...and at most this wide, a double one together...
@@ -79,7 +80,11 @@ MIN_LABELED_ROW_SHARE = 0.8  # rows with an entry in the first column, where one
 MIN_COLUMN_RATIO_TO_TRIM = 1.3
 MAX_STROKE_IN_WORDS_SHARE = 0.5  # share of a stroke that stands in words, of whose letters it is made then
 MIN_FRAME_SIDE_SHARE = 0.8  # share of the height of the page's text that the side of a frame around it runs along
-MIN_COLUMN_WIDTH_LINE_HEIGHTS = 0.9  # a column is at least this wide
+MIN_COLUMN_WIDTH_LINE_HEIGHTS = 0.9  # a column is at least this wide...
+MIN_COLUMN_WIDTH_LETTER_HEIGHTS = 1.3  # ...or this many times its table's usual letter height, where that is less
+# a rule whose box is wider than this leans or bends, and has letters in it too: it is followed in bands so high...
+MAX_STRAIGHT_RULE_WIDTH_LINE_HEIGHTS, RULE_BAND_HEIGHT_LINE_HEIGHTS = 0.2, 2.0
+MIN_RULE_BAND_INK_SHARE = 0.6  # ...by the columns of which it fills this share; a broken one goes with its whole box
 MIN_DRAWING_SIZE_LINE_HEIGHTS = 2.5  # a shape this wide and high is a drawing's
 # a line of running text: share of the page's width, words,
 MIN_PROSE_LINE_WIDTH_SHARE, MIN_PROSE_LINE_WORDS, MIN_PROSE_LETTER_SHARE = 0.2, 4, 0.8
@@ -185,8 +190,10 @@ def extract_print(ink: np.ndarray, area: Box, strokes: list[Box], rules: list[Bo
     crop = ink[area.y:area.bottom, area.x:area.right].astype(np.uint8).copy()
     margin = max(1, round(0.06 * line_height))
     for rule in strokes + rules:
-        crop[max(rule.y - margin - area.y, 0):max(rule.bottom + margin - area.y, 0),
-             max(rule.x - margin - area.x, 0):max(rule.right + margin - area.x, 0)] = 0
+        is_upright = rule.h > rule.w
+        x, y, w, h = rule.x - area.x, rule.y - area.y, rule.w, rule.h
+        _erase_rule(crop if is_upright else crop.T, Box(x, y, w, h) if is_upright else Box(y, x, h, w), margin,
+                    line_height)
     _, labels, pieces, _ = cv2.connectedComponentsWithStats(crop, connectivity=8)
     pieces = pieces.astype(np.int64)
     pieces[:, 0] += area.x
@@ -303,7 +310,7 @@ def _build_ruled_grid(ink: np.ndarray, area: Box, strokes: list[Box], rules: lis
     columns = _drop_slivers(columns, body_pieces, line_height)
     if columns is None:
         return None
-    rows = _find_rows(body_pieces, columns, line_height)
+    rows = _find_rows(body_pieces, columns, line_height, ink)
     if len(columns) < 3 or len(rows) < 2 or not _are_aligned(body_pieces, columns, rows, line_height):
         return None
     return Grid(area, columns, rows, body_top, strokes, True)
@@ -334,10 +341,14 @@ def _drop_slivers(columns: list[tuple[int, int]], pieces: np.ndarray,
     """The columns, without those that are only the space between two rules. None when one so narrow holds print: that
     is a notice's frame, or letters taken for rules."""
     x, kept = pieces[:, 0] + pieces[:, 2] / 2, []
+    is_letter = pieces[:, 3] >= MIN_LETTER_SIZE_LINE_HEIGHTS * line_height
+    min_width = MIN_COLUMN_WIDTH_LINE_HEIGHTS * line_height
+    if is_letter.any():  # a table may be set smaller than the page's text
+        min_width = min(min_width, MIN_COLUMN_WIDTH_LETTER_HEIGHTS * float(np.median(pieces[is_letter, 3])))
     for left, right in columns:
-        if right - left >= MIN_COLUMN_WIDTH_LINE_HEIGHTS * line_height:
+        if right - left >= min_width:
             kept.append((left, right))
-        elif ((x >= left) & (x < right) & (pieces[:, 3] >= MIN_LETTER_SIZE_LINE_HEIGHTS * line_height)).any():
+        elif ((x >= left) & (x < right) & is_letter).any():
             return None
     return kept
 
@@ -459,7 +470,7 @@ def _build_plain_grid(ink: np.ndarray, lines: list[Line], run: list[list[Line]],
                                                                                  # titles and dates, or text
                                                                                  line_height):
         return None
-    rows = _find_rows(pieces, columns, line_height)
+    rows = _find_rows(pieces, columns, line_height, ink)
     if len(rows) < MIN_TABLE_ROWS or not _are_aligned(pieces, columns, rows, line_height):
         return None
     entry_counts = [len(_find_column_entries(pieces, c, line_height)) for c in columns[1:]]
@@ -759,10 +770,12 @@ def _find_column_entries(pieces: np.ndarray, column: tuple[int, int],
     return [(e[0], int(e[1]), int(e[2]), int(e[3])) for e in entries]
 
 
-def _find_rows(pieces: np.ndarray, columns: list[tuple[int, int]], line_height: float) -> list[tuple[int, int]]:
-    """Rows of print, by what each column holds between blank lines; from, to."""
-    runs = []
-    for start, end in columns:
+def _find_rows(pieces: np.ndarray, columns: list[tuple[int, int]], line_height: float,
+               ink: np.ndarray | None = None) -> list[tuple[int, int]]:
+    """Rows of print, by what each column holds between blank lines; from, to. ink: the page's, which tells apart lines
+    that touch."""
+    runs, touching_runs = [], []
+    for column_idx, (start, end) in enumerate(columns):
         x = pieces[:, 0] + pieces[:, 2] / 2
         column_pieces = pieces[(x >= start) & (x < end)]
         if not len(column_pieces):
@@ -773,7 +786,10 @@ def _find_rows(pieces: np.ndarray, columns: list[tuple[int, int]], line_height: 
         np.add.at(coverage_steps, column_pieces[:, 1] + column_pieces[:, 3] - top, -1)
         is_inked = np.concatenate(([False], np.cumsum(coverage_steps) > 0, [False]))
         edges = np.flatnonzero(np.diff(is_inked.astype(np.int8)))
-        runs += [(int(p) + top, int(q) + top) for p, q in zip(edges[::2], edges[1::2])]
+        column_runs = [(int(p) + top, int(q) + top) for p, q in zip(edges[::2], edges[1::2])]
+        runs += column_runs
+        touching_runs += [(run, column_idx, column_pieces) for run in column_runs
+                          if run[1] - run[0] > 1.25 * line_height]
     single_rows = sorted((r for r in runs if 0.12 * line_height <= r[1] - r[0] <= 1.25 * line_height), key=sum)
     row_runs: list[list[tuple[int, int]]] = []
     for span in single_rows:
@@ -797,18 +813,26 @@ def _find_rows(pieces: np.ndarray, columns: list[tuple[int, int]], line_height: 
     rows = [r for r in rows if has_letters(r)]
     if len(rows) < 2:
         return rows
-    # rows that touch in every column they stand in, as in a column of text: shared out by the usual distance
-    # (by the fullest column: a number beside a brace stands between two rows of the others)
+    # rows that touch in every column they stand in, as in a column of text: where the ink shows them, or else shared
+    # out by the usual distance (by the fullest column: a number beside a brace stands between two rows of the others)
     y = pieces[:, 1] + pieces[:, 3] / 2
     column_middles = [[sum(r) / 2 for r in rows if (is_letter & (x >= a) & (x < b) & (y >= r[0]) & (y < r[1])).any()]
                       for a, b in columns]
     pitch = float(np.median(np.diff(max([h for h in column_middles if len(h) > 1] or [[sum(r) / 2 for r in rows]],
                                         key=len))))
-    touching_runs = [r for r in runs if r[1] - r[0] > 1.25 * line_height]
     if touching_runs and pitch > MAX_TOUCHING_ROW_PITCH_LINE_HEIGHTS * line_height:
         # entries of two lines beside numbers of one: their lines stand as near each other as lines do
         pitch /= round(pitch / (USUAL_TOUCHING_ROW_PITCH_LINE_HEIGHTS * line_height))
-    for start, end in touching_runs:
+    lines_by_run = [_find_touching_lines(ink, column_pieces, start, end, line_height)
+                    for (start, end), _, column_pieces in touching_runs]
+    if line_distances := [sum(lower) / 2 - sum(upper) / 2 for lines in lines_by_run
+                          for upper, lower in zip(lines, lines[1:])]:
+        pitch = min(pitch, float(np.median(line_distances)))
+    text_lines: list[tuple[tuple[int, int], int]] = []  # and their columns
+    for ((start, end), column_idx, _), lines_in_ink in zip(touching_runs, lines_by_run):
+        if lines_in_ink:
+            text_lines += [(line, column_idx) for line in lines_in_ink]
+            continue
         middles = [sum(r) / 2 for r in rows if start <= sum(r) / 2 <= end]
         row_count = round((end - start) / pitch)
         for row_idx in range(row_count):
@@ -816,12 +840,31 @@ def _find_rows(pieces: np.ndarray, columns: list[tuple[int, int]], line_height: 
             if all(abs(y - m) > 0.6 * pitch for m in middles):
                 rows.append((round(y - 0.4 * pitch), round(y + 0.4 * pitch)))
     merged: list[tuple[int, int]] = []
-    for span in sorted(rows, key=sum):
-        if merged and sum(span) / 2 - sum(merged[-1]) / 2 < MIN_ROW_PITCH_RATIO * pitch:
+    line_columns: list[int | None] = []  # the column whose line of text each merged row has
+    spans = [(span, None) for span in rows] + text_lines
+    for span, column_idx in sorted(spans, key=lambda s: sum(s[0])):
+        if (merged and sum(span) / 2 - sum(merged[-1]) / 2 < MIN_ROW_PITCH_RATIO * pitch
+            and (column_idx is None or line_columns[-1] != column_idx)):  # two lines of a column are two rows
             merged[-1] = min(merged[-1][0], span[0]), max(merged[-1][1], span[1])
+            line_columns[-1] = line_columns[-1] if column_idx is None else column_idx
         else:
             merged.append(span)
+            line_columns.append(column_idx)
     return merged
+
+
+def _find_touching_lines(ink: np.ndarray | None, column_pieces: np.ndarray, start: int, end: int,
+                         line_height: float) -> list[tuple[int, int]]:
+    """The lines of text in a column between these rows of pixels, whose letters touch; none if the ink shows no two."""
+    if ink is None:
+        return []
+    run_pieces = column_pieces[(column_pieces[:, 1] >= start) & (column_pieces[:, 1] < end)]
+    left, right = int(run_pieces[:, 0].min()), int((run_pieces[:, 0] + run_pieces[:, 2]).max())
+    is_print = np.zeros((end - start, right - left), bool)  # and no rule
+    for x, y, w, h in run_pieces[:, :4]:
+        is_print[y - start:y - start + h, x - left:x - left + w] = True
+    lines = find_stacked_rows(ink[start:end, left:right] & is_print, line_height)
+    return [(top + start, bottom + start) for top, bottom in lines] if len(lines) > 1 else []
 
 
 def _are_aligned(pieces: np.ndarray, columns: list[tuple[int, int]], rows: list[tuple[int, int]],
@@ -933,6 +976,22 @@ def _are_side_by_side(a: Box, b: Box) -> bool:
 
 def _has_overlap(a: Box, b: Box) -> bool:
     return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
+
+
+def _erase_rule(ink: np.ndarray, rule: Box, margin: int, line_height: float) -> None:
+    """An upright rule taken out of the ink, with so many pixels beside it. One that leans or bends has letters in its
+    box: it is followed from band to band, by the columns that it fills there."""
+    band_height = max(round(RULE_BAND_HEIGHT_LINE_HEIGHTS * line_height), 1)
+    left, right = max(rule.x, 0), max(rule.right, 0)
+    top, bottom = max(rule.y - margin, 0), max(rule.bottom + margin, 0)
+    if rule.w <= MAX_STRAIGHT_RULE_WIDTH_LINE_HEIGHTS * line_height or rule.h < 2 * band_height:
+        ink[top:bottom, max(left - margin, 0):right + margin] = 0
+        return
+    for band_top in range(top, bottom, band_height):
+        band = ink[band_top:min(band_top + band_height, bottom), left:right]
+        filled_columns = np.flatnonzero(band.mean(axis=0) >= MIN_RULE_BAND_INK_SHARE) if band.size else []
+        start, end = (left + filled_columns[0], left + filled_columns[-1] + 1) if len(filled_columns) else (left, right)
+        ink[band_top:min(band_top + band_height, bottom), max(start - margin, 0):end + margin] = 0
 
 
 def _find_entry_pieces(ink: np.ndarray, area: Box, strokes: list[Box], rules: list[Box],

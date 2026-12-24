@@ -83,9 +83,21 @@ class ReadingsTest(unittest.TestCase):
         self.assertEqual(self.readings({"il": 50}).find_likelier("il"), ())
 
 
+    def test_where_a_hairline_was_lost(self):
+        readings = self.readings({}, {"diebus", "tunc", "tune", "cum", "compliment"})
+        for text, other, ratio, expected in (
+                ("dicbus,", "diebus,", 3.0, True), ("diebus", "dicbus", 90.0, False),  # one of them is a word
+                ("Hiekleton", "Hickleton", 5.0, True),  # neither is, but the book has the other one more often
+                ("Telesphori", "Tclesphori", 3.0, False),  # each is printed once
+                ("tune", "tunc", 90.0, False),  # both are
+                ("ct", "et", 90.0, False),  # too short
+                ("cumpliment", "compliment", 90.0, False)):  # other letters
+            self.assertEqual(readings.is_lost_hairline(text, other, ratio), expected, text)
+
+
 class ChoiceTest(unittest.TestCase):
     def choose(self, confidence, own, other, likelier=3.0, readings=("ct", "et")):
-        return choose_reading(confidence, readings, [own, other], [(20, likelier)])
+        return choose_reading(confidence, readings, [own, other], [(20, likelier, False)])
 
     def test_a_doubtful_word_changes_for_a_clearly_nearer_reading(self):
         self.assertEqual(self.choose(0.7, 0.40, 0.37), 0)
@@ -105,8 +117,17 @@ class ChoiceTest(unittest.TestCase):
         self.assertEqual(self.choose(0.7, 0.40, 0.31, 300.0, ("cêra", "cera")), 0)
         self.assertEqual(self.choose(0.7, 0.40, 0.39, 300.0, ("cera", "cêra")), 0)
 
+    def test_where_a_hairline_was_lost_the_likelier_word_is_taken_however_sure_the_reader_was(self):
+        def choose(other_distance, is_lost_hairline=True):
+            return choose_reading(0.99, ("Epise", "Episc"), [0.40, other_distance], [(22, 4.0, is_lost_hairline)])
+
+        self.assertEqual(choose(0.43), 0)
+        self.assertIsNone(choose(0.46))
+        self.assertIsNone(choose(0.39, is_lost_hairline=False))
+
     def test_between_two_near_readings_the_commoner_wins(self):
-        self.assertEqual(choose_reading(0.7, ("tut", "tat", "tot"), [0.40, 0.30, 0.31], [(2, 3.0), (200, 300.0)]), 1)
+        self.assertEqual(choose_reading(0.7, ("tut", "tat", "tot"), [0.40, 0.30, 0.31],
+                                        [(2, 3.0, False), (200, 300.0, False)]), 1)
 
 
 class FirstReaderTest(unittest.TestCase):
@@ -210,6 +231,16 @@ class CheckTest(unittest.TestCase):
         after, checker = self.run_check(text, ["ct", *text[1:]])
         self.assertEqual(after, text)
         self.assertEqual(checker.changes, [(0, "ct", "et")])
+
+    def test_a_sure_word_is_asked_about_only_for_a_lost_hairline(self):
+        text = ["reine", "le", "roi", "reine", "la", "reine", "et", "nous"] * 2
+        read = ["reinc", *text[1:]]  # a printed e that nearly looks like a c
+        for listed, expected in (({"reine", "le"}, text), ({"le"}, text), ({"reinc"}, read),
+                                 ({"reine", "reinc"}, read)):
+            is_listed = mock.Mock(return_value=listed.__contains__)
+            with (mock.patch.object(word_check, "_build_word_list_check", is_listed),
+                  mock.patch.object(word_check, "MIN_SURE_CONFIDENCE", 0.6)):
+                self.assertEqual(self.run_check(text, read)[0], expected, listed)
 
     def test_the_first_readers_word_returns_where_the_ink_is_for_it(self):
         text = ["et", "le", "1852", "et", "la", "reine", "et", "1849"]

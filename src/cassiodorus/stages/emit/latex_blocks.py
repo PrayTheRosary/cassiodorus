@@ -34,8 +34,8 @@ from cassiodorus.shared.model import to_alternate_character, fit_ink_baseline
 from cassiodorus.shared.text.writing_systems import get_script_info
 from .latex_fonts import MAX_LINE_DISTANCE_FONT_SIZES, LETTER_SPACING_STEP_EM
 from .style_runs import split_style_runs
-from .latex_words import (FontCommands, to_points, color_tex, find_language, measure_line_sizes, load_metrics,
-                          has_one_style, find_run_font, build_run_tex, set_text,
+from .latex_words import (STRETCHED_WIDTH_RATIOS, FontCommands, to_points, color_tex, find_language, measure_line_sizes,
+                          load_metrics, has_one_style, find_run_font, build_run_tex, set_text,
                           measure_width_ratio, find_word_fonts, build_word_tex)
 
 MIN_WIDTH_FOR_SIZE_EM = 4.0  # em of letters that a line needs for their width to tell its size...
@@ -47,6 +47,7 @@ SIZE_AGREEMENT_SHARE = 0.015  # share within which the lines that agree on a typ
 WORD_SPACE_EM, MIN_WORD_SPACE_EM = 0.3, 0.13  # em between words, and at least in a full line
 # em by which a line's letters stand apart to be letterspaced, and how many tell...
 MIN_LINE_LETTERSPACING_EM, MIN_LETTERS_FOR_LETTERSPACING = 0.03, 6
+MIN_LETTER_ADVANCE_EM, MAX_STEP_MISFIT_EM = 0.1, 0.3  # bounds, so that a misread letter does not outweigh the others
 # times its printed width that a line by itself is wide in its font when it is a narrow cut of it
 MIN_NARROW_CUT_WIDTH_RATIO = 1.06
 MIN_WORD_LETTERSPACING_EM, MIN_LETTERS_IN_SPACED_WORD = 0.07, 4  # ...and those of a word in a line that is not
@@ -80,6 +81,9 @@ MIN_WIDE_GAP_BESIDE_ONE_EM = 0.8  # ...where the line has only one other gap
 MIN_LINES_FOR_WORD_SPACE = 4  # lines not justified that a column needs to tell how far their words stand apart
 # em more than the usual space from which on words are parted in a line that is not justified
 MIN_PARTED_EXTRA_SPACE_EM = 0.25
+# em by which the words of a heading, a verse or a last line stand farther apart or closer than their column's to have a
+# word space of their own, if their widest gap is at most so many times the narrowest and none is wider than this
+MIN_OWN_SPACE_CHANGE_EM, MAX_EVEN_GAPS_RATIO, MAX_OWN_SPACE_EM = 0.1, 1.5, 2.0
 SENTENCE_ENDS = ".:;!?\"')»«”“’—–-"
 # ...and from which on it is a double space after a sentence; em of a usual one
 MIN_SENTENCE_GAP_RATIO, MIN_USUAL_GAP_EM = 1.6, 0.2
@@ -311,7 +315,9 @@ def _build_row_tex(row: _Row, room: float, is_filled: bool, word_space: float, b
             tex += color_tex(ink, build_run_tex(key, text, Direction.LTR) if key else text)
         text = ""
 
-    gaps = _choose_gaps(row, dpi, is_filled, word_space, font_commands)
+    own_space = None if is_filled else _measure_own_space(row, dpi, word_space, font_commands)
+    word_space = own_space or word_space
+    gaps = [" "] * (len(row.words) - 1) if own_space else _choose_gaps(row, dpi, is_filled, word_space, font_commands)
     space_count = len(gaps) + sum(gap.startswith("\\cegap") for gap in gaps)
     for word, gap in zip(row.words, ["", *gaps]):
         for piece_idx, (key, ink, piece) in enumerate(_split_word(word, row, base_command, font_commands, styles, dpi)):
@@ -324,6 +330,8 @@ def _build_row_tex(row: _Row, room: float, is_filled: bool, word_space: float, b
     close()
     if row.wide != 1.0:
         tex = f"\\scalebox{{{row.wide:.3f}}}[1]{{{tex}}}"
+    if own_space:
+        tex = f"{{\\spaceskip={own_space * row.size:.1f}bp\\relax {tex}}}"
     if row.letters is None:  # in a font whose widths are not the book's
         return f"\\cefit{{{max(row.right - row.left, 0.5):.1f}}}{{{tex}}}"
     if (not is_filled
@@ -334,16 +342,36 @@ def _build_row_tex(row: _Row, room: float, is_filled: bool, word_space: float, b
     return tex
 
 
+def _measure_own_space(row: _Row, dpi: float, word_space: float, font_commands: FontCommands) -> float | None:
+    """The space between a line's words, in em of its font, where they stand evenly apart but clearly farther or closer
+    than those of its column: what the line's letters leave of its width."""
+    if row.letters is None or len(row.words) < 2:
+        return None
+    gaps = _measure_word_gaps(row, dpi, font_commands)
+    last_word = row.words[-1]
+    paper_after = (load_metrics(find_word_fonts(last_word, font_commands)[0]).right(last_word.text)
+                   * row.size * row.wide)  # the line's right end is its ink's
+    space = (row.right + paper_after - row.left - row.letters) / len(gaps) / row.size / row.wide
+    if (min(gaps) <= 0 or max(gaps) > MAX_EVEN_GAPS_RATIO * min(gaps)
+            or not MIN_WORD_SPACE_EM < space < MAX_OWN_SPACE_EM):
+        return None
+    return space if abs(space - word_space) >= MIN_OWN_SPACE_CHANGE_EM else None
+
+
+def _measure_word_gaps(row: _Row, dpi: float, font_commands: FontCommands) -> list[float]:
+    """The spaces between a line's words (bp), without the room that their letters bring."""
+    fonts = [load_metrics(find_word_fonts(w, font_commands)[0]) for w in row.words]
+    return [to_points(w.box.x - v.box.right, dpi) - (a.right(v.text) + b.left(w.text)) * row.size * row.wide
+            for a, b, v, w in zip(fonts, fonts[1:], row.words, row.words[1:])]
+
+
 def _choose_gaps(row: _Row, dpi: float, is_filled: bool, word_space: float, font_commands: FontCommands) -> list[str]:
     """What stands between the row's words: a space, or a wide gap."""
     gaps = [to_points(b.box.x - a.box.right, dpi) for a, b in zip(row.words, row.words[1:])]
     if not gaps:
         return []
     if not is_filled and row.letters is not None:  # syllables under the notes of a chant stand where their notes do
-        fonts = [load_metrics(find_word_fonts(w, font_commands)[0]) for w in row.words]
-        side_bearings = [(a.right(v.text) + b.left(w.text)) * row.size * row.wide
-                         for a, b, v, w in zip(fonts, fonts[1:], row.words, row.words[1:])]
-        wide_gaps = [gap - paper for gap, paper in zip(gaps, side_bearings)]
+        wide_gaps = _measure_word_gaps(row, dpi, font_commands)
         if any(gap > (word_space + MIN_PARTED_EXTRA_SPACE_EM) * row.size for gap in wide_gaps):
             return [f"\\hspace{{{gap / row.wide:.1f}bp}}"
                     if gap > (word_space + MIN_PARTED_EXTRA_SPACE_EM) * row.size else " " for gap in wide_gaps]
@@ -427,9 +455,10 @@ def _build_row(page: Page, line: Line, size: float, font_commands: FontCommands,
     row = _Row(line, words, to_points(left, dpi), to_points(words[-1].box.right, dpi), to_points(y, dpi), size,
                first_word_right=to_points(first_box.right, dpi))
     row.wide = measure_width_ratio(line, size, dpi, font_commands)
+    steps = [s for w in words if not _find_own_size(w, styles) for s in _measure_letter_steps(w, dpi, font_commands)]
+    if row.wide > 1.0 and len(steps) >= MIN_LETTERS_FOR_LETTERSPACING:
+        row.wide = _fit_width_ratio(steps, size)
     if row.wide == 1.0:
-        steps = [s for w in words if not _find_own_size(w, styles)
-                 for s in _measure_letter_steps(w, dpi, font_commands)]
         spacing = _measure_letterspacing(steps, size) if len(steps) >= MIN_LETTERS_FOR_LETTERSPACING else 0.0
         row.spacing = spacing if spacing >= MIN_LINE_LETTERSPACING_EM else 0.0
     elif font_path := find_word_fonts(words[0],
@@ -704,6 +733,18 @@ def _choose_character(glyph: Glyph) -> str:
     """The character of its font that a letter is set with: a second shape's is a private one."""
     text = unicodedata.normalize("NFC", glyph.text)
     return (glyph.variant and to_alternate_character(text)) or text
+
+
+def _fit_width_ratio(steps: list[tuple[float, float]], size: float) -> float:
+    """How many times as wide as in their font the letters of a line are that take more room: 1 where they are only set
+    apart. A wide cut widens an M more than an I; letterspacing adds the same to both."""
+    measured_em, font_em = np.array([(measured / size, em) for measured, em in steps]).T
+    width_ratio = float(np.median(measured_em / np.maximum(font_em, MIN_LETTER_ADVANCE_EM)))
+    if width_ratio <= STRETCHED_WIDTH_RATIOS[1]:
+        return 1.0
+    misfits = [float(np.mean(np.minimum(np.abs(measured_em - expected_em), MAX_STEP_MISFIT_EM)))
+               for expected_em in (font_em * width_ratio, font_em + _measure_letterspacing(steps, size))]
+    return width_ratio if misfits[0] < misfits[1] else 1.0
 
 
 def _measure_letterspacing(steps: list[tuple[float, float]], size: float) -> float:
