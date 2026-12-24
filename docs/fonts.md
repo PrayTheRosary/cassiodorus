@@ -137,7 +137,7 @@ wrong is mended in the font. In force:
    font. Checked by hand on 2026-12-23: the median letter of 16 fonts moves by 0 to 5 units. In 15 of them nine letters
    in ten move by 7 units at most, in EB Garamond by 13. A few letters move by 15 to 25, such as old-style figures, W and
    some flags. *Not an automatic test yet.*
-3. **Simulated bad scans.** `python -m cassiodorus.offline.evaluation.fontsim` prints pages in a known font, smudges
+3. **Simulated bad scans.** `python -m cassiodorus.offline.evaluation.font_simulation` prints pages in a known font, smudges
    and scans them, rebuilds the font and compares it with the original. A new rule must not make that worse. With rules
    1 to 5 and 7, the ends of the letters come nearer to the true font's (the median, in units: Old Standard 2.8 → 1.1,
    Theano Didot 2.7 → 1.0, a condensed face 2.2 → 0.6, italic 2.8 → 1.0). **IM Fell gets worse, 2.4 → 6.1.** It copies

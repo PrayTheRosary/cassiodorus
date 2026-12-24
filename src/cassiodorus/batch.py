@@ -9,6 +9,7 @@ finish. A book's last line counts. Books run one at a time; `workers` is the pag
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -21,9 +22,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from cassiodorus.shared.core.memguard import MEMORY_EXIT
-from cassiodorus.shared.core.workspace import sha256_bytes
-from cassiodorus.stages.ingest.sources import IMAGE_SUFFIXES
+from cassiodorus.shared.core.memory_guard import LOW_MEMORY_EXIT_CODE
+from cassiodorus.stages.ingest.page_sources import IMAGE_SUFFIXES
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ RESULTS_FILE = "results.jsonl"
 WORK_FOLDERS = "books"  # the folder in DIR that holds a work folder for each book
 OUTPUT_FILE = "output.log"  # what the book's process printed; run.log beside it is the run's own
 FINISHED_STATUSES = ("ok", "incomplete")
-STATUS_BY_EXIT_CODE = {0: "ok", 3: "incomplete", MEMORY_EXIT: "memory"}  # 3: the ink check found print missing
+STATUS_BY_EXIT_CODE = {0: "ok", 3: "incomplete", LOW_MEMORY_EXIT_CODE: "memory"}  # 3: the ink check found print missing
 MAX_ERROR_CHARS = 2000  # of a failed run's output kept in its result
 BLOCKED_STAGE_LINE = re.compile(r"^\d+ \S+ +blocked", re.M)  # what `cassiodorus run` prints for a blocked stage
 
@@ -45,7 +45,7 @@ def run_batch(folder: Path, out: Path, workers: int, timeout: float, keep: str =
     settled = {r["source"] for r in load_results(out) if r["status"] in FINISHED_STATUSES or not retry}
     todo = [s for s in find_sources(folder, out) if str(s) not in settled]
     for source in todo[:limit] if limit else todo:
-        work = out / WORK_FOLDERS / book_id(source, folder)
+        work = out / WORK_FOLDERS / build_book_id(source, folder)
         result = run_book(source, work, workers, timeout, keep, options or [])
         _add_result(out, result)
         print(f"{result['status']:8} {result['seconds']:7.1f} s  {result.get('pages', '?'):>5} pages  {source.name}",
@@ -88,10 +88,11 @@ def find_sources(folder: Path, out: Path | None = None) -> list[Path]:
     return found
 
 
-def book_id(source: Path, folder: Path) -> str:
+def build_book_id(source: Path, folder: Path) -> str:
     """A name for the book's work folder: its file name, made unique by a hash of its path in the folder."""
+    path_hash = hashlib.sha256(str(source.relative_to(folder)).encode()).hexdigest()
     stem = "".join(c if c.isalnum() or c in "-_." else "_" for c in source.name)[:60]
-    return f"{stem}-{sha256_bytes(str(source.relative_to(folder)).encode())[:8]}"
+    return f"{stem}-{path_hash[:8]}"
 
 
 def run_book(source: Path, work: Path, workers: int, timeout: float, keep: str, options: list[str]) -> dict:
@@ -124,8 +125,8 @@ def run_book(source: Path, work: Path, workers: int, timeout: float, keep: str, 
             timer.cancel()
     exit_code = os.waitstatus_to_exitcode(status)
     process.returncode = exit_code
-    result = {"source": str(source), "bytes": _size(source), "seconds": round(time.monotonic() - start, 1),
-              "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 1), "peak_memory": _peak_memory(usage),
+    result = {"source": str(source), "bytes": _measure_size(source), "seconds": round(time.monotonic() - start, 1),
+              "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 1), "peak_memory": _read_peak_memory(usage),
               "exit": exit_code}
     output = (work / OUTPUT_FILE).read_text(errors="replace")
     if timed_out.is_set():
@@ -173,7 +174,7 @@ def summarize(results: list[dict]) -> str:
                      f"LaTeX {sum(r['tex_bytes'] for r in finished) / 1e6:.1f} MB, "
                      f"kept {sum(r['work_bytes'] for r in finished) / 1e6:.0f} MB; "
                      f"peak memory {max(r['peak_memory'] for r in finished) / 1e9:.1f} GB")
-    reasons = Counter((r["status"], _last_line(r.get("error", ""))) for r in results
+    reasons = Counter((r["status"], _find_last_line(r.get("error", ""))) for r in results
                       if r["status"] not in FINISHED_STATUSES)
     for (status, reason), n in reasons.most_common():
         lines.append(f"{n:4d} {status}: {reason}")
@@ -193,8 +194,9 @@ def _add_result(out: Path, result: dict) -> None:
 
 def _measure_outputs(work: Path) -> dict:
     """What a finished book left: pages, flags and regions kept as images (from its report), output sizes."""
-    measures: dict = {"tex_bytes": _size(work / "out/latex/book.tex"), "text_bytes": _size(work / "out/text/book.txt"),
-                      "work_bytes": _size(work)}
+    measures: dict = {"tex_bytes": _measure_size(work / "out/latex/book.tex"),
+                      "text_bytes": _measure_size(work / "out/text/book.txt"),
+                      "work_bytes": _measure_size(work)}
     report = work / "out/report/report.json"
     if report.exists():
         data = json.loads(report.read_text())
@@ -203,17 +205,17 @@ def _measure_outputs(work: Path) -> dict:
     return measures
 
 
-def _size(path: Path) -> int:
+def _measure_size(path: Path) -> int:
     if path.is_file():
         return path.stat().st_size
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file() and not f.is_symlink()) if path.exists() else 0
 
 
-def _peak_memory(usage) -> int:
+def _read_peak_memory(usage) -> int:
     """Bytes: ru_maxrss is in bytes on macOS and in kilobytes on Linux."""
     return usage.ru_maxrss if sys.platform == "darwin" else usage.ru_maxrss * 1024
 
 
-def _last_line(error: str) -> str:
+def _find_last_line(error: str) -> str:
     lines = [line.strip() for line in error.splitlines() if line.strip()]
     return lines[-1][:160] if lines else ""

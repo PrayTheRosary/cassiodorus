@@ -7,10 +7,10 @@ from dataclasses import replace
 import socket
 from pathlib import Path
 
-from cassiodorus.shared.engines.base import RegionRead
-from cassiodorus.shared.core.config import BackendKind
+from cassiodorus.shared.engines.engine_interfaces import RegionRead
+from cassiodorus.shared.core.run_profiles import BackendKind
 from cassiodorus.shared.model import Baseline, Box, Glyph, Line, LineEnd, Page, Provenance, Region, RegionType, Word
-from cassiodorus.stages.ingest.sources import ExtractedPage
+from cassiodorus.stages.ingest.page_sources import ExtractedPage
 from cassiodorus.shared.core.workspace import Workspace
 
 
@@ -33,7 +33,7 @@ class FakeExtractor:
     def extract(self, pdf: Path, workspace: Workspace) -> list[ExtractedPage]:
         out = []
         for i in range(self.pages):
-            p = workspace.page_dir(i) / "master.png"
+            p = workspace.make_page_folder(i) / "master.png"
             p.write_bytes(b"not really an image")
             out.append(ExtractedPage(p, 2400, 3600, 400.0))
         return out
@@ -42,7 +42,7 @@ class FakeExtractor:
 class FakeLayout:
     name, kind = "fake-layout", BackendKind.LOCAL
 
-    def available(self) -> bool:
+    def is_available(self) -> bool:
         return True
 
     def analyze(self, page: Page, workspace: Workspace) -> list[Region]:
@@ -67,7 +67,7 @@ class FakeRecognizer:
         self.calls = 0
         self.reread_calls: list[tuple[str, list[str]]] = []
 
-    def available(self) -> bool:
+    def is_available(self) -> bool:
         return True
 
     def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead:
@@ -79,7 +79,7 @@ class FakeRecognizer:
         else:
             lines = [make_line(f"{region.id}-l0", ["Ancient", "pre-"], 200, 300, LineEnd.WORD_BREAK),
                      make_line(f"{region.id}-l1", ["ſervation", "&", "ẞ", "résumé"], 200, 400)]
-        return RegionRead(region.id, self.confidence, Provenance("recognize", self.name), lines=lines)
+        return RegionRead(region.id, self.confidence, Provenance("first_read", self.name), lines=lines)
 
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
         self.reread_calls.append((script, [w.text for w in words]))
@@ -106,15 +106,15 @@ class FakeTagger:
 class FakeCropper:
     name = "fake-cropper"
 
-    def crop(self, page: Page, box_xywh: tuple[int, int, int, int], dest: Path, workspace: Workspace,
+    def crop(self, page: Page, box_xywh: tuple[int, int, int, int], destination: Path, workspace: Workspace,
              print_only: bool = False) -> Path:
-        shutil.copyfile(workspace.abs(page.images.master), dest)
-        return dest
+        shutil.copyfile(workspace.to_absolute(page.images.master), destination)
+        return destination
 
-    def clear(self, layer: Path, boxes: list[Box], dest: Path) -> Path | None:
-        shutil.copyfile(layer, dest)
-        return dest
+    def clear(self, layer: Path, boxes: list[Box], destination: Path) -> Path | None:
+        shutil.copyfile(layer, destination)
+        return destination
 
-    def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], dest: Path,
+    def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], destination: Path,
                     workspace: Workspace) -> Path | None:
         return None

@@ -8,34 +8,34 @@ word (LineEnd.WORD_BREAK); line ends are not analyzed yet, so today every printe
 
 from __future__ import annotations
 
-from cassiodorus.shared.model import FURNITURE, TEXT_REGIONS, Book, LineEnd, Page, Region
+from cassiodorus.shared.model import FURNITURE_REGIONS, TEXT_REGIONS, Book, LineEnd, Page, Region
 
 PAGE_BREAK = "\f"
+HYPHENS = ("-", "\u2010", "\u00ad", "\u2e17", "=")  # as printed at a line's end, Fraktur's included
 
 
-def _region_text(region: Region) -> str:
-    out: list[str] = []
-    join = False  # the line before ended inside a word
-    for line in region.lines:
-        text = line.text
-        if not text:
-            continue
-        if join:
-            out[-1] = out[-1][:-1] + text  # drop the printed hyphen
-        else:
-            out.append(text)
-        join = line.line_end == LineEnd.WORD_BREAK and out[-1].endswith(("-", "\u2010", "\u00ad", "\u2e17", "="))
-    return "\n".join(out)
+def convert_book_to_text(book: Book) -> str:
+    """Every page's text, a form feed between pages (so page N is the Nth piece, empty pages included)."""
+    return PAGE_BREAK.join(convert_page_to_text(page) + "\n" for page in book.pages)
 
 
-def page_to_text(page: Page) -> str:
+def convert_page_to_text(page: Page) -> str:
     """The page's running text: its text regions in reading order, a blank line between them."""
-    ordered = sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
-    blocks = [_region_text(r) for r in ordered
-              if r.type in TEXT_REGIONS and r.type not in FURNITURE and r.fallback_image is None]
+    ordered_regions = sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
+    blocks = [_convert_region_to_text(r) for r in ordered_regions
+              if r.type in TEXT_REGIONS and r.type not in FURNITURE_REGIONS and r.fallback_image is None]
     return "\n\n".join(b for b in blocks if b)
 
 
-def book_to_text(book: Book) -> str:
-    """Every page's text, a form feed between pages (so page N is the Nth piece, empty pages included)."""
-    return PAGE_BREAK.join(page_to_text(page) + "\n" for page in book.pages)
+def _convert_region_to_text(region: Region) -> str:
+    text_lines: list[str] = []
+    is_word_split = False  # the line before ended inside a word
+    for line in region.lines:
+        if not line.text:
+            continue
+        if is_word_split:
+            text_lines[-1] = text_lines[-1][:-1] + line.text  # drop the printed hyphen
+        else:
+            text_lines.append(line.text)
+        is_word_split = line.line_end == LineEnd.WORD_BREAK and text_lines[-1].endswith(HYPHENS)
+    return "\n".join(text_lines)

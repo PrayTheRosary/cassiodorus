@@ -14,12 +14,21 @@ import sys
 from PIL import Image
 
 
-def _box(cut) -> list[int]:
-    xs, ys = [p[0] for p in cut], [p[1] for p in cut]
-    return [int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))]
+def main() -> None:
+    from kraken.lib.models import load_any
+
+    model, device = sys.argv[1], sys.argv[2]
+    network = load_any(model, device=device)
+    print(json.dumps({"ready": True}), flush=True)
+    for job_line in sys.stdin:
+        try:
+            reply = _read_lines(network, json.loads(job_line))
+        except Exception as e:  # one bad page must not end the worker
+            reply = {"error": f"{type(e).__name__}: {e}"}
+        print(json.dumps(reply), flush=True)
 
 
-def _read(network, job: dict) -> dict:
+def _read_lines(network, job: dict) -> dict:
     from kraken.containers import BaselineLine, Segmentation
     from kraken.rpred import rpred
 
@@ -27,28 +36,19 @@ def _read(network, job: dict) -> dict:
                           boundary=[tuple(p) for p in ln["boundary"]]) for ln in job["lines"]]
     if not lines:
         return {"lines": {}}
-    seg = Segmentation(type="baselines", imagename=job["image"], text_direction="horizontal-lr",
-                       script_detection=False, lines=lines)
-    out = {}
-    with Image.open(job["image"]) as im:
-        for record in rpred(network, im, seg, bidi_reordering=False):
-            out[record.id] = {"text": record.prediction, "confidences": [float(c) for c in record.confidences],
-                              "boxes": [_box(c) for c in record.cuts]}
-    return {"lines": out}
+    segmentation = Segmentation(type="baselines", imagename=job["image"], text_direction="horizontal-lr",
+                                script_detection=False, lines=lines)
+    line_reads = {}
+    with Image.open(job["image"]) as image:
+        for record in rpred(network, image, segmentation, bidi_reordering=False):
+            line_reads[record.id] = {"text": record.prediction, "confidences": [float(c) for c in record.confidences],
+                                     "boxes": [_find_cut_box(c) for c in record.cuts]}
+    return {"lines": line_reads}
 
 
-def main() -> None:
-    from kraken.lib.models import load_any
-
-    model, device = sys.argv[1], sys.argv[2]
-    network = load_any(model, device=device)
-    print(json.dumps({"ready": True}), flush=True)
-    for raw in sys.stdin:
-        try:
-            reply = _read(network, json.loads(raw))
-        except Exception as e:  # one bad page must not end the worker
-            reply = {"error": f"{type(e).__name__}: {e}"}
-        print(json.dumps(reply), flush=True)
+def _find_cut_box(cut) -> list[int]:
+    xs, ys = [p[0] for p in cut], [p[1] for p in cut]
+    return [int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))]
 
 
 if __name__ == "__main__":

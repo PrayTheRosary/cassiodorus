@@ -21,43 +21,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def sha256_source(path: Path) -> str:
-    """Hash of a source file, or of a folder's file names and contents in name order."""
-    if not path.is_dir():
-        return sha256_file(path)
-    h = hashlib.sha256()
-    for f in sorted(p for p in path.iterdir() if p.is_file()):
-        h.update(f.name.encode() + b"\0" + sha256_file(f).encode())
-    return h.hexdigest()
-
-
-def _changed(path: Path) -> float:
-    """When the file came to be as it is: written, or put in place under this name."""
-    stat = path.stat()
-    return max(stat.st_mtime, stat.st_ctime)
-
-
-def is_current(cached: Path, image: Path, models: list[Path]) -> bool:
-    """Whether a cached read of `image` with these model files still holds: it exists and is newer than all
-    of them, so a model trained again under the same name is read with."""
-    if not cached.exists():
-        return False
-    made = cached.stat().st_mtime
-    return made >= image.stat().st_mtime and all(made >= _changed(m) for m in models if m.exists())
-
-
 @dataclass(frozen=True)
 class StageManifest:
     stage: str
@@ -81,31 +44,31 @@ class Workspace:
         folder = self.root / "source"
         if folder.exists():
             return folder
-        found = sorted(self.root.glob("source.*"))
-        return found[0] if found else self.root / "source.pdf"
+        source_files = sorted(self.root.glob("source.*"))
+        return source_files[0] if source_files else self.root / "source.pdf"
 
-    def page_dir(self, index: int) -> Path:
-        d = self.root / "pages" / f"{index:04d}"
-        d.mkdir(parents=True, exist_ok=True)
-        return d
+    def make_page_folder(self, index: int) -> Path:
+        folder = self.root / "pages" / f"{index:04d}"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
-    def stage_dir(self, number: int, name: str) -> Path:
-        d = self.root / "stages" / f"{number:02d}-{name}"
-        d.mkdir(parents=True, exist_ok=True)
-        return d
+    def make_stage_folder(self, number: int, name: str) -> Path:
+        folder = self.root / "stages" / f"{number:02d}-{name}"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
-    def out_dir(self, kind: str) -> Path:
-        d = self.root / "out" / kind
-        d.mkdir(parents=True, exist_ok=True)
-        return d
+    def make_output_folder(self, kind: str) -> Path:
+        folder = self.root / "out" / kind
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
-    def rel(self, path: Path) -> str:
+    def to_relative(self, path: Path) -> str:
         return str(path.relative_to(self.root))
 
-    def abs(self, rel: str) -> Path:
-        return self.root / rel
+    def to_absolute(self, relative_path: str) -> Path:
+        return self.root / relative_path
 
-    def keep_refusal(self, source: Path) -> str:
+    def explain_keep_refusal(self, source: Path) -> str:
         """Why keep_outputs() could delete files that no run made here; "" when it can't. Asked before the run."""
         if source.resolve().is_relative_to(self.root.resolve()):
             return f"the source {source} lies inside the work folder {self.root}"
@@ -119,64 +82,99 @@ class Workspace:
         """Delete what the run made here and the finished book does not need: page images, the stages' books,
         cached reads and its own link or copy of `source`. out/ stays, and so do the files elsewhere that the LaTeX
         and ALTO files name (pictures, fonts, the page images ALTO's positions refer to), in their places.
-        The book cannot be resumed."""
-        named = self._named_by_outputs()
+        The book can then be neither resumed nor typeset with `cassiodorus typeset`."""
+        named_files = self._find_files_named_by_outputs()
         for parent, pattern in (("pages", "[0-9]*"), ("stages", "[0-9][0-9]-*")):
             for folder in list((self.root / parent).glob(pattern)):
                 if folder.is_dir() and not folder.is_symlink():
-                    _delete_except(folder, named)
+                    _delete_except(folder, named_files)
             _remove_if_empty(self.root / parent)
         link = self.root / "source"
         if link.is_symlink():
             link.unlink()  # the link, not the folder of images it points to
         copy = self.root / f"source{source.suffix.lower()}"
-        if source.is_file() and copy.is_file() and (copy.samefile(source) or sha256_file(copy) == sha256_file(source)):
+        if source.is_file() and copy.is_file() and (copy.samefile(source) or hash_file(copy) == hash_file(source)):
             copy.unlink()
 
-    def _named_by_outputs(self) -> set[Path]:
-        """The files of the work folder that the LaTeX file (by absolute path) and the ALTO files (by paths from
-        the work folder) name."""
-        root, named = self.root.resolve(), set()
-        tex = self.root / "out/latex/book.tex"
-        for name in re.findall(re.escape(f"{root}/") + r"([^{}\n,\]]+)", tex.read_text() if tex.exists() else ""):
-            path = root / name
-            named.update(path.rglob("*") if path.is_dir() else [path])
-        for alto in (self.root / "out/alto").glob("*.xml"):
-            names = re.findall(r"<(?:\w+:)?fileName>([^<]+)<", alto.read_text(encoding="utf-8"))
-            named.update(root / name for name in names)
-        return named
-
     def read_manifest(self, number: int, name: str) -> StageManifest | None:
-        p = self.stage_dir(number, name) / "manifest.json"
-        return StageManifest(**json.loads(p.read_text())) if p.exists() else None
+        manifest_path = self.make_stage_folder(number, name) / "manifest.json"
+        return StageManifest(**json.loads(manifest_path.read_text())) if manifest_path.exists() else None
 
     def write_manifest(self, number: int, name: str, manifest: StageManifest) -> None:
-        (self.stage_dir(number, name) / "manifest.json").write_text(json.dumps(manifest.__dict__, indent=1))
+        (self.make_stage_folder(number, name) / "manifest.json").write_text(json.dumps(manifest.__dict__, indent=1))
+
+    def _find_files_named_by_outputs(self) -> set[Path]:
+        """The files of the work folder that the LaTeX file (by absolute path) and the ALTO files (by paths from
+        the work folder) name."""
+        root, named_files = self.root.resolve(), set()
+        tex_path = self.root / "out/latex/book.tex"
+        book_tex = tex_path.read_text() if tex_path.exists() else ""
+        for name in re.findall(re.escape(f"{root}/") + r"([^{}\n,\]]+)", book_tex):
+            path = root / name
+            named_files.update(path.rglob("*") if path.is_dir() else [path])
+        for alto_path in (self.root / "out/alto").glob("*.xml"):
+            names = re.findall(r"<(?:\w+:)?fileName>([^<]+)<", alto_path.read_text(encoding="utf-8"))
+            named_files.update(root / name for name in names)
+        return named_files
 
 
 def create_workspace(root: Path, source: Path) -> Workspace:
-    ws = Workspace(root)
+    workspace = Workspace(root)
     root.mkdir(parents=True, exist_ok=True)
     if source.is_dir():
         link = root / "source"
         if not link.exists():
             link.symlink_to(source.resolve(), target_is_directory=True)
-        return ws
-    dest = root / ("source" + source.suffix.lower())
-    if not dest.exists():
+        return workspace
+    destination = root / ("source" + source.suffix.lower())
+    if not destination.exists():
         try:
-            os.link(source, dest)
+            os.link(source, destination)
         except OSError:  # different filesystem
-            shutil.copy2(source, dest)
-    return ws
+            shutil.copy2(source, destination)
+    return workspace
 
 
-def _delete_except(folder: Path, kept: set[Path]) -> None:
-    """Delete the folder's files but the `kept` ones (resolved paths), and the folders this leaves empty."""
+def hash_source(path: Path) -> str:
+    """Hash of a source file, or of a folder's file names and contents in name order."""
+    if not path.is_dir():
+        return hash_file(path)
+    digest = hashlib.sha256()
+    for file_path in sorted(p for p in path.iterdir() if p.is_file()):
+        digest.update(file_path.name.encode() + b"\0" + hash_file(file_path).encode())
+    return digest.hexdigest()
+
+
+def hash_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def is_current(cached: Path, image: Path, models: list[Path]) -> bool:
+    """Whether a cached read of `image` with these model files still holds: it exists and is newer than all
+    of them, so a model trained again under the same name is read with."""
+    if not cached.exists():
+        return False
+    cached_time = cached.stat().st_mtime
+    return (cached_time >= image.stat().st_mtime and all(cached_time >= _read_change_time(m)
+                                                         for m in models if m.exists()))
+
+
+def _read_change_time(path: Path) -> float:
+    """When the file came to be as it is: written, or put in place under this name."""
+    stat = path.stat()
+    return max(stat.st_mtime, stat.st_ctime)
+
+
+def _delete_except(folder: Path, kept_files: set[Path]) -> None:
+    """Delete the folder's files but `kept_files` (resolved paths), and the folders this leaves empty."""
     for path in folder.iterdir():
         if path.is_dir() and not path.is_symlink():
-            _delete_except(path, kept)
-        elif path.parent.resolve() / path.name not in kept:
+            _delete_except(path, kept_files)
+        elif path.parent.resolve() / path.name not in kept_files:
             path.unlink()
     _remove_if_empty(folder)
 

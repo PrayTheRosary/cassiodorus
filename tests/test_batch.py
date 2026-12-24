@@ -16,14 +16,14 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-from cassiodorus.batch import book_id, find_sources, load_results, run_batch, run_book, summarize
+from cassiodorus.batch import build_book_id, find_sources, load_results, run_batch, run_book, summarize
 from cassiodorus.cli import main
-from cassiodorus.shared.core.config import BackendKind, get_profile
+from cassiodorus.shared.core.run_profiles import BackendKind, get_profile
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.stages.emit import book_to_text, page_to_text
+from cassiodorus.stages.emit import convert_book_to_text, convert_page_to_text
 from cassiodorus.shared.model import Book, Box, LineEnd, Page, PageImages, Region, RegionType
 from cassiodorus.pipeline import run_pipeline
-from cassiodorus.tools import Toolkit
+from cassiodorus.toolkit import Toolkit
 
 from fakes import FakeCropper, FakeExtractor, FakeLayout, FakeRecognizer, make_line
 
@@ -47,16 +47,16 @@ class TextTest(unittest.TestCase):
         return page
 
     def test_reading_order_without_furniture_and_split_words_joined(self):
-        self.assertEqual(page_to_text(self.page()), "some running well-\nknown text\n\nand more")
+        self.assertEqual(convert_page_to_text(self.page()), "some running well-\nknown text\n\nand more")
 
     def test_a_region_kept_as_an_image_is_left_out(self):
         page = self.page()
         page.regions[0].fallback_image = "out/images/x.png"
-        self.assertEqual(page_to_text(page), "some running well-\nknown text")
+        self.assertEqual(convert_page_to_text(page), "some running well-\nknown text")
 
     def test_pages_are_parted_by_form_feeds_and_empty_pages_keep_their_place(self):
         empty = Page(1, 2400, 3600, 400.0, PageImages("pages/0001/master.png"))
-        text = book_to_text(Book("b", "source.pdf", "0" * 64, pages=[self.page(), empty, self.page()]))
+        text = convert_book_to_text(Book("b", "source.pdf", "0" * 64, pages=[self.page(), empty, self.page()]))
         self.assertEqual([len(piece.strip()) > 0 for piece in text.split("\f")], [True, False, True])
 
 
@@ -80,16 +80,16 @@ class KeepOutputsTest(unittest.TestCase):
         """A finished book whose outputs name a font, a picture and a page image outside out/."""
         root = Path(tempfile.mkdtemp()) / "a book, (1)"
         for name in ("pages/0000/gray.png", "pages/0000/bilevel.png", "pages/0000/picture1.png",
-                     "pages/0000/crops/a.png", "stages/03-recognize/book.json", "stages/04-typography/book.json",
-                     "stages/04-typography/fonts/s0.otf", "run.log"):
+                     "pages/0000/crops/a.png", "stages/03-first_read/book.json", "stages/04-font_loop/book.json",
+                     "stages/04-font_loop/fonts/s0.otf", "run.log"):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(name)
         ws = Workspace(root)
         real = root.resolve()
-        (ws.out_dir("latex") / "book.tex").write_text(
-            f"\\newfontfamily\\cefonta{{s0.otf}}[Path={real}/stages/04-typography/fonts/,Scale=1]\n"
+        (ws.make_output_folder("latex") / "book.tex").write_text(
+            f"\\newfontfamily\\cefonta{{s0.otf}}[Path={real}/stages/04-font_loop/fonts/,Scale=1]\n"
             f"\\includegraphics[width=1bp]{{{real}/pages/0000/picture1.png}}")
-        (ws.out_dir("alto") / "0000.xml").write_text("<a:fileName>pages/0000/gray.png</a:fileName>")
+        (ws.make_output_folder("alto") / "0000.xml").write_text("<a:fileName>pages/0000/gray.png</a:fileName>")
         return ws
 
     def left(self, root: Path) -> list[str]:
@@ -100,8 +100,8 @@ class KeepOutputsTest(unittest.TestCase):
         ws.keep_outputs(Path("elsewhere.pdf"))
         self.assertEqual(self.left(ws.root), [
             "out/alto/0000.xml", "out/latex/book.tex", "pages/0000/gray.png", "pages/0000/picture1.png", "run.log",
-            "stages/04-typography/fonts/s0.otf"])
-        self.assertFalse((ws.root / "stages/03-recognize").exists())
+            "stages/04-font_loop/fonts/s0.otf"])
+        self.assertFalse((ws.root / "stages/03-first_read").exists())
 
     def test_files_that_no_run_made_are_not_deleted(self):
         ws = self.workspace()
@@ -147,7 +147,7 @@ class KeepOutputsTest(unittest.TestCase):
         (tmp / "in.pdf").write_text("a book")
         (tmp / "work/pages/0001").mkdir(parents=True)
         self.assertEqual(main(["run", str(tmp / "in.pdf"), "--work", str(tmp / "work"), "--keep", "outputs"]), 2)
-        self.assertEqual(Workspace(self.workspace().root).keep_refusal(tmp / "in.pdf"), "")  # a run was here
+        self.assertEqual(Workspace(self.workspace().root).explain_keep_refusal(tmp / "in.pdf"), "")  # a run was here
 
 
 class BatchTest(unittest.TestCase):
@@ -251,7 +251,7 @@ class BatchTest(unittest.TestCase):
     def test_two_books_of_one_name_get_work_folders_of_their_own(self):
         (self.folder / "d").mkdir()
         (self.folder / "d/one.djvu").write_bytes(b"")
-        a, d = book_id(self.folder / "a/one.djvu", self.folder), book_id(self.folder / "d/one.djvu", self.folder)
+        a, d = (build_book_id(self.folder / name, self.folder) for name in ("a/one.djvu", "d/one.djvu"))
         self.assertNotEqual(a, d)
         self.assertTrue(a.startswith("one.djvu-"))
 
@@ -266,7 +266,8 @@ class BatchTest(unittest.TestCase):
                          ["one.djvu", "two.PDF", "scans"])
 
     def test_a_book_that_does_not_end_is_stopped(self):
-        result = run_book(self.folder / "b/two.PDF", self.tmp / "w", workers=1, timeout=0.01, keep="outputs", options=[])
+        result = run_book(self.folder / "b/two.PDF", self.tmp / "w", workers=1, timeout=0.01, keep="outputs",
+                          options=[])
         self.assertEqual(result["status"], "timeout")
         self.assertLess(result["seconds"], 30)
 
@@ -282,7 +283,8 @@ class BatchTest(unittest.TestCase):
             result = self.fake_run(f"import sys; print('last words'); sys.exit({code})")
             self.assertEqual(result["status"], status)
             self.assertEqual("error" in result, status in ("memory", "failed"))
-        self.assertEqual(self.fake_run("print('1 preprocess  blocked: no tool'); raise SystemExit(1)")["status"], "blocked")
+        blocked = self.fake_run("print('1 preprocess  blocked: no tool'); raise SystemExit(1)")
+        self.assertEqual(blocked["status"], "blocked")
 
     def test_an_interrupted_batch_stops_the_book_it_was_running(self):
         started = []
