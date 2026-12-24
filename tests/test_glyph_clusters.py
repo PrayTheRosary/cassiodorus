@@ -131,7 +131,8 @@ class RecutTest(unittest.TestCase):
             pooled_rows, pooled = glyph_clusters._project_sharp_shapes(data, inks, workers=2)
         self.assertEqual(rows, list(range(len(data.glyphs))))
         self.assertEqual(rows, pooled_rows)
-        np.testing.assert_array_equal(z, pooled)
+        # the last bit of a float32 product can differ from one process to another
+        np.testing.assert_allclose(z, pooled, rtol=0, atol=1e-6)
 
     def test_only_boundaries_beside_the_named_glyphs_move(self):
         data, inks, protos = self._book(57)
