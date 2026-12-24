@@ -19,6 +19,7 @@ from __future__ import annotations
 import statistics
 import unicodedata
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -51,10 +52,16 @@ MIN_LETTERS_FOR_PAGE_SCALE = 200  # letters of a size that a page needs for its 
 CAPITALS_WITHOUT_TAILS = frozenset("ABCDEFGHIKLMNOPRSTUVWXYZ")  # as high as each other: J and Q may go below the line
 MIN_HEADING_CAPITALS = 3  # capitals a line without small letters needs to be measured by them
 MIN_FOUNT_CAPITALS = 60  # capitals that a fount of capitals needs for a font of its own
+# height of capitals from which one print shows its letter well, and how many a fount needs then: a title's line
+MIN_DISPLAY_CAPITAL_HEIGHT_PX, MIN_DISPLAY_CAPITALS = 60, 8
 # shares by which the capitals of a heading may differ in height and width from the text's to be its own
 MAX_TEXT_FOUNT_DIFFERENCE_SHARE = 0.06
 MIN_PRINTS_FOR_USUAL_SIZE = 20  # capitals of a letter in the text that tell its usual width
 XHEIGHT_TO_CAP_HEIGHT_RATIO = 0.66  # the x-height as a share of the capitals' height, where a book does not show it
+
+
+# a line in capitals, their median height, and each capital with its height and width
+_Heading = tuple[Line, float, list[tuple[str, float, float]]]
 
 
 @dataclass(frozen=True)
@@ -67,11 +74,12 @@ class TypeSize:
     letters: int
 
 
-def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]) -> dict[int, int]:
+def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]) -> tuple[dict[int, int], set[int]]:
     """The founts of capitals that the book's headings are printed in: each such line's fount, numbered from 0, by the
-    line's id(). Every heading in capitals gets the x-height that goes with their height (Line.x_height), in place.
-    A heading in the capitals of the text, or in a fount the book has few letters of, is in none."""
-    headings: list[tuple[Line, float, list[tuple[str, float, float]]]] = []
+    line's id(); and those founts that have few prints of each letter, but large ones. Every heading in capitals gets
+    the x-height that goes with their height (Line.x_height), in place. A heading in the capitals of the text, or in a
+    fount the book has few letters of, is in none."""
+    headings: list[_Heading] = []
     text_capitals: dict[str,
                         list[tuple[float,
                                    float]]] = defaultdict(list)  # capitals of the commonest size among small letters
@@ -92,7 +100,7 @@ def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]
     usual_widths = {c: statistics.median(w for _, w in prints) for c, prints in text_capitals.items()
                     if len(prints) >= MIN_PRINTS_FOR_USUAL_SIZE and c != "I"}
     if not headings:
-        return {}
+        return {}, set()
     relative_widths: dict[int, float] = {}
     for line, height, capitals in headings:
         line.x_height = height / rise
@@ -100,32 +108,25 @@ def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]
         if ratios:
             relative_widths[id(line)] = statistics.median(ratios)
     fount_by_line: dict[int, int] = {}
-    fount_number = 0
-    for size in find_sizes([(h, len(c)) for _, h, c in headings], MIN_FOUNT_CAPITALS):
-        headings_of_size = [(line, h, c) for line, h, c in headings if size.low <= h < size.high
-                            and id(line) in relative_widths]
-        if not headings_of_size:
-            continue
-        heading_widths = [relative_widths[id(line)] for line, *_ in headings_of_size]
-        for low, high in _find_heaps(heading_widths, [len(c) for *_, c in headings_of_size], 2 * HEIGHT_SPREAD_LOG):
-            fount_headings = [(line, h, c) for (line, h, c), w in zip(headings_of_size, heading_widths)
-                              if low <= np.log(w) < high]
-            capital_count = sum(len(c) for *_, c in fount_headings)
-            if not capital_count:
-                continue
-            height = _compute_weighted_median(np.array([h for _, h, _ in fount_headings]),
-                                              np.array([len(c) for *_, c in fount_headings]))
-            width = _compute_weighted_median(np.array([relative_widths[id(line)] for line, *_ in fount_headings]),
-                                             np.array([len(c) for *_, c in fount_headings]))
+    display_founts: set[int] = set()
+    for min_capitals in (MIN_FOUNT_CAPITALS, MIN_DISPLAY_CAPITALS):
+        is_display = min_capitals == MIN_DISPLAY_CAPITALS
+        headings_left = [(line, h, c) for line, h, c in headings if id(line) not in fount_by_line
+                         and (h >= MIN_DISPLAY_CAPITAL_HEIGHT_PX or not is_display)]
+        for fount_headings, height, width in _find_founts(headings_left, relative_widths, min_capitals):
             is_text_fount = (bool(sizes) and abs(height / rise / sizes[0].height - 1) <= MAX_TEXT_FOUNT_DIFFERENCE_SHARE
                              and abs(width - 1) <= MAX_TEXT_FOUNT_DIFFERENCE_SHARE)
+            has_font = not is_text_fount and sum(len(c) for *_, c in fount_headings) >= min_capitals
+            fount_number = len(set(fount_by_line.values()))
             for line, heading_height, _ in fount_headings:
-                if abs(heading_height / height - 1) <= MAX_HEADING_DIFFERENCE_SHARE:
+                # large capitals tell their line's height to 2%, and titles 5% apart are two sizes of type
+                if not is_display and abs(heading_height / height - 1) <= MAX_HEADING_DIFFERENCE_SHARE:
                     line.x_height = height / rise
-                if capital_count >= MIN_FOUNT_CAPITALS and not is_text_fount:
+                if has_font:
                     fount_by_line[id(line)] = fount_number
-            fount_number += capital_count >= MIN_FOUNT_CAPITALS and not is_text_fount
-    return fount_by_line
+            if has_font and is_display:
+                display_founts.add(fount_number)
+    return fount_by_line, display_founts
 
 
 def set_sizes(book: Book) -> tuple[list[TypeSize], dict[int, int]]:
@@ -233,6 +234,26 @@ def find_sizes(measured: list[tuple[float, int]], min_letters: int = MIN_LETTERS
                                   float(np.exp(low)), float(np.exp(high)),
                                   int(letter_counts[is_in_heap].sum())))
     return sorted(sizes, key=lambda s: -s.letters)
+
+
+def _find_founts(headings: list[_Heading], relative_widths: dict[int, float], min_capitals: int
+                 ) -> Iterator[tuple[list[_Heading], float, float]]:
+    """The headings of each height and width that has a heap of its own, with the usual height of their capitals and
+    their usual width against the text's. min_capitals: how many a height needs."""
+    for size in find_sizes([(h, len(c)) for _, h, c in headings], min_capitals):
+        headings_of_size = [(line, h, c) for line, h, c in headings if size.low <= h < size.high
+                            and id(line) in relative_widths]
+        if not headings_of_size:
+            continue
+        widths = [relative_widths[id(line)] for line, *_ in headings_of_size]
+        for low, high in _find_heaps(widths, [len(c) for *_, c in headings_of_size], 2 * HEIGHT_SPREAD_LOG):
+            in_heap = [(heading, w) for heading, w in zip(headings_of_size, widths) if low <= np.log(w) < high]
+            capital_counts = np.array([len(heading[2]) for heading, _ in in_heap])
+            if not capital_counts.sum():
+                continue
+            yield ([heading for heading, _ in in_heap],
+                   _compute_weighted_median(np.array([heading[1] for heading, _ in in_heap]), capital_counts),
+                   _compute_weighted_median(np.array([w for _, w in in_heap]), capital_counts))
 
 
 def _measure_page_numbers(blocks: list[tuple[int, list[Line]]], rises: dict[str, float]) -> dict[int, float]:
