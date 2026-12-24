@@ -1,6 +1,6 @@
 """Stage 4 parts that work on glyph images: cutting, clustering by shape, and correcting misreads.
 
-Findings behind the choices (docs/pipeline.md, "What the glyph experiments found"):
+Findings behind the choices (docs/research.md, "Telling misread letters by shape"):
 - Tesseract's glyph boxes drift at ligatures and some letter pairs, and worn print both touches and
   breaks, so glyphs are cut by columns: each boundary between neighbours goes to the column with the
   least ink, and later passes move boundaries next to poorly fitting glyphs to where both glyphs best

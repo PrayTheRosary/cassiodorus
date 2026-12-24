@@ -81,7 +81,7 @@ faster, it is listed under "Python bindings considered" below.
 | --- | --- | --- | --- |
 | Tesseract programs (`tesseract`, `combine_tessdata`, `lstmtraining`, `unicharset_extractor`, `merge_unicharsets`, `dawg2wordlist`) | `tesseract-ocr` 5.3.4 | Apache-2.0 | model alphabets and word lists (`shared/text/lexicon.py`), fine-tuning; reading pages goes through the library (tesserocr, above) |
 | libtesseract, Leptonica (headers to build tesserocr) | `libtesseract-dev` 5.3.4, `libleptonica-dev` 1.82.0 | Apache-2.0, BSD-2-Clause | linked into tesserocr |
-| Poppler (`pdfimages`, `pdftoppm`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction and rendering (stage 0); `pdfinfo` and `pdftotext` in tests |
+| Poppler (`pdfimages`, `pdftoppm`, `pdftocairo`, `pdftohtml`) | `poppler-utils` 24.02.0 | GPL-2.0-or-later (parts GPL-3.0) | PDF page extraction and rendering (stage 0), the finished pages (stage 7, `review`); `pdfinfo` and `pdftotext` in tests |
 | DjVuLibre (`ddjvu`, `djvused`) | `djvulibre-bin` 3.5.28 | GPL-2.0-or-later | DjVu page extraction and page resolution (stage 0) |
 | LuaLaTeX (LuaHBTeX 1.17.0, TeX Live 2023) | `texlive-luatex` 2023.20240207 | GPL-2.0-or-later (LuaTeX); TeX Live packages under free licenses, mostly LPPL-1.3c | typesetting the emitted `.tex` (stage 7 output; not run by the pipeline) |
 | polyglossia, fontspec, pict2e, array, graphicx, color | in TeX Live 2023 | LPPL-1.3c | languages, fonts, drawn rules, tables, images and inks in the emitted LaTeX |
@@ -135,6 +135,16 @@ All models are git-ignored and live under `models/`.
 | Austrian Newspapers Fraktur (`austriannewspapers.mlmodel`) | Zenodo | CC-BY-SA-4.0 (attribution, share-alike) | Kraken second reader, Fraktur |
 | Fête (`fete.safetensors`, 250 MB) | [Zenodo 24602222](https://zenodo.org/records/24602222), Benjamin Kiessling | Apache-2.0 | second reading of every line, by default |
 | Our fine-tuned Kraken models: `catmus-ce1.mlmodel`, `frk-ce1.mlmodel` | trained here from the two above | inherit CC-BY-4.0 and CC-BY-SA-4.0 respectively; see the training-data note below | experiments only; not used by default |
+
+## Hosted services
+
+None in the pipeline. Offline commands use one, asked for by the maintainer (2026-12-23):
+
+| Service | Used by | What it gets | Terms |
+| --- | --- | --- | --- |
+| Google Gemini API (`gemini-4-hydrogen`) | `cassiodorus review` | pictures of pages of public-domain books, scan and finished page | paid tier: Google says it does not use the content to improve its products; the user's key bills the user |
+
+`cassiodorus review --publish` and the project's issues use GitHub through its `gh` program (MIT).
 
 ## Corpus and gold data
 
