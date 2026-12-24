@@ -355,6 +355,23 @@ class FurnitureTest(unittest.TestCase):
         self.assertEqual(moved, 0)
         self.assertEqual(lines, [f"Titel {c}{i} des Buches {84 + i // 2}" for c in (0, 1) for i in range(6)])
 
+    def test_page_numbers_stay_on_their_side_of_the_rule_between_two_columns(self):
+        """The next column begins nearer to them than their own entries end, but a rule stands between."""
+        names = [_line(i, 500 + 70 * i, f"Dixit {'abcdef'[i]}", x=100) for i in range(6)]
+        numbers = [_line(50 + i, 500 + 70 * i, str(84 + i // 2), x=900) for i in range(6)]
+        others = [_line(100 + i, 500 + 70 * i, f"Exaudi {'abcdef'[i]}", x=1010) for i in range(6)]
+
+        def read(rules: list[Rule]) -> list[str]:
+            regions = [Region(f"r{k}", RegionType.TEXT, find_enclosing_box([ln.box for ln in lines]), lines, k)
+                       for k, lines in enumerate((names, numbers, others))]
+            page = mark_furniture(Page(0, 2000, 3000, 300.0, PageImages("m.png"), regions=regions, rules=rules))[0]
+            return [line.text for region in page.regions for line in region.lines][:6]
+
+        ends = [f"Dixit {'abcdef'[i]} {84 + i // 2}" for i in range(6)]
+        self.assertEqual(read([Rule(980.0, 400.0, 980.0, 1200.0, 6.0)]), ends)
+        self.assertNotEqual(read([]), ends)
+        self.assertNotEqual(read([Rule(980.0, 1500.0, 980.0, 2200.0, 6.0)]), ends)  # a rule farther down parts nothing
+
     def test_entries_of_several_lines_have_numbers_that_rise_faster_than_lines(self):
         rows = [_line(i, 500 + 70 * i, "Eine Zeile der Uebersicht") for i in range(13)]
         numbers = [_line(20 + i, 500 + 70 * 3 * i, n, x=1400) for i, n in enumerate(["21", "53", "74", "222"])]

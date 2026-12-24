@@ -26,10 +26,11 @@ from cassiodorus.shared.model import (
     Page,
     Region,
     RegionType,
+    Rule,
     find_enclosing_box,
 )
 from .interrupted_columns import join_columns
-from .reading_order import cut_apart, join_split_lines, order_columns
+from .reading_order import cut_apart, is_divided, join_split_lines, order_columns
 from .side_notes import place_side_notes
 
 PAGE_NUMBER_PATTERN = re.compile(r"^[\[\(\-–—*.\s]*(\d{1,4}|[ivxlcdmIVXLCDM]{1,8})[\]\)\-–—*.\s]*$")
@@ -99,7 +100,7 @@ def mark_furniture(page: Page, top: float | None = None, has_capital_headers: bo
     text_number_columns = [column for column in _group_number_columns(numbers) if not _can_count_lines(column, pitch)]
     joined_regions = text_regions
     for column in text_number_columns:
-        joined_regions = _join_numbers(joined_regions, column)
+        joined_regions = _join_numbers(joined_regions, column, page.rules)
     if text_number_columns:
         regions_by_id = {r.id: r for r in joined_regions}
         text_region_ids = {r.id for r in text_regions}
@@ -370,12 +371,14 @@ def _can_count_lines(column: list[Line], pitch: float) -> bool:
     return 2 * mismatch_count <= len(column) - 1
 
 
-def _join_numbers(regions: list[Region], column: list[Line]) -> list[Region]:
+def _join_numbers(regions: list[Region], column: list[Line], rules: list[Rule]) -> list[Region]:
     """The regions with a column's numbers in the lines they are printed neighbors: all at the end of the lines on
-    their left, or all at the start of those on their right, whichever are nearer. A number alone on its row stays."""
+    their left, or all at the start of those on their right, whichever are nearer. A number alone on its row stays, and
+    a line across a printed rule is no neighbor: it is the next column's."""
     lines = [ln for r in regions for ln in r.lines]
     number_ids = {number.id for number in column}  # a number may have taken in one from the column to its left by now
-    neighbors = [(ln, *_find_row_neighbors(ln, lines)) for ln in lines if ln.id in number_ids]
+    neighbors = [(ln, *(other if other and not is_divided(ln.box, other.box, rules) else None
+                        for other in _find_row_neighbors(ln, lines))) for ln in lines if ln.id in number_ids]
     to_left = [number.box.x - left.box.right for number, left, _ in neighbors if left]
     to_right = [right.box.x - number.box.right for number, _, right in neighbors if right]
     if not to_left and not to_right:

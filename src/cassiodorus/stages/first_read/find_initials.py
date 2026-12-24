@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from array import array
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -45,12 +46,18 @@ WELL_READ_WORD_PROBABILITY = 0.9  # chance that the word beside a design's print
 WHOLE_WORD_WEIGHT = 0.3  # a word beside a cap is this much less likely to be whole without its letter
 CORRECT_READ_PROBABILITY = 0.3  # chance that a design read as some letter is read as its own
 MIN_LETTER_LOG_ODDS = 2.5  # a design's letter is this much more likely than the next (natural logarithm: 12 times)
+# a design is mixed, different letters in frames alike, when of the words beside its prints that name a letter this share
+# names another than the design's, and at least this many different words do: a pure one has up to 3 that are misread
+MIN_MIXED_DESIGN_SHARE = 0.25
+MIN_CONTRADICTING_WORDS = 4
 MIN_PRINTS_FOR_FONT = 3  # a design has at least this many prints for a font: a single initial stays a picture
 MIN_SCORE_LEAD_RATIO = 2.0  # a single cap's letter has this many times the next letter's score
 MIN_LETTERS_TO_RESTORE = 3  # letters read of a word at least, for the capital it lost to be known by them
 CAPITAL_WIDTH_RATIO = 0.8  # width of a capital that touches a cap, as a share of the height of the word it begins
 MAX_INKLESS_LETTER_WIDTH_RATIO = 0.1  # width of a letter without ink of its own, as a share of its word's height...
-MIN_INKLESS_LETTER_OVERLAP_SHARE = 0.5  # ...or the share of its box that lies in the next letters' boxes
+MIN_INKLESS_LETTER_OVERLAP_SHARE = 0.5  # ...or the share of its box that lies in the next letters' boxes...
+MAX_SLIVER_WIDTH_SHARE = 0.6  # ...or its width for its height, as a share of what the book prints of that capital
+MIN_CAPITALS_FOR_WIDTH = 5  # a capital's usual width is known from this many prints at least
 HINT_WEIGHT = 2  # each read of a cap that names a letter adds this many times its book count
 
 
@@ -87,9 +94,13 @@ def assign_cap_letters(book: Book, caps: list[Cap], lexicons: list[frozenset[str
     letters were set."""
     if not caps:
         return book, 0
-    first_words = {(page.index, line.id): _part_read_cap(line.words[0]) for page in book.pages
+    lines_beside = {(c.page, c.line_id) for c in caps}
+    capital_widths = _measure_capital_widths(book, lines_beside)
+    if _has_capital_after_caps(book, lines_beside, capital_widths):
+        capital_widths = {}  # a narrow capital beside a cap is then the line's own, which touched the cap
+    first_words = {(page.index, line.id): _part_read_cap(line.words[0], capital_widths) for page in book.pages
                    for region in page.regions for line in region.lines if line.words}
-    counts = _count_words(book, {(c.page, c.line_id) for c in caps})
+    counts = _count_words(book, lines_beside)
     letters, design_names = _choose_letters(caps, [first_words.get((c.page, c.line_id), ("", "")) for c in caps],
                                             counts, lexicons)
     caps = [_move_to_line_above(cap, letter, first_words, counts, lexicons) for cap, letter in zip(caps, letters)]
@@ -108,7 +119,7 @@ def assign_cap_letters(book: Book, caps: list[Cap], lexicons: list[frozenset[str
                 for line in region.lines:
                     cap_idx = cap_by_line.get((page.index, line.id))
                     if cap_idx is not None and line.words and letters[cap_idx]:
-                        line = _drop_doubled_letter(line, letters[cap_idx], counts, lexicons)
+                        line = _drop_doubled_letter(line, letters[cap_idx], counts, lexicons, capital_widths)
                         line = replace(_restore_capital(line, letters[cap_idx], counts, lexicons),
                                        initial=letters[cap_idx])
                         lettered_count += 1
@@ -200,6 +211,31 @@ def _count_words(book: Book, skipped_lines: set[tuple[int, str]]) -> Counter:
     return counts
 
 
+def _measure_capital_widths(book: Book, skipped_lines: set[tuple[int, str]]) -> dict[str, float]:
+    """How wide the book prints each capital, as a share of its height: the median over the words that begin with it,
+    without those of the lines skipped, beside drop caps."""
+    widths_by_letter: dict[str, array] = {}
+    for page in book.pages:
+        for region in page.regions:
+            if region.type in TEXT_REGIONS:
+                for line in region.lines:
+                    for word in line.words[1 if (page.index, line.id) in skipped_lines else 0:]:
+                        if len(word.glyphs) > 1 and word.text[:1].isupper() and word.text[1:2].islower():
+                            box = word.glyphs[0].box
+                            widths_by_letter.setdefault(word.text[0], array("f")).append(box.w / max(box.h, 1))
+    return {letter: float(np.median(widths)) for letter, widths in widths_by_letter.items()
+            if len(widths) >= MIN_CAPITALS_FOR_WIDTH}
+
+
+def _has_capital_after_caps(book: Book, lines_beside: set[tuple[int, str]], capital_widths: dict[str, float]) -> bool:
+    """Whether the printer set the letter after a drop cap as a capital ("DEus"): so do most of the words beside the caps
+    begin, without those whose capital has too little ink to be printed there."""
+    first_words = [line.words[0] for page in book.pages for region in page.regions for line in region.lines
+                   if line.words and (page.index, line.id) in lines_beside and line.words[0].text[:1].isalpha()]
+    own_words = [word for word in first_words if not _has_inkless_capital(word, capital_widths)]
+    return 2 * sum(word.text[0].isupper() for word in own_words) > len(own_words)
+
+
 def _choose_letters(caps: list[Cap], parted_words: list[tuple[str, str]], counts: Counter,
                     lexicons: list[frozenset[str]]) -> tuple[list[str], dict[int, str]]:
     """Each cap's letter: its design's, or where that is not clear, the one its own word and reads give, or else the one
@@ -216,27 +252,50 @@ def _choose_letters(caps: list[Cap], parted_words: list[tuple[str, str]], counts
                  and (first_words[i][0].isupper() or not has_capital_next)]
         hints = Counter(h for i in design.members for h in hints_by_cap[i] if h in CAPITAL_LETTERS)
         letter = choose_design_letter(words, hints, len(design.members), counts, lexicons)
-        for cap_idx in design.members:
-            letters[cap_idx] = (choose_cap_letter(words_beside[cap_idx], hints_by_cap[cap_idx], counts, lexicons)
-                                if letter is None else letter)
-            if letter and len(design.members) >= MIN_PRINTS_FOR_FONT:
-                design_names[cap_idx] = f"initial{design_idx}"
+        own_letters = {i: choose_cap_letter(words_beside[i], hints_by_cap[i], counts, lexicons) for i in design.members}
+        if letter:
+            own_letters = _letter_design(letter, own_letters, words_beside, counts, lexicons)
+        elif letter is not None:
+            own_letters = dict.fromkeys(design.members, letter)
+        print_counts = Counter(own_letters.values())
+        for cap_idx, own_letter in own_letters.items():
+            letters[cap_idx] = own_letter
+            if letter and own_letter and print_counts[own_letter] >= MIN_PRINTS_FOR_FONT:
+                design_names[cap_idx] = f"initial{design_idx}" + (own_letter if own_letter != letter else "")
     return [letter or read_cap for letter, read_cap in zip(letters, read_caps)], design_names
 
 
-def _part_read_cap(word: Word) -> tuple[str, str]:
+def _letter_design(letter: str, own_letters: dict[int, str], words_beside: Sequence[str], counts: Counter,
+                   lexicons: list[frozenset[str]]) -> dict[int, str]:
+    """The letter of each print of a design of known letter: the design's, unless the design is mixed. Ornate initials in
+    frames alike are taken for one design whatever letter stands in them; then a print has the design's letter only
+    where that makes a word, or else the one its own word gives."""
+    fitting = {i for i in own_letters if _score_beside(letter, words_beside[i], counts, lexicons)
+               or words_beside[i][:1] == letter}  # the reader read the initial into the word
+    # each word counts once: one misread alike at every print of the initial is no other letter
+    fitting_words = {fold_word(words_beside[i]) for i in fitting}
+    contradicting_words = {fold_word(words_beside[i]) for i, own_letter in own_letters.items()
+                           if i not in fitting and own_letter and own_letter != letter}
+    if len(contradicting_words) < max(MIN_CONTRADICTING_WORDS, MIN_MIXED_DESIGN_SHARE
+                                      * (len(contradicting_words) + len(fitting_words))):
+        return dict.fromkeys(own_letters, letter)
+    return {i: letter if i in fitting else own_letter for i, own_letter in own_letters.items()}
+
+
+def _part_read_cap(word: Word, capital_widths: dict[str, float]) -> tuple[str, str]:
     """The drop cap that a reader read into the word beside it, and the rest of the word: ("M", "Unera") for "MUnera",
     since the first letter after a drop cap is a capital and two capitals and a small letter are no word's own; and
     ("Q", "uod") for "Quod" whose Q has no ink in the line."""
     text = word.text
-    if text[:1] in CAPITAL_LETTERS and text[1:2].isupper() and text[2:3].islower() or _has_inkless_capital(word):
+    has_two_capitals = text[:1] in CAPITAL_LETTERS and text[1:2].isupper() and text[2:3].islower()
+    if has_two_capitals or _has_inkless_capital(word, capital_widths):
         return text[0], text[1:]
     return "", text
 
 
-def _has_inkless_capital(word: Word) -> bool:
-    """Whether the word begins with a capital that the line does not print: its box is next to nothing, or shared with
-    the letters after it."""
+def _has_inkless_capital(word: Word, capital_widths: dict[str, float]) -> bool:
+    """Whether the word begins with a capital that the line does not print: its box is next to nothing, shared with the
+    letters after it, or a sliver of the next one, much narrower than the book prints that capital."""
     if len(word.glyphs) < 2 or word.glyphs[0].text != word.text[0] or not word.text[0].isupper():
         return False
     if not word.text[1].isalpha():
@@ -244,7 +303,8 @@ def _has_inkless_capital(word: Word) -> bool:
     capital, others = word.glyphs[0].box, find_enclosing_box([glyph.box for glyph in word.glyphs[1:]])
     overlap = min(capital.right, others.right) - max(capital.x, others.x)
     return (capital.w <= MAX_INKLESS_LETTER_WIDTH_RATIO * word.box.h
-            or overlap >= MIN_INKLESS_LETTER_OVERLAP_SHARE * capital.w)
+            or overlap >= MIN_INKLESS_LETTER_OVERLAP_SHARE * capital.w
+            or capital.w <= MAX_SLIVER_WIDTH_SHARE * capital_widths.get(word.text[0], 0) * capital.h)
 
 
 def _join_designs(found_designs: list[Design]) -> list[Design]:
@@ -381,12 +441,13 @@ def _score_beside(letter: str, word: str, counts: Counter, lexicons: list[frozen
     return _score_word(prepend_initial(letter, match.group()), counts, lexicons) if match else 0
 
 
-def _drop_doubled_letter(line: Line, letter: str, counts: Counter, lexicons: list[frozenset[str]]) -> Line:
+def _drop_doubled_letter(line: Line, letter: str, counts: Counter, lexicons: list[frozenset[str]],
+                         capital_widths: dict[str, float]) -> Line:
     """The line without its initial's letter at the head of its first word, where a reader saw the initial too and read
     it into the line ("PReces" beside a P), or a capital that the line does not print ("Cratia" beside a G)."""
     word = line.words[0]
     match = LEADING_LETTERS.match(word.text)
-    is_inkless = _has_inkless_capital(word)
+    is_inkless = _has_inkless_capital(word, capital_widths)
     if (
         match is None
         or len(match.group()) < 2

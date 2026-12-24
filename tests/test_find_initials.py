@@ -9,9 +9,10 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
-from cassiodorus.stages.first_read.find_initials import (Cap, choose_cap_letter, make_cap_picture, choose_design_letter,
-                                                         find_designs, fold_word,
-                                                   assign_cap_letters)
+from cassiodorus.stages.first_read.find_initials import (Cap, _has_capital_after_caps, _letter_design,
+                                                         assign_cap_letters, choose_cap_letter,
+                                                         choose_design_letter, find_designs,
+                                                         fold_word, make_cap_picture)
 
 COUNTS = Counter({"quos": 150, "suos": 100, "tuos": 90, "fratres": 110, "deus": 300, "meus": 40, "in": 200,
                   "sequentia": 30})
@@ -161,6 +162,87 @@ class BookTest(unittest.TestCase):
                 for i, (_, _, shape, _) in enumerate(reads)]
         got = assign_cap_letters(book, caps, [])[0].pages[0].regions[0].lines[:-1]
         self.assertEqual([(ln.initial, ln.words[0].text) for ln in got], [case[3] for case in reads])
+
+    def test_a_capital_much_narrower_than_the_books_is_the_caps(self):
+        """The reader halved the ink of the letter after the cap to give the cap's letter some."""
+        rng = np.random.default_rng(3)
+
+        def build_line(line_id: str, y: int, text: str, capital_width: int, height: int = 30) -> Line:
+            xs = [200, *(200 + capital_width + 14 * k for k in range(len(text)))]
+            glyphs = [Glyph(c, Box(xs[k], y, xs[k + 1] - xs[k], height)) for k, c in enumerate(text)]
+            box = Box(200, y, xs[-1] - 200, height)
+            return Line(line_id, box, [Word(text, box, glyphs=glyphs)])
+
+        def letter(printed_widths: tuple[int, ...]) -> list[tuple[str, str]]:
+            beside = [build_line(f"l{n}", 100 * n, text, width) for n, (text, width) in enumerate(
+                (("Dico", 13), ("Dico", 24), ("In", 7), ("Dudum", 13),  # "Dudum" is printed only here
+                 *[("ico", 24)] * 3))]
+            printed = [build_line(f"t{n}", 700 + 40 * n, text, width) for n, (text, width) in enumerate(
+                [("Dico", width) for width in printed_widths] + [("In", 13)] * 9)]
+            region = Region("r", RegionType.TEXT, Box(0, 0, 800, 1400), lines=[*beside, *printed])
+            book = Book("b", "b", "b", pages=[Page(7, 800, 1400, 300.0, PageImages("", "", ""), regions=[region])])
+            caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", (), 2.2, make_cap_picture(_print(shape, rng)))
+                    for i, shape in enumerate("DSIDMMM")]
+            lines = assign_cap_letters(book, caps, [])[0].pages[0].regions[0].lines[:4]
+            return [(line.initial, line.words[0].text) for line in lines]
+
+        self.assertEqual(letter((26,) * 9), [("D", "ico"), ("", "Dico"), ("I", "n"), ("D", "udum")])
+        self.assertEqual(letter((14,) * 9)[0], ("", "Dico"))  # the book's D is as narrow
+        self.assertEqual(letter((26,) * 4)[0], ("", "Dico"))  # too few to know how wide it is
+
+    def test_a_narrow_capital_is_the_lines_where_the_book_sets_one_after_a_cap(self):
+        """ "PRæsta": the cap touched the R and took some of its ink with it."""
+        widths = {"R": 0.9}
+
+        def build_book(first_words: list[tuple[str, int]]) -> Book:
+            lines = [Line(f"l{i}", Box(200, 100 * i, 90, 30), [Word(text, Box(200, 100 * i, 90, 30), glyphs=[
+                Glyph(c, Box(200 + (width + 14 * (k - 1) if k else 0), 100 * i, 14 if k else width, 30))
+                for k, c in enumerate(text)])]) for i, (text, width) in enumerate(first_words)]
+            region = Region("r", RegionType.TEXT, Box(0, 0, 800, 900), lines=lines)
+            return Book("b", "b", "b", pages=[Page(7, 800, 900, 300.0, PageImages("", "", ""), regions=[region])])
+
+        beside = {(7, f"l{i}") for i in range(4)}
+        for first_words, expected in (([("Ræsta", 12), ("Reces", 27), ("Regem", 26)], True),
+                                      ([("Regem", 12), ("Rogo", 13), ("eus", 14)], False)):
+            self.assertEqual(_has_capital_after_caps(build_book(first_words), beside, widths), expected)
+        book = build_book([("Reces", 12), ("Ratres", 27), ("Eus", 26), *[("Rogo", 27)] * 5,
+                           *[("preces", 14), ("fratres", 14), ("deus", 14)] * 9])
+        caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", (), 2.2, make_cap_picture(
+            _print(shape, np.random.default_rng(3)))) for i, shape in enumerate("PFD")]
+        lines = assign_cap_letters(book, caps, [])[0].pages[0].regions[0].lines[:3]
+        self.assertEqual([(ln.initial, ln.words[0].text) for ln in lines],
+                         [("P", "Reces"), ("F", "Ratres"), ("D", "Eus")])
+
+    def test_different_letters_in_frames_alike_get_their_own(self):
+        """A design of ornate initials holds E, F and P; one misread word, however often it comes, does not make one."""
+        words = ["go", "cce", "t", "ratres", "aulus", "etrus", "ilii", "nix"]
+        counts = Counter({word: 9 for word in ("ego", "ecce", "et", "fratres", "paulus", "petrus", "filii")})
+
+        def letter(own_letters: list[str] | str, words: list[str]) -> str:
+            letters = _letter_design("E", dict(enumerate(own_letters)), words, counts, [])
+            return "".join(letters[i] or "-" for i in range(len(words)))
+
+        self.assertEqual(letter(["E", "E", "E", "F", "P", "P", "F", ""], words), "EEEFPPF-")
+        self.assertEqual(letter("EEEFFFFF", ["go", "cce", "t", *["ratres"] * 5]), "E" * 8)
+        # the reader read the initial with the word
+        self.assertEqual(letter("GGGGFPPF", ["Ecce", *["Ego"] * 3, "ratres", "aulus", "etrus", "ilii"]), "EEEEFPPF")
+
+    def test_the_letters_of_a_mixed_design_are_prints_of_different_letters(self):
+        rng = np.random.default_rng(3)
+        first_words = ["go", "cce", "t", "ratres", "ilii", "elix", "aulus", "etrus"]
+        lines = [Line(f"l{i}", Box(200, 100 * i, 90, 30), [Word(text, Box(200, 100 * i, 90, 30))])
+                 for i, text in enumerate(first_words)]
+        printed = Line("t", Box(0, 990, 800, 40), [Word(w, Box(300, 990, 50, 20)) for w in (
+            "ego ecce et fratres filii felix paulus petrus".split() * 9)])
+        region = Region("r", RegionType.TEXT, Box(0, 0, 800, 1100), lines=[*lines, printed])
+        book = Book("b", "b", "b", pages=[Page(7, 800, 1100, 300.0, PageImages("", "", ""), regions=[region])])
+        caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", ("E",), 2.2, make_cap_picture(_print("E", rng)))
+                for i in range(len(first_words))]
+        page = assign_cap_letters(book, caps, [])[0].pages[0]
+        self.assertEqual("".join(line.initial for line in page.regions[0].lines[:-1]), "EEEFFFPP")
+        prints = {(initial.letter.text, initial.letter.cluster_id) for initial in page.initials}
+        self.assertEqual({letter for letter, _ in prints}, {"E", "F"})  # of the P there are too few for a font
+        self.assertEqual(len({design for _, design in prints}), 2)
 
     def _letter_lines(self, printed: str, first_words: list[str], lines_above: list[str], letter: str) -> list[Line]:
         """The lines beside prints of one initial, with the words above them, after lettering in a book that prints the

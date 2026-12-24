@@ -109,6 +109,6 @@ Books of 800 pages and two million glyphs must run on a desktop. Every command w
 (exit 75, finished stages kept) when it falls under a tenth of the RAM or 2 GiB (`shared/core/memory_guard.py`). Stage code
 therefore keeps compact data per item and works in batches ([AGENTS.md](../AGENTS.md)).
 
-The Missale of 1852 (825 pages) takes about two hours and 10 GB at most with 8 workers. The second reading is the slowest
+The Missale of 1852 (825 pages) takes about an hour and a half and 9 GB at most with 8 workers. The second reading is the slowest
 step, 2 to 3 s a page on a graphics card; its answers are kept per page and used again where the page image and the lines
 are the same.

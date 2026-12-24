@@ -53,6 +53,8 @@ column of three or more numbers that mostly does either is text, and each number
 (layout often reads such a column as blocks of its own). The distance between rows is taken inside each block, since the
 rows of two columns may lie between each other. A contents page of the Fraktur book Krafft
 had lost all of its 82 page numbers this way. On dev four books got better and none worse; verse numbers stay out.
+A line across a printed rule is no neighbor: in the index of the 1888 Breviary the next column begins nearer to the page
+numbers than the entries they belong to end, and they were set into it, over the rule.
 
 `stages/structure/side_notes.py` finds **side notes**: narrow regions of letters that stand clear of the text column,
 level with it. They are typed as marginalia and read just before the paragraph they stand beside. Layout had put them
