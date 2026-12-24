@@ -170,6 +170,9 @@ class ColumnsTest(unittest.TestCase):
         ink[1080:1104, 685:695] = ink[1080:1104, 705:715] = 1
         self.assert_columns(ink, 1)
         self.assertEqual(len(split_page_into_parts(ink)), 3)
+        ink[1080:1104, 685:715] = 0  # two marks over the rule's line whose boxes meet, like a "Γ" and a "⅃"
+        ink[1090:1114, 691:694] = ink[1090:1093, 691:700] = ink[1090:1114, 706:709] = ink[1111:1114, 700:709] = 1
+        self.assertEqual(len(split_page_into_parts(ink)), 3)
 
     def test_a_cut_beside_a_frame_does_not_touch_the_title(self):
         ink = _page()

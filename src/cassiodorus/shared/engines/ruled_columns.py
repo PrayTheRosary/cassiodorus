@@ -335,7 +335,8 @@ def _find_title_rows(ink: np.ndarray, rule: Rule) -> np.ndarray:
 
     def is_near(left: Box, right: Box) -> bool:
         is_large = min(left.h, right.h) >= MIN_TITLE_LETTER_RATIO * letter_heights[1]
-        return right.x - left.right <= max(max_near_gap, MAX_TITLE_GAP_HEIGHTS * left.h if is_large else 0)
+        gap = right.x - left.right
+        return gap < max_near_gap or is_large and gap <= MAX_TITLE_GAP_HEIGHTS * left.h
 
     def has_rule_between(left: Box, right: Box) -> bool:
         gap = ink[left.y:left.bottom, left.right:right.x]
