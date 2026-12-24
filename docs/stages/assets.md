@@ -20,6 +20,12 @@ keeps its transparency and gets the page's colors.
 - The rest of an ink can be paler: a letter is in it from halfway between its own page's black and that ink. On a page
   of thin red print on yellowed paper (a breviary of 1888) this marks 637 letters instead of 271; on 14 pages of
   two missals with strong reds, no letter changed.
+- How strong an ink is, is measured on each page as well, since its red can be paler than the book's best: on the
+  calendar pages of that breviary words lie either within 9 of the black or beyond 12, but half the way to the book's
+  red is 16.6. Of 20,097 words 118 more are red for it ("dupl.", "comm.", "Prid."); in 84 of them held against the scan,
+  two were wrong ("1.", "xix."). On 59 pages of the Missale, with its strong red, 2 of 25,729 change, both rightly.
+- One or two letters beside red print take on some of its color in a scan. Where only the page's own, lower limit
+  marks them, they need 0.6 of the way to the ink, or a neighbor in the line that is in it ("B. M. V.").
 - A word may change ink once: after its first capitals, signs or figures ("Deus" with a red D), or where two words were
   read as one ("Ps.Beátus"). Else it is in one ink, by the average over its letters: a thin letter or a full stop alone
   shows too little ink to tell. On 37 pages of the breviary 591 words had letters on both sides of the limit, and

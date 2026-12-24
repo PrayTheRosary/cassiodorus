@@ -10,7 +10,9 @@ an orange. So an ink reaches from its commonest hue to where its letters end or 
 
 Those letters show which inks the book has; the rest of an ink can be paler. In a breviary of 1888 on yellowed
 paper the thin red letters lie 15 to 40 from the black ones, which stay within 10 of their page's own black. So a
-letter is in an ink from halfway between its page's black and that ink.
+letter is in an ink from halfway between its page's black and that ink, as strong as the page shows it: on the
+breviary's calendar the red is 20 from the black, on its best pages 33. One or two letters beside red print can take
+on some of its color in a scan, so by themselves they need more than half; next to a word in that ink they do not.
 
 A word may change ink once: after its first capitals, signs or figures ("Deus" with a red D), or where two words were
 read as one ("Ps.Beátus"). Any other change is noise: thin letters and full stops show little of their ink. But a sign
@@ -44,7 +46,12 @@ MIN_INK_HUE_COUNT_SHARE = 0.03  # share of the letters of an ink's commonest hue
 MIN_NEXT_INK_RISE = 1.5  # times that letters grow more numerous again where the next ink's hues begin
 # share of the way to an ink from which a letter is in it, if that is less than MIN_INK_DISTANCE_LAB
 MIN_INK_DISTANCE_SHARE = 0.5
-MIN_LETTERS_PER_INK = 20  # letters an ink needs in the whole book, and a page to have a black of its own
+MIN_LETTERS_PER_INK = 20  # letters an ink needs in the whole book, and on a page to be measured there by itself
+MAX_SHORT_WORD_LETTERS = 2  # letters and figures of a word up to which it is short...
+MIN_SHORT_WORD_INK_SHARE = 0.6  # ...and the share of the way to an ink from which it is in it without such a neighbor
+PAGE_INK_ROUNDS = 4  # rounds in which a page's own strength of an ink settles: each finds more of its pale letters
+# the limit on a page is at least so many times the usual distance of its black letters from their middle
+MIN_INK_LIMIT_BLACK_SPREADS = 3.0
 MIN_PAPER_PIXELS = 50  # pixels of paper a line needs to measure its paper by
 RULE_PAPER_MARGIN_PX = 4  # pixels of paper around a rule to measure it by
 CORE_WEIGHT_POWER = 4  # power of a pixel's weight by which it counts for the color
@@ -96,6 +103,7 @@ class _PageLetters:
     """A page's letters: which word each is in, and its ink. One row a letter."""
 
     words: list[Word]
+    lines: list[int]  # the number of the line each word is in
     word: np.ndarray  # row in `words`
     index: np.ndarray  # its place among the word's glyphs
     weight: np.ndarray  # how much ink it shows
@@ -114,6 +122,7 @@ def _measure_page_letters(page: Page, workspace: Workspace) -> _PageLetters | No
         return None
     ink_mask = bilevel < 128
     words: list[Word] = []
+    lines: list[int] = []
     rows = []
     for region in page.regions:
         if region.type not in TEXT_REGIONS or region.fallback_image is not None:
@@ -122,6 +131,7 @@ def _measure_page_letters(page: Page, workspace: Workspace) -> _PageLetters | No
             rows += [(len(words) + w, k, weight, *values)
                      for w, k, weight, values in _measure_line_letters(line, image, ink_mask)]
             words += line.words
+            lines += [lines[-1] + 1 if lines else 0] * len(line.words)
     text_word_count = len(words)
     for initial in page.initials:
         glyph = initial.letter
@@ -138,7 +148,8 @@ def _measure_page_letters(page: Page, workspace: Workspace) -> _PageLetters | No
                  for _, k, weight, values in _measure_line_letters(line, image, ink_mask)]
         words += line.words
     letter_table = np.array(rows, np.float32).reshape(-1, 8)
-    return _PageLetters(words, letter_table[:, 0].astype(np.int64), letter_table[:, 1].astype(np.int64),
+    lines += range(len(lines), len(words))  # initials and rules stand alone
+    return _PageLetters(words, lines, letter_table[:, 0].astype(np.int64), letter_table[:, 1].astype(np.int64),
                         letter_table[:, 2], letter_table[:, 3:5],
                         letter_table[:, 5:8], text_word_count, page.rules)
 
@@ -159,7 +170,8 @@ def _measure_line_letters(line: Line, image: np.ndarray,
     lab = cv2.cvtColor(white_crop / 255.0, cv2.COLOR_BGR2Lab)
     values = np.dstack((weight, lab[..., 1:] * weight[..., None], core_weight,
                         white_crop[..., ::-1] * core_weight[..., None]))
-    sums = np.concatenate((np.zeros((1, 7)), np.cumsum(values.sum(0), axis=0)))
+    # in double precision: a pale letter's core weighs next to nothing
+    sums = np.concatenate((np.zeros((1, 7)), np.cumsum(values.sum(0, dtype=np.float64), axis=0)))
     letters = []
     for word_idx, word in enumerate(line.words):
         for glyph_idx, glyph in enumerate(word.glyphs):
@@ -218,8 +230,9 @@ def _find_commonest_hue(hues: np.ndarray) -> tuple[float, tuple[float, float]]:
 def _color_words(letters: _PageLetters, usual_ab: np.ndarray, inks: list[_OtherInk], ink_ids: list[str]) -> int:
     """Set the ink of the page's words and letters; how many words are not wholly in the usual ink."""
     page_black = _find_page_black(letters.lab_ab, usual_ab)
+    book_inks, inks = inks, _fit_inks_to_page(letters.lab_ab, page_black, inks)
     letter_inks = _assign_letter_inks(letters.lab_ab, page_black, inks)
-    colored_count = 0
+    colored_words, doubtful_words = set(), set()
     for word_idx in np.unique(letters.word[letter_inks > 0]):
         rows = np.flatnonzero(letters.word == word_idx)
         word = letters.words[word_idx]
@@ -236,8 +249,18 @@ def _color_words(letters: _PageLetters, usual_ab: np.ndarray, inks: list[_OtherI
         for glyph_idx, glyph in enumerate(word.glyphs):
             glyph_ink = first_ink if glyph_idx < change_glyph_idx else rest_ink
             glyph.ink = ink_ids[glyph_ink] if glyph_ink != main_ink else None
-        colored_count += 1
-    return colored_count
+        colored_words.add(int(word_idx))
+        if (first_ink == rest_ink and sum(c.isalnum() for c in word.text) <= MAX_SHORT_WORD_LETTERS
+            and np.hypot(*(word_ab - page_black)) < MIN_SHORT_WORD_INK_SHARE * inks[main_ink - 1].strength
+            and not _assign_letter_inks(word_ab[None], page_black, book_inks)[0]):
+            doubtful_words.add(int(word_idx))
+    sure_words = colored_words - doubtful_words
+    for word_idx in doubtful_words:
+        if not any(near in sure_words and letters.lines[near] == letters.lines[word_idx]
+                   and letters.words[near].ink == letters.words[word_idx].ink for near in (word_idx - 1, word_idx + 1)):
+            letters.words[word_idx].ink = None
+            colored_words.remove(word_idx)
+    return len(colored_words)
 
 
 def _part_signs_from_words(line: Line, word_counts: Counter) -> int:
@@ -287,6 +310,21 @@ def _assign_letter_inks(lab_ab: np.ndarray, usual_ab: np.ndarray, inks: list[_Ot
         is_colored = (distances >= min_distances) & np.isfinite(hue_distances.min(1))
         ink_numbers[is_colored] = nearest[is_colored] + 1
     return ink_numbers
+
+
+def _fit_inks_to_page(lab_ab: np.ndarray, page_black: np.ndarray, inks: list[_OtherInk]) -> list[_OtherInk]:
+    """The inks as strong as this page shows them, where it shows them paler than the book does."""
+    distances = np.hypot(*(lab_ab - page_black).T)
+    for _ in range(PAGE_INK_ROUNDS):
+        letter_inks = _assign_letter_inks(lab_ab, page_black, inks)
+        black_distances = distances[letter_inks == 0]
+        if len(black_distances) < MIN_LETTERS_PER_INK:
+            break
+        min_strength = MIN_INK_LIMIT_BLACK_SPREADS * float(np.median(black_distances)) / MIN_INK_DISTANCE_SHARE
+        inks = [replace(ink, strength=min(ink.strength, max(float(np.median(own_distances)), min_strength)))
+                if len(own_distances := distances[letter_inks == number]) >= MIN_LETTERS_PER_INK else ink
+                for number, ink in enumerate(inks, 1)]
+    return inks
 
 
 def _find_possible_ink_changes(letters: list[str]) -> tuple[int, list[int]]:

@@ -13,7 +13,8 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Book, Box, Glyph, Ink, Line, Page, PageImages, Region, RegionType, Word,
                                       build_book_from_dict, convert_book_to_dict)
 from cassiodorus.stages.assets.page_color import load_color_page
-from cassiodorus.stages.assets.ink_colors import _find_commonest_hue, _group_inks, find_inks
+from cassiodorus.stages.assets.ink_colors import (_color_words, _find_commonest_hue, _group_inks, _OtherInk, _PageLetters,
+                                                 find_inks)
 from cassiodorus.stages.assets.crop_assets import AssetCropper
 from cassiodorus.stages.emit.alto_xml import ALTO_NAMESPACE, convert_page_to_alto
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
@@ -128,6 +129,33 @@ class InkTest(unittest.TestCase):
 
     def test_a_pale_color_alone_shows_no_ink(self):
         self.assertEqual(self._find([[[BLACK] * 5, [(62, 62, 122)] * 5]] * 8).inks, [])
+
+    def test_a_page_with_a_paler_red_is_measured_by_its_own(self):
+        lines = [[("black", 1.0), ("duplex", 18.0), ("letters", 0.5), ("comm", 14.0)]] * 8
+        self.assertEqual(self._color(lines)[0], ["b", "r", "b", "r"])
+        few = [[("black", 1.0)] * 9, [("red", 18.0)], [("duplex", 14.0)]]  # too few to measure: the book's limit holds
+        self.assertEqual(self._color(few)[1:], [["r"], ["b"]])
+
+    def test_a_short_word_with_little_color_needs_a_neighbor(self):
+        lines = [[("black", 1.0), ("duplex", 18.0), ("letters", 0.5)]] * 8
+        short = [[("nn", 0.5), ("b", 10.0), ("vv", 0.5)], [("b", 13.0)], [("S", 10.0), ("Marci", 18.0)],
+                 [("Marci", 18.0)], [("e", 10.0)], [("black", 10.0)]]
+        self.assertEqual(self._color(lines + short)[8:], [["b", "b", "b"], ["r"], ["r", "r"], ["r"], ["b"], ["r"]])
+
+    def _color(self, lines: list[list[tuple[str, float]]]) -> list[list[str]]:
+        """The inks of lines of words, each with its distance from black, in a book whose red is 34 from it."""
+        words = [Word(text, Box(0, 0, 9, 9), glyphs=[Glyph(c, Box(0, 0, 9, 9)) for c in text])
+                 for line in lines for text, _ in line]
+        line_numbers = [n for n, line in enumerate(lines) for _ in line]
+        rows = [(word_idx, letter_idx, distance) for word_idx, (text, distance)
+                in enumerate(pair for line in lines for pair in line) for letter_idx in range(len(text))]
+        word, index, distances = (np.array(column) for column in zip(*rows))
+        letters = _PageLetters(words, line_numbers, word, index, np.ones(len(rows)),
+                               np.stack([distances, np.zeros(len(rows))], axis=1), np.zeros((len(rows), 3)),
+                               len(words), [])
+        _color_words(letters, np.zeros(2), [_OtherInk(0.0, (30.0, 30.0), 34.0, (200, 40, 40))], ["ink0", "ink1"])
+        return [["r" if w.ink else "b" for w, n in zip(words, line_numbers) if n == number]
+                for number in range(len(lines))]
 
     def test_a_stray_letter_of_color_changes_nothing(self):
         plain = [BLACK] * 6
