@@ -52,7 +52,7 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
     book = replace(book, pages=[page for page, _, _ in page_results])
     doubtful = {i: region for _, _, unsure in page_results for i, region in unsure.items()}
     book, flags = _settle_doubtful_blocks(book, doubtful, flags)
-    book = drop_read_dirt(book)
+    book = drop_read_dirt(book, environment.workspace)
     is_decorated, caps, dropped_count = environment.tools.settings.get("first_read.decoration", "1") == "1", [], 0
     if is_decorated:
         book, caps, dropped_count = _decorate_pages(book, router, environment)

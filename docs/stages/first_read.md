@@ -35,8 +35,9 @@ alone are the raised figures of sheet marks ("e²"), 0.27 line heights high. In 
 that was 12 lines, in the Missale 34 and in the dev books 2; on the scans none of the 48 is a word or a mark of its own.
 Marks that small also go at both ends of a line, where one kept a drop cap from being the line's. Full stops stay there,
 and every mark inside a line: they are the dots of leaders. Letters and tall marks ("|") lower than 0.1 line heights
-are scraps of a rule, however wide ("iail", 204 pixels by 4), and go in the same places. What is as large as a letter and was no word is read again
-or kept as an image later on (see "Print that nothing holds").
+are scraps of a rule, however wide ("iail", 204 pixels by 4), and go in the same places. Tesseract's box for a printed
+word is now and then as low ("Thả-đức,", 178 pixels by 2): two letters or more run through that one in the
+scan, and it stays. What is as large as a letter and was no word is read again or kept as an image later on (see "Print that nothing holds").
 
 **Second reading** (`first_read/second_reading.py`, on by default when fête is installed; `--set second_reader=none` turns it
 off). [Fête](https://zenodo.org/records/24602222) is a transformer that sees the whole page and is asked for the lines
