@@ -32,6 +32,7 @@ from .broken_level_rules import part_broken_level_rules
 from .script_boundaries import label_from_text
 from .level_ruled_tables import add_level_ruled_tables
 from .table_grid import (
+    LEADER_DOT_SIZE_AND_GAP_LINE_HEIGHTS,
     MAX_SIGN_WIDTH_OR_GAP_LINE_HEIGHTS,
     Grid,
     find_tables,
@@ -54,6 +55,8 @@ MIN_HEADING_GAP_LINE_HEIGHTS = 0.52  # space between the headings of one row; wo
 MAX_ODD_DECIMAL_MARK_SHARE = 0.15
 # words of a heading read with less confidence than this are dirt, or print for unclaimed_print.py
 MIN_SIDEWAYS_HEIGHT_LINE_HEIGHTS = 1.5  # a heading higher than wide, and this high, may be printed sideways
+# ink of a leader's dot, as a share of the usual full stop's in the same table (leaders: 1 to 1.5, specks: 0.3 to 0.7)
+MIN_LEADER_DOT_INK_RATIO, MIN_FULL_STOPS_FOR_USUAL_SIZE = 0.65, 10  # where it has so many
 MIN_HEADING_WORD_CONFIDENCE = 0.5
 MAX_CRUMB_SIZE_LINE_HEIGHTS = 0.35  # a piece smaller than this and farther than this from a word is dirt
 # a piece this narrow and this near an upright rule is a crumb of it
@@ -192,6 +195,7 @@ def _find_rule_ends(ink: np.ndarray, grid: Grid, line_height: float) -> list[Box
 def _read_table(ink: np.ndarray, gray: np.ndarray, grid: Grid, rules: list[Box], short_rules: list[Box], reader,
                 line_height: float, name: str, script: str | None) -> Region | None:
     table_print = _TablePrint(*extract_print(ink, grid.box, grid.strokes, rules + short_rules, line_height), grid.box)
+    _drop_specks(table_print, line_height)
     for stroke in grid.strokes:
         x = table_print.pieces[:, 0] + table_print.pieces[:, 2] / 2
         table_print.is_entry &= ~((table_print.pieces[:, 2] <= MAX_RULE_CRUMB_WIDTH_LINE_HEIGHTS * line_height)
@@ -242,6 +246,15 @@ def _read_ruled_head(table_print: _TablePrint, grid: Grid, strokes: list[Box], l
             cells.append(Cell(row_idx, covered_columns[0], [ln.id for ln in heading_lines], row_count,
                               len(covered_columns)))
     return lines, cells, tops
+
+
+def _drop_specks(table_print: _TablePrint, line_height: float) -> None:
+    """Without the specks among the leaders' dots: a leader's are as large as the full stops beside the letters."""
+    is_dot, ink_sizes = table_print.is_leader_dot, table_print.pieces[:, 4]
+    is_small = table_print.pieces[:, 2:4].max(axis=1) <= LEADER_DOT_SIZE_AND_GAP_LINE_HEIGHTS[0] * line_height
+    is_full_stop = table_print.is_entry & is_small
+    if np.count_nonzero(is_full_stop) >= MIN_FULL_STOPS_FOR_USUAL_SIZE:
+        is_dot &= ink_sizes >= MIN_LEADER_DOT_INK_RATIO * np.median(ink_sizes[is_full_stop])
 
 
 def _split_head(area: Box, strokes: list[Box], level_rules: list[Box], line_height: float) -> list[Box]:

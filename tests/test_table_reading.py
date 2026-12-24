@@ -24,9 +24,9 @@ from cassiodorus.stages.first_read.table_grid import (Grid, _are_aligned, _check
                                                       _join_sparse_columns,
                                                find_tables, extract_print, drop_letter_stems)
 from cassiodorus.stages.first_read.rule_measurement import find_printed_rules
-from cassiodorus.stages.first_read.table_reading import (_drop_stops_before_number, _find_short_rules, _merge_hyphens,
-                                                         _read_heading, _split_head, _TablePrint, _turn_back,
-                                                         read_tables)
+from cassiodorus.stages.first_read.table_reading import (_drop_specks, _drop_stops_before_number, _find_short_rules,
+                                                         _merge_hyphens, _read_heading, _split_head, _TablePrint,
+                                                         _turn_back, read_tables)
 from cassiodorus.stages.structure.page_furniture import mark_furniture
 from cassiodorus.stages.structure.reading_order import cut_apart, order_columns
 
@@ -368,6 +368,22 @@ class GridTest(unittest.TestCase):
         image, lines = _draw(ruled=True)
         self.assertEqual(find_tables(image < 128, lines, [r.box for r in _rules(image, lines)],
                                      [Box(50, 250, 850, 450)], SIZE), [])
+
+    def test_specks_are_told_from_a_leaders_dots_by_the_tables_full_stops(self):
+        for full_stop_count, kept_count in ((12, 3), (6, 5)):  # with too few of them nothing is dropped
+            ink = np.zeros((700, 600), bool)
+            for row_idx in range(full_stop_count):
+                top = 20 + 50 * row_idx
+                ink[top:top + 25, 20:40] = ink[top + 20:top + 25, 45:50] = True  # a letter and its full stop
+            for x in (150, 200, 250):
+                ink[40:45, x:x + 5] = True  # a leader
+            ink[140:143, 300:303] = ink[230:233, 400:403] = True  # specks
+            area = Box(0, 0, 600, 700)
+            table_print = _TablePrint(*extract_print(ink, area, [], [], SIZE), area)
+            self.assertEqual(np.count_nonzero(table_print.is_leader_dot), 5)
+            _drop_specks(table_print, SIZE)
+            self.assertEqual(np.count_nonzero(table_print.is_leader_dot), kept_count)
+            self.assertEqual(np.count_nonzero(table_print.is_entry), 2 * full_stop_count)
 
     def test_letters_beside_a_rule_that_leans_stay_whole(self):
         for is_upright in (True, False):

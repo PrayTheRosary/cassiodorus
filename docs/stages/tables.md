@@ -12,7 +12,9 @@ length, and stems of letters stand in words. By its numbers: three or more rows 
 number after other entries, whose print leaves the same upright strips empty. In both, the entries of most columns must
 begin, end or have their middles in line, and few words may reach across. Without rules, most entries after the first
 column must be figures, or all of one column. Its rows are its rows of print, without the crumbs of a thin level rule
-between two groups of rows, which is drawn whole (`broken_level_rules.py`). Where tails and tops of a column's lines touch,
+between two groups of rows, which is drawn whole (`broken_level_rules.py`). The crumbs are a row of their own, or stand in
+the row next to them, over or under all of its letters: in the breviary's Easter tables 13 such rows were read as
+signs without sense. Crumbs over less than 70% of the width show a rule no longer than they are. Where tails and tops of a column's lines touch,
 the rows are parted where the ink shows a valley between them (`stacked_rows.py`), and never two lines of one column joined:
 a line of the breviary's note beside February was lost so. What stands above is the head, with a first
 row that has a number but nothing in the first column ("2.5 cm.").
@@ -39,7 +41,8 @@ these pages, so they do not confirm them: of the tables in 18 other books it fin
 
 **Reading them.** Each piece of print goes to the entry it stands in. Dashes, plus signs, ditto marks and leaders' dots
 are known by their shape. Any other entry is cut out on white paper and read three or four times (as a line, as a word,
-by the Latin model, a single letter as such); what most readings say is taken. Full stops alone before a number are
+by the Latin model, a single letter as such); what most readings say is taken. A lone dot with less than 65% of the ink of
+the table's usual full stop is a speck of dirt and no leader. Full stops alone before a number are
 crumbs of the rule beside it and go. The few figures with another decimal
 mark than the rest of the table get the table's. The head is cut where its rules run, so a heading may stand over
 several columns, in several lines, or be printed sideways, upwards or downwards (it is read level and turned both ways). A rule
