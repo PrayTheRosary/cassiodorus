@@ -13,7 +13,8 @@ Errors are introduced into scanned PDFs of books in two different places: the sc
 - Subtle variations in text color are not guaranteed to be retained. For example, we cannot guarantee that gray and black text will be distinguished from each other.
 - Printed rules (eg in tables, column dividers, borders) will be represented as even lines rather than as pictures.
 - Dust, foxing, speckles, and dark scan borders will be removed. Periods and accents will not.
-- Watermarks (eg digitized by Google) may be removed.
+- Watermarks (eg digitized by Google) and library may be removed.
+- Print showing through from the other side of the leaf must be removed.
 - Margin sizing and overall page sizing will be evened out.
 
 ## Guaranteed Invariances

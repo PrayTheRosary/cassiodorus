@@ -36,7 +36,7 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
     doubtful = {i: region for _, _, unsure in page_results for i, region in unsure.items()}
     book, doubtful, flags = _settle_doubtful_blocks(book, doubtful, flags)
     write_doubtful_blocks(environment.workspace, doubtful)
-    return add_flags(drop_read_dirt(book), *flags)
+    return add_flags(drop_read_dirt(book, environment.workspace), *flags)
 
 
 def build_router(book: Book, environment: RunEnvironment) -> Router:
