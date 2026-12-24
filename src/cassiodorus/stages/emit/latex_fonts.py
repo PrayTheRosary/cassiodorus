@@ -153,6 +153,9 @@ class Faces:
         self.folder.mkdir(parents=True, exist_ok=True)
         for name, script in self._choose_scripts().items():
             (self.folder / name).write_text(script, encoding="utf-8")
+        for old_file in self.folder.glob("*.otf"):  # of an earlier run
+            if old_file.name not in {font_path.name for font_path in self._font_paths}:
+                old_file.unlink()
         for font_path in sorted(self._font_paths):
             self._prepare_font(str(font_path)).save(str(self.folder / font_path.name))
 

@@ -118,6 +118,8 @@ class FacesTest(unittest.TestCase):
         self.assertEqual(spaced, plain)
         self.assertNotEqual(spaced_options, plain_options)
         self.assertIn("-liga", spaced_options)  # no two letters joined
+        (self.root / "fonts").mkdir()
+        write_font(self.root / "fonts" / "s0-+4.otf")  # left by an earlier run
         faces.write()
         self.assertEqual(sorted(file.name for file in (self.root / "fonts").iterdir()), [SPACING_SCRIPT_NAME, "s0.otf"])
 
