@@ -51,7 +51,7 @@ DRAWING_ENLARGEMENT = 4  # times the canvas that a join is drawn at, for its edg
 PIECES_BY_CHARACTER = {**dict.fromkeys(".,-–—'’‘()[]/&§", 1), **dict.fromkeys('ij:;!?"«»=“”„', 2), "%": 3}
 HOLES_BY_CHARACTER = {**dict.fromkeys("ADOPRabdeopq0469Œ", 1), **dict.fromkeys("BQg8&Ææœ", 2), "§": 3}
 CLOSED_LETTERS = {**dict.fromkeys("ADOPQRabdegopq069ÆŒ", 1), **dict.fromkeys("B8æœ", 2)}  # holes they never lack
-DIAERESIS, RING = "\u0308", "\u030a"
+DOUBLE_MARKS, RING = "\u0308\u030b\u030f", "\u030a"  # diaeresis, double acute and double grave: two pieces each
 COMBINING_CLASS_ABOVE = 230  # Unicode's combining class of marks above the letter
 
 Pixel = tuple[int, int]  # row, column
@@ -65,11 +65,11 @@ def mend_letters(shapes: dict[str, _Shape], is_fraktur: bool = False) -> int:
 def count_expected_pieces(text: str) -> int | None:
     """How many pieces these letters have at most in type; None if it is not known."""
     count = 0
-    for character in text:
+    for character in unicodedata.normalize("NFKC", text):  # "ĳ" and "ﬁ" have the pieces of their letters
         base, *marks = unicodedata.normalize("NFD", character)
         if base not in PIECES_BY_CHARACTER and not base.isdigit() and "LATIN" not in unicodedata.name(base, ""):
             return None
-        count += PIECES_BY_CHARACTER.get(base, 1) + sum(2 if mark == DIAERESIS else 1 for mark in marks)
+        count += PIECES_BY_CHARACTER.get(base, 1) + sum(2 if mark in DOUBLE_MARKS else 1 for mark in marks)
         if base in "ij" and any(unicodedata.combining(mark) == COMBINING_CLASS_ABOVE for mark in marks):
             count -= 1  # the accent takes the dot's place
     return count
@@ -79,6 +79,11 @@ def count_expected_holes(text: str) -> int:
     """How many holes these letters have at most in type."""
     return sum(HOLES_BY_CHARACTER.get(character, 0) + (character == RING)
                for character in unicodedata.normalize("NFD", text))
+
+
+def count_closed_holes(text: str) -> int:
+    """How many holes these letters never lack in roman and italic type."""
+    return sum(CLOSED_LETTERS.get(character, 0) for character in unicodedata.normalize("NFD", text))
 
 
 def _mend_letter(shape: _Shape, is_fraktur: bool) -> bool:
@@ -107,8 +112,8 @@ def _mend_letter(shape: _Shape, is_fraktur: bool) -> bool:
     has_changed |= _fill_cracks(mean, bitmap, count_expected_holes(text))
     if not is_fraktur:
         plain_text = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
-        closed_count = sum(CLOSED_LETTERS.get(character, 0) for character in plain_text)
-        while _close_bowl(mean, bitmap, closed_count, BOWL_RANGES_X_HEIGHTS.get(plain_text, (-1.0, 2.0))):
+        bowl_range = BOWL_RANGES_X_HEIGHTS.get(plain_text, (-1.0, 2.0))
+        while _close_bowl(mean, bitmap, count_closed_holes(text), bowl_range):
             has_changed = True
     if has_changed:
         mean[(mean >= shape.level) & (bitmap == 0)] = 0  # else a neighbour's ink could pass for a part of it now
@@ -126,7 +131,7 @@ def _find_marks(text: str) -> tuple[int, int]:
     """How many pieces a letter has above itself, accents and dots, and the row above which they end; rows count from
     the top of the canvas. A letter without any has none, and row 0."""
     marks = [c for c in unicodedata.normalize("NFD", text) if unicodedata.combining(c) == COMBINING_CLASS_ABOVE]
-    mark_count = sum(2 if mark == DIAERESIS else 1 for mark in marks) or sum(text.count(letter) for letter in "ij")
+    mark_count = sum(2 if mark in DOUBLE_MARKS else 1 for mark in marks) or sum(text.count(letter) for letter in "ij")
     if not mark_count:
         return 0, 0
     foot_x_heights = MARK_FOOT_X_HEIGHTS[text[:1].isupper()]

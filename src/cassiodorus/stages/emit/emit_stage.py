@@ -14,6 +14,7 @@ from .table_csv import write_tables
 from .ink_check import check_ink
 from .latex_page import convert_book_to_latex
 from .page_margins import plan_sheets
+from .font_check import check_font
 from .quality_report import build_report
 
 
@@ -30,8 +31,10 @@ def write_outputs(book: Book, environment: RunEnvironment) -> Book:
     book_tex = convert_book_to_latex(corrected_book, workspace.root, latex_dir / "fonts", sheets)
     (latex_dir / "book.tex").write_text(book_tex)
     write_tables(book, workspace.make_output_folder("tables"))
+    font_faults = {font.id: check_font(workspace.to_absolute(font.path), "Latf" in font.scripts)
+                   for font in book.fonts if font.path}
     report = build_report(book, check_ink(book, workspace, environment.workers),
-                          summarize_corrections(book, corrected_book, sheets))
+                          summarize_corrections(book, corrected_book, sheets), font_faults)
     (workspace.make_output_folder("report") / "report.json").write_text(json.dumps(report, ensure_ascii=False,
                                                                                    indent=1))
     return book

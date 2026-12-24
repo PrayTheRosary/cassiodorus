@@ -136,8 +136,9 @@ wrong is mended in the font. In force:
 
 ## How a font is checked
 
-1. **The finished file is measured** against every hard rule, and the report lists each letter that breaks one. *To
-   build.*
+1. **The finished file is measured**, and the report (`fonts` in `out/report/report.json`) lists the letters in too many
+   pieces or with an open bowl, those whose feet are off the font's line, and the pairs that touch. *In force for rules
+   1, 8 and 10* (`stages/emit/font_check.py`).
 2. **Published fonts must pass.** Run on one, the rules may hardly change it. If they do, the rule is wrong, not the
    font. Checked by hand on 2026-12-23: the median letter of 16 fonts moves by 0 to 5 units. In 15 of them nine letters
    in ten move by 7 units at most, in EB Garamond by 13. A few letters move by 15 to 25, such as old-style figures, W and

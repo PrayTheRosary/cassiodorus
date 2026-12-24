@@ -43,7 +43,7 @@ LEFT_STEM, RIGHT_STEM = ((-30, 0), (-30, 95), 16, 1.0), ((30, 0), (30, 95), 16, 
 class ExpectedShapeTest(unittest.TestCase):
     def test_pieces(self):
         for text, count in (("o", 1), ("i", 2), ("í", 2), ("ï", 3), ("é", 2), ("ấ", 3), ("ç", 2), ("fi", 3), (";", 2),
-                            ("5", 1), ("æ", 1), ("đ", 1)):
+                            ("5", 1), ("æ", 1), ("đ", 1), ("ő", 3), ("ĳ", 4)):
             self.assertEqual(count_expected_pieces(text), count, text)
         for text in "✠\U000F1234Ξ":
             self.assertIsNone(count_expected_pieces(text), text)
