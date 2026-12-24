@@ -1,5 +1,5 @@
 """The cropper: a region's box cut out of the page (OpenCV): in color where the scan is, else from the cleaned
-grayscale image."""
+grayscale image, without the print of the leaf's other side."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Box, Page
 from cassiodorus.stages.preprocess.clean_pages import flatten
+from .leaf_back import LeafBack, find_show_through
 from .page_color import load_color_page
 
 PAPER_PERCENTILE = 90  # of a page's pixels, channel by channel: its paper
@@ -33,8 +34,11 @@ class AssetCropper:
 
     name = "opencv-crop"
 
-    def __init__(self) -> None:
+    def __init__(self, leaf_backs: dict[int, LeafBack] | None = None) -> None:
+        """leaf_backs: by page index, the pages that show through others."""
+        self._leaf_backs = leaf_backs or {}
         self._last: tuple[Path, int, np.ndarray] | None = None
+        self._last_show_through: np.ndarray | None = None  # of the same page
 
     def crop(self, page: Page, box_xywh: tuple[int, int, int, int], destination: Path, workspace: Workspace,
              print_only: bool = False, ink_only: bool = False) -> Path:
@@ -77,15 +81,20 @@ class AssetCropper:
         cv2.imwrite(str(destination), image)
         return destination
 
-    def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], destination: Path,
-                    workspace: Workspace) -> Path | None:
-        """A transparent layer of the page (stage 3's decoration, in gray) with the page's colors under its
-        transparency; None when the page or the layer has no such thing."""
+    def finish_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], destination: Path,
+                     workspace: Workspace) -> Path | None:
+        """A transparent layer of the page (stage 3's pictures and decoration, in gray) with the page's colors, and
+        without what shows through; None when it stays as it is."""
         image, mask = self._load_page_image(page, workspace), cv2.imread(str(layer), cv2.IMREAD_UNCHANGED)
         x, y, w, h = box_xywh
-        crop = image[max(y, 0):y + h, max(x, 0):x + w]
-        if image.ndim != 3 or mask is None or mask.ndim != 3 or mask.shape[2] != 4 or crop.shape[:2] != mask.shape[:2]:
+        rows, columns = slice(max(y, 0), y + h), slice(max(x, 0), x + w)
+        crop, show_through = image[rows, columns], self._last_show_through
+        if mask is None or mask.ndim != 3 or mask.shape[2] != 4 or crop.shape[:2] != mask.shape[:2]:
             return None
+        if image.ndim != 3:
+            if show_through is None or not show_through[rows, columns].any():
+                return None
+            crop = np.where(show_through[rows, columns][..., None], 255, mask[..., :3])
         destination.parent.mkdir(parents=True, exist_ok=True)
         colors = np.where(mask[..., 3:] > 0, crop, 255).astype(np.uint8)  # the page under the rest would weigh 9 MB
         cv2.imwrite(str(destination), np.dstack((colors, mask[..., 3])))
@@ -101,6 +110,13 @@ class AssetCropper:
                 raise RuntimeError(f"page {page.index}: no image to crop from")
             if image.ndim == 3 or np.percentile(image[::4, ::4], PAPER_PERCENTILE) < MIN_WHITE_PAPER_GRAY_LEVEL:
                 image = _whiten_paper(image)
+            back = self._leaf_backs.get(page.index)
+            self._last_show_through = None if back is None else find_show_through(page, back, workspace)
+            if self._last_show_through is not None and self._last_show_through.shape == image.shape[:2]:
+                image = image.copy()
+                image[self._last_show_through] = 255
+            else:
+                self._last_show_through = None
             self._last = workspace.root, page.index, image
         return self._last[2]
 

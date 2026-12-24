@@ -17,8 +17,7 @@ from cassiodorus.stages.preprocess import clean_pages
 from cassiodorus.stages.preprocess.clean_pages import (MAX_SKEW_DEG, PageCleaner, clear_bed, clear_edges,
                                                          clear_facing_page, clear_label, estimate_curl, estimate_lean,
                                                          estimate_skew, flatten, measure_skew, estimate_paper_tone,
-                                                       rotate,
-                                                         find_show_through, straighten)
+                                                         rotate, straighten)
 from cassiodorus.stages.preprocess.preprocess_stage import _build_page_cleaner
 
 
@@ -314,30 +313,6 @@ class SurroundingsTest(unittest.TestCase):
         page = _page()
         page[page > 200] = 254
         self.assertTrue(np.array_equal(clear_edges(page[:, 300:]), page[:, 300:]))
-
-
-class ShowThroughTest(unittest.TestCase):
-    def test_print_from_the_back_goes_and_the_picture_stays(self):
-        picture = np.full((600, 800), 254, np.uint8)
-        cv2.putText(picture, "backwards", (40, 80), cv2.FONT_HERSHEY_SIMPLEX, 2, 215, 6)  # faint: from the back
-        shades = np.tile(np.linspace(40, 250, 400, dtype=np.uint8), (300, 1))  # soft shading out to near white
-        picture[200:500, 200:600] = shades
-        picture[540:542, 100:102] = 90  # a single dot of a stippled drawing
-        ghost = find_show_through(picture)
-        self.assertTrue(ghost[:120].all())
-        self.assertFalse(ghost[200:500, 200:560].any())
-        self.assertFalse(ghost[540:542, 100:102].any())
-
-    def test_a_cloud_that_touches_no_ink_stays(self):
-        picture = np.full((600, 800), 254, np.uint8)
-        picture[450:] = 80
-        cv2.circle(picture, (300, 160), 70, 222, -1)
-        ghost = find_show_through(cv2.GaussianBlur(picture, (0, 0), 4))
-        self.assertFalse(ghost[120:200, 260:340].any())
-
-    def test_a_blank_or_wholly_dark_crop(self):
-        self.assertTrue(find_show_through(np.full((50, 60), 255, np.uint8)).all())
-        self.assertFalse(find_show_through(np.full((50, 60), 80, np.uint8)).any())
 
 
 class StripsTest(unittest.TestCase):
