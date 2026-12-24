@@ -205,15 +205,17 @@ def _read_page(page: Page, reader, languages: list[str], workspace: Workspace, t
     regions = [r for r in page.regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.lines
                and (r.script is None or r.script in SECOND_READER_SCRIPTS)]
     lines = [ln for r in regions for ln in r.lines if ln.words and not ln.turned]
-    unread_lines = {r.id: select_lines_to_ask(r, doubtful.get(r.id), line_height) for r in page.regions
+    image = (cv2.imread(str(workspace.to_absolute(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
+             if page.images.bilevel else None)
+    loose = find_loose_ink(page, image < 128, workspace.root, line_height) if image is not None else None
+    unread_lines = {r.id: select_lines_to_ask(r, doubtful.get(r.id), line_height,
+                                              *((image < 128, loose.free) if loose is not None else ()))
+                    for r in page.regions
                     if is_unread(r) and (r.script is None or r.script in SECOND_READER_SCRIPTS)}
     asked_lines = [ln for asked in unread_lines.values() for ln in asked]
     if not lines and not asked_lines:
         return page, 0, 0, 0
     raw_readings = reader.read_lines(page, lines + asked_lines, languages, workspace, threads)
-    image = (cv2.imread(str(workspace.to_absolute(page.images.bilevel)), cv2.IMREAD_GRAYSCALE)
-             if page.images.bilevel else None)
-    loose = find_loose_ink(page, image < 128, workspace.root, line_height) if image is not None else None
 
     fraktur_ids = {ln.id for r in regions if r.script == "Latf" for ln in r.lines}
     raw_readings = {i: ((DOUBLE_HYPHEN_PATTERN.sub("-", text)

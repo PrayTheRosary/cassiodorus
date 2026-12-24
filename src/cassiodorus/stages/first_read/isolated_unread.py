@@ -7,6 +7,9 @@ letters, so words are put where wide gaps of the ink part them and leave each ab
 word evenly; stage
 4 finds their exact edges.
 
+The second reader reads one line at a time: of a block of several rows it is asked for each (stacked_rows.py), but for
+those that another block has already.
+
 A block may also be a strip that cuts through another block's letters. The second reader then reads the whole letters,
 which that other block has already: a block whose ink goes on beyond it stays an image."""
 
@@ -21,12 +24,15 @@ import numpy as np
 from cassiodorus.shared.model import TEXT_REGIONS, Box, Glyph, Line, Region, Word
 from cassiodorus.shared.text.writing_systems import split_graphemes
 
+from .stacked_rows import find_stacked_rows
+
 # mean confidence of a block's letters at which it is text (dev: 62 blocks of 179, all print but two)
 MIN_TEXT_CONFIDENCE = 0.9
 MIN_SINGLE_LETTER_CONFIDENCE = 0.95  # ...of a single letter, which a speck is easily taken for
 MIN_LINE_CONFIDENCE = 0.75  # ...and of each of its lines
 # line heights of a block that may be one line, when the first reader found none in it
 MIN_MAX_BLOCK_HEIGHT_LINE_HEIGHTS = 0.4, 4.0
+MIN_FREE_ROW_SHARE = 0.5  # share of a row's ink that nobody holds, for the row to be asked for
 MIN_OVERHANG_LINE_HEIGHTS = 0.2  # line heights by which a piece of ink goes on outside a block that cuts through it
 MIN_CUT_INK_SHARE = 0.5  # share of a block's ink in such pieces at which it is a strip of something else
 WORD_SPACE_LETTER_WIDTHS = 0.5  # width of the space between two words, in usual letters
@@ -106,16 +112,19 @@ def place_words_by_ink(line: Line, text: str, confidences: list[float], ink: np.
     return replace(line, words=placed_words)
 
 
-def select_lines_to_ask(region: Region, first_reading: Region | None, line_height: float) -> list[Line]:
+def select_lines_to_ask(region: Region, first_reading: Region | None, line_height: float, ink: np.ndarray | None = None,
+                        free_ink: np.ndarray | None = None) -> list[Line]:
     """The lines of a block kept as an image that the second reader is asked for: the first reading's, or else the whole
-    block as one."""
+    block as one; each row by itself where several stand in one line's box.
+
+    ink: the page's; free_ink: that which nobody holds."""
     lines = [ln for ln in first_reading.lines if ln.words and not ln.turned] if first_reading is not None else []
-    if lines:
-        return lines
     low, high = MIN_MAX_BLOCK_HEIGHT_LINE_HEIGHTS
-    if low * line_height <= region.box.h <= high * line_height and region.box.w >= low * line_height:
-        return [Line(f"{region.id}-l0", region.box, [])]
-    return []
+    if not lines and low * line_height <= region.box.h <= high * line_height and region.box.w >= low * line_height:
+        lines = [Line(f"{region.id}-l0", region.box, [])]
+    if ink is None or free_ink is None:
+        return lines
+    return [row for line in lines for row in _split_into_rows(line, ink, free_ink, line_height)]
 
 
 def is_unread(region: Region) -> bool:
@@ -127,6 +136,21 @@ def estimate_line_width(text: str) -> float:
     """About how wide a line is, in usual letters."""
     words = [split_graphemes(w) for w in text.split()]
     return sum(map(_estimate_word_width, words)) + WORD_SPACE_LETTER_WIDTHS * (len(words) - 1)
+
+
+def _split_into_rows(line: Line, ink: np.ndarray, free_ink: np.ndarray, line_height: float) -> list[Line]:
+    """The rows of print in a line's box that nobody holds; the line itself if it is a single one."""
+    box = line.box
+    rows = find_stacked_rows(ink[box.y:box.bottom, box.x:box.right], line_height)
+    if len(rows) < 2:
+        return [line]
+    row_lines = []
+    for row_idx, (top, bottom) in enumerate(rows):
+        row_area = slice(box.y + top, box.y + bottom), slice(box.x, box.right)
+        is_free = free_ink[row_area].sum() >= MIN_FREE_ROW_SHARE * ink[row_area].sum()
+        if is_free and bottom - top >= MIN_MAX_BLOCK_HEIGHT_LINE_HEIGHTS[0] * line_height:
+            row_lines.append(Line(f"{line.id}-row{row_idx}", Box(box.x, box.y + top, box.w, bottom - top), []))
+    return row_lines
 
 
 def _has_cut_letters(ink: np.ndarray, box: Box, line_height: float) -> bool:
