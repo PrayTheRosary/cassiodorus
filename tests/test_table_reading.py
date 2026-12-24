@@ -24,7 +24,8 @@ from cassiodorus.stages.first_read.table_grid import (Grid, _are_aligned, _check
                                                       _join_sparse_columns,
                                                find_tables, extract_print, drop_letter_stems)
 from cassiodorus.stages.first_read.rule_measurement import find_printed_rules
-from cassiodorus.stages.first_read.table_reading import _split_head, _find_short_rules, _merge_hyphens, read_tables
+from cassiodorus.stages.first_read.table_reading import (_drop_stops_before_number, _find_short_rules, _merge_hyphens,
+                                                         _split_head, read_tables)
 from cassiodorus.stages.structure.page_furniture import mark_furniture
 from cassiodorus.stages.structure.reading_order import cut_apart, order_columns
 
@@ -335,6 +336,16 @@ class ReadTest(unittest.TestCase):
             for r in range(5):
                 self.assertEqual([cells[r + 1, c] for c in range(4)], [LABELS[r], *(_number(r, c) for c in (1, 2, 3))])
             self.assertEqual([cells.get((0, c)) for c in range(4)], [None, "Ochse", "Kalb", "Schaf"])
+
+    def test_a_stop_before_a_number_is_a_crumb(self):
+        def drop(*texts: str) -> list[str]:
+            return [w.text for w in _drop_stops_before_number([Word(text, Box(0, 0, 9, 9)) for text in texts])]
+
+        self.assertEqual(drop(".", "28"), ["28"])
+        self.assertEqual(drop(".", "..", "1", "Junii"), ["1", "Junii"])
+        self.assertEqual(drop("28", "."), ["28", "."])
+        self.assertEqual(drop(".", "Junii"), [".", "Junii"])
+        self.assertEqual((drop("."), drop(".5")), (["."], [".5"]))
 
     def test_two_hyphens_are_a_dash(self):
         glyphs = [Glyph(c, Box(10 * i, 0, 8, 20), 0.9) for i, c in enumerate("9--10")]

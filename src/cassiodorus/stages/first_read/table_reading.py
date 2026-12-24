@@ -420,6 +420,8 @@ def _read_entry(table_print: _TablePrint, piece_ids: list[int], gray: np.ndarray
             sign_words, piece_ids = [_build_sign_word(sign, table_print.box(piece_ids[:1]))], piece_ids[1:]
     lines = _choose_reading(reader.read_entry(*table_print.cut_out(gray, piece_ids)))
     words = [_merge_hyphens(w) for ln in lines for word in ln.words if (w := _drop_bars(word))]
+    if not is_first_column:
+        words = _drop_stops_before_number(words)
     return sign_words + _fit_words(table_print, piece_ids, words, line_height)
 
 
@@ -637,6 +639,12 @@ def _drop_bars(word: Word) -> Word | None:
         return word
     word = _respell(word, [("" if g.text == "|" else g.text, g) for g in word.glyphs]) if word.glyphs else word
     return word if word.text.strip("|") else None
+
+
+def _drop_stops_before_number(words: list[Word]) -> list[Word]:
+    """The words without full stops that stand alone before a number: crumbs of the rule beside it."""
+    first_idx = next((n for n, word in enumerate(words) if word.text.strip(".")), 0)
+    return words[first_idx:] if first_idx and _is_number(words[first_idx].text) else words
 
 
 def _is_number(text: str) -> bool:
