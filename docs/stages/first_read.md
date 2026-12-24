@@ -44,6 +44,9 @@ the line. So, after the decoration is out of the text:
   as a letter and a sign), so words are compared in one coding;
 - like every such model it can get into a loop ("S. 35 u. ff. i. ff. i. ff. u. ff. in" for "S. 35 u. ff. in"). Four words
   or more that it adds in one place, half of them repeats, go when the line has less than half the room they need;
+- it sees the whole page and may repeat a line of it over three specks of dirt ("Deus in ætérnum." at the foot of a page of
+  the 1888 Breviary). A line whose words have less than a tenth of the usual room for their letters goes: three of 131,900
+  lines, none of them print.
 - in Fraktur its "=" after a letter is the hyphen, which is printed as two strokes;
 - its letters are fitted to Tesseract's: the same letter keeps its box, letters read for others share theirs, and a
   letter Tesseract lost gets the free space beside its neighbours, or a share of theirs. Stage 4 cuts letters anew from
