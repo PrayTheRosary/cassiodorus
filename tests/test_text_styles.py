@@ -74,14 +74,14 @@ class SlantStylesTest(unittest.TestCase):
             found.append([w.style_id for p in book.pages for w in p.regions[0].lines[0].words])
         self.assertEqual(found, [["s1", "s0", "s0", "s0", "s0", "s1", "s0", "s0"]] * 2)
 
-    def test_a_titles_fount_borrows_no_letters_of_the_text(self):
+    def test_a_fount_of_capitals_borrows_no_letters_of_the_text(self):
         lines = [Line(f"l{n}", Box(0, 50 * n, 640, 40), [Word("DEUS", Box(0, 50 * n, 160, 40))]) for n in range(3)]
         book = Book("b", "", "", pages=[Page(0, 640, 150, 300.0, PageImages("m.png"), regions=[
             Region("r", RegionType.TEXT, Box(0, 0, 640, 150), lines=lines)])])
-        founts = {id(lines[1]): 0, id(lines[2]): 1}, {1}
+        founts = {id(lines[1]): 0, id(lines[2]): 1}
         with patch.object(text_styles, "set_capitals", return_value=founts), tempfile.TemporaryDirectory() as folder:
             labels = text_styles.SlantStyles().assign(book, [], LabelPolicy(0.02, 2), Workspace(Path(folder)))
-        self.assertEqual({s.id: s.kin for s in labels.styles}, {"s0": [], "c0": ["s0"], "c1": []})
+        self.assertEqual({s.id: s.kin for s in labels.styles}, {"s0": [], "c0": [], "c1": []})
         self.assertEqual([line.words[0].style_id for line in lines], ["s0", "c0", "c1"])
 
 

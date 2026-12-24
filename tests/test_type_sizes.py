@@ -185,12 +185,11 @@ class SizesTest(unittest.TestCase):
                   [line(f"wide{n}", "SANCTE DOMINE", 30.0, 300, self.rng)]] for n in range(12)]
         one = book(pages)
         sizes, of = set_sizes(one)
-        founts, display_founts = set_capitals(one, sizes, of)
+        founts = set_capitals(one, sizes, of)
         kinds = [{founts.get(id(ln)) for page in one.pages for ln in page.regions[k].lines} for k in (1, 2, 3)]
         self.assertEqual(kinds[0], {None})  # the text's own capitals
         self.assertEqual((len(kinds[1]), len(kinds[2]), kinds[1] & kinds[2]), (1, 1, set()))
         self.assertAlmostEqual(one.pages[0].regions[2].lines[0].x_height, 30.0, delta=0.6)
-        self.assertEqual(display_founts, set())
 
     def test_a_title_in_large_type_is_a_fount_of_few_letters(self):
         text = "Nos Omnes Amamus Dominum Benedicimus Et Servimus"
@@ -202,10 +201,10 @@ class SizesTest(unittest.TestCase):
                      [line("small", "SANCTE DOMINE", 33.0, 300, self.rng)],  # not large
                      [line("short", "AMEN", 52.0, 400, self.rng)]]  # large, but only four
         one = book(pages)
-        founts, display_founts = set_capitals(one, *set_sizes(one))
+        founts = set_capitals(one, *set_sizes(one))
         by_line = {ln.id: founts.get(id(ln)) for region in one.pages[0].regions for ln in region.lines}
         self.assertEqual((by_line["own"], by_line["small"], by_line["short"]), (None, None, None))
-        self.assertEqual((by_line["narrow0"], by_line["title"], by_line["larger"], display_founts), (0, 1, 1, {1}))
+        self.assertEqual((by_line["narrow0"], by_line["title"], by_line["larger"]), (0, 1, 1))
         title, larger = (one.pages[0].regions[k].lines[0].x_height for k in (2, 3))
         self.assertAlmostEqual(larger / title, 73.5 / 70.0, delta=0.012)  # one fount, each line at its own height
 

@@ -74,11 +74,10 @@ class TypeSize:
     letters: int
 
 
-def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]) -> tuple[dict[int, int], set[int]]:
+def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]) -> dict[int, int]:
     """The founts of capitals that the book's headings are printed in: each such line's fount, numbered from 0, by the
-    line's id(); and those founts that have few prints of each letter, but large ones. Every heading in capitals gets
-    the x-height that goes with their height (Line.x_height), in place. A heading in the capitals of the text, or in a
-    fount the book has few letters of, is in none."""
+    line's id(). Every heading in capitals gets the x-height that goes with their height (Line.x_height), in place. A
+    heading in the capitals of the text, or in a fount the book has few letters of, is in none."""
     headings: list[_Heading] = []
     text_capitals: dict[str,
                         list[tuple[float,
@@ -100,7 +99,7 @@ def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]
     usual_widths = {c: statistics.median(w for _, w in prints) for c, prints in text_capitals.items()
                     if len(prints) >= MIN_PRINTS_FOR_USUAL_SIZE and c != "I"}
     if not headings:
-        return {}, set()
+        return {}
     relative_widths: dict[int, float] = {}
     for line, height, capitals in headings:
         line.x_height = height / rise
@@ -108,7 +107,6 @@ def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]
         if ratios:
             relative_widths[id(line)] = statistics.median(ratios)
     fount_by_line: dict[int, int] = {}
-    display_founts: set[int] = set()
     for min_capitals in (MIN_FOUNT_CAPITALS, MIN_DISPLAY_CAPITALS):
         is_display = min_capitals == MIN_DISPLAY_CAPITALS
         headings_left = [(line, h, c) for line, h, c in headings if id(line) not in fount_by_line
@@ -124,9 +122,7 @@ def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]
                     line.x_height = height / rise
                 if has_font:
                     fount_by_line[id(line)] = fount_number
-            if has_font and is_display:
-                display_founts.add(fount_number)
-    return fount_by_line, display_founts
+    return fount_by_line
 
 
 def set_sizes(book: Book) -> tuple[list[TypeSize], dict[int, int]]:

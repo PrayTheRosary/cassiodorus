@@ -44,9 +44,11 @@ from the nearest size (`TextStyle.kin`).
 
 Headings in capitals are sorted into founts by the height and then the width of their capitals, against the same
 letters in the text: `c0`, `c1` and so on, each with its own font from 60 capitals up. The Missale has nine, among them a
-narrow and a wide one of the same height. A heading in the text's own capitals keeps the text's font. A title may be the
+narrow and a wide one of the same height. A heading in the text's own capitals keeps the text's font. A fount's font
+is built from its own letters alone, however few: the text's are of another design and mostly heavier, and where they
+stood in for rare ones, single letters of a heading looked bold. A title may be the
 only line in its type. Where its capitals are 60 pixels high or more, one print shows a letter well, so 8 capitals are
-enough for a font, built from the title's own letters alone: "MISSALE ROMANUM", "LEONI DECIMO TERTIO". Until then
+enough for a font: "MISSALE ROMANUM", "LEONI DECIMO TERTIO". Until then
 such lines had letters of the text, or of print a quarter as high, scaled up. Each keeps its own measured height, since
 two titles 5% apart are two sizes of type. When a heading's lines are placed, only
 type of up to 2.5 times its size, or as much smaller, is tried for it.
