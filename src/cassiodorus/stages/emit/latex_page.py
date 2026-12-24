@@ -77,10 +77,10 @@ def convert_book_to_latex(book: Book, workspace_root: Path, fonts_dir: Path | No
         *[f"\\setotherlanguage{format_language_options(lang)}{{{lang}}}" for lang in other_languages
           if lang in LANGUAGE_OPTIONS],
         *([f"\\setotherlanguages{{{','.join(plain_languages)}}}"] if plain_languages else []),
+        *faces.preamble(),
         *font_commands.preamble,
         "\\setlength{\\unitlength}{1bp}",
         *LATEX_MACROS,
-        *faces.preamble(),
         "\\hoffset=-1in \\voffset=-1in \\oddsidemargin=0pt \\evensidemargin=0pt \\topmargin=0pt",
         "\\headheight=0pt \\headsep=0pt \\footskip=0pt \\parindent=0pt",
         "\\pagestyle{empty}",

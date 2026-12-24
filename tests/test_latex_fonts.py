@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -22,6 +23,7 @@ from cassiodorus.stages.emit.latex_fonts import (
     SELECTION_DESCENT_EM,
     LETTER_SPACING_STEP_EM,
     MARGIN_TRIM_EM,
+    SPACING_SCRIPT_NAME,
     Faces,
 )
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
@@ -52,7 +54,7 @@ def write_font(path: Path, letters: str = "abcdefghijklmnopqrstuvwxyz.") -> None
     fb.setupCFF("Test-s0", {"FullName": "Test s0"}, shapes, {})
     fb.setupHorizontalMetrics({name: (500, 50) for name in shapes})
     fb.setupHorizontalHeader(ascent=1050, descent=-420)
-    fb.setupNameTable({"familyName": "Test s0", "styleName": "Regular"})
+    fb.setupNameTable({"familyName": "Test s0", "styleName": "Regular", "fullName": "Test s0", "psName": "Test-s0"})
     fb.setupOS2(sTypoAscender=1050, sTypoDescender=-420, usWinAscent=1050, usWinDescent=420)
     fb.setupPost()
     fb.save(str(path))
@@ -108,19 +110,46 @@ class FacesTest(unittest.TestCase):
         font.getGlyphSet()[glyph].draw(pen)
         return pen.bounds
 
-    def test_a_letterspaced_face_has_wider_letters_of_the_same_shape(self):
+    def test_letterspaced_type_has_no_font_file_of_its_own(self):
         faces = Faces(self.root / "fonts")
-        plain, _ = faces.get_file_and_options(self.path)
-        wide, _ = faces.get_file_and_options(self.path, 4)
-        self.assertNotEqual(plain, wide)
-        font = self.written(faces, wide)
-        self.assertAlmostEqual(font["hmtx"]["uni006E"][0] / 1000, WIDE + 4 * LETTER_SPACING_STEP_EM, delta=0.001)
-        self.assertEqual(self.written(faces, plain)["hmtx"]["uni006E"][0] / 1000, WIDE)
-        self.assertEqual(self.bounds(font, "uni006E")[2] - self.bounds(font, "uni006E")[0], 400)
-        faces = Faces(self.root / "fonts", em=0.5)  # every measure of the font twice as large
-        font = self.written(faces, faces.get_file_and_options(self.path, 4)[0])
-        self.assertAlmostEqual(font["hmtx"]["uni006E"][0] / 2000, WIDE + 4 * LETTER_SPACING_STEP_EM, delta=0.001)
-        self.assertEqual(font["hmtx"]["uni006E.end"][0], 900 - 2000 * MARGIN_TRIM_EM)
+        plain, plain_options = faces.get_file_and_options(self.path)
+        self.assertEqual(faces.preamble(), [])
+        spaced, spaced_options = faces.get_file_and_options(self.path, 4)
+        self.assertEqual(spaced, plain)
+        self.assertNotEqual(spaced_options, plain_options)
+        self.assertIn("-liga", spaced_options)  # no two letters joined
+        faces.write()
+        self.assertEqual(sorted(file.name for file in (self.root / "fonts").iterdir()), [SPACING_SCRIPT_NAME, "s0.otf"])
+
+    @unittest.skipUnless(TOOLS, "needs lualatex and poppler")
+    def test_letterspaced_words_are_as_wide_as_asked_and_stay_whole(self):
+        for em in (1.0, 0.5):
+            with self.subTest(em):
+                # luaotfload knows a font that it has cached by name, size and second
+                font_path = self.root / f"spaced-{em}.otf"
+                write_font(font_path)
+                faces = Faces(self.root / "fonts", em)
+                declared = "".join(f"\\newfontfamily\\{name}{{{file}}}[{options}]\n" for name, (file, options) in (
+                    ("plain", faces.get_file_and_options(font_path)),
+                    ("spaced", faces.get_file_and_options(font_path, 10))))
+                faces.write()
+                cmap = TTFont(str(self.root / "fonts" / font_path.name)).getBestCmap()
+                last_n = f"\\char{next((code for code, name in cmap.items() if name == 'uni006E.end'), ord('n'))} "
+                boxes = "\\plain nn", "\\spaced nn", f"\\plain{last_n}", f"\\spaced{last_n}"
+                (self.root / "book.tex").write_text("\n".join((
+                    "\\documentclass{article}\\usepackage{fontspec}\\pagestyle{empty}\\newcount\\cebreaks",
+                    *faces.preamble(), declared + "\\begin{document}\\fontsize{10}{12}",
+                    *(f"\\setbox0\\hbox{{{box}}}\\typeout{{WIDTH \\the\\wd0}}" for box in boxes),
+                    "\\plain annos {\\spaced dominorum} mensium\\end{document}\n")))
+                log = subprocess.run(["lualatex", "-interaction=nonstopmode", "book.tex"], cwd=self.root,
+                                     capture_output=True, text=True).stdout
+                widths = [float(width) for width in re.findall(r"WIDTH ([\d.]+)pt", log)]
+                self.assertAlmostEqual(widths[0], 20 * WIDE, delta=0.02)
+                self.assertAlmostEqual(widths[1], 20 * (WIDE + 10 * LETTER_SPACING_STEP_EM), delta=0.02)
+                if em != 1.0:  # a line's last letter has a form of its own, which ends at its ink
+                    self.assertAlmostEqual(widths[3], widths[2], delta=0.02)
+                text = subprocess.run(["pdftotext", "book.pdf", "-"], cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(text.stdout.split(), ["annos", "dominorum", "mensium"])
 
     def test_a_second_shape_has_a_character_of_its_own(self):
         faces = Faces(self.root / "fonts")
