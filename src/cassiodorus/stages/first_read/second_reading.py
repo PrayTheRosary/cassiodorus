@@ -27,6 +27,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 
 import cv2
+import numpy as np
 
 from cassiodorus.shared.core.page_workers import map_pages
 from cassiodorus.shared.core.workspace import Workspace
@@ -69,6 +70,7 @@ MIN_SHARED_BOX_LETTER_WIDTHS = 0.7  # width of a box, in usual letters, that a l
 MIN_LOOSE_INK_LETTER_WIDTHS = 0.4  # width of loose ink, in usual letters, that a letter needs to be put on it
 MIN_LETTERS_IN_DECORATION = 2  # letters that may stand among a page's decoration; a single one may be the drop cap
 MIN_INNER_BLOCK_SHARE = 0.8  # share of a block within another one's box at which it is a part of that one's lines
+MAX_EMPTY_WORD_EDGE_LETTER_WIDTHS = 2.0  # width, in the word's letters, that its box may reach beyond them on a side
 MIN_FREE_SPACE_LINE_HEIGHTS = 0.25  # line heights of free space that a letter needs to stand in it
 
 
@@ -182,13 +184,24 @@ def fit_second_reading(line: Line, text: str, confidences: list[float], loose: L
         main_origin, text = max(set(origins), key=origins.count), "".join(a.text for a in word)
         origin_words = [line.words[m] for m in sorted(set(origins))]
         first_reading = Reading(" ".join(w.text for w in origin_words), min(w.confidence for w in origin_words))
-        placed_words.append((main_origin, replace(line.words[main_origin], text=text, box=find_enclosing_box(boxes),
+        placed_words.append((main_origin, replace(line.words[main_origin], text=text,
+                                                  box=_drop_empty_edges(find_enclosing_box(boxes), word),
                                                   glyphs=[Glyph(a.text, a.box, a.confidence) for a in word],
                                                   confidence=sum(a.confidence for a in word) / len(word),
                                                   first=first_reading if first_reading.text != text
                                                   and all(words_by_origin[m] == {word_idx} for m in set(origins))
                                                   else None)))
     return replace(line, words=[w for _, w in sorted(placed_words, key=lambda o: o[0])])
+
+
+def _drop_empty_edges(box: Box, letters: list[_Letter]) -> Box:
+    """A word's box without what is left at its sides of letters that only the first reading had: it saw one in the
+    picture of the drop cap before the word. Print that was a letter after all is found as unread ink."""
+    of_letters = find_enclosing_box([letter.box for letter in letters])
+    max_edge = MAX_EMPTY_WORD_EDGE_LETTER_WIDTHS * float(np.median([letter.box.w for letter in letters]))
+    left = of_letters.x if of_letters.x - box.x > max_edge else box.x
+    right = of_letters.right if box.right - of_letters.right > max_edge else box.right
+    return Box(left, box.y, right - left, box.h)
 
 
 @dataclass

@@ -66,6 +66,17 @@ class SecondReadingTest(unittest.TestCase):
         self.assertEqual(boxes[5:8], [Box(50, 100, 10, 30), Box(60, 100, 5, 30), Box(65, 100, 5, 30)])
         self.assertEqual(boxes[8].right, 80)
 
+    def test_a_letter_seen_in_the_drop_caps_picture_leaves_no_room(self):
+        """The first reading had a wide "P" on the picture before "acra"; one as wide as a letter may be print."""
+        for cap_width, left in ((70, 70), (12, 0)):
+            line = _line(("acra", cap_width), ("Rituum", 150))
+            word = line.words[0]
+            word.text, word.box = "Pacra", Box(0, 100, cap_width + 40, 30)
+            word.glyphs.insert(0, Glyph("P", Box(0, 100, cap_width, 30), 0.4))
+            got = _read(line, "acra Rituum")
+            self.assertEqual((got.text, got.words[0].box.x, got.words[0].box.right),
+                             ("acra Rituum", left, cap_width + 40))
+
     def test_a_lost_first_letter_stands_before_the_word(self):
         line = _line(("die", 0), ("entralprovinzen", 60))
         got = _read(line, "die Centralprovinzen")
