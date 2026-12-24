@@ -20,7 +20,10 @@ a line of the breviary's note beside February was lost so. What stands above is 
 row that has a number but nothing in the first column ("2.5 cm.").
 
 A page set in columns of running text is searched column by column, so that a table in one of them does not take in the
-text beside it; a table whose rules cross the space between them is looked for on the whole page. The sides of a frame
+text beside it; a table whose rules cross the space between them is looked for on the whole page. An index has no running
+text to tell its columns by, only the rule between them: where the lines on each side of one have words and numbers of
+their own, no table without rules reaches across. (Lines of a breviary's index were set twice, one over the other, in
+tables that overlapped, and others were lost.) The sides of a frame
 around the page are no rules of a table, and two tables side by side under one rule, such as the months of a calendar, are
 two. Lists of a label and a value, with or without leaders, stay lines of text.
 

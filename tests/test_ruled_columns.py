@@ -230,6 +230,19 @@ class ColumnsTest(unittest.TestCase):
         self.assertTrue(len(left.footnote_rows) == 1 and 1396 <= left.footnote_rows[0] <= 1402
                         and not right.footnote_rows, (left, right))
 
+    def test_a_rule_that_runs_into_a_title_and_an_engraving(self):
+        """The stem of a title's letter stands just over the rule, and strokes of the engraving on the letter."""
+        ink = np.zeros((HEIGHT, WIDTH), np.uint8)
+        _text(ink, 120, 680, 500, 1850, seed=1)
+        _text(ink, 720, 1280, 500, 1850, seed=2)
+        ink[466:1850, 699:702] = 1  # a few pixels under the title, which a worn rule may have as well
+        for x in range(300, 1100, 100):
+            ink[380:460, x:x + 14] = ink[380:392, x:x + 60] = 1
+        ink[100:372, 640:760:6] = ink[30:100, 699:702] = 1  # hatching, and a narrow stroke over it
+        parts = split_page_into_parts(ink)
+        self.assertEqual([part.box.w == WIDTH for part in parts], [True, False, False])
+        self.assertTrue(460 <= parts[1].box.y <= 500, parts)
+
     def test_a_table_stays_whole(self):
         ink = np.zeros((HEIGHT, WIDTH), np.uint8)
         for i in range(6):
