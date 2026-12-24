@@ -10,7 +10,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Book, Box, Line, Page, PageImages, Region, RegionType, Word
 from cassiodorus.stages.font_loop import text_styles
 from cassiodorus.stages.font_loop.loop_control import LabelPolicy
-from cassiodorus.stages.font_loop.text_styles import _find_bold_words, measure_word_slant, measure_word_stroke
+from cassiodorus.stages.font_loop.text_styles import measure_word_slant, measure_word_stroke
 
 
 def _strokes(angle: float) -> np.ndarray:
@@ -53,26 +53,6 @@ class WordStroke(unittest.TestCase):
 
     def test_a_smudge_is_not_bold(self):
         self.assertEqual(measure_word_stroke(np.ones((4, 30), np.uint8)), 0.0)
-
-
-class BoldWordsTest(unittest.TestCase):
-    """Bold is heavier than its size of type and its page."""
-
-    def test_a_heavily_inked_page_is_not_bold(self):
-        weights = {n: 0.25 + 0.002 * (n % 5) for n in range(300)}
-        weights.update({n: 0.31 + 0.002 * (n % 5) for n in range(300, 400)})  # one page of four
-        weights[7], weights[8], weights[307], weights[308] = 0.40, 0.33, 0.40, 0.47
-        pages = [list(range(k, k + 100)) for k in range(0, 400, 100)]
-        self.assertEqual(_find_bold_words(weights, {}, pages), {7, 308})
-
-    def test_a_page_of_bold_type_is_bold(self):
-        weights = {n: 0.25 for n in range(300)} | {n: 0.50 for n in range(300, 330)}
-        self.assertEqual(_find_bold_words(weights, {}, [list(range(300)), list(range(300, 330))]), set(range(300, 330)))
-
-    def test_each_size_has_its_own_weight(self):
-        weights = {n: 0.25 for n in range(100)} | {n: 0.36 for n in range(100, 140)}
-        size = {n: int(n >= 100) for n in weights}
-        self.assertEqual(_find_bold_words(weights, size, [list(weights)]), set())
 
 
 class SlantStylesTest(unittest.TestCase):

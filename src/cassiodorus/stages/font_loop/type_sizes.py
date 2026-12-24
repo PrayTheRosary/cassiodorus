@@ -176,9 +176,11 @@ def set_sizes(book: Book) -> tuple[list[TypeSize], dict[int, int]]:
         page_sizes = sizes + rare_sizes_by_page.get(page_idx, [])
         rare_lines = {id(line): _find_near_size(unsized_heights[id(line)], page_sizes) for line in lines
                       if id(line) in unsized_heights}
-        block_size = _find_commonest([(size_by_line | rare_lines)[id(line)] for line in lines
-                                      if id(line) in size_by_line or id(line) in rare_lines],
-                                     usual_size_by_page[page_idx])
+        # figures and capitals tell their size as well: a table may have little else
+        measured_sizes = size_by_line | rare_lines
+        known_sizes = [measured_sizes[id(line)] if id(line) in measured_sizes
+                       else _estimate_size(line, rises, page_sizes) if len(lines) > 1 else None for line in lines]
+        block_size = _find_commonest([size for size in known_sizes if size is not None], usual_size_by_page[page_idx])
         for line in lines:
             if id(line) in rare_lines:
                 line.x_height = page_sizes[rare_lines[id(line)]].height
@@ -272,6 +274,14 @@ def _find_rare_sizes(blocks: list[tuple[int, list[Line]]], unsized_heights: dict
             if _find_near_size(height, rare_sizes[page_idx]) is None:
                 rare_sizes[page_idx].append(TypeSize(height, height, height, letter_count))
     return rare_sizes
+
+
+def _estimate_size(line: Line, rises: dict[str, float], sizes: list[TypeSize]) -> int | None:
+    """The size that the figures and capitals of a line without small letters show; None when they are of none."""
+    if any(g.text in SMALL_LETTERS for w in line.words for g in w.glyphs):
+        return None
+    height = _estimate_xheight(line, rises)
+    return _find_nearest_size([height] * MIN_LETTERS_FOR_LARGER_SIZE, None, sizes) if height else None
 
 
 def _find_near_size(height: float, sizes: list[TypeSize]) -> int | None:

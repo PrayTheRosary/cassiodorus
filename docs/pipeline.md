@@ -685,9 +685,14 @@ ink columns sharpest. Roman and Fraktur words measure 0° (a few -2° to -10°: 
 ones 11° to 23°: on the English dev pages, 1,505 of 1,592 words measured 0° and every italic word 9°
 or more; on the French and Fraktur dev pages, 2 of 4,173 words measured 8° or more. Words of 8° or
 more are italic, and so is a short word (under 3 letters) between two italic words. A font's fit
-cannot tell italic from heavily inked roman; slant can. A word is bold when its strokes (twice its ink over the length of its outline, as a
-share of the x-height) are 1.4 times as wide as is usual for its size of type and its page, if at least 20
-words and 0.2% of the book's are. Before 2026-12-23 the width was taken from the pixels' distance to the paper, which
+cannot tell italic from heavily inked roman; slant can.
+
+Bold (`stages/font_loop/bold_words.py`) is told by the width of a word's strokes: twice its ink over the length of its
+outline, as a share of the x-height, against what is usual for its size of type and its page. How heavy bold is differs:
+1.7 times the text's weight in one dev book, 1.24 times in a breviary of 1888, whose headings ("Ad Sextam.") a fixed
+limit of 1.4 missed. The words of plain text spread by 4 to 6%, so a bold one is 4.5 of the book's own spreads heavier
+than usual, and as one in thousands is so by chance, bold is a stretch of words with six letters or more. When these are
+at least 20 words and 0.2% of the book's, whole lines nearer to their weight than to the text's are bold too. Before 2026-12-23 the width was taken from the pixels' distance to the paper, which
 comes in steps, and against the book alone: in 9 of 34 dev books 8 to 21% of the words of plain text were "bold", and
 in the 1852 Missale 1,400 of 5,500 lines had single words in a heavier font. By the outline and the page it is at most
 0.4% in books without bold type, while the headings of those with it (Canada, the Catalan ordinances, the

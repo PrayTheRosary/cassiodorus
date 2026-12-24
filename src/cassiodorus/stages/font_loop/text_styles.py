@@ -6,11 +6,9 @@ the inking; a font's fit cannot tell italic from heavily inked roman, but slant 
 pages every italic word measured 9° or more and 1,505 of 1,592 words 0°; on the French and Fraktur dev
 pages, 2 of 4,173 words measured 8° or more.
 
-Bold is told by stroke width against x-height: twice a word's ink over the length of its outline, against the usual for
-its size of type and for its page. Words of one face spread by 5 to 7% about that, and bold ones begin at 1.4 times.
-Both parts matter. The page, because a heavily inked or badly scanned one is not bold. The outline, because widths
-taken from the pixels' distance to the paper come in steps: at 4 pixels a stroke the next is a third heavier, and one
-word in five of a plain book (Michelet, La Mer) was "bold".
+Bold is told by stroke width against x-height (bold_words.py): twice a word's ink over the length of its outline. The
+outline matters: widths taken from the pixels' distance to the paper come in steps. At 4 pixels a stroke the next is a
+third heavier, and one word in five of a plain book (Michelet, La Mer) was "bold".
 
 Each size of type is a design of its own, and so is each fount of capitals that headings are set in (type_sizes.py):
 they have styles, and so fonts, of their own.
@@ -30,6 +28,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, Line, TextStyle, Word
 from .loop_control import LabelPolicy, LabelChanges
 from .average_shapes import _measure_line_xheights
+from .bold_words import find_bold_words
 from .type_sizes import set_capitals, set_sizes
 
 log = logging.getLogger(__name__)
@@ -41,11 +40,7 @@ MIN_ITALIC_SLANT_DEG = 8.0  # degrees: a word slanting this much or more is ital
 MIN_MEASURED_LETTERS = 3  # letters a word needs for its slant or weight to be measured
 MIN_WORDS_FOR_PROCESSES = 20_000  # words from which worker processes, slow to start, are worth it
 MIN_WORDS_FOR_SIZED_STYLE = 100  # italic or bold words that a size needs for a style of its own; fewer share the text's
-MIN_BOLD_STROKE_RATIO = 1.4  # a word whose strokes are this much heavier than usual for its size and its page is bold
 MIN_BOLD_WORDS_SHARE = 0.002  # share of a book's words that bold needs to be a style: fewer are blots
-MIN_WORDS_FOR_PAGE_WEIGHT = 20  # words that tell how heavily a page is inked...
-# ...and how light or heavy, against the book, it can be: beyond that its type is bold
-MIN_MAX_PAGE_WEIGHT_RATIO = 0.7, 1.3
 OUTLINE_LENGTH_PER_EDGE_PX = 0.785  # length of a round outline (π/4), for each pixel edge along it
 
 
@@ -80,11 +75,11 @@ class SlantStyles:
         fount_by_word = {id(word): fount_by_line[id(line)] for line, word in words if id(line) in fount_by_line}
         slanting = {wid for wid, slant in slants.items() if slant >= MIN_ITALIC_SLANT_DEG}
         italic = _add_words_between(book, slanting, slants) - set(fount_by_word)
-        words_by_page = [[id(word) for region in page.regions for line in region.lines for word in line.words]
-                         for page in book.pages]
-        bold = _add_words_between(book, _find_bold_words(weights, size_by_word, words_by_page) - set(fount_by_word),
-                                  weights) - italic
         min_words = {"s1": policy.min_support, "s2": max(policy.min_support, MIN_BOLD_WORDS_SHARE * len(weights))}
+        lines_by_page = [[line for region in page.regions if region.type in TEXT_REGIONS for line in region.lines]
+                         for page in book.pages]
+        bold = find_bold_words(lines_by_page, {i: w for i, w in weights.items() if i not in fount_by_word},
+                               size_by_word, min_words["s2"]) - set(fount_by_word) - italic
         styles = [TextStyle("s0")]
         style_by_word: dict[int, str] = {}  # word -> its style
         for style, word_ids in ((TextStyle("s1", italic=True), italic), (TextStyle("s2", bold=True), bold)):
@@ -203,25 +198,6 @@ def _add_words_between(book: Book, found: set[int], measured: dict[int, float]) 
                     if id(words[word_idx - 1]) in extended and id(words[word_idx + 1]) in extended:
                         extended.add(id(word))
     return extended
-
-
-def _find_bold_words(weights: dict[int, float], size_by_word: dict[int, int],
-                     words_by_page: list[list[int]]) -> set[int]:
-    """Words whose strokes are heavier than usual for their size of type and their page, by id(): size has each word's,
-    pages the words of each page."""
-    weights_by_size: dict[int, list[float]] = {}
-    for word_id, weight in weights.items():
-        weights_by_size.setdefault(size_by_word.get(word_id, 0), []).append(weight)
-    usual_weights = {k: float(np.median(v)) for k, v in weights_by_size.items()}
-    bold_words = set()
-    for words in words_by_page:
-        relative_weights = {wid: weights[wid] / max(usual_weights[size_by_word.get(wid, 0)], 1e-6)
-                            for wid in words if wid in weights}
-        page_weight = (float(np.median(list(relative_weights.values())))
-                       if len(relative_weights) >= MIN_WORDS_FOR_PAGE_WEIGHT else 1.0)
-        page_weight = min(max(page_weight, MIN_MAX_PAGE_WEIGHT_RATIO[0]), MIN_MAX_PAGE_WEIGHT_RATIO[1])
-        bold_words |= {wid for wid, h in relative_weights.items() if h >= MIN_BOLD_STROKE_RATIO * page_weight}
-    return bold_words
 
 
 def _share_nothing() -> None:

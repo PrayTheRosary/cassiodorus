@@ -129,6 +129,17 @@ class SizesTest(unittest.TestCase):
                 glyph.box = Box(word.box.x + 25 * i, 860, 25 + i % 2, 32)
         self.assertEqual(measure_small_height(shared), (0.0, 0))
 
+    def test_figures_tell_the_size_of_a_table(self):
+        """Few of its lines have small letters enough to be measured, and none of these are of the book's text."""
+        text = "eorum 1852 adversus carmen 30 nos"
+        table = [line(f"f{n}", "18 30", 23.6, 100 + 40 * n, self.rng) for n in range(40)]
+        odd = line("odd", "x", 33, 1900, self.rng)  # one letter, smudged: about as high as the text's
+        pages = [[self.block(f"t{n}", 36, 30, text)] for n in range(5)] + [[self.block("s", 23.6, 90, text)]]
+        pages.append([self.block("u", 36, 5, text), [*table, odd]])
+        sizes, size_by_line = set_sizes(book(pages))
+        self.assertEqual([round(size.height) for size in sizes], [36, 24])
+        self.assertEqual({size_by_line[id(entry)] for entry in [*table, odd]}, {1})
+
     def test_page_numbers_are_of_one_size(self):
         """Theirs lies between two of the book's sizes: each alone would go to one or the other."""
         text, pages, numbers = "Nos 1852 Amamus Dominum 30", [], []
