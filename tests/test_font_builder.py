@@ -341,6 +341,24 @@ class AverageTest(unittest.TestCase):
         means = average_shapes._average_prints(book, Workspace(folder), {"o": prints[::2]}, prints, workers)
         return prints, means
 
+    def test_an_accent_above_its_lines_box_is_part_of_the_print(self):
+        """The dots of the one "Ë" of a heading stand over the line's box; what is over them is the line above."""
+        gray = np.full((200, 100), 255, np.uint8)
+        gray[100:140, 40:60] = gray[86:92, 40:60] = gray[60:70, 40:60] = 0  # the letter, its dots, the line above
+        gray[146:150, 40:60] = 0  # a tail under the line's box
+        line = Line("l", Box(0, 98, 100, 44), [])
+        base = Baseline(((0, 140), (100, 140)))
+
+        def draw(*glyphs: Glyph) -> list[bool]:
+            print_ = _Print(0, line, "Ë", 38, 62, 27.0, False, base, center_x=50.0, glyphs=glyphs)
+            drawn = average_shapes._draw_on_canvas(gray, print_, (255.0, 0.0))
+            rows = [average_shapes._compute_baseline_row() + (y - 140) * CANVAS_XHEIGHT_PX / 27 for y in (89, 65, 148)]
+            return [bool(drawn[round(row)].max() > 0.9) if row >= 0 else False for row in rows]
+
+        self.assertEqual(draw(), [False, False, False])
+        self.assertEqual(draw(Glyph("Ë", Box(38, 86, 24, 64))), [True, False, True])
+        self.assertEqual(draw(Glyph("Ë", Box(38, 0, 24, 0))), [False, False, False])  # a letter without a box
+
     def test_worker_processes_give_the_same_shapes_and_places(self):
         with tempfile.TemporaryDirectory() as d, patch.object(average_shapes, "MIN_PRINTS_FOR_PROCESSES", 1):
             alone, one = self._average(Path(d), 1)
