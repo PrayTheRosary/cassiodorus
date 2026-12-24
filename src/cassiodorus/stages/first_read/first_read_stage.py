@@ -34,13 +34,14 @@ from .letter_columns import read_letter_columns
 from .unclaimed_print import claim_leftovers, flag_leftovers
 from .unread_pages import LOW_CONFIDENCE_REASON, keep_unread_pages_whole
 from .reader_routing import Router
+from .read_dirt import drop_read_dirt
 from .second_reading import read_again
 from .table_reading import read_tables, build_table_flags
 
 log = logging.getLogger(__name__)
 
 
-@stage(3, "first_read", "8", slots=("recognizers", "second_reader"),
+@stage(3, "first_read", "9", slots=("recognizers", "second_reader"),
        reads=("tesseract", "first_read", "kraken", "fete"))
 def read_text(book: Book, environment: RunEnvironment) -> Book:
     router = build_router(book, environment)
@@ -60,7 +61,7 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
     book, flags = _read_book_again(book, environment, doubtful, flags)
     book, line_heirs, more_flags = drop_double_reads(book, environment.workspace.root)
     caps = [_move_to_heirs(cap, line_heirs) for cap in caps]
-    book, unread_page_flags = keep_unread_pages_whole(book)
+    book, unread_page_flags = keep_unread_pages_whole(drop_read_dirt(book))
     flags += more_flags + unread_page_flags
     if environment.tools.settings.get("first_read.leftovers", "1") == "1":
         book, more_flags = _claim_book_leftovers(book, router, environment)

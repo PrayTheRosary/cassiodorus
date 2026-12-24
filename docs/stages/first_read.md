@@ -96,6 +96,13 @@ that line's words, and it is at most 0.3 times as high as the page's usual line,
 that reach out of it (a sheet number under the last line is as low, but whole). 53 such lines were in the Missale and 7 in
 the 1888 Breviary (#26).
 
+Then specks of dirt that were read as text go (`read_dirt.py`): lines of one word that is less than 0.22 line heights
+high and 0.6 wide, and marks alone that are less than 0.12 both ways, smaller than a full stop. A speck of five pixels
+stood as a large "A" at the foot of a page. The smallest letters and figures that stand alone are the raised figures of
+sheet marks ("e²"), 0.27 line heights high. The rule takes 12 such lines out of the 1888 Breviary, 34 out of the Missale
+and 2 out of the dev books; on the scans none of the 48 is a word or a mark of its own. What is as large as a letter goes
+on to the next step, which reads it again or keeps its image.
+
 **Kraken as second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
 Tesseract found, using CATMuS-Print Large for Antiqua and Austrian Newspapers for Fraktur. Where the
 two readings differ, the one with more dictionary words wins. The dictionaries (`shared/text/lexicon.py`) are word
