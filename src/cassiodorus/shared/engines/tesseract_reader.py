@@ -117,14 +117,19 @@ class TesseractConfig:
                                                         | set(SCRIPT_MODELS.values()) | set(LATIN_LANGUAGE_PROBES)
                                                         | set(NON_LATIN_PROBES))]
 
+    def program_version(self) -> str:
+        return f"tesseract {get_tesseract_version()}"
+
     def get_hocr(self, image: Path, model: str, psm: int) -> str:
         """Tesseract's hOCR of the image; kept beside it, under a name made of the model and settings, and
-        reused while newer than the image and the model files."""
+        reused while newer than the image and the model files and made by this version of Tesseract."""
         tessdata_suffix = f"-{hashlib.sha256(self.tessdata.encode()).hexdigest()[:8]}" if self.tessdata else ""
         cache_path = image.with_name(f"{image.stem}.tess-{model}{tessdata_suffix}-psm{psm}.hocr")
         if is_current(cache_path, image, [self._get_model_path(name) for name in model.split("+")]):
-            log.debug("tesseract %s -l %s psm %d: cached", image.name, model, psm)
-            return cache_path.read_text()
+            hocr = cache_path.read_text()
+            if _build_ocr_system_line() in hocr:
+                log.debug("tesseract %s -l %s psm %d: cached", image.name, model, psm)
+                return hocr
         start = time.monotonic()
         try:
             hocr = read_hocr(image, model, psm, self.tessdata)
@@ -478,9 +483,14 @@ def _build_hocr_head() -> str:
             '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">\n'
             ' <head>\n  <title></title>\n'
             '  <meta http-equiv="Content-Type" content="text/html;charset=utf-8"/>\n'
-            f"  <meta name='ocr-system' content='tesseract {get_tesseract_version()}' />\n"
+            + _build_ocr_system_line() +
             "  <meta name='ocr-capabilities' content='ocr_page ocr_carea ocr_par ocr_line ocrx_word ocrp_wconf'/>\n"
             " </head>\n <body>\n")
+
+
+def _build_ocr_system_line() -> str:
+    """The line of a page's hOCR that names the Tesseract that read it."""
+    return f"  <meta name='ocr-system' content='tesseract {get_tesseract_version()}' />\n"
 
 
 def _escape_hocr(text: str) -> str:

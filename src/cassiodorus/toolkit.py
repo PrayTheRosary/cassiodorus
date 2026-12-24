@@ -12,7 +12,7 @@ import functools
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
-from cassiodorus.shared.core.tool_identity import describe, hash_model_files, find_tool_modules
+from cassiodorus.shared.core.tool_identity import describe, find_tool_modules, hash_model_files, list_program_versions
 from cassiodorus.shared.core.repository_paths import MODELS_FOLDER as REPO_MODELS
 from cassiodorus.shared.core.run_settings import Settings, parse_settings
 from cassiodorus.stages.first_read.reader_routing import Recognizer
@@ -41,11 +41,11 @@ class Toolkit:
     settings: Settings = Settings()
 
     def describe(self, slots: tuple[str, ...]) -> str:
-        """The tools in these slots, how they are set up and their models' contents: part of the cache key
-        of the stages that use them."""
+        """The tools in these slots, how they are set up, their models' contents and the versions of the programs
+        they run: part of the cache key of the stages that use them."""
         tools = [getattr(self, slot) for slot in slots]
         return "|".join([*(f"{slot}={describe(t)}" for slot, t in zip(slots, tools)),
-                         f"models={hash_model_files(tools)}"])
+                         f"models={hash_model_files(tools)}", f"programs={list_program_versions(tools)}"])
 
     def list_modules(self, slots: tuple[str, ...]) -> tuple[str, ...]:
         """The modules the tools in these slots are written in."""
