@@ -41,7 +41,7 @@ A finished font may not break these. The exceptions below are part of them.
 | # | Rule | Allowed error | Status |
 |---|---|---|---|
 | 9 | Each letter has one width and one space on either side. Only the kerning of a pair changes it. | none | In force |
-| 10 | Letters do not touch unless the book joins them, as in a ligature. | none | To build |
+| 10 | Letters do not touch unless the book joins them, as in a ligature. | at least 15 units apart | In force |
 
 ### Exceptions
 

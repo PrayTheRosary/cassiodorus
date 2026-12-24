@@ -38,6 +38,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Baseline, Book, Font, TextStyle, fit_ink_baseline
 from .letter_evening import even_out_letters, share_bodies
 from .font_file import _Spacing, _measure_spacing, _write_font
+from .letter_gaps import separate_letters
 from .letter_wholeness import mend_letters
 from .letter_outlines import _extract_glyph_bitmap, _trace_outline, _measure_x_extent
 from .letter_positions import set_origins
@@ -100,10 +101,11 @@ def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Work
     if not is_fraktur:  # Fraktur stands on points, and its levels are not measured yet
         _even_out_shapes(shapes)
     spacing = _measure_spacing(words, shapes)
+    separated_count = separate_letters(shapes, spacing)
     glyph_count = _write_font(path, family, style.id, shapes, spacing)
     set_origins(words, shapes, spacing)
-    log.info("font %s: %d letters made whole; traced, spaced and written (%.1f s)", style.id, mended_count,
-             time.monotonic() - began)
+    log.info("font %s: %d letters made whole, %d pairs kept from touching; traced, spaced and written (%.1f s)",
+             style.id, mended_count, separated_count, time.monotonic() - began)
     return glyph_count, shapes, spacing
 
 

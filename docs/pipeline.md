@@ -824,6 +824,9 @@ One font per style, from every glyph stage 3 and the clusterer labelled with a s
    and right bearing. It is solved five times, words that lie far off the last solution counting for less: letters cut
    in the wrong place had given one face a full stop wider than its own width. The median remainder per letter pair
    becomes a kerning pair where it is large, though at most 0.3 x-heights, and its prints agree on it. The space is the median word gap less the bearings around it.
+   Letters whose outlines would still stand nearer than 15 units are kerned that far apart
+   (`stages/font_loop/letter_gaps.py`): in published fonts next to none do, but where ink had spread up to a fifth of a
+   book's pairs touched.
 5. **Ligatures.** Letter pairs often cast as one sort (fi, fl, ff, ffi, ffl; Fraktur ch, ck, tz and
    long-s pairs) are averaged first as pairs. A pair whose averaged glyph is one joined piece of ink
    becomes a ligature glyph, which the font's `liga` feature substitutes for its letters (so the text

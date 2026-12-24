@@ -146,7 +146,7 @@ def _write_font(path: Path, family: str, style_name: str, shapes: dict[str, _Sha
     y_min, y_max = 0.0, XHEIGHT_EM * UNITS_PER_EM
     for label, shape in traced_shapes.items():
         left_bearing = _get_left_bearing(spacing, label)
-        right_bearing = spacing.rsb.get(label, 0.08 * XHEIGHT_EM * UNITS_PER_EM)
+        right_bearing = _get_right_bearing(spacing, label)
         dx = left_bearing - shape.x_min  # move the outline so its leftmost ink sits at the left bearing
         advance = max(int(round(left_bearing + (shape.x_max - shape.x_min) + right_bearing)), 1)
         pen = T2CharStringPen(advance, None)
@@ -233,3 +233,7 @@ def _find_ink_edges(print_: _Print, shapes: dict[str, _Shape]) -> tuple[float, f
 def _get_left_bearing(spacing: _Spacing, label: str) -> float:
     """The glyph's left side bearing in font units: measured, else a small default."""
     return spacing.lsb.get(label, 0.08 * XHEIGHT_EM * UNITS_PER_EM)
+
+
+def _get_right_bearing(spacing: _Spacing, label: str) -> float:
+    return spacing.rsb.get(label, 0.08 * XHEIGHT_EM * UNITS_PER_EM)
