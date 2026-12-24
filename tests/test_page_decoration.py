@@ -14,7 +14,8 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Box, Line, Page, PageImages, Provenance, Region, RegionType, Word,
                                       find_enclosing_box, prepend_initial)
 from cassiodorus.stages.assets.crop_assets import AssetCropper
-from cassiodorus.stages.first_read.page_decoration import (_build_layer, _build_picture_regions, _fill_broad_strokes,
+from cassiodorus.stages.first_read.page_decoration import (_blacken_broad_strokes, _build_layer,
+                                                           _build_picture_regions, _fill_broad_strokes,
                                                            _find_first_row, _find_letter_areas, _find_line_above,
                                                            _find_shading, _is_misread_cap, _part_lines_across_pictures,
                                                            _read_letters_beside, decorate_page)
@@ -472,6 +473,50 @@ class LineAcrossPictureTest(unittest.TestCase):
                                            ("a frame", Box(300, 0, 6, 600), 500),
                                            ("a small ornament", Box(185, 100, 60, 82), 250)):
             self.assertEqual(len(self._part(picture, last_word_x)), 4, name)
+
+
+class PaleCapTest(unittest.TestCase):
+    """An initial in pale red, of which the black-and-white page has only parts of the outline."""
+
+    def _find_caps(self, cap_tone: int, has_broad_strokes: bool = True) -> list[Box]:
+        bilevel, words = _page()
+        gray = np.where(bilevel == 0, 40, 235).astype(np.uint8)
+        bilevel[195:295, 95:180] = 255
+        gray[195:295, 95:180] = 235
+        width = 24 if has_broad_strokes else 6
+        gray[200:291, 100:100 + width] = gray[200:200 + width, 100:176] = gray[291 - width:291, 100:176] = cap_tone
+        is_cap = gray == cap_tone
+        bilevel[is_cap] = 0
+        bilevel[cv2.erode(is_cap.view(np.uint8), np.ones((5, 5), np.uint8)) > 0] = 255
+        bilevel[235:250, 95:180] = 255  # the outline is in two pieces
+        lines = [Line(f"l{y}", Box(100, y, 700, 32), [Word(t, b, c) for b, t, c in words if b.y == y])
+                 for y in (205, 250, 300)]
+        lines += [Line(f"k{k}", Box(100, 700 + 40 * k, 110, 32), [Word("verba", Box(100, 700 + 40 * k, 110, 32), 0.9)])
+                  for k in range(3)]
+        with tempfile.TemporaryDirectory() as tmp:
+            cv2.imwrite(str(Path(tmp) / "gray.png"), gray)
+            cv2.imwrite(str(Path(tmp) / "bilevel.png"), bilevel)
+            page = Page(0, 900, 1200, 300.0, PageImages("gray.png", "gray.png", "bilevel.png"),
+                        regions=[Region("text", RegionType.TEXT, Box(100, 200, 700, 620), lines=lines)])
+            _, caps, _ = decorate_page(page, LH, SimpleNamespace(read=lambda *_: None, candidates=lambda _: []),
+                                       Workspace(Path(tmp)))
+        return [cap.box for cap in caps]
+
+    def test_its_pieces_are_one_cap(self):
+        self.assertEqual(self._find_caps(110), [Box(100, 200, 76, 91)])
+
+    def test_a_thick_rule_is_left(self):
+        gray = np.full((400, 900), 235, np.uint8)
+        gray[100:120, 50:850] = gray[200:240, 50:90] = 110
+        bilevel = np.where(gray == 110, 0, 255).astype(np.uint8)
+        bilevel[105:115, 55:845] = bilevel[210:230, 60:80] = 255
+        blackened = _blacken_broad_strokes(bilevel, gray, LH)
+        self.assertTrue((blackened[100:120] == bilevel[100:120]).all())
+        self.assertFalse(blackened[200:240, 50:90].any())
+
+    def test_a_faint_stain_and_thin_strokes_are_left(self):
+        self.assertEqual(self._find_caps(190), [])  # nearer to the paper than to the ink
+        self.assertEqual(self._find_caps(110, has_broad_strokes=False), [])
 
 
 class SwallowedCapTest(unittest.TestCase):
