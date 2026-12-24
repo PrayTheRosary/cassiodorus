@@ -75,6 +75,19 @@ class MeasureTest(unittest.TestCase):
                 rule, = measure_rules(ink, own, box, LH)
                 self.assertEqual((rule.y0 if not is_upright else rule.x0, rule.thickness), (x_offsets[0] + 1.5, 3))
 
+    def test_two_lines_that_run_together_are_an_ornament(self):
+        """A tapering rule, hollow at its thick end; the same two lines side by side are a double rule."""
+        for drop, rule_count in ((6, 0), (0, 1)):
+            image = _blank()
+            for x in range(150, 750):
+                other_top = 308 - drop * (x - 150) // 600
+                image[300:303, x] = image[other_top:other_top + 3, x] = 0
+                if x % 60 < 21:
+                    image[300:other_top, x] = 0
+            ink = image < 128
+            rules = measure_rules(ink, np.ones((3, 600), bool), Box(150, 300, 600, 3), LH)
+            self.assertEqual(len(rules), rule_count)
+
     def test_a_line_that_nothing_answers_is_none_where_it_is_often_thicker(self):
         chain, jagged, teeth_above, teeth_below = _blank(), _blank(), _blank(), _blank()
         chain[300:303, 150:750] = jagged[300:302, 150:750] = 0

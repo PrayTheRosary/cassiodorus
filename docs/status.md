@@ -29,7 +29,7 @@ pipeline to it.
 - frames: corner vines read as letters, corners partly missing;
 - lines that mix two sizes of type are set in one (14 in the Missale);
 - small letters where the reader mixes cases in capitals ("CREDITAE"), and letter shapes in fonts with few prints;
-- in faint tables a 4 is read as 1, and tables with Roman numerals or printed sideways are not found;
+- in faint tables a 4 is read as 1, and tables printed sideways on their page are not found;
 - several rows of a heading read as one line; "Æc" beside an initial H read as "Ac"; a second capital touching a drop cap;
 - pages in another typeface than the book (a supplement) are set in the book's own;
 - chant is kept as pictures, by design, with its text set under it.

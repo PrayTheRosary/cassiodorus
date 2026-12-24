@@ -29,6 +29,7 @@ MAX_TOUCHED_STEP_SHARE = 0.25  # ...while in at most this share it is thicker, w
 # ...or this one, where that is the other line of a double rule, the gap between them filled with ink...
 MAX_STEP_SHARE_TOUCHED_BY_PARTNER = 0.45
 MIN_PARTNER_SHARE = 0.7  # ...which stands at the same distance in this share of the steps that show the rule alone
+MAX_PARTNER_DRIFT_SHARE = 0.35  # the distance changes by at most this share of it from the first third to the last
 MIN_INKED_LENGTH_SHARE = 0.7  # share of its length that shows ink
 # a rule whose ends are out of level by less than this many times its thickness is level
 MAX_LEVEL_DROP_THICKNESS_RATIO = 0.75
@@ -176,6 +177,10 @@ def _has_partner(ink: np.ndarray, columns: np.ndarray, run_tops: np.ndarray, run
     top, bottom = np.median(run_tops[~alone]), np.median(run_bottoms[~alone])
     if max(bottom, -top) < thickness / 2 + 2.5:  # only its own uneven edge
         return False
+    distances = run_bottoms[~alone] if bottom > -top else -run_tops[~alone]  # to the far side of the other line
+    third = max(len(distances) // 3, 1)
+    if abs(np.median(distances[:third]) - np.median(distances[-third:])) > MAX_PARTNER_DRIFT_SHARE * max(bottom, -top):
+        return False  # they run together: an ornament that tapers
     partner_ys = np.round(line_ys[alone] + (bottom - 1.5 if bottom > -top else top + 0.5)).astype(int)
     is_inked = [ink[np.clip(partner_ys + dy, 0, len(ink) - 1), columns[alone]] > 0 for dy in (-1, 0, 1)]
     return bool(np.mean(np.any(is_inked, axis=0)) >= MIN_PARTNER_SHARE)
