@@ -38,6 +38,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.tesseract_models import LANGUAGE_MODELS
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, Line, Page, TextStyle
 from cassiodorus.shared.text.lexicon import count_known_words, load_lexicon, split_into_words
+from .letter_pieces import find_piece_cuts
 from .letter_widths import MAX_CUT_OFFSET_LETTERS, measure_cut_offset, measure_usual_widths, place_usual_cuts
 from .loop_control import ClusterChanges, LabelPolicy, LabelChanges, LineMatch, FontLoopParts
 
@@ -54,6 +55,8 @@ MAX_SEARCH_MEMORY_BYTES = 256 * 2**20  # memory for one block of the neighbour s
 PROGRESS_INTERVAL_SECONDS = 30.0  # seconds between progress lines of a long search
 MAX_CUT_LEVEL = 255  # cut-framed shapes are kept as bytes, 0..MAX_CUT_LEVEL for 0..1
 MIN_GLYPH_INK_PX = 4  # inked pixels a glyph's cut needs to have a shape
+# mean letters of its word that a cut between two pieces of ink may lie from its usual place
+MAX_PIECE_CUT_OFFSET_LETTERS = 0.5
 MIN_GLYPHS_PER_CLUSTER = 5  # glyphs a label needs before it has an average shape
 MIN_POOR_FIT_RATIO = 1.2  # a glyph fits poorly when its distance to its cluster exceeds this many times the median
 COMPARED_SHAPES_PER_BATCH = 256  # shapes compared at once
@@ -305,12 +308,14 @@ class _BookGlyphs:
                                                               np.uint8))  # cut-framed
     has_cut: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))  # False: no ink in its bounds
     fit_distances: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))  # distance to its average shape
+    is_parted: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))  # its word is cut in the paper: settled
 
     def allocate(self) -> None:
         """The arrays, once every glyph is in."""
         glyph_count = len(self.glyphs)
         self.cuts = np.zeros((glyph_count, CUT_HEIGHT_PX * CUT_WIDTH_PX), np.uint8)
         self.has_cut, self.fit_distances = np.zeros(glyph_count, bool), np.zeros(glyph_count, np.float32)
+        self.is_parted = np.zeros(glyph_count, bool)
 
     def group_cut_rows(self) -> dict[str, np.ndarray]:
         """Rows of the glyphs that have a cut, by label, in order of the labels' first glyph."""
@@ -450,18 +455,27 @@ def _set_initial_cuts(book_glyphs: _BookGlyphs, inks: dict[int, _PageInk]) -> No
 
 
 def _recut_by_usual_widths(book_glyphs: _BookGlyphs, inks: dict[int, _PageInk]) -> None:
-    """Cut the words again whose letters share their width unlike in the rest of the book (letter_widths.py)."""
-    def list_cut_words() -> Iterator[tuple[tuple[str, ...], list[int]]]:
-        for (page, _, _), members in book_glyphs.words.items():
-            if page in inks and len(members) > 1:
-                glyphs = [book_glyphs.glyphs[i] for i in members]
-                yield tuple(g.label for g in glyphs), [glyphs[0].x0, *(g.x1 for g in glyphs)]
+    """Cut the words again between their pieces of ink where each is a letter (letter_pieces.py), and those whose letters
+    share their width unlike in the rest of the book (letter_widths.py)."""
+    cut_words = [members for (page, _, _), members in book_glyphs.words.items() if page in inks and len(members) > 1]
+    own_cuts = _cut_between_pieces(book_glyphs, inks, cut_words)
 
-    usual_widths = measure_usual_widths(list_cut_words())
-    word_count = recut_count = 0
-    cut_words = (members for (page, _, _), members in book_glyphs.words.items() if page in inks and len(members) > 1)
-    for members, (letters, cuts) in zip(cut_words, list_cut_words()):
-        word_count += 1
+    def list_letters_and_cuts() -> Iterator[tuple[tuple[str, ...], list[int]]]:
+        for members in cut_words:
+            glyphs = [book_glyphs.glyphs[i] for i in members]
+            yield tuple(g.label for g in glyphs), [glyphs[0].x0, *(g.x1 for g in glyphs)]
+
+    usual_widths = measure_usual_widths(list_letters_and_cuts())
+    recut_count = parted_count = 0
+    for members, (letters, cuts) in zip(cut_words, list_letters_and_cuts()):
+        if members[0] in own_cuts:
+            usual_cuts = place_usual_cuts(letters, cuts[0], cuts[-1], usual_widths)
+            if usual_cuts is None or measure_cut_offset(cuts, usual_cuts) <= MAX_PIECE_CUT_OFFSET_LETTERS:
+                parted_count += 1
+                book_glyphs.is_parted[members] = True
+                continue
+            cuts = own_cuts[members[0]]  # as many pieces as letters by chance: two touch, and another is broken
+            _set_word_cuts(book_glyphs, members, cuts)
         usual_cuts = place_usual_cuts(letters, cuts[0], cuts[-1], usual_widths)
         if usual_cuts is None or measure_cut_offset(cuts, usual_cuts) <= MAX_CUT_OFFSET_LETTERS:
             continue
@@ -473,7 +487,31 @@ def _recut_by_usual_widths(book_glyphs: _BookGlyphs, inks: dict[int, _PageInk]) 
         if _sum_ink_on_cuts(column_ink, new_cuts) <= _sum_ink_on_cuts(column_ink, cuts):
             _set_word_cuts(book_glyphs, members, new_cuts)
             recut_count += 1
-    log.info("clusters: %d of %d words cut again by their letters' usual widths", recut_count, word_count)
+    log.info("clusters: %d of %d words cut between their pieces of ink, %d again by their letters' usual widths",
+             parted_count, len(cut_words), recut_count)
+
+
+def _cut_between_pieces(book_glyphs: _BookGlyphs, inks: dict[int, _PageInk],
+                        cut_words: list[list[int]]) -> dict[int, list[int]]:
+    """Cuts the words that have a piece of ink for each letter between these; the cuts they had, by their first glyph."""
+    own_cuts: dict[int, list[int]] = {}
+    middle_and_height_by_line: dict[int, tuple[int, float] | None] = {}
+    for members in cut_words:
+        glyphs = [book_glyphs.glyphs[i] for i in members]
+        line = glyphs[0].line
+        if id(line) not in middle_and_height_by_line:
+            heights = [glyph.box.h for word in line.words for glyph in word.glyphs if glyph.text.isalpha()]
+            middle_and_height_by_line[id(line)] = ((_find_middle_row(line) - line.box.y, statistics.median(heights))
+                                                   if heights else None)
+        if middle_and_height_by_line[id(line)] is None:
+            continue
+        x0 = max(glyphs[0].x0, 0)
+        cuts = find_piece_cuts(inks[glyphs[0].page].band(line)[:, x0:glyphs[-1].x1], [g.label for g in glyphs],
+                               *middle_and_height_by_line[id(line)])
+        if cuts is not None:
+            own_cuts[members[0]] = [glyphs[0].x0, *(g.x1 for g in glyphs)]
+            _set_word_cuts(book_glyphs, members, [x0 + cut for cut in cuts])
+    return own_cuts
 
 
 def _set_word_cuts(book_glyphs: _BookGlyphs, members: list[int], cuts: list[int]) -> None:
@@ -544,13 +582,14 @@ def _build_prototypes(book_glyphs: _BookGlyphs) -> dict[str, np.ndarray]:
 def _recut_book(book_glyphs: _BookGlyphs, inks: dict[int, _PageInk], prototypes: dict[str, np.ndarray],
                 allowed_glyphs: set[int] | None = None, workers: int = 1) -> set[int]:
     """Move boundaries next to poorly fitting glyphs to where both neighbours best fit their clusters.
-    Only boundaries beside a glyph in `allowed_glyphs`, when given. Returns the glyphs whose bounds moved. A word is
-    recut on its own, so a large book's pages are shared among `workers` processes (the many small steps
-    hold Python's lock: threads gain nothing), with the same result."""
+    Only boundaries beside a glyph in `allowed_glyphs`, when given, and none of a word whose letters stand apart.
+    Returns the glyphs whose bounds moved. A word is recut on its own, so a large book's pages are shared among
+    `workers` processes (the many small steps hold Python's lock: threads gain nothing), with the same result."""
     fits = book_glyphs.fit_distances
     words_by_page: dict[int, list[list[int]]] = {}  # the glyphs of each word to look at
     for (page, _, _), members in book_glyphs.words.items():
-        if page in inks and len(members) > 1 and (allowed_glyphs is None or not allowed_glyphs.isdisjoint(members)):
+        if (page in inks and len(members) > 1 and not book_glyphs.is_parted[members[0]]
+                and (allowed_glyphs is None or not allowed_glyphs.isdisjoint(members))):
             words_by_page.setdefault(page, []).append(members)
     recut_inputs = _build_cluster_averages(book_glyphs, prototypes), allowed_glyphs
 

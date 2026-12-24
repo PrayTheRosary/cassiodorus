@@ -56,6 +56,16 @@ class RecutTest(unittest.TestCase):
         own_cuts = [0, 14, 28, 46, 68]
         self.assertEqual(self._recut(own_cuts, gaps=(14, 28, 46)), own_cuts)
 
+    def test_letters_that_stand_apart_are_cut_between_them_however_near_the_usual_place_a_cut_is(self):
+        self.assertEqual(self._recut([0, 29, 47, 62, 68]), [0, 29, 47, 57, 68])
+        self.assertEqual(self.is_parted, [True] * 4)
+
+    def test_as_many_pieces_as_letters_by_chance_do_not_count(self):
+        broken_m_and_joined_a = (15, 47, 57)  # four pieces, but none is an "M"
+        cuts = self._recut([0, 33, 48, 58, 68], gaps=broken_m_and_joined_a)
+        self.assertEqual(cuts, [0, 28, 47, 57, 68])  # its own, at the first of the columns with the least ink
+        self.assertEqual(self.is_parted, [False] * 4)
+
     def _recut(self, cuts: list[int], pale_column: int | None = None,
                gaps: tuple[int, ...] = (29, 47, 57)) -> list[int]:
         """The cuts of a "Maji" on a page of other words, once its letters' cuts have been set."""
@@ -75,7 +85,9 @@ class RecutTest(unittest.TestCase):
         page.regions = [Region("r0", RegionType.TEXT, Box(0, 0, 200, len(ink)), lines=lines)]
         book_glyphs = glyph_clusters._collect_glyphs(Book("book", "source.pdf", "", pages=[page]))
         glyph_clusters._set_initial_cuts(book_glyphs, {0: glyph_clusters._PageInk(np.packbits(ink, axis=1), 200)})
-        glyphs = [book_glyphs.glyphs[i] for i in book_glyphs.words[0, f"l{len(WORDS)}", 0]]
+        members = book_glyphs.words[0, f"l{len(WORDS)}", 0]
+        self.is_parted = book_glyphs.is_parted[members].tolist()
+        glyphs = [book_glyphs.glyphs[i] for i in members]
         return [glyphs[0].x0, *(g.x1 for g in glyphs)]
 
 

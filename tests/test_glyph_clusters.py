@@ -137,6 +137,13 @@ class RecutTest(unittest.TestCase):
         data, inks, protos = self._book(57)
         self.assertLessEqual(glyph_clusters._recut_book(data, inks, protos, allowed_glyphs={5}), {4, 5, 6})
 
+    def test_words_cut_in_the_paper_between_their_letters_stay_so(self):
+        moved_glyphs = glyph_clusters._recut_book(*self._book(57))
+        word = min(moved_glyphs) // 4  # of four letters
+        data, inks, protos = self._book(57)
+        data.is_parted[4 * word:4 * word + 4] = True
+        self.assertEqual({k for k in moved_glyphs if k // 4 != word}, glyph_clusters._recut_book(data, inks, protos))
+
 
 class InkRowsTest(unittest.TestCase):
     def test_neighbouring_lines_left_out(self):
