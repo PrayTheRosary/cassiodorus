@@ -45,7 +45,8 @@ lines, baselines and text in one pass. This is done around it:
   the 70 dev and check books it finds none.
 - **Columns with a printed rule between them are read one by one** (`shared/engines/ruled_columns.py`). Tesseract
   often reads straight across the rule, so that every line mixes two columns. A long thin vertical stroke with lines
-  of text on both sides divides the page: what stands above it, the columns, what stands below. The rule is followed
+  of text on both sides divides the page: what stands above it, the columns, what stands below. Where it
+  runs into the letters of a title, and these into an engraving, its longest narrow part counts. The rule is followed
   over its worn parts until a line of print or a printed line crosses it, and the cut bends with it, since letters
   stand close by. A title over the columns can be spaced so wide that the cut would pass between two of its letters,
   and was read in halves ("ORDO", "MINN" for "ORDO MISSÆ."). So the rule also ends where two letters 1.8 times as tall

@@ -138,8 +138,14 @@ def find_rules(ink: np.ndarray, strokes: np.ndarray) -> list[Rule]:
     height, width = ink.shape
     count, labels, stats, _ = cv2.connectedComponentsWithStats(strokes, connectivity=8)
     side_width, line_height, rules = int(SIDE_AREA_WIDTH_SHARE * width), max(int(LINE_HEIGHT_SHARE * height), 5), []
-    upright_boxes = {i: Box(x, y, w, h) for i, (x, y, w, h, _) in enumerate(stats[1:count].tolist(), 1)
-                     if w <= max(MAX_RULE_WIDTH_SHARE * width, 12) + MAX_LEAN_RATIO * h}
+    max_breadth = max(MAX_RULE_WIDTH_SHARE * width, 12)
+    upright_boxes = {}
+    for i, (x, y, w, h, _) in enumerate(stats[1:count].tolist(), 1):
+        box = Box(x, y, w, h)
+        if w > max_breadth + MAX_LEAN_RATIO * h and h >= MIN_RULE_HEIGHT_SHARE * height:
+            box = _find_narrow_part(labels[y:y + h, x:x + w] == i, box, max_breadth)
+        if box.w <= max_breadth + MAX_LEAN_RATIO * box.h:
+            upright_boxes[i] = box
     for label, box in upright_boxes.items():
         if (box.h < MIN_RULE_HEIGHT_SHARE * height
             or (crowded_share := _measure_crowded_share(box, list(upright_boxes.values()),
@@ -263,6 +269,19 @@ def _is_text(area: np.ndarray, width: int, line_height: int) -> bool:
     row_ink = area.mean(axis=1)
     usual_ink = np.convolve(row_ink, np.ones(2 * line_height + 1) / (2 * line_height + 1), "same")
     return float(np.abs(row_ink - usual_ink).mean()) >= MIN_ROW_INK_VARIATION_SHARE * float(row_ink.mean())
+
+
+def _find_narrow_part(stroke: np.ndarray, box: Box, max_breadth: float) -> Box:
+    """The longest part of a stroke (its pixels, within box) that is as narrow as a rule: a rule may run on into the
+    letters of a title above it, and through them into an engraving."""
+    first, last = stroke.argmax(axis=1), stroke.shape[1] - 1 - stroke[:, ::-1].argmax(axis=1)
+    is_narrow = np.pad(stroke.any(axis=1) & (last - first < max_breadth), 1)
+    starts, ends = np.flatnonzero(np.diff(is_narrow.astype(np.int8))).reshape(-1, 2).T
+    if not len(starts):
+        return box
+    top, bottom = max(zip(starts.tolist(), ends.tolist()), key=lambda rows: rows[1] - rows[0])
+    left, right = int(first[top:bottom].min()), int(last[top:bottom].max()) + 1
+    return Box(box.x + left, box.y + top, right - left, bottom - top)
 
 
 def _fit_rule(stroke: np.ndarray, box: Box, crowded_share: float) -> Rule:
