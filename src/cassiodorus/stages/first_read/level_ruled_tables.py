@@ -57,6 +57,8 @@ MIN_DRAWING_INK_SHARE = 0.03  # share of its box that a drawing's shape inks at 
 MIN_WIDEST_COLUMN_RATIO = 2.0  # times that columns differ in width in two tables side by side...
 MAX_REPEATED_WIDTH_DIFFERENCE = 0.25  # ...whose columns repeat: share by which a width differs, or...
 MAX_REPEATED_WIDTH_OFFSET_LINE_HEIGHTS = 0.7  # ...this much
+MIN_REPEATED_COLUMNS = 3  # columns that each of the two has...
+MIN_REPEATED_COLUMNS_WITHOUT_RULE = 4  # ...and where the rule between two columns of one was not found
 MIN_TITLE_LINES_SHARE = 0.3  # share of the lines after a rule that run across the columns if they are no more rows
 MIN_REPLACED_AREA_SHARE = 0.8  # share of the tables found otherwise that one in their place covers at least
 
@@ -75,6 +77,8 @@ def add_level_ruled_tables(grids: list[Grid], ink: np.ndarray, lines: list[Line]
         if ((is_only_ruled or len(grid.columns) > _count_columns_side_by_side(inner))
             and covered_area >= MIN_REPLACED_AREA_SHARE * sum(g.box.w * g.box.h for g in inner)):
             grids = [g for g in grids if g not in inner] + _split_side_by_side(ink, grid, rules, line_height)
+    # upright rules alone may show two months as one table
+    grids = [half for grid in grids for half in _split_side_by_side(ink, grid, rules, line_height)]
     return [_take_head_under_rule(g, lines, rules, line_height) for g in grids]
 
 
@@ -120,7 +124,7 @@ def _build_level_ruled_grid(ink: np.ndarray, outline: list[Box], rules: list[Box
     cuts = [round(rule.x + rule.w / 2) if rule else _find_widest_gap(pieces, strip)
             for rule, strip in zip(upright_rules, strips)]
     columns = _find_columns_between([(cut, cut) for cut in cuts], box)
-    rows = _find_rows(pieces, columns, line_height)
+    rows = _find_rows(pieces, columns, line_height, ink)
     if len(rows) < MIN_LEVEL_RULED_ROWS or not _are_aligned(pieces, columns, rows, line_height):
         return None
     return Grid(box, columns, rows, round(head_rule.y + head_rule.h / 2), [r for r in upright_rules if r], True)
@@ -128,24 +132,52 @@ def _build_level_ruled_grid(ink: np.ndarray, outline: list[Box], rules: list[Box
 
 def _split_side_by_side(ink: np.ndarray, grid: Grid, rules: list[Box], line_height: float) -> list[Grid]:
     """Two tables where the columns come twice, as in a calendar with two months beside each other: their rows are not
-    in line. A table whose columns are all about as wide is one."""
-    half = len(grid.columns) // 2
-    widths = np.array([end - start for start, end in grid.columns], float)
-    first, second = widths[:half], widths[half:]
-    if (len(widths) % 2 or half < 3 or widths.max() < MIN_WIDEST_COLUMN_RATIO * widths.min()
-        or (abs(first - second) > np.maximum(MAX_REPEATED_WIDTH_DIFFERENCE * np.maximum(first, second),
-                                             MAX_REPEATED_WIDTH_OFFSET_LINE_HEIGHTS * line_height)).any()):
+    in line. A table whose columns are all about as wide is one. Where one rule was not found, two columns of the one
+    are one of the other: that is parted at the same place."""
+    found_widths = [end - start for start, end in grid.columns]
+    if max(found_widths) < MIN_WIDEST_COLUMN_RATIO * min(found_widths):
+        return [grid]
+    is_rule_lacking = len(grid.columns) % 2 == 1
+    all_columns = _part_unruled_column(grid.columns, line_height) if is_rule_lacking else grid.columns
+    half = len(all_columns) // 2
+    widths = np.array([end - start for start, end in all_columns], float)
+    if (len(widths) % 2 or half < (MIN_REPEATED_COLUMNS_WITHOUT_RULE if is_rule_lacking else MIN_REPEATED_COLUMNS)
+            or not _are_like_widths(widths[:half], widths[half:], line_height)):
         return [grid]
     halves = []
-    for columns in (grid.columns[:half], grid.columns[half:]):
+    for columns in (all_columns[:half], all_columns[half:]):
         left, right = columns[0][0], columns[-1][1]
         body = Box(left, grid.head + 1, right - left, grid.box.bottom - grid.head - 1)
-        rows = _find_rows(_find_entries(ink, body, rules, line_height), columns, line_height)
+        rows = _find_rows(_find_entries(ink, body, rules, line_height), columns, line_height, ink)
         if len(rows) < MIN_LEVEL_RULED_ROWS:
             return [grid]
         halves.append(Grid(Box(left, grid.box.y, right - left, grid.box.h), columns, rows, grid.head,
                            [r for r in grid.strokes if left < r.x + r.w / 2 <= right], True))
     return halves
+
+
+def _part_unruled_column(columns: list[tuple[int, int]], line_height: float) -> list[tuple[int, int]]:
+    """The columns of two like tables side by side, of which one lacks a rule, with that column parted as in the other;
+    as they are where no column can be parted so."""
+    half = (len(columns) + 1) // 2  # columns of a whole table; the one that lacks a rule has one less
+    for column_idx, (start, end) in enumerate(columns):
+        # the first of the same two columns in the other table
+        twin_idx = column_idx + half - 1 if column_idx < half - 1 else column_idx - half
+        if twin_idx < 0:
+            continue
+        twin_start, twin_middle, twin_end = columns[twin_idx][0], columns[twin_idx][1], columns[twin_idx + 1][1]
+        middle = start + round((end - start) * (twin_middle - twin_start) / (twin_end - twin_start))
+        parted = [*columns[:column_idx], (start, middle), (middle, end), *columns[column_idx + 1:]]
+        widths = np.array([right - left for left, right in parted], float)
+        if _are_like_widths(widths[:half], widths[half:], line_height):
+            return parted
+    return columns
+
+
+def _are_like_widths(first: np.ndarray, second: np.ndarray, line_height: float) -> bool:
+    """Whether each column of the one is about as wide as its counterpart in the other."""
+    return bool((abs(first - second) <= np.maximum(MAX_REPEATED_WIDTH_DIFFERENCE * np.maximum(first, second),
+                                                   MAX_REPEATED_WIDTH_OFFSET_LINE_HEIGHTS * line_height)).all())
 
 
 def _take_head_under_rule(grid: Grid, lines: list[Line], rules: list[Box], line_height: float) -> Grid:

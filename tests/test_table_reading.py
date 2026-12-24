@@ -19,7 +19,7 @@ from cassiodorus.stages.emit.table_csv import write_tables
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
 from cassiodorus.stages.first_read.page_decoration import find_decoration
 from cassiodorus.stages.first_read.table_grid import (Grid, _are_aligned, _check_figure_columns, _find_number_row_runs,
-                                                      _is_first_row_in_head, _find_rows,
+                                                      _drop_slivers, _is_first_row_in_head, _find_rows,
                                                _join_dash_columns, _join_crossed_columns, _drop_frame_sides,
                                                       _join_sparse_columns,
                                                find_tables, extract_print, drop_letter_stems)
@@ -134,6 +134,69 @@ class GridTest(unittest.TestCase):
         self.assertEqual(len(rows), 16)
         spaced_feasts = [(200, y, 30, 26, 300) for _, y, *_ in days]
         self.assertEqual(len(_find_rows(np.array(days + spaced_feasts), [(90, 150), (150, 600)], 39)), 8)
+
+    def test_lines_that_touch_are_parted_where_the_ink_shows_them(self):
+        """A note of ten lines, set closer than the days above it; every line's tails reach the tops of the next."""
+        ink = np.zeros((1000, 700), bool)
+        days = [Box(100, 50 + 47 * n, 30, 26) for n in range(8)]
+        for day in days:
+            ink[day.y:day.bottom, day.x:day.right] = True
+        note_tops = [450 + 42 * n for n in range(10)]
+        for top in note_tops:
+            for x in range(200, 600, 20):
+                ink[top:top + 24, x:x + 14] = True
+            ink[top + 24:top + 42, 206:210] = top != note_tops[-1]  # a tail
+        _, _, stats, _ = cv2.connectedComponentsWithStats(ink[:, 200:600].astype(np.uint8))
+        note = [(x + 200, y, w, h, area) for x, y, w, h, area in stats[1:].tolist()]
+        pieces = np.array([(d.x, d.y, d.w, d.h, 300) for d in days] + note)
+        columns = [(90, 150), (150, 640)]
+        ink[note_tops[4] + 29:note_tops[4] + 37, 212:700] = True  # a rule through the note is no piece, and no line
+        rows = _find_rows(pieces, columns, 36, ink)
+        self.assertEqual(len(rows), 18)
+        for (top, bottom), note_top in zip(rows[8:], note_tops):
+            self.assertLess(abs((top + bottom) / 2 - (note_top + 12)), 14)
+        self.assertEqual(len(_find_rows(pieces, columns, 36)), 17)  # without the ink the days' distance decides
+
+    def test_lines_that_do_not_touch_are_parted_where_others_do(self):
+        """Entries of two lines beside a day each: the distance of the lines is that of those which touch."""
+        ink = np.zeros((900, 700), bool)
+        entry_tops = [100 + 70 * n for n in range(10)]
+        for entry_idx, top in enumerate(entry_tops):
+            ink[top:top + 26, 100:130] = True
+            for line_top in (top, top + 35):
+                for x in range(200, 600, 20):
+                    ink[line_top:line_top + 26, x:x + 14] = True
+            ink[top + 26:top + 35, 206:210] = entry_idx % 5 > 0  # a tail that touches the line below, but for two entries
+        _, _, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
+        rows = _find_rows(stats[1:], [(90, 150), (150, 640)], 40, ink)
+        line_tops = [top + y for top in entry_tops for y in (0, 35)]
+        self.assertEqual(len(rows), len(line_tops))
+        self.assertLess(max(abs(top - line_top) for (top, _), line_top in zip(rows, line_tops)), 10)
+
+    def test_a_column_of_small_letters_is_no_space_between_two_rules(self):
+        def make_pieces(letter_height: int) -> np.ndarray:
+            return np.array([(x, 100 + 40 * n, 16, letter_height, 200) for n in range(10) for x in (20, 107, 150, 180)])
+
+        columns = [(0, 98), (100, 130), (132, 400)]
+        self.assertEqual(_drop_slivers(columns, make_pieces(20), 36), columns)
+        self.assertIsNone(_drop_slivers(columns, make_pieces(28), 36))  # wide enough for no letter of this table
+        self.assertEqual(_drop_slivers([(0, 98), (100, 102), (104, 400)], make_pieces(20), 36), [(0, 98), (104, 400)])
+        self.assertEqual(_drop_slivers(columns, make_pieces(20)[:0], 36), [(0, 98), (132, 400)])
+
+    def test_no_touching_line_is_lost_beside_numbers_set_far_apart(self):
+        ink = np.zeros((900, 700), bool)
+        # the first day stands just above a line, the next one between two
+        days = [Box(100, 92 + 60 * n, 30, 26) for n in range(8)]
+        note_tops = [100 + 30 * n for n in range(8)]
+        for top in note_tops:
+            for x in range(200, 600, 20):
+                ink[top:top + 20, x:x + 14] = True
+            ink[top + 20:top + 30, 206:210] = top != note_tops[-1]
+        _, _, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
+        pieces = np.array([(d.x, d.y, d.w, d.h, 300) for d in days] + stats[1:].tolist())
+        rows = _find_rows(pieces, [(90, 150), (150, 640)], 36, ink)
+        edges = [(sum(a) + sum(b)) / 4 for a, b in zip(rows, rows[1:])]  # between the middles of two rows
+        self.assertEqual(len({sum(edge < top + 10 for edge in edges) for top in note_tops}), 8, rows)  # each its own
 
     def test_a_range_is_one_entry(self):
         rows = [[(100, 60, 24), (300, 40, 24), (400, 24, 4), (440, 40, 24)] for _ in range(9)]

@@ -12,7 +12,9 @@ length, and stems of letters stand in words. By its numbers: three or more rows 
 number after other entries, whose print leaves the same upright strips empty. In both, the entries of most columns must
 begin, end or have their middles in line, and few words may reach across. Without rules, most entries after the first
 column must be figures, or all of one column. Its rows are its rows of print, without the crumbs of a thin level rule
-between two groups of rows, which is drawn whole (`broken_level_rules.py`); what stands above is the head, with a first
+between two groups of rows, which is drawn whole (`broken_level_rules.py`). Where tails and tops of a column's lines touch,
+the rows are parted where the ink shows a valley between them (`stacked_rows.py`), and never two lines of one column joined:
+a line of the breviary's note beside February was lost so. What stands above is the head, with a first
 row that has a number but nothing in the first column ("2.5 cm.").
 
 A page set in columns of running text is searched column by column, so that a table in one of them does not take in the
@@ -25,8 +27,9 @@ of the same length at the foot. A breviary's Easter tables of 1888 have upright 
 its calendar has columns of feasts beside those of numbers. Between such rules at least four columns must be parted by
 strips in which at most 3% of the rows print, and a strip must be wide or have an upright rule in it, or a day and its
 month ("4 Febr.") would be two columns. An upright rule is drawn whole from a quarter of its length on. A table goes on
-over a rule between two groups of rows, but not over a title; and where the columns come twice, as in a calendar with
-two months beside each other, it is two. Where two ways find a table in one place, the one
+over a rule between two groups of rows, but not over a title. Where the columns come twice, as in a calendar with
+two months beside each other, a table found in either way is two; with four columns or more each, one of the two may lack a
+rule that the other shows. Where two ways find a table in one place, the one
 that found upright rules is taken, or else the one with more columns. In
 the breviary this finds the calendar's six pages as two tables each and both Easter tables; on the dev pages nothing
 changes.
