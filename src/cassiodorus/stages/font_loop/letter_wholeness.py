@@ -20,18 +20,21 @@ from __future__ import annotations
 
 import heapq
 import unicodedata
+from dataclasses import replace
 
 import cv2
 import numpy as np
 
 from cassiodorus.shared.model import ALTERNATE_CODE_POINT_OFFSET
-from .average_shapes import ALTERNATE_SUFFIX, CANVAS_XHEIGHT_PX, _compute_baseline_row, _Shape
+from .average_shapes import ALTERNATE_SUFFIX, CANVAS_XHEIGHT_PX, _compute_baseline_row, _is_alternate, _Shape
 from .letter_outlines import _extract_glyph_bitmap
 
 SQUARE_X_HEIGHT_PX = CANVAS_XHEIGHT_PX ** 2  # canvas pixels
 MAX_NOISE_AREA_SQUARE_X_HEIGHTS = 0.002  # a part this small is a speck, whatever is beside it...
 MAX_SPECK_AREA_SQUARE_X_HEIGHTS = 0.01  # ...and one this small, a quarter of an "i"'s dot, if nothing dark leads to it
 MAX_LOOSE_PART_SHARE = 0.04  # share of a letter's ink that a part it is not joined to has at most, to be left out
+OVERHANGING_LETTERS = frozenset("fſFPTVWY7")  # nothing but their foot stands under their hook, arm or bowl
+MAX_NEIGHBOR_TOP_X_HEIGHTS = 0.95  # a loose part beside that foot that ends below this is the next letter's
 MAX_CRACK_AREA_SQUARE_X_HEIGHTS = 0.015  # the eye of an "e" has three times that
 # the palest point of the path between two parts: ink shows there, if too little of it. A speck needs more
 MIN_JOIN_DARKNESS, MIN_SPECK_JOIN_DARKNESS = 0.2, 0.35
@@ -60,6 +63,23 @@ Pixel = tuple[int, int]  # row, column
 def mend_letters(shapes: dict[str, _Shape], is_fraktur: bool = False) -> int:
     """Mend the means of a font's letters before they are traced; how many were changed."""
     return sum(_mend_letter(shape, is_fraktur) for shape in shapes.values())
+
+
+def merge_incomplete_shapes(shapes: dict[str, _Shape]) -> list[str]:
+    """Where one of a letter's two shapes lacks a piece that the other has, keep only the other: an "i" without its dot
+    is no design of its own, but prints whose dot was faint. Returns the letters that have one shape now."""
+    merged_letters = []
+    for label in [label for label in shapes if _is_alternate(label) and label[0] in shapes]:
+        letter = label[0]
+        expected_count = count_expected_pieces(letter) or 0
+        first_count, second_count = (min(_count_pieces(shapes[key]), expected_count) for key in (letter, label))
+        if first_count == second_count:
+            continue
+        second_shape = shapes.pop(label)
+        if second_count > first_count:
+            shapes[letter] = replace(second_shape, label=letter)
+        merged_letters.append(letter)
+    return merged_letters
 
 
 def count_expected_pieces(text: str) -> int | None:
@@ -98,7 +118,7 @@ def _mend_letter(shape: _Shape, is_fraktur: bool) -> bool:
     mean = shape.mean.copy()
     reachable = shape.own_area > 0 if shape.own_area is not None else np.ones(bitmap.shape, bool)
     has_loose_strokes = is_fraktur and text[:1].isupper()
-    has_changed = False
+    has_changed = text[:1] in OVERHANGING_LETTERS and _drop_neighbors_under_overhang(mean, bitmap)
     for max_dropped_area, min_darkness in (
             (MAX_NOISE_AREA_SQUARE_X_HEIGHTS * SQUARE_X_HEIGHT_PX, MIN_SPECK_JOIN_DARKNESS),
             (MAX_SPECK_AREA_SQUARE_X_HEIGHTS * SQUARE_X_HEIGHT_PX, MIN_JOIN_DARKNESS)):
@@ -119,6 +139,10 @@ def _mend_letter(shape: _Shape, is_fraktur: bool) -> bool:
         mean[(mean >= shape.level) & (bitmap == 0)] = 0  # else a neighbour's ink could pass for a part of it now
         shape.mean = mean
     return has_changed
+
+
+def _count_pieces(shape: _Shape) -> int:
+    return cv2.connectedComponents(_extract_glyph_bitmap(shape), connectivity=8)[0] - 1
 
 
 def _spell_label(label: str) -> str:
@@ -151,10 +175,32 @@ def _drop_parts(mean: np.ndarray, bitmap: np.ndarray, piece_count: int, max_area
     dropped_idxs = [i for i in extra_idxs if areas[i] <= max_area]
     if not dropped_idxs:
         return False
-    is_dropped = np.isin(labels, np.array(dropped_idxs) + 1)
+    _take_out(mean, bitmap, np.isin(labels, np.array(dropped_idxs) + 1))
+    return True
+
+
+def _drop_neighbors_under_overhang(mean: np.ndarray, bitmap: np.ndarray) -> bool:
+    """Take out what stands loose beside the foot of a letter that hangs over its neighbours: their ink, which its
+    prints have in common when the same few letters always follow it (the round ones after an "f")."""
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(bitmap, connectivity=8)
+    letter_idx = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    top_row = int(_compute_baseline_row() - MAX_NEIGHBOR_TOP_X_HEIGHTS * CANVAS_XHEIGHT_PX)
+    foot_columns = np.flatnonzero((labels[top_row:] == letter_idx).any(axis=0))
+    if not len(foot_columns):
+        return False
+    left, top, width = stats[:, cv2.CC_STAT_LEFT], stats[:, cv2.CC_STAT_TOP], stats[:, cv2.CC_STAT_WIDTH]
+    is_neighbor = (top >= top_row) & ((left > foot_columns[-1]) | (left + width <= foot_columns[0]))
+    is_neighbor[[0, letter_idx]] = False
+    if not is_neighbor.any():
+        return False
+    _take_out(mean, bitmap, is_neighbor[labels])
+    return True
+
+
+def _take_out(mean: np.ndarray, bitmap: np.ndarray, is_dropped: np.ndarray) -> None:
+    """Whiten these pixels, and in the mean the grey edge around them."""
     bitmap[is_dropped] = 0
     mean[(cv2.dilate(is_dropped.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (bitmap == 0)] = 0
-    return True
 
 
 def _join_darkest_gap(mean: np.ndarray, bitmap: np.ndarray, piece_count: int, reachable: np.ndarray,

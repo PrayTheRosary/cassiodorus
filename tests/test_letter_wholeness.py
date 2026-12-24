@@ -5,9 +5,13 @@ import unittest
 import cv2
 import numpy as np
 
-from cassiodorus.stages.font_loop.average_shapes import _compute_baseline_row, _compute_canvas_size, _Shape
+from cassiodorus.stages.font_loop.average_shapes import (
+    ALTERNATE_SUFFIX, _compute_baseline_row, _compute_canvas_size, _Shape
+)
 from cassiodorus.stages.font_loop.letter_outlines import _extract_glyph_bitmap
-from cassiodorus.stages.font_loop.letter_wholeness import count_expected_holes, count_expected_pieces, mend_letters
+from cassiodorus.stages.font_loop.letter_wholeness import (
+    count_expected_holes, count_expected_pieces, mend_letters, merge_incomplete_shapes
+)
 
 WIDTH, HEIGHT = _compute_canvas_size()
 BASELINE_ROW, MIDDLE = int(_compute_baseline_row()), WIDTH // 2
@@ -124,6 +128,41 @@ class MendedLetterTest(unittest.TestCase):
 
     def test_nothing_is_done_to_signs_it_does_not_know(self):
         self.assertEqual(_mend("✠", _draw(LEFT_STEM, RIGHT_STEM, ((-30, 80), (30, 80), 14, 0.4)))[1], 0)
+
+    def test_the_next_letter_under_a_hook_is_left_out(self):
+        letter = [((0, 0), (0, 130), 16, 1.0), ((0, 125), (45, 125), 16, 1.0)]
+        next_letter = ((45, 5), (45, 60), 12, 1.0)
+        whole, _ = _mend("f", _draw(*letter))
+        for text, part_count in (("f", 1), ("T", 1), ("r", 2)):
+            bitmap, _ = _mend(text, _draw(*letter, next_letter))
+            self.assertEqual(_count(bitmap)[0], part_count, text)
+        np.testing.assert_array_equal(_mend("f", _draw(*letter, next_letter))[0], whole)
+        np.testing.assert_array_equal(_mend("f", _draw(*letter, ((-45, 5), (-45, 60), 12, 1.0)))[0], whole)
+
+    def test_a_hook_broken_off_stays(self):
+        bitmap, _ = _mend("f", _draw(((0, 0), (0, 110), 16, 1.0), ((30, 125), (45, 125), 16, 1.0)))
+        self.assertEqual(_count(bitmap)[0], 2)
+
+
+class SecondShapeTest(unittest.TestCase):
+    STEM, DOT = ((0, 0), (0, 95), 16, 1.0), ((0, 125), (0, 130), 16, 1.0)
+
+    def _merge(self, letter: str, first: np.ndarray, second: np.ndarray) -> tuple[dict[str, _Shape], list[str]]:
+        shapes = {label: _Shape(label, mean, 10, (MIDDLE - 60, MIDDLE + 60))
+                  for label, mean in ((letter, first), (letter + ALTERNATE_SUFFIX, second))}
+        return shapes, merge_incomplete_shapes(shapes)
+
+    def test_the_shape_without_its_dot_goes(self):
+        dotted, dotless = _draw(self.STEM, self.DOT), _draw(self.STEM)
+        for first, second in ((dotted, dotless), (dotless, dotted)):
+            shapes, merged_letters = self._merge("i", first, second)
+            self.assertEqual((merged_letters, list(shapes), shapes["i"].label), (["i"], ["i"], "i"))
+            np.testing.assert_array_equal(shapes["i"].mean, dotted)
+
+    def test_two_designs_stay(self):
+        dotted, slim = _draw(self.STEM, self.DOT), _draw(((0, 0), (0, 95), 10, 1.0), self.DOT)
+        self.assertEqual(self._merge("i", dotted, slim)[1], [])
+        self.assertEqual(self._merge("l", _draw(self.STEM), dotted)[1], [], "the extra piece is a speck")
 
 
 if __name__ == "__main__":

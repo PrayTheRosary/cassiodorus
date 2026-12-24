@@ -39,7 +39,7 @@ from cassiodorus.shared.model import Baseline, Book, Font, TextStyle, fit_ink_ba
 from .letter_evening import even_out_letters, share_bodies
 from .font_file import _Spacing, _measure_spacing, _write_font
 from .letter_gaps import separate_letters
-from .letter_wholeness import mend_letters
+from .letter_wholeness import mend_letters, merge_incomplete_shapes
 from .letter_outlines import _extract_glyph_bitmap, _trace_outline, _measure_x_extent
 from .letter_positions import set_origins
 from .average_shapes import _average_prints, _measure_line_xheights, _Print, _Shape
@@ -96,6 +96,9 @@ def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Work
     began = time.monotonic()
     is_fraktur = _is_mostly_fraktur(book, style)
     mended_count = mend_letters(shapes, is_fraktur)
+    for label in merge_incomplete_shapes(shapes):
+        for print_ in prints[label]:
+            print_.group = 0
     for shape in shapes.values():
         _trace_outline(shape)
     if not is_fraktur:  # Fraktur stands on points, and its levels are not measured yet
