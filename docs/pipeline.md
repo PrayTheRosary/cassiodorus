@@ -562,12 +562,12 @@ among them, got a letter (227 before). Still missing:
 - a misread first word ("Nclina" for "Inclina", read as "Nelina");
 - a cap beside a staff of chant with a single line of text under it, since a cap needs two rows beside it.
 
-### Tables (`first_read/table_grid.py`, `first_read/table_reading.py`, on by default)
+### Tables (`first_read/table_grid.py`, `first_read/level_ruled_tables.py`, `first_read/table_reading.py`, on by default)
 
 Tesseract takes a table's rows for lines and its columns for spaces: figures alone in their column are lost, signs stand
 with the wrong number, a rule is a letter. So tables are found on the page, and each entry is read by itself.
 
-**Finding them.** A table shows itself in one of two ways. By its rules: two or more upright lines side by side that a
+**Finding them.** A table shows itself in one of three ways. By its upright rules: two or more upright lines side by side that a
 level rule meets; stems of figures under each other look like a broken line, but show less ink along their length, and
 stems of letters stand in words. By its numbers: three or more rows with two numbers or more, or with a number after
 other entries, whose print leaves the same upright strips empty. In both, the entries of most columns must begin, end or
@@ -578,7 +578,19 @@ number but nothing in the first column ("2.5 cm.").
 A page set in columns of running text is searched column by column, so that a table in one of them does not take in the
 text beside it; a table whose rules cross the space between them is looked for on the whole page. The sides of a frame
 around the page are no rules of a table, and two tables side by side under one rule, such as the months of a calendar, are
-two. Lists of a label and a value, with or without leaders, stay lines of text. On 937 dev pages it finds 14 tables on 10 pages, in two books, and nothing that is none. The rules were made on
+two. Lists of a label and a value, with or without leaders, stay lines of text.
+
+The third way is by its level rules (`level_ruled_tables.py`): one above a head a few lines high, one under it, and one
+of the same length at the foot. A breviary's Easter tables of 1888 have upright rules of which the scan kept a third, and
+its calendar has columns of feasts beside those of numbers. Between such rules at least four columns must be parted by
+strips in which at most 3% of the rows print, and a strip must be wide or have an upright rule in it, or a day and its
+month ("4 Febr.") would be two columns. An upright rule is drawn whole from a quarter of its length on. A table goes on
+over a rule between two groups of rows, but not over a title; and where the columns come twice, as in a calendar with
+two months beside each other, it is two. Where two ways find a table in one place, the one with more columns is taken. In
+the breviary this finds the calendar's six pages as two tables each and both Easter tables; on the dev pages nothing
+changes.
+
+On 937 dev pages it finds 14 tables on 10 pages, in two books, and nothing that is none. The rules were made on
 these pages, so they do not confirm them: of the tables in 18 other books it finds one and misses at least six
 (docs/status.md).
 

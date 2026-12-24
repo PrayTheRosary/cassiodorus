@@ -29,6 +29,7 @@ from cassiodorus.shared.model import (TEXT_REGIONS, Baseline, Box, Cell, Flag, G
                                       Rule, Table, Word, find_enclosing_box)
 from cassiodorus.shared.model.line_measures import measure_page_line_height
 from .script_boundaries import label_from_text
+from .level_ruled_tables import add_level_ruled_tables
 from .table_grid import (
     MAX_SIGN_WIDTH_OR_GAP_LINE_HEIGHTS,
     Grid,
@@ -86,7 +87,8 @@ def read_tables(page: Page, book_line_height: float, reader, root: Path,
     ink = bilevel < 128
     rule_boxes = [r.box for r in page.rules]
     picture_boxes = [r.box for r in page.regions if r.type == RegionType.FIGURE and PICTURE_ID_PART in r.id]
-    grids = find_tables(ink, lines, rule_boxes, picture_boxes, line_height)
+    grids = add_level_ruled_tables(find_tables(ink, lines, rule_boxes, picture_boxes, line_height), ink, lines,
+                                   rule_boxes, line_height)
     regions = sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
     rules, count = list(page.rules), 0
     for table_idx, grid in enumerate(sorted(grids, key=lambda g: g.box.y)):

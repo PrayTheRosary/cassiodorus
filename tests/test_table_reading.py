@@ -125,6 +125,15 @@ class GridTest(unittest.TestCase):
         pieces = np.array(print_(100, list(range(6))) + print_(300, [0.5, 2.5, 4, 5]) + print_(500, list(range(6))))
         self.assertEqual(len(_find_rows(pieces, [(80, 250), (250, 450), (450, 600)], SIZE)), 6)
 
+    def test_lines_that_touch_are_rows_beside_numbers_two_lines_apart(self):
+        """A calendar's feasts take two lines each, whose letters touch, beside a day of one."""
+        days = [(100, 50 + 94 * n, 30, 26, 300) for n in range(8)]
+        feasts = [(200, 50 + 94 * n, 300, 73, 9000) for n in range(8)]
+        rows = _find_rows(np.array(days + feasts), [(90, 150), (150, 600)], 39)
+        self.assertEqual(len(rows), 16)
+        spaced_feasts = [(200, y, 30, 26, 300) for _, y, *_ in days]
+        self.assertEqual(len(_find_rows(np.array(days + spaced_feasts), [(90, 150), (150, 600)], 39)), 8)
+
     def test_a_range_is_one_entry(self):
         rows = [[(100, 60, 24), (300, 40, 24), (400, 24, 4), (440, 40, 24)] for _ in range(9)]
         rows[2][2:2] = [(392, 10, 24)]  # the last figure of a long number, over the cut
