@@ -25,11 +25,13 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
+from typing import Protocol
 
 import cv2
 import numpy as np
 
 from cassiodorus.shared.core.page_workers import map_pages
+from cassiodorus.shared.core.run_profiles import BackendKind
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (
     TEXT_REGIONS,
@@ -74,7 +76,25 @@ MAX_EMPTY_WORD_EDGE_LETTER_WIDTHS = 2.0  # width, in the word's letters, that it
 MIN_FREE_SPACE_LINE_HEIGHTS = 0.25  # line heights of free space that a letter needs to stand in it
 
 
-def read_again(book: Book, reader, workspace: Workspace, workers: int,
+class PageReader(Protocol):
+    """A second reader of lines that are already found and read: it sees the page and returns text only, no places."""
+
+    name: str
+    kind: BackendKind
+
+    def is_available(self) -> bool: ...
+
+    def reads(self, languages: list[str]) -> bool: ...
+
+    def read_lines(self, page: Page, lines: list[Line], languages: list[str], workspace: Workspace,
+                   threads: int = 1) -> dict[str, tuple[str, list[float]]]:
+        """Line id -> its text and a confidence for each character of it."""
+
+    def close(self) -> None:
+        """Lets go of what it holds, such as a graphics card; the next read_lines takes it again."""
+
+
+def read_again(book: Book, reader: PageReader, workspace: Workspace, workers: int,
                doubtful: Mapping[str, Region] = MappingProxyType({})) -> tuple[Book, list[Flag]]:
     """The book's lines read by a second reader, page after page: it uses all workers for one page. Pages it fails on
     stay as they were. doubtful: what the first reader read, too unsure, of blocks kept as images, by region id."""

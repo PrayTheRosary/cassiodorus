@@ -9,13 +9,37 @@ the caller keeps the region as an image.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Protocol
 
 from cassiodorus.shared.core.run_profiles import BackendKind, Profile
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.engines.engine_interfaces import RegionRead, Recognizer
+from cassiodorus.shared.engines.engine_interfaces import RegionRead
 from cassiodorus.shared.model import Page, Region, RegionType, Word
 
 _BACKEND_ORDER = {BackendKind.LOCAL: 0, BackendKind.GPU: 1, BackendKind.API: 2}
+
+
+class Recognizer(Protocol):
+    """Stage 3: read one region. Text recognizers must return a box and confidence per glyph."""
+
+    name: str
+    kind: BackendKind
+    region_types: frozenset[RegionType]
+    scripts: frozenset[str]  # ISO 15924 codes; empty = any (notation recognizers)
+
+    def is_available(self) -> bool: ...
+
+    def recognize(self, page: Page, region: Region, workspace: Workspace) -> RegionRead: ...
+
+    def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
+        """Read these words again as `script`: one Word back per word given, same order and boxes."""
+
+    # Optional: `bind_to_book(decisions) -> recognizer`, the recognizer bound to the book probe's decisions;
+    # `read_alone(page, image, area, name, workspace) -> list[Line]`, the words in a gray image (an array) of the one
+    #   line of print that stands in an area of the page, for print that was left out (first_read/unclaimed_print.py);
+    # `read_entry(image, x, y, block=False) -> list[list[Line]]`, several readings of a table's entry, from a gray image
+    #   whose corner is at x, y on the page; block: one reading of an entry of several lines
+    # (first_read/table_reading.py).
 
 
 @dataclass

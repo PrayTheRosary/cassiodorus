@@ -15,8 +15,10 @@ from dataclasses import dataclass, field
 from cassiodorus.shared.core.tool_identity import describe, hash_model_files, find_tool_modules
 from cassiodorus.shared.core.repository_paths import MODELS_FOLDER as REPO_MODELS
 from cassiodorus.shared.core.run_settings import Settings, parse_settings
-from cassiodorus.shared.engines.engine_interfaces import LayoutAnalyzer, PageReader, Recognizer
+from cassiodorus.stages.first_read.reader_routing import Recognizer
+from cassiodorus.stages.first_read.second_reading import PageReader
 from cassiodorus.stages.font_loop.loop_control import FontLoopParts
+from cassiodorus.stages.layout.layout_stage import LayoutAnalyzer
 
 
 MIXED_TESSDATA_FOLDER = REPO_MODELS / "tessdata_mixed"

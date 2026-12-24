@@ -4,13 +4,33 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from typing import Protocol
 
 from cassiodorus.shared.core.page_workers import map_pages
+from cassiodorus.shared.core.run_profiles import BackendKind
 from cassiodorus.shared.core.stage_runner import RunEnvironment, stage, add_flags
+from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.engine_interfaces import bind_to_book
-from cassiodorus.shared.model import Book, Box, Flag, Region, RegionType
+from cassiodorus.shared.model import Book, Box, Flag, Page, Region, RegionType
 
 log = logging.getLogger(__name__)
+
+
+class LayoutAnalyzer(Protocol):
+    """Stage 2: find regions, their types and reading order on a preprocessed page."""
+
+    name: str
+    kind: BackendKind
+
+    def is_available(self) -> bool: ...
+
+    def analyze(self, page: Page, workspace: Workspace) -> list[Region]: ...
+
+    # Optional, for analyzers that decide how the book is read:
+    # `probe(book, workspace, workers) -> (Decisions | None, notes)` runs once before the pages (typeface,
+    #   languages, models); the notes become report flags;
+    # `bind_to_book(decisions) -> analyzer` the analyzer bound to those decisions;
+    # `prepare_pages(pages, workspace) -> notes` reads all pages at once before analyze() (Kraken).
 
 
 @stage(2, "layout", "2", slots=("layout",), reads=("tesseract", "first_read", "kraken"))
