@@ -7,7 +7,8 @@ A table is found by its print, in two ways:
   print leaves the same upright strips empty. When its other columns hold words, more space than words have between them
   must part them. A list whose lines end in a number (a table of contents) has two columns, and stays text.
 
-Where the page has columns of text, a table without rules stands in one of them.
+Where the page has columns of text, or a rule between columns with entries of their own, a table without rules stands
+in one of them.
 
 Its columns run between the upright strokes and the empty strips. Its body has a row for every row of print; what stands
 over the body is its head, whose cells may hold several lines, stand over several columns, or be printed sideways.
@@ -23,6 +24,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from cassiodorus.shared.engines.ruled_columns import find_column_rules
 from cassiodorus.shared.model import Box, Line, Word, find_enclosing_box
 from .stacked_rows import find_stacked_rows
 
@@ -40,6 +42,7 @@ MIN_SIDE_BY_SIDE_SHARE = 0.5  # ...beside another for this share of the shorter 
 MIN_UPRIGHT_LINE_HEIGHT_SHARE = 0.5  # share of the table's height that such a line runs over
 MIN_NUMBERS_IN_ROW = 2  # numbers in a row of a table without rules...
 MIN_TABLE_ROWS = 3  # ...and such rows
+MIN_LETTERS_OF_ENTRY = 3  # letters of a word, in a column that has entries of its own beside a rule
 MIN_FIGURE_SHARE = 0.6  # share of the words after its first column that are numbers, dashes or ditto marks
 # the entries of a column begin, end or have their middles this near each other, by the median...
 MAX_ALIGNMENT_OFFSET_LINE_HEIGHTS = 0.25
@@ -146,10 +149,14 @@ def find_tables(ink: np.ndarray, lines: list[Line], rules: list[Box], pictures: 
     for left, right in page_columns:
         column_lines = [ln for ln in lines if ln.words and left <= ln.box.x + ln.box.w / 2 < right
                         and not any(ln.box.x + line_height < cut < ln.box.right - line_height for cut in cuts)]
-        for run in _find_number_row_runs([ln for ln in column_lines if not is_inside(ln.box, taken_boxes + pictures)],
-                                         line_height):
-            if (grid := _build_plain_grid(ink, column_lines, run, rules, line_height)) is not None:
-                grids.append(grid)
+        free_lines = [ln for ln in column_lines if not is_inside(ln.box, taken_boxes + pictures)]
+        if not _find_number_row_runs(free_lines, line_height):
+            continue
+        free_ids = {id(ln) for ln in free_lines}
+        for part in _part_at_column_rules(column_lines, ink):
+            for run in _find_number_row_runs([ln for ln in part if id(ln) in free_ids], line_height):
+                if (grid := _build_plain_grid(ink, part, run, rules, line_height)) is not None:
+                    grids.append(grid)
     return grids
 
 
@@ -361,6 +368,33 @@ def _has_table_cells(lines: list[Line], grid: Grid) -> bool:
     filled_columns = sum(any(a <= w.box.x + w.box.w / 2 < b for w in words) for a, b in grid.columns[1:])
     return (len(words) <= MAX_WORDS_PER_CELL * len(grid.rows) * (len(grid.columns) - 1)
             and filled_columns >= MIN_FILLED_CELL_SHARE * (len(grid.columns) - 1))
+
+
+def _part_at_column_rules(lines: list[Line], ink: np.ndarray) -> list[list[Line]]:
+    """The lines in groups that a table without printed lines may stand in: those on each side of a rule between columns
+    are apart when each has words and numbers of its own, as in an index. (The columns of prose do not tell: an index
+    has none. A table's own rule parts its labels from its figures.)"""
+    def has_words_and_numbers(group: list[Line]) -> bool:
+        number_lines = sum(any(_is_number(w.text) for w in ln.words) for ln in group)
+        word_lines = sum(any(sum(map(str.isalpha, w.text)) >= MIN_LETTERS_OF_ENTRY for w in ln.words) for ln in group)
+        return min(number_lines, word_lines) >= MIN_TABLE_ROWS
+
+    parts = [lines]
+    for rule in find_column_rules(ink.astype(np.uint8)):
+        def find_side(line: Line) -> int:
+            """0 for a line above or below the rule or over it, else 1 or 2."""
+            y = line.box.y + line.box.h // 2
+            if not rule.box.y <= y < rule.box.bottom:
+                return 0
+            x = float(rule.middle(np.array([min(y, ink.shape[0] - 1)]))[0])
+            return 1 if line.box.right <= x + rule.half_breadth else 2 if line.box.x >= x - rule.half_breadth else 0
+
+        for part in list(parts):
+            beyond, left, right = ([ln for ln in part if find_side(ln) == side] for side in (0, 1, 2))
+            if has_words_and_numbers(left) and has_words_and_numbers(right):
+                parts.remove(part)
+                parts += [group for group in (left, right, beyond) if group]
+    return parts
 
 
 def _find_number_row_runs(lines: list[Line], line_height: float) -> list[list[list[Line]]]:

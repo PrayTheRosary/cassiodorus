@@ -319,6 +319,24 @@ class GridTest(unittest.TestCase):
         self.assertEqual((len(grid.columns), len(grid.rows)), (4, 6))
         self.assertGreater(grid.box.x, 800)
 
+    def test_an_index_in_two_columns_is_no_table(self):
+        """A rule parts them, and their lines, a name and a page number, stand on levels of their own."""
+        def find(right_entries: tuple[str, ...]) -> list[Grid]:
+            image = np.full((1200, 1000), 255, np.uint8)
+            image[80:1130, 499:502] = 0
+            lines = []
+            for row in range(18):
+                foot = 130 + 54 * row
+                lines.append(_write(image, f"{LABELS[row % 5]} orbis", 40, foot))
+                lines.append(_write(image, f"{100 + 7 * row}", 410, foot))
+                lines += [_write(image, text.format(row + 210), x, foot + 3 * (row % 3))
+                          for text, x in zip(right_entries, (530, 700, 890)) if text]
+            return find_tables(image < 128, lines, [], [], SIZE)
+
+        self.assertEqual(find(("Quem terra", "", "{}")), [])
+        table, = find(("{}", "{}", "{}"))  # figures of the names on the left
+        self.assertTrue(table.box.x < 100 and table.box.right > 900, table.box)
+
     def test_a_pages_frame_is_no_part_of_a_table(self):
         image, lines = _draw(True)
         sides = [Box(20, 40, 4, 1130), Box(970, 40, 4, 1130)]
