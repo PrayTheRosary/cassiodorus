@@ -15,6 +15,7 @@ from cassiodorus.offline.evaluation.benchmark import (ArchiveScan, _copy_base_ru
                                                       find_books,
                                                       run_benchmark)
 from cassiodorus.offline.evaluation.typeset_check import MAX_DISTANCE_PENALTY_IOU, score_word
+from cassiodorus.shared.core.workspace import create_workspace
 from cassiodorus.stages.emit.finished_pages import find_ink_place
 from cassiodorus.shared.model import Box
 
@@ -33,6 +34,18 @@ class RerunTest(unittest.TestCase):
             self.assertTrue((out / "src/0007.png").exists())
             (out / "work/stages/03-first_read/book.json").write_text("changed")
             self.assertEqual((base / "work/stages/03-first_read/book.json").read_text(), "03-first_read")
+
+    def test_the_copy_reads_its_own_sample_though_its_images_were_extracted_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            base, out = Path(d) / "base", Path(d) / "out"
+            (base / "work/stages").mkdir(parents=True)
+            (base / "src").mkdir()
+            (base / "src/0007.png").write_text("scan")
+            create_workspace(base / "work", base / "src")
+            _copy_base_run(base, out, 4)
+            (out / "src/0007.png").write_text("the scan as today's ingest extracts it")
+            self.assertEqual(create_workspace(out / "work", out / "src").source.resolve(), (out / "src").resolve())
+            self.assertEqual((base / "work/source").resolve(), (base / "src").resolve())
 
     def test_a_later_start_needs_a_base_run(self):
         with self.assertRaises(ValueError):

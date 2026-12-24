@@ -12,6 +12,10 @@ DIR/
   out/alto, out/latex (with its fonts), out/text, out/images, out/tables, out/report
 ```
 
+A work folder holds one source. The same file or folder, or an identical copy, resumes the run; another source is
+refused with exit code 2, since the cached stages belong to the first. A folder of page images may change its contents
+between runs.
+
 The code under `src/cassiodorus/` is grouped by folder:
 
 ```

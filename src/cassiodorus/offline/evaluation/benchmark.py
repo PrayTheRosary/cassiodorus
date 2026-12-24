@@ -461,6 +461,7 @@ def _copy_base_run(base_dir: Path, book_dir: Path, first_stage: int) -> None:
     book_dir.mkdir(parents=True)
     clone = "-c" if sys.platform == "darwin" else "--reflink=auto"  # macOS cp spells it differently
     subprocess.run(["cp", "-a", clone, str(base_dir / "src"), str(base_dir / "work"), str(book_dir)], check=True)
+    (book_dir / "work" / "source").unlink(missing_ok=True)  # it leads to the other run's sample, not to this copy
     for stage_dir in (book_dir / "work" / "stages").iterdir():
         if int(stage_dir.name.split("-", 1)[0]) >= first_stage:
             shutil.rmtree(stage_dir)

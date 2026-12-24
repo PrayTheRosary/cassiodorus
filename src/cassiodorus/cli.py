@@ -177,6 +177,9 @@ def _run_book(args: argparse.Namespace) -> int:
         print(f"cassiodorus: {e}", file=sys.stderr)
         return 2
     workspace = Workspace(Path(args.work))
+    if refusal := workspace.explain_source_refusal(Path(args.source)):
+        print(f"cassiodorus: {refusal}", file=sys.stderr)
+        return 2
     if args.keep == "outputs" and (refusal := workspace.explain_keep_refusal(Path(args.source))):
         print(f"cassiodorus: --keep outputs refused: {refusal}", file=sys.stderr)
         return 2

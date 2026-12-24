@@ -68,6 +68,16 @@ class Workspace:
     def to_absolute(self, relative_path: str) -> Path:
         return self.root / relative_path
 
+    def explain_source_refusal(self, source: Path) -> str:
+        """Why `source` cannot be run here: the work folder holds another one, whose cached stages would be taken for
+        this one's; "" when it can."""
+        link = self.root / "source"
+        held = link if link.is_symlink() else self.source  # a link whose folder is gone still names its source
+        if not (held.is_symlink() or held.exists()) or _is_same_source(held, source):
+            return ""
+        held_name = f"{held} (a link to {held.resolve()})" if held.is_symlink() else str(held)
+        return f"the work folder already holds another source, {held_name}: use another work folder for {source}"
+
     def explain_keep_refusal(self, source: Path) -> str:
         """Why keep_outputs() could delete files that no run made here; "" when it can't. Asked before the run."""
         if source.resolve().is_relative_to(self.root.resolve()):
@@ -119,7 +129,10 @@ class Workspace:
 
 
 def create_workspace(root: Path, source: Path) -> Workspace:
+    """The work folder for `source`, made on first use; a RuntimeError when it holds another source."""
     workspace = Workspace(root)
+    if refusal := workspace.explain_source_refusal(source):
+        raise RuntimeError(refusal)
     root.mkdir(parents=True, exist_ok=True)
     if source.is_dir():
         link = root / "source"
@@ -131,7 +144,9 @@ def create_workspace(root: Path, source: Path) -> Workspace:
         try:
             os.link(source, destination)
         except OSError:  # different filesystem
-            shutil.copy2(source, destination)
+            partial_copy = root / f"partial-{destination.name}"  # a copy stopped halfway must not pass for the source
+            shutil.copy2(source, partial_copy)
+            os.replace(partial_copy, destination)
     return workspace
 
 
@@ -161,6 +176,16 @@ def is_current(cached: Path, image: Path, models: list[Path]) -> bool:
     cached_time = cached.stat().st_mtime
     return (cached_time >= image.stat().st_mtime and all(cached_time >= _read_change_time(m)
                                                          for m in models if m.exists()))
+
+
+def _is_same_source(held: Path, source: Path) -> bool:
+    """The same file or folder, whatever the folder now holds, or an identical copy. A file must also keep its suffix,
+    which decides how it is read."""
+    if not held.exists() or held.is_dir() != source.is_dir():
+        return False
+    if source.is_file() and held.suffix != source.suffix.lower():
+        return False
+    return held.samefile(source) or hash_source(held) == hash_source(source)
 
 
 def _read_change_time(path: Path) -> float:
