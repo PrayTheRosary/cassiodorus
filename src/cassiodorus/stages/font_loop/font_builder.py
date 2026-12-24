@@ -42,6 +42,7 @@ from .letter_gaps import separate_letters
 from .letter_wholeness import mend_letters, merge_incomplete_shapes
 from .letter_outlines import _extract_glyph_bitmap, _trace_outline, _measure_x_extent
 from .letter_positions import set_origins
+from .loop_files import find_font_path
 from .average_shapes import _average_prints, _measure_line_xheights, _Print, _Shape
 
 
@@ -68,7 +69,7 @@ class TracedFonts:
         glyphs = self.clusterer.glyphs()
         if glyphs is None:
             return Font(f"placeholder-{style.id}", "placeholder", iteration=iteration)
-        path = workspace.make_stage_folder(4, "font_loop") / "fonts" / f"{style.id}-pass{iteration}.otf"
+        path = find_font_path(workspace, f"{style.id}-pass{iteration}.otf")
         glyph_count, _, _ = build_font(book, glyphs, style, path, workspace, workers=self.workers)
         log.info("font loop: font %s, %d glyphs", path.name, glyph_count)
         scripts = Counter(w.script for p in book.pages for r in p.regions for ln in r.lines for w in ln.words

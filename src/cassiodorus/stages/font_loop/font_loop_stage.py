@@ -19,11 +19,12 @@ from cassiodorus.stages.first_read.script_boundaries import reread_words
 from cassiodorus.stages.first_read.reader_routing import Router
 from cassiodorus.stages.first_read.first_read_stage import build_router
 from .loop_control import LabelPolicy, Placement, run_font_loop
+from .loop_files import FONT_LOOP_STAGE, find_loop_report_path
 
 MAX_REPORTED_PAGES = 10  # pages named in the report for their doubtful words
 
 
-@stage(6, "font_loop", "2", slots=("font_loop", "recognizers"),
+@stage(*FONT_LOOP_STAGE, "2", slots=("font_loop", "recognizers"),
        reads=("font_loop", "tesseract", "first_read", "kraken"))
 def rebuild_fonts(book: Book, environment: RunEnvironment) -> Book:
     make_parts = environment.tools.font_loop
@@ -50,7 +51,7 @@ def rebuild_fonts(book: Book, environment: RunEnvironment) -> Book:
         loop_flags.append(
             Flag(-1, f"initials: {placed_count} of {known_count} drop caps of known letter set in their own fonts")
         )
-    report_path = environment.workspace.make_stage_folder(4, "font_loop") / "loop.json"
+    report_path = find_loop_report_path(environment.workspace)
     report_path.write_text(json.dumps({"stopped_because": report.stopped_because,
                                        "passes": [asdict(p) for p in report.passes],
                                        "corrections": getattr(parts.corrector, "changes", []),

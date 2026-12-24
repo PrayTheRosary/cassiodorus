@@ -85,6 +85,7 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(build_initial_fonts(book, Workspace(Path(d))), 9)
             self.assertEqual([s.id for s in book.styles], ["s0", "initials0"])  # the text's style stays the first
             self.assertTrue((Path(d) / book.fonts[1].path).exists())
+            self.assertEqual(Path(book.fonts[1].path).parent, Path("stages/06-font_loop/fonts"))
             for page in book.pages:
                 for g in (i.letter for i in page.initials):
                     self.assertEqual(g.style_id, "initials0")

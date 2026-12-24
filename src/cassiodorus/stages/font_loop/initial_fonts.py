@@ -21,6 +21,7 @@ from cassiodorus.shared.model import TEXT_REGIONS, Baseline, Book, Box, Font, Gl
 from .font_file import _measure_spacing, _write_font
 from .letter_outlines import _trace_outline
 from .letter_positions import set_origins
+from .loop_files import find_font_path
 from .average_shapes import XHEIGHT_EM, _average_prints, _Print, _Shape
 
 log = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ def build_initial_fonts(book: Book, workspace: Workspace, workers: int = 1) -> i
         # the size at which the font's letters stand as tall as the prints: an em holds 1 / XHEIGHT_EM x-heights
         style = TextStyle(f"{STYLE_NAME_PREFIX}{face_idx}", f"{STYLE_NAME_PREFIX}{face_idx}",
                           face.height * 72 / CAP_HEIGHT_X_HEIGHTS / XHEIGHT_EM)
-        path = workspace.make_stage_folder(4, "font_loop") / "fonts" / f"{style.id}.otf"
+        path = find_font_path(workspace, f"{style.id}.otf")
         placed_count = _build_face_font(book, face, style, path, workspace, workers)
         if placed_count:
             book.styles.append(style)

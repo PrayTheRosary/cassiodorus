@@ -421,6 +421,8 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue((work / "out/images/p0-fig.png").exists())
         ET.parse(work / "out/alto/0000.xml")
         self.assertIn("\\put(", (work / "out/latex/book.tex").read_text())
+        self.assertEqual(sorted(folder.name for folder in (work / "stages").iterdir()),
+                         [f"{s.number:02d}-{s.name}" for s in STAGES])  # no stage writes under another's number
 
     def test_second_run_uses_cache(self):
         recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
