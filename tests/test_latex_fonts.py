@@ -35,7 +35,9 @@ DPI = 720.0  # ten pixels a point
 TOOLS = shutil.which("lualatex") and shutil.which("pdftotext")
 
 
-def write_font(path: Path, letters: str = "abcdefghijklmnopqrstuvwxyz.") -> None:
+def write_font(path: Path, letters: str = "abcdefghijklmnopqrstuvwxyz.",
+               left_side: tuple[tuple[int, int], ...] = ()) -> None:
+    """Letters that are plain bars; `left_side`: points between the lower and the upper left corner."""
     names = {ord(c): f"uni{ord(c):04X}" for c in letters} | {0x20: "space",
                                                              ord(to_alternate_character("a")): "uni0061.alt"}
     shapes = {}
@@ -44,7 +46,7 @@ def write_font(path: Path, letters: str = "abcdefghijklmnopqrstuvwxyz.") -> None
         if name != "space":
             top = 250 if name.endswith(".alt") else 460
             pen.moveTo((50, 0))
-            for point in ((50, top), (450, top), (450, 0)):
+            for point in (*left_side, (50, top), (450, top), (450, 0)):
                 pen.lineTo(point)
             pen.closePath()
         shapes[name] = pen.getCharString()
@@ -179,6 +181,17 @@ class FacesTest(unittest.TestCase):
         self.assertEqual(font["head"].unitsPerEm, 1000)
         self.assertEqual((font["hhea"].ascent, font["hhea"].descent),
                          (2000 * SELECTION_ASCENT_EM, -2000 * SELECTION_DESCENT_EM))
+
+    def test_an_outline_of_many_steps_keeps_its_shape(self):
+        """An ornate initial has thousands of steps of a unit or two; rounded one by one, they made it twice as wide."""
+        write_font(self.path, left_side=tuple((50 + height % 2, height) for height in range(1, 460)))
+        for em in (0.65, 0.61):
+            faces = Faces(self.root / "fonts", em=em)
+            font = self.written(faces, faces.get_file_and_options(self.path)[0])
+            for form in ("", ".begin", ".end"):
+                left, bottom, right, top = self.bounds(font, "uni006E" + form)
+                for measured, true_size in ((bottom, 0), (right - left, 400 / em), (top, 460 / em)):
+                    self.assertAlmostEqual(measured, true_size, delta=1.5, msg=f"{em} {form}")
 
     def test_the_letters_at_a_margin_leave_out_the_paper_beside_them(self):
         faces = Faces(self.root / "fonts", em=0.5)  # every measure of the font twice as large
