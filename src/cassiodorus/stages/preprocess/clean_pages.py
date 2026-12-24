@@ -127,7 +127,6 @@ class PageCleaner:
     target_letter: float = TARGET_LETTER_HEIGHT_PX
     min_rotation: float = MIN_ROTATION_DEG
     flatten_spread: float = MIN_FLATTEN_SPREAD_GRAY_LEVELS
-    name = "opencv-scale-deskew-sauvola"
 
     def process(self, page: Page, workspace: Workspace) -> list[Page]:
         """The page with cleaned images: written beside its master, under names fixed by the page."""

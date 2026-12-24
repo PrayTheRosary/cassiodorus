@@ -17,7 +17,6 @@ from collections.abc import Callable
 from dataclasses import replace
 from statistics import median
 
-from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (
     FURNITURE_REGIONS,
     TEXT_REGIONS,
@@ -66,20 +65,16 @@ MAX_SPECK_CONFIDENCE = 0.6
 MAX_ROW_START_SPREAD_LINE_HEIGHTS = 2.0
 
 
-class FurnitureRules:
-    """StructureAnalyzer: page furniture and side notes, for now."""
-
-    name = "furniture-rules"
-
-    def analyze(self, book: Book, workspace: Workspace) -> Book:
-        usual_top, has_capital_headers = measure_book_top(book), _has_capital_headers(book)
-        header_heights, first_header_page = _find_header_heights(book, usual_top, has_capital_headers)
-        marked = (mark_furniture(page, usual_top, has_capital_headers,
-                                 header_heights if i > first_header_page else None)[0]
-                  for i, page in enumerate(book.pages))
-        is_known = _build_word_test(book)
-        ordered = (join_columns(order_columns(cut_apart(join_split_lines(page)[0]))[0], is_known)[0] for page in marked)
-        return replace(book, pages=[place_side_notes(page)[0] for page in ordered])
+def arrange_regions(book: Book) -> Book:
+    """The book with its page furniture in regions of their own, its columns in order and its side notes placed."""
+    usual_top, has_capital_headers = measure_book_top(book), _has_capital_headers(book)
+    header_heights, first_header_page = _find_header_heights(book, usual_top, has_capital_headers)
+    marked = (mark_furniture(page, usual_top, has_capital_headers,
+                             header_heights if i > first_header_page else None)[0]
+              for i, page in enumerate(book.pages))
+    is_known = _build_word_test(book)
+    ordered = (join_columns(order_columns(cut_apart(join_split_lines(page)[0]))[0], is_known)[0] for page in marked)
+    return replace(book, pages=[place_side_notes(page)[0] for page in ordered])
 
 
 def mark_furniture(page: Page, top: float | None = None, has_capital_headers: bool = False,

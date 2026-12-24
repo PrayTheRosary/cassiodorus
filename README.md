@@ -15,8 +15,7 @@ letter back into its word (`--set decoration=0` turns it off); drop caps that a 
 become text in fonts of their own (`--set font_loop.initials=0` leaves them as images). Tables are read entry by entry
 and set as LaTeX tables of their printed size (`--set first_read.tables=0` turns it off). Print that no word and no
 image holds is read again or kept as an image (`--set first_read.leftovers=0` turns it off), and the last stage checks
-that all of the scan's ink is in the finished book. The judge is still an empty slot (see
-"Open items").
+that all of the scan's ink is in the finished book. What is still missing is under "Open items".
 
 Documentation: [docs/pipeline.md](docs/pipeline.md) walks through the eight stages, the tools at
 each, caching and profiles; [docs/fonts.md](docs/fonts.md) has the rules that rebuilt fonts must follow;
@@ -195,7 +194,7 @@ the dev split and score the test split only at checkpoints.
 | `src/cassiodorus/shared/model/` | Document model (geometry + meaning) and its JSON round trip |
 | `src/cassiodorus/shared/core/` | Shared plumbing: the `@stage` decorator (cache, `--from`/`--to`, network guard, logs), per-stage code fingerprints, tool and model identities, settings, the work folder, page-parallel work, GPU choice, profiles |
 | `src/cassiodorus/shared/text/` | Scripts (support level, direction, LaTeX language), language identification from function words, word lists |
-| `src/cassiodorus/shared/engines/` | Tesseract (`tesseract_reader.py`, its hOCR, its models by language, the book probe; ruled columns, their footnotes, print it passed over) and Kraken, and the recognizer, layout and judge interfaces |
+| `src/cassiodorus/shared/engines/` | Tesseract (`tesseract_reader.py`, its hOCR, its models by language, the book probe; ruled columns, their footnotes, print it passed over) and Kraken, and the interfaces of recognizers, layout analyzers and second readers |
 | `src/cassiodorus/stages/ingest/` | Stage 0: page images from a PDF (Poppler), DjVu (DjVuLibre) or image folder |
 | `src/cassiodorus/stages/preprocess/` | Stage 1: scaling, deskewing, evening out the lighting, black-and-white copy (OpenCV) |
 | `src/cassiodorus/stages/layout/` | Stage 2: the book probe's decisions, then regions and reading order |
@@ -204,7 +203,7 @@ the dev split and score the test split only at checkpoints.
 | `src/cassiodorus/stages/structure/` | Stage 5 rules: reading order (torn lines, columns that go on past a figure, side notes) and page furniture. A short line set off above the text, near where the book's pages usually begin, is a page number, or a running header when it carries a page number (at an end, or between dictionary guide words) or is in capitals; margin numbers are line numbers |
 | `src/cassiodorus/stages/assets/` | Stage 6: crops of figures and of regions kept as images |
 | `src/cassiodorus/stages/emit/` | Stage 7: ALTO 4, page-for-page LuaLaTeX: text as justified boxes of plain text (`latex_blocks.py`), its tables, and the fonts fitted to it (`latex_fonts.py`), the tables as CSV, the check that no ink is missing, quality report |
-| `src/cassiodorus/toolkit.py` | Tool slots (`Toolkit`), their interfaces, `build_default_toolkit` (the approved tools) and `open_resources` |
+| `src/cassiodorus/toolkit.py` | The engines a run reads with and its settings (`Toolkit`), `build_default_toolkit` (the approved ones) and `open_resources` |
 | `src/cassiodorus/offline/evaluation/` | Gold transcriptions as page text (rendered Wikisource HTML, DTA TEI), edit distance and CER, the typeset pages' ink against the scan, rebuilt fonts against reference fonts and on simulated bad scans of known fonts (`font_simulation.py`), the benchmark runner |
 | `src/cassiodorus/offline/training/` | Training lines from gold pages; Tesseract fine-tuning |
 | `corpus/` | Catalog, selection and download scripts for the gold-standard corpus |
@@ -213,8 +212,8 @@ the dev split and score the test split only at checkpoints.
 
 - Harder Latin-script layouts (notes, apparatus, two columns, verse numbers, dirty scans): see
   [docs/latin-samples.md](docs/latin-samples.md) for the ranked issue list from `corpus/samples-latin.csv`.
-- Typeface is chosen once per book by the probe; books that mix Antiqua and Fraktur need a per-region
-  script tagger.
+- Typeface is chosen once per book by the probe; books that mix Antiqua and Fraktur need the typeface told
+  region by region.
 - Badly degraded scans (the DTA's of Pataky's lexicon, now `corpus/stress.csv`) need context: choosing
   among Tesseract's alternative letters to make dictionary words.
 - Layout sometimes merges two lines on low-resolution scans and keeps only one.
@@ -222,4 +221,3 @@ the dev split and score the test split only at checkpoints.
 - Preprocessing does not split spreads, and it does not crop page edges but paints what lies beyond them as paper. It
   levels lines that lean or curl into the gutter, but no page that is warped differently at the top and the bottom.
 - Many tables are still missed, and paragraphs, headings and footnote links are not analyzed.
-- The judge slot is empty.

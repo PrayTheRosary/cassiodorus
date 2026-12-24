@@ -10,12 +10,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 KEYS_BY_SECTION: dict[str, tuple[str, ...]] = {
-    "preprocess": ("dpi", "target_letter", "min_rotation", "flatten_spread"),
+    "preprocess": ("enabled", "dpi", "target_letter", "min_rotation", "flatten_spread"),
     "tesseract": ("image", "models", "fraktur", "latin", "frk", "tessdata"),
     "first_read": ("engine", "second_reader", "decoration", "tables", "leftovers"),
     "kraken": ("device", "latn", "latf"),
     "fete": ("device",),
     "font_loop": ("glyphs", "fonts", "check", "initials"),
+    "structure": ("enabled",),
 }
 FULL_NAME_BY_FLAT_NAME = {
     "target_letter": "preprocess.target_letter", "min_rotation": "preprocess.min_rotation",

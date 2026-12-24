@@ -10,6 +10,7 @@ from unittest import mock
 import cv2
 import numpy as np
 
+from cassiodorus.shared.core.run_settings import parse_settings
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Page, PageImages
 from cassiodorus.stages.preprocess import clean_pages
@@ -18,6 +19,7 @@ from cassiodorus.stages.preprocess.clean_pages import (MAX_SKEW_DEG, PageCleaner
                                                          estimate_skew, flatten, measure_skew, estimate_paper_tone,
                                                        rotate,
                                                          find_show_through, straighten)
+from cassiodorus.stages.preprocess.preprocess_stage import _build_page_cleaner
 
 
 def _page(seed: int = 0) -> np.ndarray:
@@ -404,6 +406,14 @@ class PaperTest(unittest.TestCase):
         self.assertGreaterEqual(int(even[40:140, 40:1300].min()), 250)
         b, g, r = even[730, 600].tolist()
         self.assertTrue(r > 160 and b < 80 and g < 60, (b, g, r))
+
+
+
+class SettingsTest(unittest.TestCase):
+    def test_the_stage_cleans_as_its_settings_say(self):
+        self.assertEqual(_build_page_cleaner(parse_settings({})), PageCleaner())
+        settings = parse_settings({"target_letter": "28", "min_rotation": "0.3", "flatten_spread": "40"})
+        self.assertEqual(_build_page_cleaner(settings), PageCleaner(28, 0.3, 40))
 
 
 if __name__ == "__main__":

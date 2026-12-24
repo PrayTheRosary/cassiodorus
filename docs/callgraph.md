@@ -51,7 +51,7 @@ flowchart TD
   runp --> s7["7 stages.emit.write_outputs"]:::stage
 
   %% ---------- stage 0 ----------
-  s0 -.->|"page_extractor"| extract["SourceExtractor.extract"]
+  s0 --> extract["page_sources.extract_source_pages"]
   extract --> pdfpage["extract_pdf_page"] --> run0["page_sources._run_program"]
   extract --> djvupage["extract_djvu_page"] --> run0
   extract --> folder["list_folder_images"]
@@ -62,7 +62,7 @@ flowchart TD
   %% ---------- stage 1 ----------
   s1 --> mappages["shared.core.page_workers.map_pages"]
   s1 --> soundres["scan_resolution.correct_resolutions → estimate_dpi"]
-  s1 -.->|"preprocessor"| process["PageCleaner.process"]
+  s1 --> process["PageCleaner.process"]
   process --> clearing["clear_label / clear_bed / clear_facing_page / clear_edges"]
   process --> flatten["is_uneven / flatten"]
   process --> skew["estimate_skew / estimate_lean / estimate_curl"] & rotate["straighten"]
@@ -137,7 +137,7 @@ flowchart TD
   trace --> potrace[["potrace"]]:::ext
 
   %% ---------- stage 5 ----------
-  s5 -.->|"structure"| furn["FurnitureRules.analyze"]
+  s5 --> furn["page_furniture.arrange_regions"]
   furn --> booktop["measure_book_top"] & caps["_has_capital_headers"]
   furn --> markf["mark_furniture"]
   furn --> order["interrupted_columns.join_columns / reading_order.order_columns / cut_apart / join_split_lines"]
@@ -147,7 +147,7 @@ flowchart TD
   %% ---------- stage 6 ----------
   s6 --> inks["ink_colors.find_inks"]
   s6 --> cropregion["_crop_region"]
-  cropregion -.->|"cropper"| cropper["AssetCropper.crop / clear / color_layer"] --> colorpage["page_color.load_color_page"]
+  cropregion --> cropper["AssetCropper.crop / clear / color_layer"] --> colorpage["page_color.load_color_page"]
 
   %% ---------- stage 7 ----------
   s7 --> latex["latex_page.convert_book_to_latex"] --> lpage["_build_page"]
@@ -185,4 +185,3 @@ flowchart TD
   `first_read.tables=0`, `first_read.decoration=0` and `first_read.leftovers=0` leave out those steps find_likelier stage 3.
 - **Second get_reader.** `second_reader=kraken` puts `kraken_reader.SecondReader` into the recognizers instead find_likelier fête, and
   `second_reader=none` leaves both out.
-- **Empty slots.** The script tagger and judge slots are empty.

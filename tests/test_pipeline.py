@@ -23,8 +23,10 @@ from cassiodorus.shared.model import (
 from cassiodorus.shared.core.network_guard import NetworkBlockedError, block_network
 from cassiodorus.pipeline import run_pipeline
 from cassiodorus.shared.text.writing_systems import split_graphemes, has_mixed_scripts, find_text_script, to_script
+from cassiodorus.shared.core.run_settings import parse_settings
 from cassiodorus.shared.core.stage_runner import RunEnvironment
 from cassiodorus.stages.first_read.first_read_stage import read_text
+from cassiodorus.stages.first_read.script_boundaries import find_misread_words, reread_words
 from cassiodorus.toolkit import Toolkit
 from cassiodorus.stages.font_loop.loop_control import (
     ClusterChanges,
@@ -36,7 +38,7 @@ from cassiodorus.stages.font_loop.loop_control import (
 )
 from cassiodorus.shared.core.workspace import Workspace
 
-from fakes import FakeCropper, FakeExtractor, FakeLayout, FakeRecognizer, FakeTagger, make_line
+from fakes import FakeLayout, FakeRecognizer, make_line, write_scans
 
 ALTO = "{http://www.loc.gov/standards/alto/ns-v4#}"
 
@@ -222,33 +224,38 @@ class FontLoopTest(unittest.TestCase):
 
 
 class RecognizeTest(unittest.TestCase):
-    def run_stage(self, recognizers, tagger=None, lines=None):
+    def run_stage(self, recognizers):
         page = Page(0, 2400, 3600, 400.0, PageImages("p.png"))
         page.regions = [Region("r0", RegionType.TEXT, Box(200, 300, 2000, 400), reading_order=0)]
         book = Book("b", "s.pdf", "0" * 64, pages=[page])
         env = RunEnvironment(Workspace(Path(tempfile.mkdtemp())), get_profile("local"),
-                             Toolkit(recognizers=recognizers, script_tagger=tagger))
+                             Toolkit(recognizers=recognizers))
         out = read_text.__wrapped__(book, env)
         self.assertEqual(book.pages[0].regions[0].lines, [])  # the stage's input is left as it was
         return out.pages[0].regions[0], out
 
-    def test_fraktur_word_is_reread_by_a_fraktur_recognizer(self):
-        antiqua = FakeRecognizer("antiqua", BackendKind.LOCAL, 0.95, lines=[["Der", "Gotf", "ist"]])
+    def test_a_word_the_loop_finds_to_be_fraktur_is_reread_by_a_fraktur_recognizer(self):
+        antiqua = FakeRecognizer("antiqua", BackendKind.LOCAL, 0.95)
         fraktur = FakeRecognizer("fraktur", BackendKind.LOCAL, 0.95, scripts=frozenset({"Latf"}),
                                  rereads={"Gotf": "Gott"})
-        region, _ = self.run_stage([antiqua, fraktur], FakeTagger({"Gotf": "Latf"}))
-        words = region.lines[0].words
-        self.assertEqual([w.text for w in words], ["Der", "Gott", "ist"])
-        self.assertEqual([w.script for w in words], ["Latn", "Latf", "Latn"])
-        self.assertEqual(fraktur.reread_calls, [("Latf", ["Gotf"])])
-        self.assertEqual(region.lines[0].script, "Latn")
+        line = make_line("l0", ["Der", "Gotf", "ist"], 200, 300)
+        line.words = [replace(word, script=script) for word, script in zip(line.words, ("Latn", "Latf", "Latn"))]
+        region = Region("r0", RegionType.TEXT, line.box, [line], script="Latn")
+        router = Router([antiqua, fraktur], get_profile("local"))
+        targets = find_misread_words(router, "antiqua", region)
+        self.assertEqual(targets, [(0, 1)])
+        page, workspace = Page(0, 2400, 3600, 400.0, PageImages("p.png")), Workspace(Path("unused"))
+        new_words, changed_count, notes = reread_words(router, page, region, targets, workspace)
+        self.assertEqual([(place, w.text, w.script) for place, w in new_words.items()], [((0, 1), "Gott", "Latf")])
+        self.assertEqual((changed_count, notes), (1, []))
+        self.assertEqual((fraktur.reread_calls, antiqua.reread_calls), ([("Latf", ["Gotf"])], []))
 
     def test_design_check_word_is_kept_and_flagged(self):
-        latin = FakeRecognizer("latin", BackendKind.LOCAL, 0.95, lines=[["see", "Bop", "below"]])
-        _, book = self.run_stage([latin], FakeTagger({"Bop": "Cyrl"}))
+        latin = FakeRecognizer("latin", BackendKind.LOCAL, 0.95, lines=[["see", "Вор", "below"]])
+        _, book = self.run_stage([latin])
         self.assertTrue(any("Cyrl (design-check) kept as first read" in f.reason for f in book.flags))
 
-    def test_without_tagger_scripts_come_from_text_and_lookalikes_resolve(self):
+    def test_scripts_come_from_the_text_and_lookalikes_resolve(self):
         multi = FakeRecognizer("multi", BackendKind.LOCAL, 0.95, scripts=frozenset({"Latn", "Cyrl"}),
                                lines=[["from", "M\u043eskva", "to", "Москва"]])
         region, book = self.run_stage([multi])
@@ -256,7 +263,6 @@ class RecognizeTest(unittest.TestCase):
         self.assertEqual([w.text for w in words], ["from", "Moskva", "to", "Москва"])
         self.assertEqual([w.script for w in words], ["Latn", "Latn", "Latn", "Cyrl"])
         self.assertTrue(any("look-alike" in f.reason for f in book.flags))
-        self.assertTrue(any("no script tagger" in f.reason for f in book.flags))
 
 
 class WriterTest(unittest.TestCase):
@@ -393,16 +399,17 @@ class WriterTest(unittest.TestCase):
 
 
 class PipelineTest(unittest.TestCase):
-    def run_fake(self, profile: str, recognizers):
+    def run_fake(self, profile: str, recognizers, page_count: int = 1, **settings: str):
         tmp = Path(tempfile.mkdtemp())
-        pdf = tmp / "in.pdf"
-        pdf.write_bytes(b"%PDF-1.4 stand-in")
-        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=recognizers,
-                        cropper=FakeCropper())
-        return tmp / "work", run_pipeline(pdf, tmp / "work", get_profile(profile), tools)
+        source = write_scans(tmp / "scans", page_count)
+        return tmp / "work", run_pipeline(source, tmp / "work", get_profile(profile),
+                                          self.choose_tools(recognizers, **settings))
+
+    def choose_tools(self, recognizers, **settings: str) -> Toolkit:
+        return Toolkit(layout=[FakeLayout()], recognizers=recognizers, settings=parse_settings(settings))
 
     def test_full_run_with_fakes(self):
-        work, outcomes = self.run_fake("local", [FakeRecognizer("local", BackendKind.LOCAL, 0.95)])
+        work, outcomes = self.run_fake("local", [FakeRecognizer("local", BackendKind.LOCAL, 0.95)], page_count=2)
         self.assertEqual([o.status for o in outcomes], ["ran"] * 8)
         report = json.loads((work / "out/report/report.json").read_text())
         self.assertEqual(report["pages"], 2)
@@ -415,9 +422,8 @@ class PipelineTest(unittest.TestCase):
     def test_second_run_uses_cache(self):
         recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
         work, _ = self.run_fake("local", [recognizer])
-        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
-                        cropper=FakeCropper())
-        outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
+        tools = self.choose_tools([recognizer])
+        outcomes = run_pipeline(work / "source", work, get_profile("local"), tools)
         self.assertEqual({o.status for o in outcomes}, {"cached"})
 
     def test_cached_stages_do_not_load_their_books(self):
@@ -426,23 +432,21 @@ class PipelineTest(unittest.TestCase):
 
         recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
         work, _ = self.run_fake("local", [recognizer])
-        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
-                        cropper=FakeCropper())
+        tools = self.choose_tools([recognizer])
         with mock.patch("cassiodorus.shared.core.stage_runner.load_book", side_effect=AssertionError("loaded")):
-            outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
+            outcomes = run_pipeline(work / "source", work, get_profile("local"), tools)
         self.assertEqual({o.status for o in outcomes}, {"cached"})
 
     def test_a_run_resumes_from_a_later_stage(self):
         recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
         tmp = Path(tempfile.mkdtemp())
-        (tmp / "in.pdf").write_bytes(b"%PDF-1.4 stand-in")
-        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
-                        cropper=FakeCropper())
-        first = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools, last_stage=2)
+        source = write_scans(tmp / "scans")
+        tools = self.choose_tools([recognizer])
+        first = run_pipeline(source, tmp / "w", get_profile("local"), tools, last_stage=2)
         self.assertEqual([(o.number, o.status) for o in first], [(0, "ran"), (1, "ran"), (2, "ran")])
-        later = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools, first_stage=3)
+        later = run_pipeline(source, tmp / "w", get_profile("local"), tools, first_stage=3)
         self.assertEqual([(o.number, o.status) for o in later], [(n, "ran") for n in range(3, 8)])
-        too_late = run_pipeline(tmp / "in.pdf", tmp / "w2", get_profile("local"), tools, first_stage=3)
+        too_late = run_pipeline(source, tmp / "w2", get_profile("local"), tools, first_stage=3)
         self.assertEqual([o.status for o in too_late], ["blocked"])
 
     def test_stages_leave_their_input_as_it_was(self):
@@ -452,8 +456,7 @@ class PipelineTest(unittest.TestCase):
         from cassiodorus.pipeline import STAGES
 
         work, outcomes = self.run_fake("local", [FakeRecognizer("local", BackendKind.LOCAL, 0.95)])
-        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()],
-                        recognizers=[FakeRecognizer("local", BackendKind.LOCAL, 0.95)], cropper=FakeCropper())
+        tools = self.choose_tools([FakeRecognizer("local", BackendKind.LOCAL, 0.95)])
         env = RunEnvironment(Workspace(work), get_profile("local"), tools)
         for before, stage in zip(STAGES, STAGES[1:]):
             book = load_book(work / "stages" / f"{before.number:02d}-{before.name}" / "book.json")
@@ -468,25 +471,20 @@ class PipelineTest(unittest.TestCase):
 
         recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
         work, _ = self.run_fake("local", [recognizer])
-        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], recognizers=[recognizer],
-                        cropper=FakeCropper())
+        tools = self.choose_tools([recognizer])
         real = run_module.hash_stage_code
         with mock.patch.object(run_module, "hash_stage_code", lambda p,
                                tools=(): real(p, tools) + ("-new" if p == "emit" else "")):
-            outcomes = run_pipeline(work / "source.pdf", work, get_profile("local"), tools)
+            outcomes = run_pipeline(work / "source", work, get_profile("local"), tools)
         self.assertEqual([o.status for o in outcomes], ["cached"] * 7 + ["ran"])
 
     def test_a_section_is_known_by_its_stages_old_name(self):
-        from cassiodorus.shared.core.run_settings import parse_settings
-
         chosen = parse_settings({"typography.fonts": "0", "recognize.tables": "0", "engine": "kraken"})
         self.assertEqual(chosen.to_dict(), {"font_loop.fonts": "0", "first_read.tables": "0",
                                             "first_read.engine": "kraken"})
         self.assertEqual(chosen.get("font_loop.fonts"), "0")
 
     def test_settings_by_section_and_by_old_name(self):
-        from cassiodorus.shared.core.run_settings import parse_settings
-
         chosen = parse_settings({"tesseract_image": "bilevel", "preprocess.min_rotation": "0.15"})
         self.assertEqual(chosen.get("tesseract.image"), "bilevel")
         self.assertEqual(chosen.get("min_rotation"), "0.15")
@@ -498,21 +496,30 @@ class PipelineTest(unittest.TestCase):
         with self.assertRaises(NetworkBlockedError):
             self.run_fake("local", [FakeRecognizer("leaky", BackendKind.LOCAL, 0.95, network=True)])
 
-    def test_missing_extractor_blocks_cleanly(self):
-        tmp = Path(tempfile.mkdtemp())
-        (tmp / "in.pdf").write_bytes(b"%PDF")
-        outcomes = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), Toolkit())
-        self.assertEqual((outcomes[0].status, len(outcomes)), ("blocked", 1))
+    def test_cleaning_and_structure_can_be_turned_off(self):
+        def list_flags(work: Path, stage_folder: str) -> list[str]:
+            book = json.loads((work / "stages" / stage_folder / "book.json").read_text())
+            return [flag["reason"] for flag in book["flags"]]
+
+        recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
+        work, _ = self.run_fake("local", [recognizer])
+        self.assertTrue((work / "pages/0000/gray.png").exists())
+        tools = self.choose_tools([recognizer], **{"structure.enabled": "0"})
+        outcomes = run_pipeline(work / "source", work, get_profile("local"), tools)
+        self.assertEqual([o.status for o in outcomes[:6]], ["cached"] * 5 + ["ran"])  # no other stage reads it
+        self.assertIn("structure skipped (structure.enabled=0)", list_flags(work, "05-structure"))
+        work, _ = self.run_fake("local", [recognizer], **{"preprocess.enabled": "0"})
+        self.assertFalse((work / "pages/0000/gray.png").exists())
+        self.assertIn("preprocessing skipped (preprocess.enabled=0)", list_flags(work, "01-preprocess"))
 
     def test_a_missing_font_program_blocks_cleanly(self):
         tmp = Path(tempfile.mkdtemp())
-        (tmp / "in.pdf").write_bytes(b"%PDF-1.4 stand-in")
+        source = write_scans(tmp / "scans")
         parts = FontLoopParts(Labeler(), Glyphs(), Builder(), ScriptedComparer([1.0]), None,
                                 programs=("no-such-program",))
-        tools = Toolkit(page_extractor=FakeExtractor(), layout=[FakeLayout()], cropper=FakeCropper(),
-                        recognizers=[FakeRecognizer("local", BackendKind.LOCAL, 0.95)],
+        tools = replace(self.choose_tools([FakeRecognizer("local", BackendKind.LOCAL, 0.95)]),
                         font_loop=lambda workers: parts)
-        outcomes = run_pipeline(tmp / "in.pdf", tmp / "w", get_profile("local"), tools)
+        outcomes = run_pipeline(source, tmp / "w", get_profile("local"), tools)
         self.assertEqual((outcomes[-1].status, outcomes[-1].name), ("blocked", "font_loop"))
         self.assertIn("no-such-program", outcomes[-1].detail)
 

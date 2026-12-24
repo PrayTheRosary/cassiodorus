@@ -1,7 +1,8 @@
-"""Interfaces for the non-recognizer tools each stage needs, and the Toolkit that carries a run's choices.
+"""The Toolkit: the engines a run reads with, its font loop's parts and its settings.
 
-Every slot starts empty. A stage with an empty slot degrades instead of blocking (see each stage),
-except ingest: without a page extractor there is nothing to work on.
+A slot is for a tool that a run chooses among several (Tesseract or Kraken) or that holds something open for the
+whole run (a second reader's worker process); the font loop's parts are made anew for each run, as its settings say.
+A tool there is only one of is imported by the stage that uses it, which reads that tool's settings itself.
 """
 
 from __future__ import annotations
@@ -10,16 +11,11 @@ import contextlib
 import functools
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Protocol
 
 from cassiodorus.shared.core.tool_identity import describe, hash_model_files, find_tool_modules
 from cassiodorus.shared.core.repository_paths import MODELS_FOLDER as REPO_MODELS
 from cassiodorus.shared.core.run_settings import Settings, parse_settings
-from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.engines.engine_interfaces import Judge, LayoutAnalyzer, PageReader, Recognizer
-from cassiodorus.stages.ingest.page_sources import ExtractedPage
-from cassiodorus.shared.model import Book, Box, Page, Region
+from cassiodorus.shared.engines.engine_interfaces import LayoutAnalyzer, PageReader, Recognizer
 from cassiodorus.stages.font_loop.loop_control import FontLoopParts
 
 
@@ -34,76 +30,12 @@ FINE_TUNED_MODELS_BY_SETTING = {"tesseract.fraktur": "Fraktur_ce4",
 FINE_TUNED_MODES = "vi:script,*:lang+script"  # tesseract.models with the fine-tuned models
 
 
-class PageExtractor(Protocol):
-    """Stage 0: pull each page's scan out of the source at native resolution (no resampling).
-
-    The source is a PDF, a DjVu file, or a folder of page images.
-    """
-
-    name: str
-
-    def extract(self, source: Path, workspace: Workspace, workers: int = 1) -> list[ExtractedPage]: ...
-
-
-class Preprocessor(Protocol):
-    """Stage 1: split spreads, deskew, dewarp, crop; write gray and bilevel copies. May return 2 pages for 1."""
-
-    name: str
-
-    def process(self, page: Page, workspace: Workspace) -> list[Page]: ...
-
-
-class ScriptTagger(Protocol):
-    """Stage 3: first estimate of each word's script and typeface (Latn, Latf, Grek, Cyrl, Hebr) from pixels.
-
-    Only a first estimate: the font loop re-decides every word with the rebuilt fonts as evidence.
-    """
-
-    name: str
-
-    def region_script(self, page: Page, region: Region, workspace: Workspace) -> str | None:
-        """Before reading: the region's main script, so it reaches a recognizer for it."""
-
-    def tag_words(self, page: Page, region: Region, workspace: Workspace) -> Region:
-        """After reading: the region with each word's script (Word.script) estimated from its pixels."""
-
-
-class StructureAnalyzer(Protocol):
-    """Stage 5: headings, paragraphs, footnotes, line-end hyphens, running headers, cross-page joins."""
-
-    name: str
-
-    def analyze(self, book: Book, workspace: Workspace) -> Book: ...
-
-
-class Cropper(Protocol):
-    """Stage 6: cut a box out of a page image into a standalone image file."""
-
-    name: str
-
-    def crop(self, page: Page, box_xywh: tuple[int, int, int, int], destination: Path, workspace: Workspace,
-             print_only: bool = False, ink_only: bool = False) -> Path: ...
-
-    def clear(self, layer: Path, boxes: list[Box], destination: Path) -> Path | None:
-        """The transparent layer without its ink in the boxes (its own pixels); None when nothing is left."""
-
-    def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], destination: Path,
-                    workspace: Workspace) -> Path | None:
-        """`layer`, a gray image with transparency made from the box, in the page's colors; None if it has none."""
-
-
 @dataclass
 class Toolkit:
-    page_extractor: PageExtractor | None = None
-    preprocessor: Preprocessor | None = None
     layout: list[LayoutAnalyzer] = field(default_factory=list)
-    script_tagger: ScriptTagger | None = None
     recognizers: list[Recognizer] = field(default_factory=list)
     second_reader: PageReader | None = None
-    judge: Judge | None = None
     font_loop: Callable[..., FontLoopParts] | None = None  # fresh font-loop parts for each run (workers=)
-    structure: StructureAnalyzer | None = None
-    cropper: Cropper | None = None
     settings: Settings = Settings()
 
     def describe(self, slots: tuple[str, ...]) -> str:
@@ -127,9 +59,9 @@ class Resources:
 
 
 def build_default_toolkit(resources: Resources | None = None, **options: str) -> Toolkit:
-    """The approved tools wired into their slots: Poppler/DjVuLibre, OpenCV, Tesseract (Latin, then Fraktur).
+    """The approved engines in their slots: Tesseract (Latin, then Fraktur) and fête, or Kraken; and the font loop,
+    whose slot is empty when its settings are off (stage 4 is then skipped).
 
-    Empty slots (script tagger, judge, and font_loop when its settings are off) degrade as each stage describes.
     Options (strings, for benchmark variants; core/run_settings.py names them by section, as in
     tesseract.image, and accepts these older flat names): tesseract_image = gray | bilevel;
     tesseract_models = script | lang | lang+script (see engines.models.book_model);
@@ -139,6 +71,7 @@ def build_default_toolkit(resources: Resources | None = None, **options: str) ->
     tesseract_frk = 1|0: add frk to the Fraktur model for German;
     preprocess.dpi = the scans' true resolution, when what they claim is wrong (default: what they claim, or an estimate
       when that cannot be true, stages/preprocess/scan_resolution.py);
+    preprocess.enabled = 1|0 (default 1): 0 leaves the pages as they were scanned, for scans that are clean already;
     target_letter = median letter height in pixels that small print is scaled up to (0 = off);
     min_rotation = degrees of skew below which a page is not rotated; flatten_spread = background
       brightness spread (gray levels) above which the paper is evened out (default: always);
@@ -164,17 +97,11 @@ def build_default_toolkit(resources: Resources | None = None, **options: str) ->
       (first_read/table_reading.py); it needs first_read.decoration;
     first_read.leftovers = 1|0 (default 1): stage 3 looks for print that neither a word nor an image holds and reads
       it, or keeps it as an image (first_read/unclaimed_print.py);
+    structure.enabled = 1|0 (default 1): stage 5 finds running headers, page numbers and side notes and orders columns
+      (structure/page_furniture.py); 0: the text stays in the order and the regions it was read in;
     resources: from open_resources(); without them there is no second reader.
     """
-    from cassiodorus.stages.preprocess.clean_pages import (
-        MIN_FLATTEN_SPREAD_GRAY_LEVELS,
-        MIN_ROTATION_DEG,
-        PageCleaner,
-    )
-    from cassiodorus.stages.ingest.page_sources import SourceExtractor
     from cassiodorus.shared.engines.tesseract_reader import TesseractConfig, TesseractLayout, TesseractRecognizer
-    from cassiodorus.stages.structure.page_furniture import FurnitureRules
-    from cassiodorus.stages.assets.crop_assets import AssetCropper
 
     chosen = _fill_in_fine_tuned_models(parse_settings(options))
     get = chosen.get
@@ -213,16 +140,10 @@ def build_default_toolkit(resources: Resources | None = None, **options: str) ->
                                       has_word_check=has_word_check,
                                        has_initials=get("font_loop.initials", "1") == "1")
     return Toolkit(
-        page_extractor=SourceExtractor(),
-        preprocessor=PageCleaner(float(get("preprocess.target_letter", 0)),
-                                        float(get("preprocess.min_rotation", MIN_ROTATION_DEG)),
-                                        float(get("preprocess.flatten_spread", MIN_FLATTEN_SPREAD_GRAY_LEVELS))),
         layout=layout,
         recognizers=recognizers,
         second_reader=second_reader,
-        structure=FurnitureRules(),
         font_loop=font_loop,
-        cropper=AssetCropper(),
         settings=chosen,
     )
 

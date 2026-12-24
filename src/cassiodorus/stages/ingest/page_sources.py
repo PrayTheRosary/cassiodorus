@@ -49,32 +49,29 @@ class PdfImage:
     ppi: float  # pixels per inch along the image's width where it is drawn
 
 
-class SourceExtractor:
-    """PageExtractor for every source kind. PDFs need Poppler; DjVu files need DjVuLibre."""
-
-    name = "poppler+djvulibre"
-
-    def extract(self, source: Path, workspace: Workspace, workers: int = 1) -> list[ExtractedPage]:
-        if source.is_dir():
-            pages = []
-            for page_idx, image in enumerate(list_folder_images(source)):
-                page_folder = workspace.make_page_folder(page_idx)
-                for old_master in page_folder.glob("master.*"):
-                    old_master.unlink()  # a rerun on a changed folder must not keep the previous page
-                master_path = page_folder / ("master" + image.suffix.lower())
-                shutil.copy2(image, master_path)
-                pages.append(_build_extracted_page(master_path))
-            return pages
-        suffix = source.suffix.lower()
-        if suffix == ".pdf":
-            return map_pages(workers, "ingest", range(1, count_pdf_pages(source) + 1),
-                             lambda n: extract_pdf_page(source, n, workspace.make_page_folder(n - 1)))
-        if suffix == ".djvu":
-            if shutil.which("ddjvu") is None:
-                raise RuntimeError("DjVu source but DjVuLibre (ddjvu) is not installed")
-            return map_pages(workers, "ingest", range(1, count_djvu_pages(source) + 1),
-                             lambda n: extract_djvu_page(source, n, workspace.make_page_folder(n - 1)))
-        raise RuntimeError(f"unsupported source {source.name}: expected a PDF, a DjVu file or a folder of images")
+def extract_source_pages(source: Path, workspace: Workspace, workers: int = 1) -> list[ExtractedPage]:
+    """Every page's scan at its native resolution, from a PDF (needs Poppler), a DjVu file (needs DjVuLibre) or a folder
+    of page images."""
+    if source.is_dir():
+        pages = []
+        for page_idx, image in enumerate(list_folder_images(source)):
+            page_folder = workspace.make_page_folder(page_idx)
+            for old_master in page_folder.glob("master.*"):
+                old_master.unlink()  # a rerun on a changed folder must not keep the previous page
+            master_path = page_folder / ("master" + image.suffix.lower())
+            shutil.copy2(image, master_path)
+            pages.append(_build_extracted_page(master_path))
+        return pages
+    suffix = source.suffix.lower()
+    if suffix == ".pdf":
+        return map_pages(workers, "ingest", range(1, count_pdf_pages(source) + 1),
+                         lambda n: extract_pdf_page(source, n, workspace.make_page_folder(n - 1)))
+    if suffix == ".djvu":
+        if shutil.which("ddjvu") is None:
+            raise RuntimeError("DjVu source but DjVuLibre (ddjvu) is not installed")
+        return map_pages(workers, "ingest", range(1, count_djvu_pages(source) + 1),
+                         lambda n: extract_djvu_page(source, n, workspace.make_page_folder(n - 1)))
+    raise RuntimeError(f"unsupported source {source.name}: expected a PDF, a DjVu file or a folder of images")
 
 
 def list_folder_images(folder: Path) -> list[Path]:

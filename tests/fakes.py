@@ -1,16 +1,15 @@
-"""Stand-in tools for tests: they implement the interfaces without touching pixels."""
+"""Stand-in tools for tests, which implement the engines' interfaces without looking at pixels, and blank scans."""
 
 from __future__ import annotations
 
-import shutil
-from dataclasses import replace
 import socket
 from pathlib import Path
+
+from PIL import Image
 
 from cassiodorus.shared.engines.engine_interfaces import RegionRead
 from cassiodorus.shared.core.run_profiles import BackendKind
 from cassiodorus.shared.model import Baseline, Box, Glyph, Line, LineEnd, Page, Provenance, Region, RegionType, Word
-from cassiodorus.stages.ingest.page_sources import ExtractedPage
 from cassiodorus.shared.core.workspace import Workspace
 
 
@@ -24,19 +23,12 @@ def make_line(line_id: str, words: list[str], x: int, y: int, end: LineEnd = Lin
     return Line(line_id, Box(x, y, cx - 30 - x, 60), out, Baseline(((x, y + 48), (cx - 30, y + 48))), line_end=end)
 
 
-class FakeExtractor:
-    name = "fake-extractor"
-
-    def __init__(self, pages: int = 2):
-        self.pages = pages
-
-    def extract(self, pdf: Path, workspace: Workspace, workers: int = 1) -> list[ExtractedPage]:
-        out = []
-        for i in range(self.pages):
-            p = workspace.make_page_folder(i) / "master.png"
-            p.write_bytes(b"not really an image")
-            out.append(ExtractedPage(p, 2400, 3600, 400.0))
-        return out
+def write_scans(folder: Path, page_count: int = 1) -> Path:
+    """A folder of blank scans, as a source of pages on which the stand-in tools find and read text."""
+    folder.mkdir()
+    for page_idx in range(page_count):
+        Image.new("L", (2400, 3600), 255).save(folder / f"{page_idx}.png", dpi=(400, 400))
+    return folder
 
 
 class FakeLayout:
@@ -84,37 +76,3 @@ class FakeRecognizer:
     def reread(self, page: Page, region: Region, words: list[Word], script: str, workspace: Workspace) -> list[Word]:
         self.reread_calls.append((script, [w.text for w in words]))
         return [Word(self.rereads.get(w.text, w.text), w.box, self.confidence, w.style_id, w.glyphs) for w in words]
-
-
-class FakeTagger:
-    """Labels words by their text, from a fixed table."""
-
-    name = "fake-tagger"
-
-    def __init__(self, scripts: dict[str, str]):
-        self.scripts = scripts
-
-    def region_script(self, page: Page, region: Region, workspace: Workspace) -> str | None:
-        return None
-
-    def tag_words(self, page: Page, region: Region, workspace: Workspace) -> Region:
-        lines = [replace(line, words=[replace(w, script=self.scripts.get(w.text, w.script)) for w in line.words])
-                 for line in region.lines]
-        return replace(region, lines=lines)
-
-
-class FakeCropper:
-    name = "fake-cropper"
-
-    def crop(self, page: Page, box_xywh: tuple[int, int, int, int], destination: Path, workspace: Workspace,
-             print_only: bool = False, ink_only: bool = False) -> Path:
-        shutil.copyfile(workspace.to_absolute(page.images.master), destination)
-        return destination
-
-    def clear(self, layer: Path, boxes: list[Box], destination: Path) -> Path | None:
-        shutil.copyfile(layer, destination)
-        return destination
-
-    def color_layer(self, page: Page, layer: Path, box_xywh: tuple[int, int, int, int], destination: Path,
-                    workspace: Workspace) -> Path | None:
-        return None

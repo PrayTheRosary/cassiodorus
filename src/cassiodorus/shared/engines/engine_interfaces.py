@@ -1,7 +1,7 @@
 """Backend interfaces. Each recognizing job is defined by what it does, not by who does it.
 
 A local tool, our own model on a rented GPU and an external API all implement the same protocol and
-return the same RegionRead, so the router can try them in turn and the judge can compare them.
+return the same RegionRead, so the router can try them in turn and compare them.
 """
 
 from __future__ import annotations
@@ -84,13 +84,6 @@ class PageReader(Protocol):
 
     def close(self) -> None:
         """Lets go of what it holds, such as a graphics card; the next read_lines takes it again."""
-
-
-@runtime_checkable
-class Judge(Protocol):
-    """Render a read and compare it with the scan; 0..1, higher = closer. Settles backend disagreements."""
-
-    def score(self, page: Page, region: Region, read: RegionRead, workspace: Workspace) -> float: ...
 
 
 def bind_to_book(tool: T, decisions: Decisions | None) -> T:

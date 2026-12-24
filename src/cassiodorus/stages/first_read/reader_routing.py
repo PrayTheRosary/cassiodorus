@@ -1,10 +1,9 @@
 """Choose which backends read a region, in which order, and which answer wins.
 
 Order: local, then rented GPU, then API, limited to what the profile allows. The next backend is
-tried only while the best confidence is under the profile's escalation threshold. When several
-answers exist and a judge is available, the judge's render-and-compare score decides. If the best
-answer is still under the fallback threshold, the router returns None and the caller keeps the
-region as an image.
+tried only while the best confidence is under the profile's escalation threshold. Of several answers
+the most confident one wins. If it is still under the fallback threshold, the router returns None and
+the caller keeps the region as an image.
 """
 
 from __future__ import annotations
@@ -13,7 +12,7 @@ from dataclasses import dataclass
 
 from cassiodorus.shared.core.run_profiles import BackendKind, Profile
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.engines.engine_interfaces import Judge, RegionRead, Recognizer
+from cassiodorus.shared.engines.engine_interfaces import RegionRead, Recognizer
 from cassiodorus.shared.model import Page, Region, RegionType, Word
 
 _BACKEND_ORDER = {BackendKind.LOCAL: 0, BackendKind.GPU: 1, BackendKind.API: 2}
@@ -23,7 +22,6 @@ _BACKEND_ORDER = {BackendKind.LOCAL: 0, BackendKind.GPU: 1, BackendKind.API: 2}
 class RoutedRead:
     read: RegionRead
     tried: list[str]
-    is_judged: bool
 
 
 @dataclass
@@ -34,10 +32,9 @@ class RoutedWords:
 
 
 class Router:
-    def __init__(self, recognizers: list[Recognizer], profile: Profile, judge: Judge | None = None):
+    def __init__(self, recognizers: list[Recognizer], profile: Profile):
         self.recognizers = recognizers
         self.profile = profile
-        self.judge = judge
 
     def list_candidates(self, region: Region, script: str | None = None) -> list[Recognizer]:
         """Recognizers allowed by the profile that read this region type in `script` (default: the region's)."""
@@ -67,14 +64,10 @@ class Router:
                 break
         if not reads:
             return None
-        is_judged = self.judge is not None and len(reads) > 1
-        if is_judged:
-            best = max(reads, key=lambda r: self.judge.score(page, region, r, workspace))
-        else:
-            best = max(reads, key=lambda r: r.confidence)
+        best = max(reads, key=lambda r: r.confidence)
         if best.confidence < (self.profile.fallback_below if min_confidence is None else min_confidence):
             return None
-        return RoutedRead(best, tried, is_judged)
+        return RoutedRead(best, tried)
 
     def reread(self, page: Page, region: Region, words: list[Word], script: str,
                workspace: Workspace) -> RoutedWords | None:

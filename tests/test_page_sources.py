@@ -9,7 +9,7 @@ import numpy as np
 import pikepdf
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.stages.ingest.page_sources import RENDER_DPI, SourceExtractor
+from cassiodorus.stages.ingest.page_sources import RENDER_DPI, extract_source_pages
 
 BLACK_BOX, RED_BOX = "0 0 0 rg 20 20 30 30 re f", "0.8 0.1 0.1 rg 80 20 30 30 re f"
 
@@ -27,7 +27,7 @@ class RenderedPageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "book.pdf"
             _write_pdf(source, f"{BLACK_BOX} {RED_BOX}", BLACK_BOX, f"{RED_BOX} {BLACK_BOX}")
-            pages = SourceExtractor().extract(source, Workspace(Path(folder) / "work"), 3)
+            pages = extract_source_pages(source, Workspace(Path(folder) / "work"), 3)
             images = [cv2.imread(str(page.image), cv2.IMREAD_UNCHANGED) for page in pages]
             files = [file.name for file in pages[0].image.parent.iterdir()]
         scale = RENDER_DPI / 72

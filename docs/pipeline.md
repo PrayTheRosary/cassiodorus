@@ -149,12 +149,15 @@ Profiles (`cassiodorus profiles`) decide which backends may run and how cautious
 `local` is the only profile: no remote backend is approved. Under `local`, every stage runs inside a
 network guard.
 
-Tools are wired into slots by `toolkit.build_default_toolkit`. Variants for experiments are passed as
-settings, by section (`--set section.key=value` on `run` and `bench`; `shared/core/run_settings.py` lists them):
-for example `first_read.second_reader=kraken`, `first_read.engine=kraken`, `preprocess.target_letter=28`
-or `tesseract.models=script`. The older flat names (`second_reader=kraken`) still work; unknown names
-are refused. Kraken's worker processes belong to a run: `toolkit.open_resources()` starts them on first
-use and stops them when the run ends.
+A stage imports the tools it always uses and reads their settings itself. Only what a run chooses among several goes
+through a slot of the `Toolkit`, which `toolkit.build_default_toolkit` fills: the layout analyzer and the
+recognizers (Tesseract or Kraken), the second reader, and the font loop's parts. Variants for experiments are passed
+as settings, by section (`--set section.key=value` on `run` and `bench`; `shared/core/run_settings.py` lists them):
+for example `preprocess.enabled=0` (the scans are used as they are), `structure.enabled=0` (the text stays in the
+regions and the order it was read in), `first_read.second_reader=kraken`, `first_read.engine=kraken`,
+`preprocess.target_letter=28` or `tesseract.models=script`. The older flat names (`second_reader=kraken`) still
+work; unknown names are refused. Kraken's worker processes belong to a run: `toolkit.open_resources()` starts them
+on first use and stops them when the run ends.
 
 ## Stage 0: Ingest
 
@@ -367,7 +370,7 @@ its own script, a script change can happen mid-line (`stages/first_read/script_b
 2. Words labelled with a script their recognizer does not read are read again from a crop by one
    that does.
 
-Without a script tagger (the slot is empty), a Cyrillic word that a Latin-only model read as Latin
+The estimate comes from the letters alone, so a Cyrillic word that a Latin-only model read as Latin
 letters is not caught here; the font loop is meant to catch it, since it will match no Latin
 font well.
 
