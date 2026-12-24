@@ -130,6 +130,12 @@ class AccentTest(unittest.TestCase):
         shared = share_bodies({"e": ring(-12, SHORT + 12), "é": moved + [self.ACUTE]})
         self.assertLess(farthest({"é": moved}, {"é": shared["é"][:1]}), 0.01)
 
+    def test_a_body_may_have_lost_the_end_of_a_hairline(self):
+        plain = ring(-12, SHORT + 12)
+        for width, is_shared in ((330, True), (300, False)):
+            shared = share_bodies({"e": plain, "é": ring(-12, SHORT + 12, width) + [self.ACUTE]})
+            self.assertEqual(shared["é"] == plain + [self.ACUTE], is_shared, width)
+
     def test_capitals_other_designs_and_joined_accents_stay(self):
         letters = {"E": serifed(0, CAPITAL), "É": serifed(0, CAPITAL - 25) + [[("M", (0, 740)), ("L", (60, 800)),
                                                                               ("L", (20, 740))]],

@@ -148,6 +148,43 @@ class ColumnsTest(unittest.TestCase):
         ink[620:623, 120:1280] = 1  # under a printed line other columns begin
         self.assertEqual(len(split_page_into_parts(ink)), 3)
 
+    def test_a_title_in_the_columns_own_type_is_not_cut(self):
+        ink = _page()
+        ink[200:1850, 699:702] = 1
+        ink[880:1020, 110:1290] = 0  # the rule stops, and between the columns' ends stands a small title
+        for x in range(400, 1000, 24):  # "T"s 12 pixels apart, one gap on the rule's line; the columns are 40 apart
+            ink[940:966, x - 5:x - 2] = ink[940:943, x - 9:x + 3] = 1
+        self.assertFalse(ink[930:970, 698:703].any())
+        parts = split_page_into_parts(ink)
+        self.assertEqual([part.box.w == WIDTH for part in parts], [True, False, False, True, False, False])
+        ink[930:970, 680:720] = 0  # the same print in two columns, with the rule worn away between them
+        self.assertEqual(len(split_page_into_parts(ink)), 3)
+
+    def test_a_word_space_over_a_worn_rule_between_near_columns_is_no_title(self):
+        ink = _page()
+        ink[200:1850, 681:719] = 0
+        _text(ink, 120, 688, 200, 1850, seed=1)  # columns 24 pixels apart, as wide as a letter is tall
+        _text(ink, 712, 1280, 200, 1850, seed=2)
+        ink[200:1850, 699:702] = 1
+        ink[1080:1124, 689:712] = 0  # the rule is worn beside one line, whose ends come near it
+        ink[1080:1104, 685:695] = ink[1080:1104, 705:715] = 1
+        self.assert_columns(ink, 1)
+        self.assertEqual(len(split_page_into_parts(ink)), 3)
+        ink[1080:1104, 685:715] = 0  # two marks over the rule's line whose boxes meet, like a "Γ" and a "⅃"
+        ink[1090:1114, 691:694] = ink[1090:1093, 691:700] = ink[1090:1114, 706:709] = ink[1111:1114, 700:709] = 1
+        self.assertEqual(len(split_page_into_parts(ink)), 3)
+
+    def test_a_cut_beside_a_frame_does_not_touch_the_title(self):
+        ink = _page()
+        ink[200:900, 699:702] = ink[1000:1850, 699:702] = 1
+        ink[880:1020, 110:1290] = 0
+        for x in range(400, 1000, 24):  # letters on a line that leans a little: the first stand higher
+            y = 936 if x > 600 else 932
+            ink[y:y + 26, x - 5:x - 2] = ink[y:y + 3, x - 9:x + 3] = 1
+        ink[60:1950, 60:64] = ink[60:1950, 1336:1340] = 1
+        title = [part.box for part in split_page_into_parts(ink)][3]
+        self.assertTrue(880 < title.y < 932 and 962 < title.bottom < 1020, title)
+
     def test_large_letters_beside_the_rule_do_not_end_it(self):
         ink = _page()
         cv2.ellipse(ink, (725, 1040), (26, 40), 0, 0, 360, 1, 4)  # a drop cap that touches it

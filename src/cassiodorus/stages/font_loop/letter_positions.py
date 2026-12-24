@@ -22,7 +22,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from .font_file import _get_left_bearing, _Spacing
+from .font_file import _get_left_bearing, _get_right_bearing, _Spacing
 from .average_shapes import CANVAS_XHEIGHT_PX, UNITS_PER_EM, XHEIGHT_EM, _is_alternate, _Print, _Shape
 
 MIN_LETTERS_FOR_LEVEL = 4  # letters that tell how far a word stands off its line's baseline
@@ -229,9 +229,7 @@ def _measure_tilt(offsets: list[np.ndarray], positions: list[np.ndarray]) -> flo
 def _compute_advance(shapes: dict[str, _Shape], spacing: _Spacing, label: str, next_label: str | None) -> float:
     """The pen's move from one glyph's origin to the next's in the font, in font units, with kerning."""
     shape = shapes[label]
-    return (_get_left_bearing(spacing, label) + (shape.x_max - shape.x_min) + spacing.rsb.get(label,
-                                                                                              0.08 * XHEIGHT_EM
-                                                                                              * UNITS_PER_EM)
+    return (_get_left_bearing(spacing, label) + (shape.x_max - shape.x_min) + _get_right_bearing(spacing, label)
             + (spacing.kerning.get((label, next_label), 0.0) if next_label else 0.0))
 
 

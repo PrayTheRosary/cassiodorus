@@ -32,16 +32,21 @@ A finished font may not break these. The exceptions below are part of them.
 | # | Rule | Allowed error | Status |
 |---|---|---|---|
 | 5 | Serifs and bars are straight and level, without bumps. | 2 units | In part: slopes are levelled and bumps up to 8 units pressed to a fifth; larger ones are not |
-| 6 | The main stems of a font's lowercase letters share one thickness. | 6% | To build |
+| 6 | The main stems of a font's lowercase letters share one thickness. | 6% | Tried, not in force (see below) |
 | 7 | An accented lowercase letter is the plain letter plus an accent: é has the e of the font. | none | In force, unless the accent touches the letter |
-| 8 | Every letter is whole and clean. It has the right number of pieces and holes (o has one hole, i two pieces), and no specks, cracks or bits of its neighbour. | none | In part: neighbours' ink is cut away, but nothing counts pieces and holes |
+| 8 | Every letter is whole and clean. It has the right number of pieces and holes (o has one hole, i two pieces), and no specks, cracks or bits of its neighbour. | none | In force for Latin letters and figures; a large part or hole that does not belong stays, but for the next letter's under the hook of an "f" or the arm of a "T"; of two shapes of a letter, one without its dot is not kept; capitals of Fraktur may have loose strokes |
+
+Rule 6 made letters worse. In published fonts only h, i, l, m, n, r and u share a thickness, within 5%; the bowls of b, d,
+p and q are up to a fifth heavier, and an italic's l up to a sixth finer. Built on those seven letters alone and tried on
+six typefaces under six kinds of simulated wear, it changed 109 letters and took 73 of them farther from the true ones.
+The average of a letter's prints already has its own thickness, and evening it out loses what the type founder did.
 
 ### Spacing
 
 | # | Rule | Allowed error | Status |
 |---|---|---|---|
 | 9 | Each letter has one width and one space on either side. Only the kerning of a pair changes it. | none | In force |
-| 10 | Letters do not touch unless the book joins them, as in a ligature. | none | To build |
+| 10 | Letters do not touch unless the book joins them, as in a ligature. | at least 15 units apart | In force |
 
 ### Exceptions
 
@@ -131,8 +136,9 @@ wrong is mended in the font. In force:
 
 ## How a font is checked
 
-1. **The finished file is measured** against every hard rule, and the report lists each letter that breaks one. *To
-   build.*
+1. **The finished file is measured**, and the report (`fonts` in `out/report/report.json`) lists the letters in too many
+   pieces or with an open bowl, those whose feet are off the font's line, and the pairs that touch. *In force for rules
+   1, 8 and 10* (`stages/emit/font_check.py`).
 2. **Published fonts must pass.** Run on one, the rules may hardly change it. If they do, the rule is wrong, not the
    font. Checked by hand on 2026-12-23: the median letter of 16 fonts moves by 0 to 5 units. In 15 of them nine letters
    in ten move by 7 units at most, in EB Garamond by 13. A few letters move by 15 to 25, such as old-style figures, W and

@@ -1,6 +1,6 @@
 """Stage 4 parts that work on glyph images: cutting, clustering by shape, and correcting misreads.
 
-Findings behind the choices (docs/pipeline.md, "What the glyph experiments found"):
+Findings behind the choices (docs/research.md, "Telling misread letters by shape"):
 - Tesseract's glyph boxes drift at ligatures and some letter pairs, and worn print both touches and
   breaks, so glyphs are cut by columns: each boundary between neighbours goes to the column with the
   least ink, and later passes move boundaries next to poorly fitting glyphs to where both glyphs best
@@ -20,7 +20,7 @@ line's match is how well its glyphs fit their clusters.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -37,6 +37,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.tesseract_models import LANGUAGE_MODELS
 from cassiodorus.shared.model import TEXT_REGIONS, Book, Box, Font, Line, Page, TextStyle
 from cassiodorus.shared.text.lexicon import count_known_words, load_lexicon, split_into_words
+from .letter_widths import MAX_CUT_OFFSET_LETTERS, measure_cut_offset, measure_usual_widths, place_usual_cuts
 from .loop_control import ClusterChanges, LabelPolicy, LabelChanges, LineMatch, FontLoopParts
 
 log = logging.getLogger(__name__)
@@ -443,9 +444,44 @@ def _set_initial_cuts(book_glyphs: _BookGlyphs, inks: dict[int, _PageInk]) -> No
         line = book_glyphs.glyphs[members[0]].line
         column_ink = ink.band(line).sum(0, dtype=np.int64)
         word = line.words[book_glyphs.glyphs[members[0]].word]
-        edges = _find_cut_columns(column_ink, [g.box for g in word.glyphs])
-        for position, glyph_idx in enumerate(members):
-            book_glyphs.glyphs[glyph_idx].x0, book_glyphs.glyphs[glyph_idx].x1 = edges[position], edges[position + 1]
+        _set_word_cuts(book_glyphs, members, _find_cut_columns(column_ink, [g.box for g in word.glyphs]))
+    _recut_by_usual_widths(book_glyphs, inks)
+
+
+def _recut_by_usual_widths(book_glyphs: _BookGlyphs, inks: dict[int, _PageInk]) -> None:
+    """Cut the words again whose letters share their width unlike in the rest of the book (letter_widths.py)."""
+    def list_cut_words() -> Iterator[tuple[tuple[str, ...], list[int]]]:
+        for (page, _, _), members in book_glyphs.words.items():
+            if page in inks and len(members) > 1:
+                glyphs = [book_glyphs.glyphs[i] for i in members]
+                yield tuple(g.label for g in glyphs), [glyphs[0].x0, *(g.x1 for g in glyphs)]
+
+    usual_widths = measure_usual_widths(list_cut_words())
+    word_count = recut_count = 0
+    cut_words = (members for (page, _, _), members in book_glyphs.words.items() if page in inks and len(members) > 1)
+    for members, (letters, cuts) in zip(cut_words, list_cut_words()):
+        word_count += 1
+        usual_cuts = place_usual_cuts(letters, cuts[0], cuts[-1], usual_widths)
+        if usual_cuts is None or measure_cut_offset(cuts, usual_cuts) <= MAX_CUT_OFFSET_LETTERS:
+            continue
+        first_glyph = book_glyphs.glyphs[members[0]]
+        column_ink = inks[first_glyph.page].band(first_glyph.line).sum(0, dtype=np.int64)
+        edges = np.rint(usual_cuts).astype(int).tolist()
+        new_cuts = _find_cut_columns(column_ink, [Box(left, 0, right - left, 0) for left, right in zip(edges, edges[1:])])
+        if _sum_ink_on_cuts(column_ink, new_cuts) <= _sum_ink_on_cuts(column_ink, cuts):
+            _set_word_cuts(book_glyphs, members, new_cuts)
+            recut_count += 1
+    log.info("clusters: %d of %d words cut again by their letters' usual widths", recut_count, word_count)
+
+
+def _set_word_cuts(book_glyphs: _BookGlyphs, members: list[int], cuts: list[int]) -> None:
+    for glyph_idx, left, right in zip(members, cuts, cuts[1:]):
+        book_glyphs.glyphs[glyph_idx].x0, book_glyphs.glyphs[glyph_idx].x1 = left, right
+
+
+def _sum_ink_on_cuts(column_ink: np.ndarray, cuts: list[int]) -> int:
+    inner_cuts = np.array(cuts[1:-1], np.int64)
+    return int(column_ink[inner_cuts[inner_cuts < len(column_ink)]].sum())
 
 
 def _find_cut_columns(column_ink: np.ndarray, boxes: list[Box]) -> list[int]:

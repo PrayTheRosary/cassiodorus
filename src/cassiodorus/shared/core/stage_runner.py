@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 
 class MissingTool(RuntimeError):
-    """A stage cannot run: a tool it needs is not chosen, or its input is missing."""
+    """A stage cannot run: a program it needs is not installed."""
 
 
 @dataclass(frozen=True)
@@ -52,7 +52,7 @@ class RunEnvironment:
 class StageOutcome:
     number: int
     name: str
-    status: str  # "ran" | "cached" | "blocked"
+    status: str  # "ran" | "cached" | "blocked" | "outdated": kept by --from, though other code or settings made it
     detail: str = ""
 
 
@@ -127,6 +127,11 @@ def stage(number: int, name: str, version: str, slots: tuple[str, ...] = (), rea
             if run.is_blocked or number > run.last:
                 return previous
             if number < run.first:
+                kept_manifest = workspace.read_manifest(number, name)
+                if kept_manifest is not None and kept_manifest.profile != build_key(environment):
+                    run.outcomes.append(StageOutcome(number, name, "outdated",
+                                                     "kept, but made by other code, tools or settings"))
+                    log.warning("stage %d %s: kept, but other code, tools or settings made it", number, name)
                 return BookReference(run, book_path if book_path.exists() else None)
 
             def block(detail: str) -> BookReference:

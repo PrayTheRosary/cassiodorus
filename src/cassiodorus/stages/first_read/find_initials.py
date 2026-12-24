@@ -46,6 +46,8 @@ CORRECT_READ_PROBABILITY = 0.3  # chance that a design read as some letter is re
 MIN_LETTER_LOG_ODDS = 2.5  # a design's letter is this much more likely than the next (natural logarithm: 12 times)
 MIN_PRINTS_FOR_FONT = 3  # a design has at least this many prints for a font: a single initial stays a picture
 MIN_SCORE_LEAD_RATIO = 2.0  # a single cap's letter has this many times the next letter's score
+MIN_LETTERS_TO_RESTORE = 3  # letters read of a word at least, for the capital it lost to be known by them
+CAPITAL_WIDTH_RATIO = 0.8  # width of a capital that touches a cap, as a share of the height of the word it begins
 HINT_WEIGHT = 2  # each read of a cap that names a letter adds this many times its book count
 
 
@@ -59,6 +61,7 @@ class Cap:
     hints: tuple[str, ...]  # Tesseract's reads of it as one capital letter: on the page, and alone
     height: float  # in lines of text
     picture: np.ndarray
+    line_id_above: str | None = None  # the line a little higher, a heading's or its first after all
 
 
 @dataclass
@@ -81,16 +84,13 @@ def assign_cap_letters(book: Book, caps: list[Cap], lexicons: list[frozenset[str
     letters were set."""
     if not caps:
         return book, 0
+    first_words = {(page.index, line.id): line.words[0].text for page in book.pages for region in page.regions
+                   for line in region.lines if line.words}
+    counts = _count_words(book, {(c.page, c.line_id) for c in caps})
+    letters, design_names = _choose_letters(caps, [first_words.get((c.page, c.line_id), "") for c in caps], counts,
+                                            lexicons)
+    caps = [_move_to_line_above(cap, letter, first_words, counts, lexicons) for cap, letter in zip(caps, letters)]
     cap_by_line = {(c.page, c.line_id): i for i, c in enumerate(caps) if c.line_id}
-    words_beside = [""] * len(caps)
-    for page in book.pages:
-        for region in page.regions:
-            for line in region.lines:
-                cap_idx = cap_by_line.get((page.index, line.id))
-                if cap_idx is not None and line.words:
-                    words_beside[cap_idx] = line.words[0].text
-    counts = _count_words(book, set(cap_by_line))
-    letters, design_names = _choose_letters(caps, words_beside, counts, lexicons)
     cap_pages = {c.page for c in caps}
     prints_by_page: dict[int, list[Initial]] = {}
     for cap_idx, design in sorted(design_names.items()):
@@ -105,7 +105,8 @@ def assign_cap_letters(book: Book, caps: list[Cap], lexicons: list[frozenset[str
                 for line in region.lines:
                     cap_idx = cap_by_line.get((page.index, line.id))
                     if cap_idx is not None and line.words and letters[cap_idx]:
-                        line = replace(_drop_doubled_letter(line, letters[cap_idx], counts, lexicons),
+                        line = _drop_doubled_letter(line, letters[cap_idx], counts, lexicons)
+                        line = replace(_restore_capital(line, letters[cap_idx], counts, lexicons),
                                        initial=letters[cap_idx])
                         lettered_count += 1
                     lines.append(line)
@@ -314,6 +315,51 @@ def _group_by_design(pictures: Sequence[np.ndarray], heights: Sequence[float]) -
         found_designs[design_idx].ink += views[view_idx]
         design_means[design_idx] = found_designs[design_idx].mean
     return found_designs
+
+
+def _move_to_line_above(cap: Cap, letter: str, first_words: dict[tuple[int, str], str], counts: Counter,
+                        lexicons: list[frozenset[str]]) -> Cap:
+    """The cap with the line above for its first, if that makes a word with its letter and its own line does not: an
+    ornate cap can begin lower than the middle of its first line ("S" beside "Edérunt" and, under it, "advérsum")."""
+    if not letter or cap.line_id_above is None:
+        return cap
+    own_score, score_above = (_score_beside(letter, first_words.get((cap.page, line_id), ""), counts, lexicons)
+                              for line_id in (cap.line_id, cap.line_id_above))
+    return replace(cap, line_id=cap.line_id_above) if own_score == 0 and score_above >= MIN_WORD_SCORE else cap
+
+
+def _restore_capital(line: Line, letter: str, counts: Counter, lexicons: list[frozenset[str]]) -> Line:
+    """The line with the capital after its drop cap, which touched the cap and went with it ("dica" beside a J is
+    "Udica"), or was read as a small l ("lléctus" beside a D is "Iléctus"): when the word as it was read makes no word
+    with the cap, and one capital alone does."""
+    word = line.words[0]
+    match = LEADING_LETTERS.match(word.text)
+    if (match is None or len(match.group()) < MIN_LETTERS_TO_RESTORE or not match.group()[0].islower()
+            or not word.glyphs or word.glyphs[0].text != word.text[0]):
+        return line
+    if _score_beside(letter, match.group(), counts, lexicons):
+        return line
+    first_glyph, *other_glyphs = word.glyphs
+    capital_width = round(CAPITAL_WIDTH_RATIO * word.box.h)
+    capital_box = Box(max(word.box.x - capital_width, 0), word.box.y, min(capital_width, word.box.x), word.box.h)
+    options = {capital + match.group(): [replace(first_glyph, text=capital, box=capital_box), *word.glyphs]
+               for capital in CAPITAL_LETTERS}
+    if word.text[0] == "l":
+        options["I" + match.group()[1:]] = [replace(first_glyph, text="I"), *other_glyphs]
+    ranked = sorted(((_score_beside(letter, text, counts, lexicons), text) for text in options), reverse=True)
+    (best_score, best_text), (second_score, _) = ranked[:2]
+    if best_score < MIN_WORD_SCORE or best_score < MIN_SCORE_LEAD_RATIO * second_score:
+        return line
+    glyphs = options[best_text]
+    word = replace(word, text=best_text + word.text[match.end():], glyphs=glyphs,
+                   box=find_enclosing_box([word.box, glyphs[0].box]))
+    return replace(line, words=[word, *line.words[1:]], box=find_enclosing_box([line.box, word.box]))
+
+
+def _score_beside(letter: str, word: str, counts: Counter, lexicons: list[frozenset[str]]) -> int:
+    """How much a drop cap's letter and the word beside it make a word of the book's."""
+    match = LEADING_LETTERS.match(word)
+    return _score_word(prepend_initial(letter, match.group()), counts, lexicons) if match else 0
 
 
 def _drop_doubled_letter(line: Line, letter: str, counts: Counter, lexicons: list[frozenset[str]]) -> Line:

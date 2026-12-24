@@ -45,6 +45,15 @@ class BlocksTest(unittest.TestCase):
     def full(self, n: int, text: str = "annos dominorum mensi", x: float = 20) -> Line:
         return line(f"l{n}", text, x, 40 + 12 * n, 120)
 
+    def test_images_are_named_from_the_documents_folder(self):
+        picture = Region("p", RegionType.FIGURE, Box(0, 0, 100, 100), fallback_image="out/images/p.png")
+        page = Page(0, 2000, 2000, DPI, PageImages("m.png"), regions=[picture])
+        tex = convert_book_to_latex(Book("b", "", "", pages=[page]), self.root, self.root / "out" / "latex" / "fonts")
+        self.assertIn("{../images/p.png}", tex)
+        self.assertNotIn(str(self.root), tex)
+        self.assertIn(f"{{{self.root.resolve()}/out/images/p.png}}",
+                      convert_book_to_latex(Book("b", "", "", pages=[page]), self.root))
+
     def test_a_block_is_one_box_of_plain_text(self):
         tex = self.tex(self.full(0), self.full(1), line("l2", "mensi annos", 20, 64))
         self.assertEqual(tex.count("\\put"), 1)
@@ -67,6 +76,23 @@ class BlocksTest(unittest.TestCase):
         tex = self.tex(self.full(0), self.full(1), middle, self.full(3), right)
         self.assertIn("{\\centering mensi\\par}", tex)
         self.assertIn("{\\raggedleft annos\\par}", tex)
+
+    def test_lines_about_one_middle_are_centered_whatever_their_widths(self):
+        """The second and the fourth happen to end at one place, which is not the block's edge."""
+        ends = [(20, 120), (40, 100), (55, 85), (39, 101), (48, 92), (30, 110)]
+        rows = [line(f"l{n}", "annos rex" if right - left < 50 else "annos dominorum mensi", left, 40 + 12 * n, right)
+                for n, (left, right) in enumerate(ends)]
+        tex = self.tex(*rows)
+        self.assertEqual(tex.count("\\centering"), 6)
+        self.assertNotIn("\\raggedleft", tex)
+        self.assertNotIn("\\cehang", tex)
+        (left, _, right), = self.boxes(tex)
+        self.assertAlmostEqual(left, 20, delta=0.2)
+        self.assertAlmostEqual(right, 120, delta=1)
+
+    def test_a_justified_block_is_not_centered(self):
+        tex = self.tex(*(self.full(n) for n in range(4)), line("l4", "mensi", 55, 88, 85))
+        self.assertEqual(tex.count("\\centering"), 1)
 
     def test_a_drop_cap_has_room_beside_its_lines_alone(self):
         letter = Glyph("d", Box(200, 330, 200, 190), origin=200.0, baseline=520.0, style_id="initials0")
@@ -152,6 +178,18 @@ class BlocksTest(unittest.TestCase):
             boxes = self.tex(*lines).split("\\put(")[1:]
             self.assertEqual([box[:3] for box in boxes if "nono" in box], ["130"])
 
+    def test_a_line_that_fits_two_columns_stands_under_its_own(self):
+        title = line("t", "annos dominorum mensi annos", 25, 40, 188)
+        left = [self.full(n) for n in range(1, 8)]
+        beside = [line(f"r{n}", "annos mensi", 130, 40 + 12 * n, 190) for n in range(1, 8)]
+        beside[2] = line("r3", "nono", 145, 40 + 12 * 3)  # a heading: the first column has a line there further on
+        boxes = self.tex(title, *left[:2], *beside, *left[2:]).split("\\put(")[1:]
+        self.assertEqual([box[:3] for box in boxes if "nono" in box], ["130"])
+
+    def test_a_heading_under_a_short_line_stays_in_its_column(self):
+        tex = self.tex(self.full(0), self.full(1), line("l2", "et", 20, 64), line("l3", "nono", 60, 76), self.full(4))
+        self.assertEqual(len(self.boxes(tex)), 1)
+
     def test_a_title_over_both_columns_has_its_own_width(self):
         title = line("t", "annos dominorum mensi annos", 45, 40, 188)
         left = [self.full(n) for n in range(1, 8)]
@@ -160,8 +198,22 @@ class BlocksTest(unittest.TestCase):
             tex = self.tex(*lines)
             self.assertNotIn("\\cefit", tex)
             self.assertIn((45, 40, 188), [tuple(map(round, box)) for box in self.boxes(tex)])
+        lower_title = line("u", "annos dominorum mensi nono", 45, 136, 188)  # and one between two pairs of columns
+        lower_left = [self.full(n) for n in range(9, 14)]
+        lower_beside = [line(f"s{n}", "annos mensi", 130, 40 + 12 * n, 190) for n in range(9, 14)]
+        for lines in ([title, *left, lower_title, *lower_left, *beside, *lower_beside],
+                      [*beside, *lower_beside, title, *left, lower_title, *lower_left]):
+            boxes = [tuple(map(round, box)) for box in self.boxes(self.tex(*lines))]
+            self.assertIn((45, 40, 188), boxes)
+            self.assertIn((45, 136, 188), boxes)
         alone = self.boxes(self.tex(title, *left))  # no column beside: a long line of the same one
         self.assertEqual(len(alone), 1)
+
+    def test_a_line_read_too_wide_beside_another_column_stays_in_its_own(self):
+        left = [self.full(n) for n in range(12)]
+        left[0] = line("l0", "annos dominorum mensi annos", 20, 40, 160)  # over the first letters of the line beside
+        beside = [line(f"r{n}", "annos mensi", 130, 40 + 12 * n, 190) for n in range(12)]
+        self.assertEqual(len(self.boxes(self.tex(*left, *beside))), 2)
 
     def test_a_line_above_a_drop_cap_keeps_its_place(self):
         letter = Glyph("d", Box(200, 450, 200, 190), origin=200.0, baseline=640.0, style_id="initials0")

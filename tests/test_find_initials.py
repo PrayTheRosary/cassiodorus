@@ -137,6 +137,43 @@ class BookTest(unittest.TestCase):
         got = assign_cap_letters(book, caps, LEXICONS)[0].pages[0].regions[0].lines[:2]
         self.assertEqual([(ln.initial, ln.words[0].text) for ln in got], [("D", "Eus"), ("", "Meus")])
 
+    def _letter_lines(self, printed: str, first_words: list[str], lines_above: list[str], letter: str) -> list[Line]:
+        """The lines beside prints of one initial, with the words above them, after lettering in a book that prints the
+        words of `printed` nine times."""
+        rng = np.random.default_rng(3)
+
+        def build_line(line_id: str, y: int, text: str) -> Line:
+            glyphs = [Glyph(c, Box(200 + 20 * k, y, 20, 30)) for k, c in enumerate(text)]
+            box = Box(200, y, 20 * len(text), 30)
+            return Line(line_id, box, [Word(text, box, glyphs=glyphs)])
+
+        lines = [build_line(f"l{i}", 100 * i + 40, text) for i, text in enumerate(first_words)]
+        above = [build_line(f"a{i}", 100 * i, text) for i, text in enumerate(lines_above)]
+        text = Line("t", Box(0, 990, 800, 40), [Word(w, Box(300, 990, 50, 20)) for w in printed.split() * 9])
+        region = Region("r", RegionType.TEXT, Box(0, 0, 800, 1100), lines=[*lines, *above, text])
+        book = Book("b", "b", "b", pages=[Page(7, 800, 1100, 300.0, PageImages("", "", ""), regions=[region])])
+        caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", (letter,), 2.2, make_cap_picture(_print(letter, rng)),
+                    f"a{i}" if i < len(above) else None) for i in range(len(lines))]
+        return assign_cap_letters(book, caps, [])[0].pages[0].regions[0].lines
+
+    def test_a_cap_belongs_to_the_line_above_when_only_that_makes_a_word(self):
+        lines = self._letter_lines("sederunt salve sancti introitus adversum",
+                                   ["advérsum", "Alve", "Ignótum", "Ancti"], ["Edérunt", "Edérunt", "Intróitus"], "S")
+        self.assertEqual({ln.id for ln in lines if ln.initial}, {"a0", "l1", "l2", "l3"})
+
+    def test_a_capital_that_went_with_the_cap_is_restored(self):
+        cases = [("dica", "Udica"), ("lléctus,", "Iléctus,"),  # lost; read as a small l
+                 ("esu", "esu"), ("Uxor", "Uxor"),  # a small letter that belongs there; a capital that is there
+                 ("ta", "ta"),  # too short to tell
+                 ("orro", "orro")]  # two capitals would do
+        lines = self._letter_lines("judica jilectus jesu jresu jluxor jata jporro jborro",
+                                   [read for read, _ in cases], [], "J")
+        self.assertEqual([ln.words[0].text for ln in lines[:len(cases)]], [text for _, text in cases])
+        restored, replaced = lines[0].words[0], lines[1].words[0]
+        self.assertEqual("".join(g.text for g in restored.glyphs), "Udica")
+        self.assertEqual((restored.glyphs[0].box, restored.box), (Box(176, 40, 24, 30), Box(176, 40, 104, 30)))
+        self.assertEqual(replaced.box, Box(200, 140, 160, 30))
+
 
 if __name__ == "__main__":
     unittest.main()

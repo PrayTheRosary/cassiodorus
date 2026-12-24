@@ -32,6 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cassiodorus.shared.core.code_fingerprint import hash_module_code
 from cassiodorus.shared.core.run_profiles import get_profile
 from cassiodorus.stages.ingest.page_sources import extract_djvu_page, extract_pdf_page
 from cassiodorus.shared.model import FURNITURE_REGIONS, TEXT_REGIONS, Page, load_book
@@ -50,6 +51,7 @@ MIN_PARTIAL_GOLD_LENGTH_RATIO = 2.0
 # share of the OCR words (4+ letters) another gold page must contain to count as the match
 MIN_MISMATCH_WORDS_SHARE = 0.5
 LAST_SCORED_STAGE = 5  # structure: furniture is marked there
+INGEST_MODULES = "stages.ingest.page_sources", "stages.ingest.scan_layers"  # what decides how a page's image comes out
 ARCHIVE_ITEM_URL = "https://archive.org/details/"
 
 
@@ -127,7 +129,8 @@ def run_benchmark(corpus: Path, run_dir: Path, split: str, strata: set[str] | No
     summary = summarize(results)
     header = (f"# Bench {run_dir.name}: {listing}, split {split}, {len(books)} books, "
               f"options {options or 'default'}"
-              + (f", stages 0-{first_stage - 1} from {same_as.name}" if first_stage else "") + "\n\n")
+              + (f", stages 0-{first_stage - 1} from {same_as.name}" if first_stage else "")
+              + _describe_outdated_stages(run_dir.name, results) + "\n\n")
     (run_dir / "summary.md").write_text(header + summary)
     return header + summary
 
@@ -173,9 +176,9 @@ def benchmark_book(book: BenchmarkBook, run_dir: Path, options: dict[str, str], 
     book_dir = run_dir / "books" / book.key
     started = time.monotonic()
     base_dir = base_run / "books" / book.key if base_run else None
-    book_model, page_numbers, problems = run_sample(book, book_dir, options, last_stage=len(STAGES) - 1
-                                                    if typeset else LAST_SCORED_STAGE,
-                                                    first_stage=first_stage, base_dir=base_dir)
+    book_model, page_numbers, problems, outdated_stages = run_sample(
+        book, book_dir, options, last_stage=len(STAGES) - 1 if typeset else LAST_SCORED_STAGE,
+        first_stage=first_stage, base_dir=base_dir)
     if book_model is None:
         return [{"book": book.key, "stratum": book.row["stratum"], "error": "; ".join(problems)}]
     seconds = (time.monotonic() - started) / len(page_numbers)
@@ -217,7 +220,7 @@ def benchmark_book(book: BenchmarkBook, run_dir: Path, options: dict[str, str], 
             if furniture_score else None, "routes": routes,
             "fallback_regions": sum(1 for r in page.regions if r.fallback_image is not None),
             "probe": probe, "found_scripts": scripts, "found_languages": book_model.languages,
-            "seconds": round(seconds, 2)})
+            "seconds": round(seconds, 2), "outdated_stages": outdated_stages})
         (book_dir / "pages" / f"{page_number:04d}.txt").write_text(
             f"# gold body\n{gold_body}\n\n# hypothesis body\n{body}\n\n# gold furniture\n{gold.furniture}\n\n"
             f"# hypothesis furniture\n{furniture}\n\n# adjusted body differences\n"
@@ -232,9 +235,10 @@ def benchmark_book(book: BenchmarkBook, run_dir: Path, options: dict[str, str], 
 
 def run_sample(book: BenchmarkBook, book_dir: Path, options: dict[str, str], last_stage: int = LAST_SCORED_STAGE,
                first_stage: int = 0, base_dir: Path | None = None):
-    """Run the pipeline on the book's gold pages, in out/work. Returns (book model, page numbers, problems);
-    the model is None when a stage was blocked (the reason is the last problem). With base (the book's
-    folder in another run), only stages first..last run, on a copy of that run's work folder."""
+    """Run the pipeline on the book's gold pages, in out/work. Returns (book model, page numbers, problems, outdated
+    stages); the model is None when a stage was blocked (the reason is the last problem). With base (the book's
+    folder in another run), only stages first..last run, on a copy of that run's work folder; the stages kept from
+    it that today's code would do otherwise are the outdated ones."""
     if base_dir is not None:
         _copy_base_run(base_dir, book_dir, first_stage)
     image_dir = book_dir / "src"
@@ -251,16 +255,16 @@ def run_sample(book: BenchmarkBook, book_dir: Path, options: dict[str, str], las
         (image_dir / f"{page_number:04d}{image.suffix}").symlink_to(image.resolve())
         page_numbers.append(page_number)
     if not page_numbers:
-        return None, [], problems or ["no pages"]
+        return None, [], problems or ["no pages"], []
     with open_resources() as resources:
         outcomes = run_pipeline(image_dir, book_dir / "work", get_profile("local"),
                                 build_default_toolkit(resources, **options),
                                 first_stage=first_stage, last_stage=last_stage)
     blocked_outcomes = [o for o in outcomes if o.status == "blocked"]
     if blocked_outcomes:
-        return None, page_numbers, problems + [blocked_outcomes[0].detail]
+        return None, page_numbers, problems + [blocked_outcomes[0].detail], []
     return load_book(book_dir / "work" / "stages" / f"{last_stage:02d}-{STAGES[last_stage].name}"
-                     / "book.json"), page_numbers, problems
+                     / "book.json"), page_numbers, problems, [o.name for o in outcomes if o.status == "outdated"]
 
 
 def adjust_split_word(gold: str, hypothesis: str, previous_gold: str | None, next_gold: str | None) -> str:
@@ -370,11 +374,23 @@ def compare_runs(before_dir: Path, after_dir: Path) -> str:
         add_row(book[:60], books[book])
     core_pages = [k for k in common_pages if before[k]["role"] == "core"]
     add_row("**core**", core_pages)
+    lines += [_describe_outdated_stages(run_dir.name, list(scores.values()))
+              for run_dir, scores in ((before_dir, before), (after_dir, after))]
     for run_dir, other_scores in ((before_dir, after), (after_dir, before)):
         scored_books = {book for book, _ in other_scores}
         lines += [f"\n**Left out:** {book} failed in {run_dir.name}: {why}"
                   for book, why in sorted(_read_failures(run_dir).items()) if book in scored_books]
-    return "\n".join(lines)
+    return "\n".join(line for line in lines if line)
+
+
+def _describe_outdated_stages(run_name: str, results: list[dict]) -> str:
+    """A warning when a run kept stages of an earlier one (--from) that its own code would have done otherwise: their
+    faults, and what has changed in them, do not show in its figures."""
+    stage_names = sorted({name for r in results for name in r.get("outdated_stages", [])})
+    if not stage_names:
+        return ""
+    return (f"\n\n**Not what the code does now:** {run_name} kept {', '.join(stage_names)} from an earlier run, made by "
+            f"other code, tools or settings. Run it without --from before relying on its figures.")
 
 
 def _find_archive_scan(corpus: Path, row: dict) -> ArchiveScan | None:
@@ -451,7 +467,8 @@ def _copy_base_run(base_dir: Path, book_dir: Path, first_stage: int) -> None:
 
 
 def _extract_page_image(book: BenchmarkBook, page_number: int) -> Path:
-    """The scan of page n (1-based) as an image file, extracted once and kept with the book."""
+    """The scan of page n (1-based) as an image file, extracted once by each version of ingest and kept with the book.
+    Earlier versions' images stay, for the runs that link to them."""
     if book.scan is not None:
         return book.scan.image(page_number)
     if book.source == "dta":
@@ -468,7 +485,7 @@ def _extract_page_image(book: BenchmarkBook, page_number: int) -> Path:
         return image_files[0]
     if scan.suffix.lower() in (".jpg", ".jpeg", ".png", ".tif", ".tiff"):  # a one-page book: the scan is its page
         return scan
-    page_dir = book.directory / "pages" / f"{page_number:04d}"
+    page_dir = book.directory / "pages" / f"ingest-{hash_module_code(*INGEST_MODULES)}" / f"{page_number:04d}"
     image_files = sorted(page_dir.glob("master.*")) if page_dir.exists() else []
     if image_files:
         return image_files[0]

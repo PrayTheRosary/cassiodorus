@@ -23,7 +23,7 @@ from .loop_control import LabelPolicy, Placement, run_font_loop
 MAX_REPORTED_PAGES = 10  # pages named in the report for their doubtful words
 
 
-@stage(4, "font_loop", "2", slots=("font_loop", "recognizers", "judge"),
+@stage(4, "font_loop", "2", slots=("font_loop", "recognizers"),
        reads=("font_loop", "tesseract", "first_read", "kraken"))
 def rebuild_fonts(book: Book, environment: RunEnvironment) -> Book:
     make_parts = environment.tools.font_loop

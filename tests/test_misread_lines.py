@@ -39,6 +39,24 @@ class MisreadTest(unittest.TestCase):
         self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
                          [("Festa", 100, 178), ("Januarum", 200, 326)])
 
+    def test_letters_among_the_decoration_are_the_lines(self):
+        words, vine = _printed(("meam", 300)), _printed(("ctionem", 180))
+        vine[90:220, 100:110] = True
+        line = _line(("meam", 300, 62, 0.95))
+        for text, pieces in (("ctionem meam", 7), ("ctionem tuam", 0)):  # the second lacks what the first is sure of
+            loose = LooseInk(words, [w.box for w in line.words], vine, LH)
+            got = reread_line(line, text, [0.98] * len(text), (), loose, LH)
+            self.assertEqual(len(loose.letters_in_decoration), pieces)
+            if pieces:
+                self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
+                                 [("ctionem", 180, 290), ("meam", 300, 362)])
+        words = _printed(("meam", 300), ("quoniam", 372))
+        line = _line(("meam", 300, 62, 0.95), ("quoniam", 372, 110, 0.9))
+        loose = LooseInk(words, [w.box for w in line.words], _printed(("c", 280)), LH)
+        text = "ctio meam quoniam"
+        self.assertIsNotNone(reread_line(line, text, [0.98] * len(text), (), loose, LH))
+        self.assertEqual(loose.letters_in_decoration, set())  # a leaf is not four letters
+
     def test_the_line_above_or_below_is_not_taken(self):
         ink = _printed(("honore", 100), ("tuo", 210))
         line = _line(("honore", 100, 94, 0.95), ("tuo", 210, 46, 0.9))

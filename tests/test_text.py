@@ -17,7 +17,7 @@ from cassiodorus.offline.evaluation.gold_text import (
 from cassiodorus.shared.model import (FURNITURE_REGIONS, Book, Box, Line, Page, PageImages, Region, RegionType, Rule,
                                       Word,
                                        find_enclosing_box)
-from cassiodorus.stages.structure.page_furniture import FurnitureRules, mark_furniture
+from cassiodorus.stages.structure.page_furniture import arrange_regions, mark_furniture
 from cassiodorus.stages.structure.reading_order import cut_apart, join_split_lines, order_columns
 from cassiodorus.stages.structure.side_notes import place_side_notes
 from cassiodorus.offline.training.training_lines import align_lines
@@ -255,7 +255,7 @@ class FurnitureTest(unittest.TestCase):
             return Page(i, 2000, 3000, 300.0, PageImages("m.png"), regions=[region])
 
         def headers(*pages: Page) -> list[list[str]]:
-            book = FurnitureRules().analyze(Book("b", "", "", pages=list(pages)), None)
+            book = arrange_regions(Book("b", "", "", pages=list(pages)))
             return [[ln.text for r in p.regions if r.type in FURNITURE_REGIONS for ln in r.lines] for p in book.pages]
 
         title = "Aelteste Zeit bis zu den Kreuzzuegen"  # too long to be furniture without its number

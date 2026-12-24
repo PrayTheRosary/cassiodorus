@@ -7,9 +7,10 @@ from collections import Counter
 from cassiodorus.shared.model import TEXT_REGIONS, Book
 
 
-def build_report(book: Book, ink: dict | None = None, corrections: dict | None = None) -> dict:
+def build_report(book: Book, ink: dict | None = None, corrections: dict | None = None,
+                 font_faults: dict[str, dict[str, list[str]]] | None = None) -> dict:
     """ink: the last check's account of the pages' ink (ink_check.py); corrections: what was made even for the LaTeX
-    (correction_summary.py)."""
+    (correction_summary.py); font_faults: what breaks the rules for fonts, by font (font_check.py)."""
     regions = [(p.index, r) for p in book.pages for r in p.regions]
     return {
         "book": book.id,
@@ -22,7 +23,8 @@ def build_report(book: Book, ink: dict | None = None, corrections: dict | None =
         "text_area_fallback": round(_measure_text_area_share(book, is_fallback=True), 4),
         "ink": ink,
         "corrections": corrections,
-        "fonts": [{"id": f.id, "family": f.family, "glyphs": f.glyph_count, "pass": f.iteration} for f in book.fonts],
+        "fonts": [{"id": f.id, "family": f.family, "glyphs": f.glyph_count, "pass": f.iteration,
+                   "faults": (font_faults or {}).get(f.id, {})} for f in book.fonts],
         "flags": [{"page": f.page, "region": f.region_id, "reason": f.reason} for f in book.flags],
     }
 

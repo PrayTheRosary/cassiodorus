@@ -5,9 +5,9 @@ font loop revisits every one of these decisions. Blocks read with little confide
 their words are known (doubtful_blocks.py). Then printed decoration (rules, frames,
 ornaments, drop caps) is taken out of the text into an image layer per page (page_decoration.py; off with
 `--set decoration=0`). Tables are read entry by entry (table_reading.py; off with `--set first_read.tables=0`). Then a
-second reader reads the lines again (second_reading.py). Print that neither a word nor an image holds is read, or kept
-as an image (unclaimed_print.py; off with `--set first_read.leftovers=0`). Last, crosses are told from plus signs
-(daggers.py).
+second reader reads the lines again (second_reading.py). A page that is mostly unread even so, such as a handwritten
+leaf, is one image (unread_pages.py). Print that neither a word nor an image holds is read, or kept as an image
+(unclaimed_print.py; off with `--set first_read.leftovers=0`). Last, crosses are told from plus signs (daggers.py).
 """
 
 from __future__ import annotations
@@ -27,27 +27,25 @@ from .script_boundaries import label_from_text, find_misread_words, reread_words
 from .daggers import read_daggers
 from .page_decoration import decorate_page, flag_decoration
 from .doubtful_blocks import MIN_DOUBTFUL_CONFIDENCE, settle_doubtful_blocks
+from .double_reads import drop_double_reads
 from .find_initials import Cap, assign_cap_letters
 from .unclaimed_print import claim_leftovers, flag_leftovers
+from .unread_pages import LOW_CONFIDENCE_REASON, keep_unread_pages_whole
 from .reader_routing import Router
 from .second_reading import read_again
 from .table_reading import read_tables, build_table_flags
 
 log = logging.getLogger(__name__)
-LOW_CONFIDENCE_REASON = "no backend read it with enough confidence"
 
 
-@stage(3, "first_read", "7", slots=("recognizers", "second_reader", "script_tagger", "judge"),
+@stage(3, "first_read", "7", slots=("recognizers", "second_reader"),
        reads=("tesseract", "first_read", "kraken", "fete"))
 def read_text(book: Book, environment: RunEnvironment) -> Book:
     router = build_router(book, environment)
-    tagger = environment.tools.script_tagger
     page_results = map_pages(environment.workers, "first_read", book.pages,
-                             lambda page: _read_page(router, tagger, page, environment.workspace))
+                             lambda page: _read_page(router, page, environment.workspace))
     flags = [f for _, page_flags, _ in page_results
              for f in page_flags]  # in page order, whatever order pages finished in
-    if tagger is None:
-        flags.append(Flag(-1, "no script tagger chosen: first script estimate from recognized text only"))
     book = replace(book, pages=[page for page, _, _ in page_results])
     doubtful = {i: region for _, _, unsure in page_results for i, region in unsure.items()}
     book, flags = _settle_doubtful_blocks(book, doubtful, flags)
@@ -58,11 +56,17 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
             book, more_flags = _read_book_tables(book, router, environment, doubtful)
             flags += more_flags
     book, flags = _read_book_again(book, environment, doubtful, flags)
+    book, line_heirs, more_flags = drop_double_reads(book)
+    caps = [_move_to_heirs(cap, line_heirs) for cap in caps]
+    book, unread_page_flags = keep_unread_pages_whole(book)
+    flags += more_flags + unread_page_flags
     if environment.tools.settings.get("first_read.leftovers", "1") == "1":
         book, more_flags = _claim_book_leftovers(book, router, environment)
         flags += more_flags
     book = read_daggers(book, environment.workspace, environment.workers)
     if is_decorated:  # once every word beside a drop cap is read
+        image_page_idxs = {flag.page for flag in unread_page_flags}
+        caps = [cap for cap in caps if cap.page not in image_page_idxs]
         book, more_flags = _letter_drop_caps(book, caps, dropped_count)
         flags += more_flags
     return add_flags(book, *flags)
@@ -70,15 +74,14 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
 
 def build_router(book: Book, environment: RunEnvironment) -> Router:
     """The run's recognizers bound to the book probe's decisions, behind the router."""
-    return Router([bind_to_book(r, book.decisions) for r in environment.tools.recognizers], environment.profile,
-                  environment.tools.judge)
+    return Router([bind_to_book(r, book.decisions) for r in environment.tools.recognizers], environment.profile)
 
 
-def _read_page(router: Router, tagger, page: Page, workspace: Workspace) -> tuple[Page, list[Flag], dict[str, Region]]:
+def _read_page(router: Router, page: Page, workspace: Workspace) -> tuple[Page, list[Flag], dict[str, Region]]:
     """The page as read, its flags, and the text of the blocks kept as images because it is doubtful, by region id."""
     regions, flags, doubtful = [], [], {}
     for region in page.regions:
-        region_read, region_flags = _read_region(router, tagger, page, region, workspace)
+        region_read, region_flags = _read_region(router, page, region, workspace)
         if (region_read.lines and not region_read.fallback_reason
             and (region_read.confidence or 0) < router.profile.fallback_below):
             doubtful[region.id] = region_read
@@ -88,12 +91,10 @@ def _read_page(router: Router, tagger, page: Page, workspace: Workspace) -> tupl
     return replace(page, regions=regions), flags, doubtful
 
 
-def _read_region(router: Router, tagger, page: Page, region: Region, workspace: Workspace) -> tuple[Region, list[Flag]]:
+def _read_region(router: Router, page: Page, region: Region, workspace: Workspace) -> tuple[Region, list[Flag]]:
     """The region as it was read, also with too little confidence (see _read_page), or kept as an image."""
     if region.type == RegionType.FIGURE:
         return region, []
-    if tagger is not None and region.type in TEXT_REGIONS and region.script is None:
-        region = replace(region, script=tagger.region_script(page, region, workspace))
     if region.type in TEXT_REGIONS and region.script:
         support = get_script_info(region.script).support
         if support != SupportLevel.FULL:
@@ -106,8 +107,6 @@ def _read_region(router: Router, tagger, page: Page, region: Region, workspace: 
                      provenance=[*region.provenance, region_read.provenance])
     if region.type not in TEXT_REGIONS:
         return region, []
-    if tagger is not None:
-        region = tagger.tag_words(page, region, workspace)
     region, notes = label_from_text(region)
     targets = find_misread_words(router, region_read.provenance.backend, region)
     if targets:
@@ -189,6 +188,12 @@ def _claim_book_leftovers(book: Book, router: Router, environment: RunEnvironmen
                              lambda page: claim_leftovers(page, line_height, router, environment.workspace))
     pages = [page for page, _ in page_results]
     return replace(book, pages=pages), flag_leftovers(pages, [d for _, d in page_results])
+
+
+def _move_to_heirs(cap: Cap, line_heirs: dict[tuple[int, str], str]) -> Cap:
+    """The drop cap, beside the lines that have the words of the ones it stood beside."""
+    line_id, line_id_above = (line_heirs.get((cap.page, i), i) for i in (cap.line_id, cap.line_id_above))
+    return replace(cap, line_id=line_id, line_id_above=line_id_above)
 
 
 def _letter_drop_caps(book: Book, caps: list[Cap], dropped_count: int) -> tuple[Book, list[Flag]]:

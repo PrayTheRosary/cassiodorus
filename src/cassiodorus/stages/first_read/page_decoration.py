@@ -49,7 +49,12 @@ MIN_LETTER_HEIGHT_LINE_HEIGHTS = 0.3  # line heights: pieces of ink lower than t
 # ...and so is one that starts inside it with this share (the cap and the word beside it)
 MIN_WORD_START_IN_CAP_SHARE = 0.2
 CAP_READING_HEIGHT_PX = 64  # a cap is read alone at this height in pixels, which Tesseract reads best
+MAX_LEVEL_DISTANCE_LINE_HEIGHTS = 0.6  # line heights between the middles of two lines that are level with each other
 MAX_CAP_FOOT_SHARE = 0.35  # share of a drop cap's width over which the next letter may stand
+MAX_FIRST_LINE_RISE_LINE_HEIGHTS = 0.4  # line heights above a cap that the middle of its first line may stand
+MIN_PICTURE_GAP_LINE_HEIGHTS = 4  # line heights between two words that a picture may stand between...
+MIN_PICTURE_GAP_INK_SHARE = 0.5  # ...with ink in at least this share of the gap's rows and of its columns
+BEFORE_PICTURE_ID_TAG = "-before"  # in the ids of lines, and their region, that end at a picture
 BESIDE_ID_TAG = "-beside"  # in the id of a region made of the letters beside decoration
 PAPER_BRIGHTNESS_PERCENTILE = 90  # percentile of a page's brightness that is its paper
 # share of the paper's brightness that what is around a printed word has at least...
@@ -152,6 +157,7 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
                 regions += _read_letters_beside(router, page, region, free_ink, line_height, workspace)
                 continue  # the layer shows the rest
         regions.append(region)
+    regions = _part_lines_across_pictures(regions, decoration.mask > 0, line_height)
     caps = []
     for cap in decoration.caps:
         first_row = _find_first_row(regions, cap, line_height)
@@ -169,7 +175,8 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
         page_read = hints.get(cap, (0, ""))[1]
         reads = tuple(r for r in [page_read, *_read_cap(bilevel, cap, list(models))] if r)
         caps.append(Cap(page.index, cap, line_id, reads, cap.h / line_height,
-                        make_cap_picture(decoration.mask[cap.y:cap.bottom, cap.x:cap.right] > 0)))
+                        make_cap_picture(decoration.mask[cap.y:cap.bottom, cap.x:cap.right] > 0),
+                        _find_line_above(regions, cap, line_height)))
     pictures = _build_picture_regions(replace(page, regions=regions), decoration, workspace)
     if len(pictures) < len(decoration.pictures):
         decoration.pictures.clear()  # no image to cut them from: their ink stays in the layer
@@ -301,6 +308,43 @@ def _drop_misread_words(line: Line, caps: list[Box], other_mask: np.ndarray, ink
                    if kept_words else line.box)
 
 
+def _part_lines_across_pictures(regions: list[Region], decoration_ink: np.ndarray, line_height: float) -> list[Region]:
+    """The regions with each line that was read right across a picture ended at it: what stands before the picture is
+    a block of its own ("Introitus. Psal. 138." left of a large initial's engraving)."""
+    parted_regions, has_parted = [], False
+    for region in regions:
+        near_lines, far_lines = [], []
+        for line in region.lines if region.type in TEXT_REGIONS and region.table is None else ():
+            words = sorted(line.words, key=lambda w: w.box.x)
+            gap_idx = next((i for i, (word, next_word) in enumerate(zip(words, words[1:]), start=1)
+                            if _is_across_picture(line, word.box, next_word.box, decoration_ink, line_height)), 0)
+            if gap_idx:
+                near_words, words = words[:gap_idx], words[gap_idx:]
+                near_lines.append(replace(line, id=f"{line.id}{BEFORE_PICTURE_ID_TAG}", words=near_words,
+                                          box=find_enclosing_box([w.box for w in near_words])))
+                line = replace(line, words=words, box=find_enclosing_box([w.box for w in words]))
+            far_lines.append(line)
+        if near_lines:
+            has_parted = True
+            parted_regions.append(replace(region, id=f"{region.id}{BEFORE_PICTURE_ID_TAG}", lines=near_lines,
+                                          box=find_enclosing_box([ln.box for ln in near_lines])))
+            region = replace(region, lines=far_lines)
+        parted_regions.append(region)
+    if not has_parted:
+        return regions
+    parted_regions.sort(key=lambda r: (r.reading_order is None, r.reading_order or 0))
+    return [r if r.reading_order is None else replace(r, reading_order=n) for n, r in enumerate(parted_regions)]
+
+
+def _is_across_picture(line: Line, before: Box, after: Box, decoration_ink: np.ndarray, line_height: float) -> bool:
+    """Whether a picture fills the gap between two words of a line: a rule fills only few of its rows, a frame's edge
+    only few of its columns."""
+    if after.x - before.right < MIN_PICTURE_GAP_LINE_HEIGHTS * line_height:
+        return False
+    gap_ink = decoration_ink[line.box.y:line.box.bottom, before.right:after.x]
+    return min(gap_ink.any(axis=0).mean(), gap_ink.any(axis=1).mean()) >= MIN_PICTURE_GAP_INK_SHARE
+
+
 def _is_misread_cap(word, cap: Box) -> bool:
     """Whether a word is Tesseract's reading of a drop cap (often with the word beside it swallowed)."""
     if word.confidence >= 0.8 and sum(c.isalpha() for c in word.text) >= 3:
@@ -335,9 +379,18 @@ def _read_letters_beside(router, page: Page, region: Region, free_ink: np.ndarra
     return parts
 
 
+def _find_line_above(regions: list[Region], cap: Box, line_height: float) -> str | None:
+    """The line whose middle is a little above a drop cap, a heading or the cap's first line; without one, None or the
+    line of its first row."""
+    raised_cap = Box(cap.x, cap.y - round(MAX_FIRST_LINE_RISE_LINE_HEIGHTS * line_height), cap.w, cap.h)
+    row = _find_first_row(regions, raised_cap, line_height)
+    return regions[row[0]].lines[row[1]].id if row is not None else None
+
+
 def _find_first_row(regions: list[Region], cap: Box, line_height: float) -> tuple[int, int] | None:
-    """(region, line) indexes of the line level with the top of a drop cap, just right of it."""
-    highest = None
+    """(region, line) indexes of the line level with the top of a drop cap, just right of it: the highest, and of lines
+    level with each other the nearest, since the next column's may stand a little higher."""
+    rows = []
     for region_idx, region in enumerate(regions):
         if region.type not in TEXT_REGIONS:
             continue
@@ -352,9 +405,11 @@ def _find_first_row(regions: list[Region], cap: Box, line_height: float) -> tupl
             min_x = cap.right - max(0.5 * line_height, MAX_CAP_FOOT_SHARE * cap.w)
             if not min_x <= first_box.x <= cap.right + 8 * line_height:
                 continue
-            if highest is None or center_y < highest[0]:
-                highest = (center_y, region_idx, line_idx)
-    return None if highest is None else (highest[1], highest[2])
+            rows.append((center_y, first_box.x, region_idx, line_idx))
+    if not rows:
+        return None
+    level_rows = [row for row in rows if row[0] <= min(rows)[0] + MAX_LEVEL_DISTANCE_LINE_HEIGHTS * line_height]
+    return min(level_rows, key=lambda row: (row[1], row[0]))[2:]
 
 
 def _has_unread_ink(cap: Box, line: Line, ink: np.ndarray, line_height: float) -> bool:

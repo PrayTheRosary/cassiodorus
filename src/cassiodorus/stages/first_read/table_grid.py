@@ -72,6 +72,8 @@ MIN_ENTRY_GAP_LINE_HEIGHTS = 0.8  # space between the entries of a head's row, w
 MAX_HEAD_LINE_PITCH_LINE_HEIGHTS = 1.2  # ...or one entry alone is the first line of the one this near below it
 MAX_FIRST_ROW_HEIGHT_RATIO = 1.25  # a first row this many times as tall as the others has print of the head in it
 MIN_ROW_PITCH_RATIO = 0.6  # rows nearer than this many times the usual distance are one: a figure set between two rows
+# from row to row, where they touch
+MAX_TOUCHING_ROW_PITCH_LINE_HEIGHTS, USUAL_TOUCHING_ROW_PITCH_LINE_HEIGHTS = 1.8, 1.2
 MIN_LABELED_ROW_SHARE = 0.8  # rows with an entry in the first column, where one without it is not the body's first
 # a row at either end leaves a table when there are this many times the columns without it
 MIN_COLUMN_RATIO_TO_TRIM = 1.3
@@ -802,7 +804,11 @@ def _find_rows(pieces: np.ndarray, columns: list[tuple[int, int]], line_height: 
                       for a, b in columns]
     pitch = float(np.median(np.diff(max([h for h in column_middles if len(h) > 1] or [[sum(r) / 2 for r in rows]],
                                         key=len))))
-    for start, end in (r for r in runs if r[1] - r[0] > 1.25 * line_height):
+    touching_runs = [r for r in runs if r[1] - r[0] > 1.25 * line_height]
+    if touching_runs and pitch > MAX_TOUCHING_ROW_PITCH_LINE_HEIGHTS * line_height:
+        # entries of two lines beside numbers of one: their lines stand as near each other as lines do
+        pitch /= round(pitch / (USUAL_TOUCHING_ROW_PITCH_LINE_HEIGHTS * line_height))
+    for start, end in touching_runs:
         middles = [sum(r) / 2 for r in rows if start <= sum(r) / 2 <= end]
         row_count = round((end - start) / pitch)
         for row_idx in range(row_count):
@@ -902,6 +908,10 @@ def _is_drawing(ink: np.ndarray, area: Box, strokes: list[Box], rules: list[Box]
     several letters as high, those of an advertisement in its frame."""
     _, pieces, _, _ = extract_print(ink, area, [b for g in _find_whole_lines(strokes, area, line_height) for b in g],
                                     rules, line_height)
+    return _has_drawn_shapes(pieces, line_height)
+
+
+def _has_drawn_shapes(pieces: np.ndarray, line_height: float) -> bool:
     w, h = pieces[:, 2], pieces[:, 3]
     return bool((np.minimum(w, h) >= MIN_DRAWING_SIZE_LINE_HEIGHTS * line_height).any()
                 or np.count_nonzero((h >= MIN_DRAWING_SIZE_LINE_HEIGHTS * line_height)

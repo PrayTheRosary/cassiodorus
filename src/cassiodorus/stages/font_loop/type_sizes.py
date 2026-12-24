@@ -32,6 +32,7 @@ MIN_TALL_TO_SMALL_RATIO = 1.2  # times as high as the small letters they are at 
 EXTENDER_LETTERS = TALL_LETTERS | frozenset("gijpqtyſ")
 # share of such a word's height from which a small letter's box is the word's, not the letter's
 MIN_WORD_BOX_HEIGHT_SHARE = 0.85
+MIN_SHARED_OUT_LETTERS = 3  # letters of the same width and height that show a word's box shared out among them
 MIN_SMALL_LETTERS = 6  # small letters a line needs to be measured by them
 MAX_HEIGHT_DEVIATION_SHARE = 0.12  # share of their median by which the heights of a line's small letters may differ...
 HEIGHT_DEVIATION_FLOOR_PX = 1.5  # ...and pixels, for small print
@@ -130,9 +131,9 @@ def set_capitals(book: Book, sizes: list[TypeSize], size_by_line: dict[int, int]
 def set_sizes(book: Book) -> tuple[list[TypeSize], dict[int, int]]:
     """Finds the book's sizes and gives every line of small letters its x-height (Line.x_height), in place: its size's,
     in the scale of its page. Returns the sizes, the commonest first, and each such line's size by the line's id().
-    A line of a height the book hardly has keeps its own. One of a few small letters, or of uneven ones, is of the size
-    that most of them are about as high as, and so is one of figures or a few capitals; one whose letters' boxes tell
-    nothing is of its block's, or its page's."""
+    A line of a height the book hardly has keeps its own (the words of consecration in the Missale). One of a few small
+    letters, or of uneven ones, is of the size that most of them are about as high as, and so is one of figures or a few
+    capitals; one whose letters' boxes tell nothing is of its block's, or its page's."""
     blocks = [(page.index, region.lines) for page in book.pages for region in page.regions
               if region.type in TEXT_REGIONS and region.fallback_image is None]
     measured = {id(line): measure_small_height(line) for _, lines in blocks for line in lines}
@@ -166,21 +167,38 @@ def set_sizes(book: Book) -> tuple[list[TypeSize], dict[int, int]]:
                                                  if p == page for _ in members])
                           for page in {page for page, _ in blocks}}
     rises = _measure_rises([line for _, lines in blocks for line in lines], sizes, size_by_line)
+    page_number_heights = _measure_page_numbers(blocks, rises)
+    unsized_heights = {id(line): height for _, lines in blocks for line in lines
+                       if id(line) not in size_by_line and (height := measured[id(line)][0])
+                       and _is_of_rare_size(line, height, sizes, widths)}
+    rare_sizes_by_page = _find_rare_sizes(blocks, unsized_heights, measured, sizes)
     for page_idx, lines in blocks:
-        block_size = _find_commonest([size_by_line[id(line)] for line in lines if id(line) in size_by_line],
-                                     usual_size_by_page[page_idx])
+        page_sizes = sizes + rare_sizes_by_page.get(page_idx, [])
+        rare_lines = {id(line): _find_near_size(unsized_heights[id(line)], page_sizes) for line in lines
+                      if id(line) in unsized_heights}
+        # figures and capitals tell their size as well: a table may have little else
+        measured_sizes = size_by_line | rare_lines
+        known_sizes = [measured_sizes[id(line)] if id(line) in measured_sizes
+                       else _estimate_size(line, rises, page_sizes) if len(lines) > 1 else None for line in lines]
+        block_size = _find_commonest([size for size in known_sizes if size is not None], usual_size_by_page[page_idx])
         for line in lines:
+            if id(line) in rare_lines:
+                line.x_height = page_sizes[rare_lines[id(line)]].height
+                continue
             if id(line) not in size_by_line:
                 if not line.x_height and _is_heading(line):
                     continue
                 small_heights, size = _find_small_letter_heights(line), block_size
                 if not any(g.text in SMALL_LETTERS for w in line.words for g in w.glyphs):
-                    height = _estimate_xheight(line, rises)
+                    height = page_number_heights.get(id(line)) or _estimate_xheight(line, rises)
                     size, line.x_height = _find_nearest_size([height] * MIN_LETTERS_FOR_LARGER_SIZE if height else [],
-                                                             block_size, sizes), height or None
+                                                             block_size, page_sizes), height or None
                 elif small_heights:
-                    size = _find_nearest_size(small_heights, block_size, sizes)
+                    size = _find_nearest_size(small_heights, block_size, page_sizes)
                 if size is None:
+                    continue
+                if size >= len(sizes):
+                    line.x_height = page_sizes[size].height
                     continue
                 size_by_line[id(line)] = size
             line.x_height = xheight_by_page_size.get((page_idx, size_by_line[id(line)]),
@@ -215,6 +233,62 @@ def find_sizes(measured: list[tuple[float, int]], min_letters: int = MIN_LETTERS
                                   float(np.exp(low)), float(np.exp(high)),
                                   int(letter_counts[is_in_heap].sum())))
     return sorted(sizes, key=lambda s: -s.letters)
+
+
+def _measure_page_numbers(blocks: list[tuple[int, list[Line]]], rises: dict[str, float]) -> dict[int, float]:
+    """The x-height of the book's page numbers, by the line's id(): one for all, since they are of one type, and what
+    two or three figures tell lies between two sizes often enough. Not of one that is much higher or lower."""
+    lines_by_page: dict[int, list[Line]] = defaultdict(list)
+    for page_idx, lines in blocks:
+        lines_by_page[page_idx] += lines
+    heights = {}
+    for lines in lines_by_page.values():
+        for line in {id(line): line for line in (min(lines, key=lambda line: line.box.y, default=None),
+                                                 max(lines, key=lambda line: line.box.bottom, default=None))
+                     if line is not None}.values():
+            if line.text.strip().isdecimal() and (height := _estimate_xheight(line, rises)):
+                heights[id(line)] = height
+    middle = statistics.median(heights.values()) if heights else 0.0
+    return {line_id: middle for line_id, height in heights.items()
+            if abs(height / middle - 1) <= MAX_SIZE_DIFFERENCE_SHARE}
+
+
+def _is_of_rare_size(line: Line, height: float, sizes: list[TypeSize], widths: _LetterWidths) -> bool:
+    """Whether a line is as high as none of the book's sizes, and its letters are as wide as that height asks for: more
+    than halfway from those of the nearest size. (Smudged letters measure higher, but no wider.)"""
+    if not sizes or _find_near_size(height, sizes) is not None:
+        return False
+    nearest = min(range(len(sizes)), key=lambda i: abs(np.log(height / sizes[i].height)))
+    return widths.off(line, nearest) / np.log(height / sizes[nearest].height) > 0.5
+
+
+def _find_rare_sizes(blocks: list[tuple[int, list[Line]]], unsized_heights: dict[int, float],
+                     measured: dict[int, tuple[float, int]], sizes: list[TypeSize]) -> dict[int, list[TypeSize]]:
+    """The sizes on each page that the book has too few letters of to be among its sizes, by the heights of its lines
+    that are of none of those; the best measured first."""
+    rare_sizes: dict[int, list[TypeSize]] = defaultdict(list)
+    for page_idx, lines in blocks:
+        for line in sorted((line for line in lines if id(line) in unsized_heights),
+                           key=lambda line: -measured[id(line)][1]):
+            height, letter_count = unsized_heights[id(line)], measured[id(line)][1]
+            if _find_near_size(height, rare_sizes[page_idx]) is None:
+                rare_sizes[page_idx].append(TypeSize(height, height, height, letter_count))
+    return rare_sizes
+
+
+def _estimate_size(line: Line, rises: dict[str, float], sizes: list[TypeSize]) -> int | None:
+    """The size that the figures and capitals of a line without small letters show; None when they are of none."""
+    if any(g.text in SMALL_LETTERS for w in line.words for g in w.glyphs):
+        return None
+    height = _estimate_xheight(line, rises)
+    return _find_nearest_size([height] * MIN_LETTERS_FOR_LARGER_SIZE, None, sizes) if height else None
+
+
+def _find_near_size(height: float, sizes: list[TypeSize]) -> int | None:
+    """The size nearest to a height, if it is as near as a line's height can be measured."""
+    distances = [abs(height / size.height - 1) for size in sizes]
+    nearest = min(range(len(sizes)), key=distances.__getitem__, default=None)
+    return nearest if nearest is not None and distances[nearest] <= MAX_SIZE_DIFFERENCE_SHARE else None
 
 
 class _LetterWidths:
@@ -254,8 +328,10 @@ def _find_small_letter_heights(line: Line) -> list[int]:
 def _select_own_boxes(word: Word) -> list[Glyph]:
     """A word's letters without the small ones whose box is as high as the word, though it has higher letters, or as a
     higher letter beside them: the reader gave them that box. (The Missale's "spícias" was measured so at 1.5 times its
-    height, just that of another of its sizes.)"""
+    height, just that of another of its sizes.) None of a word whose box was shared out evenly among its letters."""
     glyphs = [g for g in word.glyphs if g.box.h > 0]
+    if _is_shared_out(glyphs):
+        return []
     is_high = [g.text in EXTENDER_LETTERS or len(unicodedata.normalize("NFD", g.text)) > 1 for g in glyphs]
     if not any(is_high):
         return glyphs
@@ -268,6 +344,13 @@ def _select_own_boxes(word: Word) -> list[Glyph]:
             or glyph.box.h < MIN_WORD_BOX_HEIGHT_SHARE * min([word_height, *neighbor_heights])):
             own_glyphs.append(glyph)
     return own_glyphs
+
+
+def _is_shared_out(glyphs: list[Glyph]) -> bool:
+    """Whether a word's letters all have the same height and width: they are parts of its box, not measured."""
+    widths = [g.box.w for g in glyphs]
+    return (len(glyphs) >= MIN_SHARED_OUT_LETTERS and max(widths) - min(widths) <= 1
+            and len({(g.box.y, g.box.h) for g in glyphs}) == 1)
 
 
 def _find_heaps(values: list[float], letter_counts: list[int],

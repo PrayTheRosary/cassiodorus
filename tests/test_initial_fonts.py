@@ -114,7 +114,7 @@ class OutputTest(unittest.TestCase):
             region = Region("p0-decoration", RegionType.FIGURE, box, fallback_image="layer.png")
             page = Page(0, 300, 300, 300.0, PageImages("layer.png"), regions=[region])
             page.initials = [_initial("I", Box(50, 50, 70, 70), style_id="initials0"), _initial("J", Box(10, 200, 280, 4))]
-            got, _ = _crop_region(cropper, page, region, Path(d) / "images", Workspace(Path(d)))
+            got = _crop_region(cropper, page, region, Path(d) / "images", Workspace(Path(d)))
             left = cv2.imread(str(Path(d) / got.fallback_image), cv2.IMREAD_UNCHANGED)[..., 3] > 0
             self.assertTrue(left[200:204, 10:290].all())  # J has no font: it stays
 

@@ -38,6 +38,8 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import Baseline, Book, Font, TextStyle, fit_ink_baseline
 from .letter_evening import even_out_letters, share_bodies
 from .font_file import _Spacing, _measure_spacing, _write_font
+from .letter_gaps import separate_letters
+from .letter_wholeness import mend_letters, merge_incomplete_shapes
 from .letter_outlines import _extract_glyph_bitmap, _trace_outline, _measure_x_extent
 from .letter_positions import set_origins
 from .average_shapes import _average_prints, _measure_line_xheights, _Print, _Shape
@@ -92,26 +94,36 @@ def build_font(book: Book, glyphs, style: TextStyle, path: Path, workspace: Work
     shapes = _average_prints(book, workspace, prints, [p for w in words for p in w], workers)
     log.info("font %s: %d average shapes (%.1f s)", style.id, len(shapes), time.monotonic() - began)
     began = time.monotonic()
+    is_fraktur = _is_mostly_fraktur(book, style)
+    mended_count = mend_letters(shapes, is_fraktur)
+    for label in merge_incomplete_shapes(shapes):
+        for print_ in prints[label]:
+            print_.group = 0
     for shape in shapes.values():
         _trace_outline(shape)
-    if not _is_mostly_fraktur(book, style):  # Fraktur stands on points, and its levels are not measured yet
+    if not is_fraktur:  # Fraktur stands on points, and its levels are not measured yet
         _even_out_shapes(shapes)
     spacing = _measure_spacing(words, shapes)
+    separated_count = separate_letters(shapes, spacing)
     glyph_count = _write_font(path, family, style.id, shapes, spacing)
     set_origins(words, shapes, spacing)
-    log.info("font %s: traced, spaced and written (%.1f s)", style.id, time.monotonic() - began)
+    log.info("font %s: %d letters made whole, %d pairs kept from touching; traced, spaced and written (%.1f s)",
+             style.id, mended_count, separated_count, time.monotonic() - began)
     return glyph_count, shapes, spacing
 
 
 def _find_ligatures(book: Book, glyphs, style: TextStyle, workspace: Workspace, workers: int = 1) -> frozenset[str]:
-    """The candidate pairs this book prints joined."""
+    """The candidate pairs this book prints joined, and the threes that two of them share a letter of."""
     prints, words = _collect_prints(book, glyphs, style, LIGATURE_CANDIDATES)
     candidates = {label: ps for label, ps in prints.items() if len(label) > 1 and len(ps) >= MIN_LIGATURE_PRINTS}
     if not candidates:
         return frozenset()
     shapes = _average_prints(book, workspace, candidates, [p for w in words for p in w if p.label in candidates],
                              workers)
-    return frozenset(label for label, s in shapes.items() if _is_joined(s))
+    joined = {label for label, shape in shapes.items() if _is_joined(shape)}
+    # where "ff" and "fi" are both joined sorts, "ffi" may be set as f and fi or as ff and i. The letters do not tell
+    # which, so it is one glyph, of as many pieces as it has in print: else every ff would get the i of "Officium"
+    return frozenset(joined | {label for label in shapes if {label[:-1], label[1:]} <= joined})
 
 
 def _collect_prints(book: Book, glyphs, style: TextStyle, ligatures: frozenset[str] = frozenset()

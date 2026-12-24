@@ -17,6 +17,7 @@ from cassiodorus.shared.model import (Book, Box, Font, Glyph, Line, Page, PageIm
                                       Word, to_alternate_character)
 from cassiodorus.stages.emit.latex_blocks import choose_nominal_size, measure_type_sizes
 from cassiodorus.stages.emit.latex_fonts import (
+    SECOND_SHAPE_BASE_CODE,
     SELECTION_ASCENT_EM,
     SELECTION_DESCENT_EM,
     LETTER_SPACING_STEP_EM,
@@ -128,6 +129,15 @@ class FacesTest(unittest.TestCase):
         second = faces.letter(str(self.path), to_alternate_character("a"))
         self.assertTrue(0xE000 <= ord(second) <= 0xF8FF)  # poppler reads the names of these alone
         self.assertEqual(self.written(faces, name).getBestCmap()[ord(second)], "uni0061.alt")
+
+    def test_a_letter_the_font_lacks_is_set_beside_a_second_shape(self):
+        book = two_columns("s0.otf", 15.0)
+        first_word = book.pages[0].regions[1].lines[0].words[0]  # "annos"
+        first_word.text, first_word.glyphs[1].text = "aËnos", "Ë"
+        first_word.glyphs[0].variant = 1
+        tex = convert_book_to_latex(book, self.root, self.root / "fonts")
+        second_shape = chr(SECOND_SHAPE_BASE_CODE)
+        self.assertIn(second_shape + "{\\cefallback Ë}nos", tex)
 
     def test_a_smaller_nominal_size_has_larger_glyphs(self):
         faces = Faces(self.root / "fonts", em=0.5)

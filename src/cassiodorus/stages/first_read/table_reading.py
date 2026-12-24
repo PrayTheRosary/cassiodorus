@@ -28,7 +28,9 @@ from cassiodorus.shared.engines.hocr_parser import compute_mean_confidence
 from cassiodorus.shared.model import (TEXT_REGIONS, Baseline, Box, Cell, Flag, Glyph, Line, Page, Region, RegionType,
                                       Rule, Table, Word, find_enclosing_box)
 from cassiodorus.shared.model.line_measures import measure_page_line_height
+from .broken_level_rules import part_broken_level_rules
 from .script_boundaries import label_from_text
+from .level_ruled_tables import add_level_ruled_tables
 from .table_grid import (
     MAX_SIGN_WIDTH_OR_GAP_LINE_HEIGHTS,
     Grid,
@@ -86,17 +88,19 @@ def read_tables(page: Page, book_line_height: float, reader, root: Path,
     ink = bilevel < 128
     rule_boxes = [r.box for r in page.rules]
     picture_boxes = [r.box for r in page.regions if r.type == RegionType.FIGURE and PICTURE_ID_PART in r.id]
-    grids = find_tables(ink, lines, rule_boxes, picture_boxes, line_height)
+    grids = add_level_ruled_tables(find_tables(ink, lines, rule_boxes, picture_boxes, line_height), ink, lines,
+                                   rule_boxes, line_height)
     regions = sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
     rules, count = list(page.rules), 0
     for table_idx, grid in enumerate(sorted(grids, key=lambda g: g.box.y)):
         script = next((r.script for r in text_regions if r.script), None)
         short_rules = _find_short_rules(ink, grid, lines, line_height)
-        table = _read_table(ink, gray, grid, rule_boxes, short_rules, reader, line_height,
+        grid, remains, broken_rules = part_broken_level_rules(grid, ink, rule_boxes + short_rules, line_height)
+        table = _read_table(ink, gray, grid, rule_boxes + remains, short_rules, reader, line_height,
                             f"p{page.index:04d}-table{table_idx}", script)
         if table is not None:
             regions, count = _insert_table(regions, table), count + 1
-            rules += _find_missing_rules(ink, grid.strokes + short_rules, rules, line_height)
+            rules += _find_missing_rules(ink, grid.strokes + short_rules, rules, line_height) + broken_rules
     if not count:
         return page, 0
     order = iter(range(len(regions)))
@@ -418,6 +422,8 @@ def _read_entry(table_print: _TablePrint, piece_ids: list[int], gray: np.ndarray
             sign_words, piece_ids = [_build_sign_word(sign, table_print.box(piece_ids[:1]))], piece_ids[1:]
     lines = _choose_reading(reader.read_entry(*table_print.cut_out(gray, piece_ids)))
     words = [_merge_hyphens(w) for ln in lines for word in ln.words if (w := _drop_bars(word))]
+    if not is_first_column:
+        words = _drop_stops_before_number(words)
     return sign_words + _fit_words(table_print, piece_ids, words, line_height)
 
 
@@ -635,6 +641,12 @@ def _drop_bars(word: Word) -> Word | None:
         return word
     word = _respell(word, [("" if g.text == "|" else g.text, g) for g in word.glyphs]) if word.glyphs else word
     return word if word.text.strip("|") else None
+
+
+def _drop_stops_before_number(words: list[Word]) -> list[Word]:
+    """The words without full stops that stand alone before a number: crumbs of the rule beside it."""
+    first_idx = next((n for n, word in enumerate(words) if word.text.strip(".")), 0)
+    return words[first_idx:] if first_idx and _is_number(words[first_idx].text) else words
 
 
 def _is_number(text: str) -> bool:

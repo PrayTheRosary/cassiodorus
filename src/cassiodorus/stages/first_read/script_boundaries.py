@@ -4,9 +4,9 @@ Stage 3 makes the first estimate, so each word reaches a recognizer for its scri
 loop re-decides every word on every pass with the rebuilt fonts as evidence (font_loop/) and sends
 the words whose script changed back here to be read again.
 
-Without a script tagger, the first estimate comes from the recognized characters alone. That catches
-words a multi-script recognizer read in their own script, but not a Cyrillic word that a Latin-only
-model read as Latin letters; those are left for the loop, where they match no Latin font well.
+The first estimate comes from the recognized characters alone. That catches words a multi-script
+recognizer read in their own script, but not a Cyrillic word that a Latin-only model read as Latin
+letters; those are left for the loop, where they match no Latin font well.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def replace_words(region: Region, new_words: dict[tuple[int, int], Word]) -> Reg
 
 
 def label_from_text(region: Region) -> tuple[Region, list[str]]:
-    """The region with scripts the tagger left empty filled in, look-alike letters resolved, and line and
+    """The region with the words' missing scripts filled in, look-alike letters resolved, and line and
     region scripts set; and notes for the quality report."""
     notes, lines = [], []
     for line in region.lines:
@@ -88,7 +88,7 @@ def reread_words(router: Router, page: Page, region: Region, targets: list[tuple
 
 
 def _relabel_word(word: Word, inherited: str | None) -> tuple[Word, bool]:
-    """The word with a script (from its letters where the tagger left none) and look-alike letters from
+    """The word with a script (from its letters where it has none yet) and look-alike letters from
     another script rewritten into its own; and whether letters were rewritten."""
     script = word.script
     if script is None:

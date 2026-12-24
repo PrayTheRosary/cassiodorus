@@ -36,7 +36,7 @@ from .latex_fonts import MAX_LINE_DISTANCE_FONT_SIZES, LETTER_SPACING_STEP_EM
 from .style_runs import split_style_runs
 from .latex_words import (FontCommands, to_points, color_tex, find_language, measure_line_sizes, load_metrics,
                           has_one_style, find_run_font, build_run_tex, set_text,
-                          escape_tex, measure_width_ratio, find_word_fonts, build_word_tex)
+                          measure_width_ratio, find_word_fonts, build_word_tex)
 
 MIN_WIDTH_FOR_SIZE_EM = 4.0  # em of letters that a line needs for their width to tell its size...
 MAX_SIZE_DISAGREEMENT_SHARE = 0.08  # ...and by how much of it that may differ from the size its letters' height tells
@@ -60,6 +60,8 @@ MIN_LINES_BESIDE = 3  # lines of a column beside another that a title may run ov
 MAX_HANG_DIFFERENCE_SHARE = 0.3
 MIN_INSET_EM = 0.8  # em from an edge from which a line keeps clear of it
 MIN_OFF_CENTER_DIFFERENCE_EM = 1.0  # em that a line's distances from both edges differ to be centered elsewhere
+MIN_CENTERED_LINES_SHARE = 0.8  # share of a column's lines, three at least, whose middles agree if it is centered...
+MAX_SAME_EDGE_LINES_SHARE = 0.5  # ...and the most of them that begin, or end, at one place
 MIN_SET_RIGHT_INDENT_SHARE = 0.45  # share of the width from which on a line that ends at the right edge is set right
 MIN_LINE_STEP_FONT_SIZES, MAX_LINE_STEP_FONT_SIZES = 0.5, 2.6  # font sizes from a line to the next of its column
 SCALED_LINE_SLACK_PT = 0.1  # bp less than its room for a scaled line
@@ -227,6 +229,7 @@ class _Column:
     size: float = 0.0
     leadings: dict[float, float] = field(default_factory=dict)  # bp from line to line, by the size of the type
     space: float = WORD_SPACE_EM  # em between words in lines that are not justified
+    is_centered: bool = False  # whether its lines stand about one middle, whatever their widths
     paragraphs: list[_Paragraph] = field(default_factory=list)
 
 
@@ -379,18 +382,17 @@ def _split_word(word: Word, row: _Row, base_command: str, font_commands: FontCom
                 and abs(own_size / row.size - 1) > 0.02 else None, find_language(word),
                 Direction.LTR)
     parts: list[tuple[tuple, str | None, str]] = []
+    second_shapes: set[str] = set()
     for glyph in word.glyphs:
         character, ink = _choose_character(glyph), glyph.ink or word.ink
-        character = (font_commands.faces.letter(font_path, character)
-                     if character != unicodedata.normalize("NFC", glyph.text) else character)
+        if character != unicodedata.normalize("NFC", glyph.text):
+            character = font_commands.faces.letter(font_path, character)
+            second_shapes.add(character)
         if parts and parts[-1][1] == ink:
             parts[-1] = (part_key, ink, parts[-1][2] + character)
         else:
             parts.append((part_key, ink, character))
-    has_private_characters = (font_commands.faces.folder is not None and any("\ue000" <= c <= "\uf8ff"
-                                                                             for *_, text in parts for c in text))
-    return [(key, ink, escape_tex(text) if has_private_characters else set_text(text, command, font_commands))
-            for key, ink, text in parts]
+    return [(key, ink, set_text(text, command, font_commands, second_shapes)) for key, ink, text in parts]
 
 
 def _build_page_columns(page: Page, regions: list[Region], sizes: dict[tuple[int, str], float],
@@ -458,10 +460,12 @@ def _measure_letter_steps(word: Word, dpi: float, font_commands: FontCommands) -
 
 
 def _group_columns(rows: list[tuple[_Row, bool]]) -> list[_Column]:
-    """The lines (each with whether it is the page's furniture) as columns, in the order they are read."""
+    """The lines (each with whether it is the page's furniture) as columns, in the order they are read. A line goes to
+    the column that it shares most of its width with. A column that begins with a title over two has room for the lines
+    of both; so where two have the same room, it goes to the one whose last line it stands under."""
     columns: list[tuple[_Column, bool]] = []
     for row, is_furniture in rows:
-        best_column, best_overlap = None, 0.0
+        best_column, best_fit = None, (0, 0.0)
         for column, is_furniture_column in columns[-4:]:
             row_above = column.rows[-1]
             left, right = _measure_reach(column.rows)
@@ -472,8 +476,10 @@ def _group_columns(rows: list[tuple[_Row, bool]]) -> list[_Column]:
                 continue
             if row.left < left - MAX_OUTSIDE_COLUMN_EM * em or row.right > right + MAX_OUTSIDE_COLUMN_EM * em:
                 continue
-            if (overlap := min(row.right, right) - max(row.left, left)) > best_overlap:
-                best_column, best_overlap = column, overlap
+            overlap = min(row.right, right) - max(row.left, left)
+            overlap_above = min(row.right, row_above.right) - max(row.left, row_above.left)
+            if overlap > 0 and (fit := (round(overlap), overlap_above)) > best_fit:
+                best_column, best_fit = column, fit
         if best_column is None:
             columns.append((_Column([row]), is_furniture))
         else:
@@ -482,23 +488,23 @@ def _group_columns(rows: list[tuple[_Row, bool]]) -> list[_Column]:
 
 
 def _part_spanning_lines(columns: list[_Column]) -> list[_Column]:
-    """Parts the lines that run over the column beside theirs, as a title over both does, from what follows them in one
-    column: its box would be too narrow for them."""
-    edges = [_find_edges(column.rows) for column in columns]
+    """Parts the lines that run over the column beside theirs, as a title over both does, from the lines above and
+    below them in one column: its box would be too narrow for them."""
+    reaches = [_measure_reach(column.rows) for column in columns]
     parted_columns = []
     for column in columns:
-        rows, spanning_count = column.rows, 0
-        beside = [(other.rows[0].y, *other_edges) for other, other_edges in zip(columns, edges)
-                  if other is not column and len(other.rows) >= MIN_LINES_BESIDE and other.rows[0].y < rows[-1].y]
-        for row_idx, row in enumerate(rows[:-1] if beside else []):
-            rest_left, rest_right = _find_edges(rows[row_idx + 1:])
-            em = rows[-1].size
-            if any(top > row.y and row.left < right - em and row.right > left + em
-                   and (rest_right < left + em or rest_left > right - em) for top, left, right in beside):
-                spanning_count = row_idx + 1
-        if spanning_count:
-            parted_columns.append(_Column(rows[:spanning_count]))
-        parted_columns.append(_Column(rows[spanning_count:]))
+        rows, em = column.rows, column.rows[-1].size
+        beside = [(other.rows, *reach) for other, reach in zip(columns, reaches)
+                  if other is not column and len(other.rows) >= MIN_LINES_BESIDE
+                  and other.rows[0].y < rows[-1].y and other.rows[-1].y > rows[0].y]
+        spans_others = [any(row.left < right - em and row.right > left + em
+                            and all(abs(other.y - row.y) > MIN_LINE_STEP_FONT_SIZES * em for other in others)
+                            for others, left, right in beside) for row in rows]
+        if all(spans_others):
+            parted_columns.append(column)
+            continue
+        for _, run in itertools.groupby(zip(rows, spans_others), key=lambda pair: pair[1]):
+            parted_columns.append(_Column([row for row, _ in run]))
     return parted_columns
 
 
@@ -506,11 +512,27 @@ def _measure_column(column: _Column) -> None:
     """The column's edges, type size and leadings."""
     rows = column.rows
     column.size = em = Counter(r.size for r in rows).most_common(1)[0][0]
-    column.left, column.right = _find_edges(rows)
+    column.is_centered = _is_centered(rows)
+    column.left, column.right = _measure_reach(rows) if column.is_centered else _find_edges(rows)
     stretches = [list(stretch) for _, stretch in itertools.groupby(rows, key=lambda r: r.size)]
     leadings = {size: _measure_leading([s for s in stretches if s[0].size == size]) for size in {r.size for r in rows}}
     main_leading = leadings[em] or 1.2 * em
     column.leadings = {size: round(leading or main_leading * size / em, 2) for size, leading in leadings.items()}
+
+
+def _is_centered(rows: list[_Row]) -> bool:
+    """Whether lines of different widths stand about one middle, as on a title page. Two that happen to end at one place
+    would else pass for the column's edge."""
+    if len(rows) < 3:
+        return False
+    em = Counter(r.size for r in rows).most_common(1)[0][0]
+    middles = [(r.left + r.right) / 2 for r in rows]
+    middle = statistics.median(middles)
+    max_offset = MIN_OFF_CENTER_DIFFERENCE_EM * em / 2
+    if sum(abs(x - middle) < max_offset for x in middles) < MIN_CENTERED_LINES_SHARE * len(rows):
+        return False
+    return all(sum(abs(y - x) < EDGE_TOLERANCE_EM * em for y in places) <= MAX_SAME_EDGE_LINES_SHARE * len(rows)
+               for places in ([r.left for r in rows], [r.right for r in rows]) for x in places)
 
 
 def _find_edges(rows: list[_Row]) -> tuple[float, float]:
@@ -587,7 +609,7 @@ def _split_paragraphs(column: _Column, drop_caps: Container[str]) -> list[_Parag
     from_right = [(column.right - r.right) / em for r in rows]
     while row_idx < len(rows):
         left_gap, right_gap = from_left[row_idx], from_right[row_idx]
-        if (len(rows) == 1 or (left_gap > MIN_INSET_EM and right_gap > MIN_INSET_EM
+        if (len(rows) == 1 or column.is_centered or (left_gap > MIN_INSET_EM and right_gap > MIN_INSET_EM
                                and abs(left_gap - right_gap) < max((left_gap + right_gap) / 4, 1.0))):
             is_off_center = abs(left_gap - right_gap) > MIN_OFF_CENTER_DIFFERENCE_EM  # as beside a picture
             paragraphs.append(_Paragraph("center", [rows[row_idx]], hung_line_count=int(is_off_center),

@@ -24,7 +24,8 @@ from cassiodorus.stages.first_read.table_grid import (Grid, _are_aligned, _check
                                                       _join_sparse_columns,
                                                find_tables, extract_print, drop_letter_stems)
 from cassiodorus.stages.first_read.rule_measurement import find_printed_rules
-from cassiodorus.stages.first_read.table_reading import _split_head, _find_short_rules, _merge_hyphens, read_tables
+from cassiodorus.stages.first_read.table_reading import (_drop_stops_before_number, _find_short_rules, _merge_hyphens,
+                                                         _split_head, read_tables)
 from cassiodorus.stages.structure.page_furniture import mark_furniture
 from cassiodorus.stages.structure.reading_order import cut_apart, order_columns
 
@@ -124,6 +125,15 @@ class GridTest(unittest.TestCase):
 
         pieces = np.array(print_(100, list(range(6))) + print_(300, [0.5, 2.5, 4, 5]) + print_(500, list(range(6))))
         self.assertEqual(len(_find_rows(pieces, [(80, 250), (250, 450), (450, 600)], SIZE)), 6)
+
+    def test_lines_that_touch_are_rows_beside_numbers_two_lines_apart(self):
+        """A calendar's feasts take two lines each, whose letters touch, beside a day of one."""
+        days = [(100, 50 + 94 * n, 30, 26, 300) for n in range(8)]
+        feasts = [(200, 50 + 94 * n, 300, 73, 9000) for n in range(8)]
+        rows = _find_rows(np.array(days + feasts), [(90, 150), (150, 600)], 39)
+        self.assertEqual(len(rows), 16)
+        spaced_feasts = [(200, y, 30, 26, 300) for _, y, *_ in days]
+        self.assertEqual(len(_find_rows(np.array(days + spaced_feasts), [(90, 150), (150, 600)], 39)), 8)
 
     def test_a_range_is_one_entry(self):
         rows = [[(100, 60, 24), (300, 40, 24), (400, 24, 4), (440, 40, 24)] for _ in range(9)]
@@ -326,6 +336,16 @@ class ReadTest(unittest.TestCase):
             for r in range(5):
                 self.assertEqual([cells[r + 1, c] for c in range(4)], [LABELS[r], *(_number(r, c) for c in (1, 2, 3))])
             self.assertEqual([cells.get((0, c)) for c in range(4)], [None, "Ochse", "Kalb", "Schaf"])
+
+    def test_a_stop_before_a_number_is_a_crumb(self):
+        def drop(*texts: str) -> list[str]:
+            return [w.text for w in _drop_stops_before_number([Word(text, Box(0, 0, 9, 9)) for text in texts])]
+
+        self.assertEqual(drop(".", "28"), ["28"])
+        self.assertEqual(drop(".", "..", "1", "Junii"), ["1", "Junii"])
+        self.assertEqual(drop("28", "."), ["28", "."])
+        self.assertEqual(drop(".", "Junii"), [".", "Junii"])
+        self.assertEqual((drop("."), drop(".5")), (["."], [".5"]))
 
     def test_two_hyphens_are_a_dash(self):
         glyphs = [Glyph(c, Box(10 * i, 0, 8, 20), 0.9) for i, c in enumerate("9--10")]

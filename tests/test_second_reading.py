@@ -20,9 +20,12 @@ from cassiodorus.shared.engines.helper_process import JsonWorker
 from cassiodorus.shared.model import Book, Box, Glyph, Line, Page, PageImages, Region, RegionType, Word
 from cassiodorus.stages.first_read.unread_ink import LooseInk
 from cassiodorus.stages.first_read.second_reading import (
+    _is_whole_words,
+    _match_letters,
     read_again,
     fit_second_reading,
     trim_to_entry,
+    drop_looped_words,
     drop_neighbor_words,
 )
 
@@ -63,6 +66,17 @@ class SecondReadingTest(unittest.TestCase):
         boxes = [g.box for g in got.words[0].glyphs]
         self.assertEqual(boxes[5:8], [Box(50, 100, 10, 30), Box(60, 100, 5, 30), Box(65, 100, 5, 30)])
         self.assertEqual(boxes[8].right, 80)
+
+    def test_a_letter_seen_in_the_drop_caps_picture_leaves_no_room(self):
+        """The first reading had a wide "P" on the picture before "acra"; one as wide as a letter may be print."""
+        for cap_width, left in ((70, 70), (12, 0)):
+            line = _line(("acra", cap_width), ("Rituum", 150))
+            word = line.words[0]
+            word.text, word.box = "Pacra", Box(0, 100, cap_width + 40, 30)
+            word.glyphs.insert(0, Glyph("P", Box(0, 100, cap_width, 30), 0.4))
+            got = _read(line, "acra Rituum")
+            self.assertEqual((got.text, got.words[0].box.x, got.words[0].box.right),
+                             ("acra Rituum", left, cap_width + 40))
 
     def test_a_lost_first_letter_stands_before_the_word(self):
         line = _line(("die", 0), ("entralprovinzen", 60))
@@ -106,6 +120,86 @@ class SecondReadingTest(unittest.TestCase):
         got = self._on_ink(_line(("ab", 0), ("cd", 100)), "ab ef cd", (50, 58), (62, 70))
         self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
                          [("ab", 0, 20), ("ef", 50, 70), ("cd", 100, 120)])
+
+    def test_added_words_are_kept_whole(self):
+        for first, second, added in (("Psal. Deus", "Psal. 71. Deus", "71."), ("in aa bb", "in ab aa bb", "ab"),
+                                     ("sint", "sintnt", "nt"), ("mea eo", "mea ea eo", "ea"),
+                                     ("ab cd ef", "abxyz cd ef", "xyz"), ("ab cd ef gh", "ab cd exyzf gh", "xyz")):
+            operations = _match_letters(list(first), list(second))
+            self.assertEqual([second[j0:j1].strip() for operation, _, _, j0, j1 in operations if operation != "equal"],
+                             [added])
+            self.assertEqual("".join(second[j0:j1] for *_, j0, j1 in operations), second)
+            self.assertTrue(all(first[i0:i1] == second[j0:j1] for operation, i0, i1, j0, j1 in operations
+                                if operation == "equal"), operations)
+            self.assertEqual([(a[2], a[4]) for a in operations[:-1]], [(b[1], b[3]) for b in operations[1:]])
+        places = (2, 6), (3, 7), (2, 5), (4, 7)
+        self.assertEqual([_is_whole_words(list("ab cde fg"), start, end) for start, end in places],
+                         [True, True, False, False])
+
+    def test_a_misread_beginning_has_room_up_to_the_next_word(self):
+        got = self._on_ink(_line(("`", 100), ("Gloria", 200)), "Vers. Gloria", (120, 130), (133, 143), (146, 170))
+        self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
+                         [("Vers.", 100, 170), ("Gloria", 200, 260)])
+        got = self._on_ink(_line(("Gloria", 100), ("`", 250)), "Gloria Patri", (180, 190), (193, 203), (206, 240))
+        self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
+                         [("Gloria", 100, 160), ("Patri", 180, 260)])
+
+    def test_a_number_between_two_words_stands_on_its_ink(self):
+        got = self._on_ink(_line(("Psal.", 100), ("Deus", 220)), "Psal. 71. Deus", (160, 170), (173, 183), (186, 189))
+        self.assertEqual([(w.text, w.box.x, w.box.right) for w in got.words],
+                         [("Psal.", 100, 150), ("71.", 160, 189), ("Deus", 220, 260)])
+
+    def test_letters_the_line_lacked_are_found_among_the_decoration(self):
+        line = _line(("hodierna", 300))
+        # ink in columns, x and width: three letters, and a leaf too far off
+        letters, vine = [(258, 10), (272, 10), (286, 10), (212, 10)], [(210, 14), (246, 40)]
+
+        def fit(text: str, height: int = 20, letters: list[tuple[int, int]] = letters) -> tuple[list[int], set[int]]:
+            page, decoration = np.zeros((2, 200, 500), bool)
+            for x, w in letters:
+                decoration[line.box.y:line.box.y + height, x:x + w] = True
+            for x, w in vine:
+                decoration[line.box.bottom + 5:line.box.bottom + 25, x:x + w] = True
+            loose = LooseInk(page, [w.box for w in line.words], decoration, 20)
+            fitted = fit_second_reading(line, text, [0.99] * len(text), loose)
+            return [g.box.x for g in fitted.words[0].glyphs], loose.letters_in_decoration
+
+        xs, taken = fit("nos hodierna")
+        self.assertEqual((xs[0], len(taken)), (258, 3))
+        self.assertEqual(fit("n hodierna")[1], set())  # one letter may be the drop cap
+        self.assertEqual(fit("nos hodierna", height=60)[1], set())  # no letters of this line's
+        self.assertEqual(fit("nos hodierna", letters=[(294, 5)])[1], set())  # too narrow for three
+        specks = [(x, 2) for x in range(230, 256, 6)]  # of a drop cap or a picture; one among the letters is theirs
+        xs, taken = fit("nos hodierna", 3, [*letters, *specks, (269, 2)])
+        self.assertEqual((xs[0], len(taken)), (258, 4))
+        self.assertEqual(fit("hodierna")[1], set())
+
+    def test_decoration_inside_a_word_is_its_letters(self):
+        decoration = np.zeros((100, 300), bool)
+        decoration[20:40, 100:110] = decoration[20:40, 130:138] = True  # in the word
+        decoration[20:60, 118:124] = decoration[20:40, 160:170] = True  # a stem that hangs from it, a leaf after it
+        for text, confidence, count in (("cedente", 0.95, 2), ("cedente", 0.5, 0), ("c", 0.95, 0)):
+            loose = LooseInk(np.zeros_like(decoration), [], decoration, 20)
+            loose.claim_letters_of_words([Word(text, Box(95, 18, 60, 24), confidence)])
+            self.assertEqual(len(loose.letters_in_decoration), count, (text, confidence))
+
+    def test_letters_found_among_the_decoration_leave_its_image(self):
+        with tempfile.TemporaryDirectory() as folder:
+            layer = np.zeros((50, 200, 4), np.uint8)
+            layer[10:30, 20:40] = layer[10:30, 100:119] = layer[10:50, 119:130] = (0, 0, 0, 255)
+            cv2.imwrite(f"{folder}/layer.png", layer)
+            decoration = np.zeros((100, 300), bool)
+            # its ink, of which the image shows a pixel more: two letters, and a stem of the vine close to one
+            decoration[21:39, 71:89] = decoration[21:39, 151:168] = decoration[21:60, 169:179] = True
+            loose = LooseInk(np.zeros_like(decoration), [], decoration, 20)
+            span, piece_idxs = loose.find_decoration_beside(Box(180, 20, 50, 20), 180, True, 20, 20, True, 10)
+            self.assertEqual(span, (151, 180))
+            loose.letters_in_decoration.update(piece_idxs)
+            loose.clear_letters_from(Region("p0-decoration", RegionType.FIGURE, Box(50, 10, 200, 50),
+                                            fallback_image="layer.png"), Path(folder))
+            shown = cv2.imread(f"{folder}/layer.png", cv2.IMREAD_UNCHANGED)[..., 3] > 0
+        self.assertEqual([int(part.sum()) for part in (shown[:, :60], shown[:, 60:119], shown[11:50, 119:129])],
+                         [400, 0, 390])
 
     def test_words_are_parted_and_joined(self):
         got = _read(_line(("DieDiener", 0), ("wa", 100), ("ren", 121)), "Die Diener waren")
@@ -194,6 +288,31 @@ class NeighbourTest(unittest.TestCase):
         self.assertEqual(kept("Procent", "Procen"), "Procent")
 
 
+class LoopTest(unittest.TestCase):
+    def drop(self, line: Line, text: str) -> str:
+        got, sure = drop_looped_words(line, text, [n / 100 for n in range(len(text))])
+        self.assertEqual(len(got), len(sure))
+        return got
+
+    def test_words_said_over_and_over_without_room_for_them_go(self):
+        line = _line(("35", 0), ("u.", 30), ("ff.", 60), ("in", 100), ("Wien", 130))
+        self.assertEqual(self.drop(line, "35 u. ff. i. ff. i. ff. u. ff. in Wien"), "35 u. ff. in Wien")
+        self.assertEqual(self.drop(line, "35 u. ff. in Wien i. ff. i. ff."), "35 u. ff. in Wien")
+        for text in ("35 u. ff. im zweiten Bande neu in Wien", "35 u. ff. ff. ff. in Wien", "35 u. ff. in Wien"):
+            self.assertEqual(self.drop(line, text), text)  # different words, only two, none
+
+    def test_repeated_words_that_are_printed_stay(self):
+        line = _line(("dixit:", 0), ("amen.", 460))  # the first reader left out what stands between
+        text = "dixit: alleluja, alleluja, alleluja, alleluja, amen."
+        self.assertEqual(self.drop(line, text), text)
+
+    def test_confidences_stay_with_their_letters(self):
+        line = _line(("ab", 0), ("cd", 30))
+        text = "ab x x x x cd"
+        got, sure = drop_looped_words(line, text, [n / 100 for n in range(len(text))])
+        self.assertEqual((got, sure), ("ab cd", [0.0, 0.01, 0.02, 0.11, 0.12]))
+
+
 class SignTest(unittest.TestCase):
     def test_signs_known_by_their_shape_stay(self):
         line = _line(("+", 0), ("16.8", 40), (".", 200))
@@ -239,6 +358,39 @@ class ReadAgainTest(unittest.TestCase):
         self.assertEqual(page.regions[0].lines[0].text, "avail")
 
 
+    def test_letters_in_the_decoration_move_to_the_text(self):
+        line = _line(("hodierna", 300))
+        with tempfile.TemporaryDirectory() as folder:
+            bilevel, layer = np.full((400, 500), 255, np.uint8), np.zeros((400, 500, 4), np.uint8)
+            for x in (258, 272, 286):
+                bilevel[100:120, x:x + 10], layer[100:120, x:x + 10] = 0, (0, 0, 0, 255)
+            bilevel[200:300, 50:150], layer[200:300, 50:150] = 0, (0, 0, 0, 255)
+            cv2.imwrite(f"{folder}/bilevel.png", bilevel)
+            cv2.imwrite(f"{folder}/layer.png", layer)
+            regions = [Region("r", RegionType.TEXT, line.box, lines=[line]),
+                       Region("p0-decoration", RegionType.FIGURE, Box(0, 0, 500, 400), fallback_image="layer.png")]
+            page = Page(0, 500, 400, 300.0, PageImages("", "", "bilevel.png"), regions=regions)
+            book, _ = read_again(Book("b", "b", "b", pages=[page]), Reader({line.id: "nos hodierna"}),
+                                 Workspace(Path(folder)), 1)
+            shown = cv2.imread(f"{folder}/layer.png", cv2.IMREAD_UNCHANGED)[..., 3] > 0
+        self.assertEqual(book.pages[0].regions[0].lines[0].words[0].box.x, 258)
+        self.assertEqual((int(shown[:150].sum()), int(shown[150:].sum())), (0, 10000))
+
+    def test_letters_that_both_have_leave_the_decoration(self):
+        line = _line(("hodierna", 300))
+        with tempfile.TemporaryDirectory() as folder:
+            bilevel, layer = np.full((400, 500), 255, np.uint8), np.zeros((400, 500, 4), np.uint8)
+            bilevel[102:120, 300:308], layer[102:120, 300:308] = 0, (0, 0, 0, 255)
+            bilevel[200:300, 50:150], layer[200:300, 50:150] = 0, (0, 0, 0, 255)
+            cv2.imwrite(f"{folder}/bilevel.png", bilevel)
+            cv2.imwrite(f"{folder}/layer.png", layer)
+            regions = [Region("r", RegionType.TEXT, line.box, lines=[line]),
+                       Region("p0-decoration", RegionType.FIGURE, Box(0, 0, 500, 400), fallback_image="layer.png")]
+            page = Page(0, 500, 400, 300.0, PageImages("", "", "bilevel.png"), regions=regions)
+            read_again(Book("b", "b", "b", pages=[page]), Reader({line.id: "hodierna"}), Workspace(Path(folder)), 1)
+            shown = cv2.imread(f"{folder}/layer.png", cv2.IMREAD_UNCHANGED)[..., 3] > 0
+        self.assertEqual((int(shown[:150].sum()), int(shown[150:].sum())), (0, 10000))
+
     def test_words_of_the_line_beside_are_not_read_twice(self):
         entry = Line("l0", Box(0, 100, 100, 30), [_word("Racen", 0)])
         number = Line("l1", Box(400, 104, 20, 26), [_word("88", 400)])
@@ -257,6 +409,23 @@ class ReadAgainTest(unittest.TestCase):
             book, _ = read_again(Book("b", "", "", pages=[page]), Reader({"l0": "Steppen=Racen"}),
                                  Workspace(Path("/nowhere")), 1)
             self.assertEqual(book.pages[0].regions[0].lines[0].text, text)
+
+    def test_the_numbers_of_a_list_are_no_rows_of_their_own(self):
+        lines = [Line(f"l{n}", Box(150, 100 + 50 * n, 300, 30), [_word("hodierna", 150)]) for n in range(2)]
+        asked = []
+        for text_x in (90, 150):  # the lines' block goes around the numbers, or it stands beside them
+            with tempfile.TemporaryDirectory() as folder:
+                bilevel = np.full((400, 500), 255, np.uint8)
+                for y in (100, 150):
+                    bilevel[y:y + 25, 104:112] = bilevel[y:y + 25, 116:124] = 0
+                cv2.imwrite(f"{folder}/bilevel.png", bilevel)
+                page = Page(0, 500, 400, 300.0, PageImages("", "", "bilevel.png"), regions=[
+                    Region("r", RegionType.TEXT, Box(text_x, 100, 450 - text_x, 80), lines, 0),
+                    Region("n", RegionType.TEXT, Box(100, 98, 30, 80), [], 1, fallback_image="")])
+                reader = Reader({})
+                read_again(Book("b", "", "", pages=[page]), reader, Workspace(Path(folder)), 1)
+                asked.append([line_id for line_id in reader.asked if "row" in line_id])
+        self.assertEqual(asked, [[], ["n-l0-row0", "n-l0-row1"]])
 
     def test_a_heading_printed_sideways_is_not_asked_for(self):
         line = Line("l0", Box(0, 100, 30, 200), [_word("avail", 0)], turned=90)

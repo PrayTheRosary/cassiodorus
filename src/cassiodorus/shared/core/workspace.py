@@ -7,7 +7,7 @@
   stages/NN-name/book.json   the document model after stage NN
   stages/NN-name/manifest.json  what the stage ran on: input hash, stage version, profile
   run.log                    what every run did and how it ended
-  out/alto, out/latex, out/images, out/fonts, out/report
+  out/alto, out/latex, out/text, out/images, out/tables, out/report
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,12 +68,54 @@ class Workspace:
     def to_absolute(self, relative_path: str) -> Path:
         return self.root / relative_path
 
+    def explain_keep_refusal(self, source: Path) -> str:
+        """Why keep_outputs() could delete files that no run made here; "" when it can't. Asked before the run."""
+        if source.resolve().is_relative_to(self.root.resolve()):
+            return f"the source {source} lies inside the work folder {self.root}"
+        if not (self.root / "run.log").exists():
+            for name in ("pages", "stages"):
+                if (self.root / name).exists():
+                    return f"{self.root / name} was there before the first run"
+        return ""
+
+    def keep_outputs(self, source: Path) -> None:
+        """Delete what the run made here and the finished book does not need: page images, the stages' books,
+        cached reads and its own link or copy of `source`. out/ stays, and so do the files elsewhere that the LaTeX
+        and ALTO files name (pictures, fonts, the page images ALTO's positions refer to), in their places.
+        The book can then be neither resumed nor typeset with `cassiodorus typeset`."""
+        named_files = self._find_files_named_by_outputs()
+        for parent, pattern in (("pages", "[0-9]*"), ("stages", "[0-9][0-9]-*")):
+            for folder in list((self.root / parent).glob(pattern)):
+                if folder.is_dir() and not folder.is_symlink():
+                    _delete_except(folder, named_files)
+            _remove_if_empty(self.root / parent)
+        link = self.root / "source"
+        if link.is_symlink():
+            link.unlink()  # the link, not the folder of images it points to
+        copy = self.root / f"source{source.suffix.lower()}"
+        if source.is_file() and copy.is_file() and (copy.samefile(source) or hash_file(copy) == hash_file(source)):
+            copy.unlink()
+
     def read_manifest(self, number: int, name: str) -> StageManifest | None:
         manifest_path = self.make_stage_folder(number, name) / "manifest.json"
         return StageManifest(**json.loads(manifest_path.read_text())) if manifest_path.exists() else None
 
     def write_manifest(self, number: int, name: str, manifest: StageManifest) -> None:
         (self.make_stage_folder(number, name) / "manifest.json").write_text(json.dumps(manifest.__dict__, indent=1))
+
+    def _find_files_named_by_outputs(self) -> set[Path]:
+        """The files of the work folder that the LaTeX file (by absolute paths, or by paths from its own folder) and
+        the ALTO files (by paths from the work folder) name."""
+        root, named_files = self.root.resolve(), set()
+        tex_path = self.root / "out/latex/book.tex"
+        book_tex = tex_path.read_text() if tex_path.exists() else ""
+        for name in re.findall(r"(?:" + re.escape(f"{root}/") + r"|\.\./)[^{}\n,\]]+", book_tex):
+            path = Path(os.path.normpath(root / "out" / "latex" / name))
+            named_files.update(path.rglob("*") if path.is_dir() else [path])
+        for alto_path in (self.root / "out/alto").glob("*.xml"):
+            names = re.findall(r"<(?:\w+:)?fileName>([^<]+)<", alto_path.read_text(encoding="utf-8"))
+            named_files.update(root / name for name in names)
+        return named_files
 
 
 def create_workspace(root: Path, source: Path) -> Workspace:
@@ -124,3 +167,18 @@ def _read_change_time(path: Path) -> float:
     """When the file came to be as it is: written, or put in place under this name."""
     stat = path.stat()
     return max(stat.st_mtime, stat.st_ctime)
+
+
+def _delete_except(folder: Path, kept_files: set[Path]) -> None:
+    """Delete the folder's files but `kept_files` (resolved paths), and the folders this leaves empty."""
+    for path in folder.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            _delete_except(path, kept_files)
+        elif path.parent.resolve() / path.name not in kept_files:
+            path.unlink()
+    _remove_if_empty(folder)
+
+
+def _remove_if_empty(folder: Path) -> None:
+    if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+        folder.rmdir()

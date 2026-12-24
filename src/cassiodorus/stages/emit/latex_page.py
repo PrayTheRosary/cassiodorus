@@ -8,6 +8,7 @@ and printed rules are drawn as lines of their measured length and thickness.
 
 from __future__ import annotations
 
+import os
 import statistics
 from dataclasses import replace
 from pathlib import Path
@@ -37,7 +38,8 @@ from .latex_words import (LANGUAGE_OPTIONS, PLACEHOLDER_FONT, FontCommands, to_p
 def convert_book_to_latex(book: Book, workspace_root: Path, fonts_dir: Path | None = None,
                           sheets: dict[int, Sheet] | None = None) -> str:
     """One LuaLaTeX document, one output page per scanned page. The fonts as it uses them are written to `fonts_dir`,
-    a folder beside it; without one it uses the rebuilt fonts as they are. `sheets` (page_margins.py) says how large
+    a folder beside it, from which it names its images too, so that the output can be moved; without one it uses the
+    rebuilt fonts as they are, and full paths. `sheets` (page_margins.py) says how large
     each page is, by its index, and how its print moves on it; without them pages are as they were scanned."""
     styles = {s.id: s for s in book.styles}
     font_commands = FontCommands(book, workspace_root, Faces())
@@ -52,7 +54,9 @@ def convert_book_to_latex(book: Book, workspace_root: Path, fonts_dir: Path | No
                                                          to_points(page.height, page.dpi)))
         # page size may change per page; text area follows it
         page_tex.append(f"\\textwidth={sheet.width:.2f}bp \\textheight={sheet.height:.2f}bp")
-        page_tex.extend(_build_page(page, sheet, sizes, font_commands, styles, workspace_root))
+        image_paths = {r.fallback_image: _name_image(workspace_root / r.fallback_image, fonts_dir and fonts_dir.parent)
+                       for r in page.regions if r.fallback_image}
+        page_tex.extend(_build_page(page, sheet, sizes, font_commands, styles, image_paths))
     faces.write()
     default_language = POLYGLOSSIA_LANGUAGES.get(book.languages[0], "english") if book.languages else "english"
     other_languages = sorted(find_languages(book) - {default_language})
@@ -88,7 +92,7 @@ def convert_book_to_latex(book: Book, workspace_root: Path, fonts_dir: Path | No
 
 
 def _build_page(page: Page, sheet: Sheet, sizes: dict[tuple[int, str], float], font_commands: FontCommands,
-                styles: dict[str, TextStyle], root: Path) -> list[str]:
+                styles: dict[str, TextStyle], image_paths: dict[str, str]) -> list[str]:
     page_height = to_points(page.height, page.dpi)
     # the picture's lower left corner, in the page's own coordinates: all that is on the page moves with it
     left, bottom = 0.0 - sheet.right, page_height + sheet.down - sheet.height
@@ -119,7 +123,7 @@ def _build_page(page: Page, sheet: Sheet, sizes: dict[tuple[int, str], float], f
 
     for region in sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0)):
         if region.fallback_image is not None or region.type not in TEXT_REGIONS:
-            page_tex.append(_build_image(page, region, region.fallback_image, root))
+            page_tex.append(_build_image(page, region, image_paths.get(region.fallback_image or "")))
         elif region.id in tables:
             set_blocks()
             page_tex.append(tables[region.id][0])
@@ -168,13 +172,18 @@ def _build_turned_line(page: Page, line: Line, size: float, font_commands: FontC
         f"\\rotatebox{{{line.turned}}}{{\\cefit{{{max(to_points(line.box.h, page.dpi), 0.5):.1f}}}{{{text}}}}}")
 
 
-def _build_image(page: Page, region: Region, path: str | None, root: Path) -> str:
+def _name_image(path: Path, tex_folder: Path | None) -> str:
+    """An image's path as the document in this folder names it: from there on, or in full without one."""
+    return Path(os.path.relpath(path.resolve(), tex_folder.resolve())).as_posix() if tex_folder else str(path.resolve())
+
+
+def _build_image(page: Page, region: Region, path: str | None) -> str:
     dpi = page.dpi
     x, y = to_points(region.box.x, dpi), to_points(page.height - region.box.bottom, dpi)
     w, h = to_points(region.box.w, dpi), to_points(region.box.h, dpi)
     if path:
         size_options = f"width={w:.2f}bp,height={h:.2f}bp"
-        return f"\\put({x:.2f},{y:.2f}){{\\includegraphics[{size_options}]{{{(root / path).resolve()}}}}}"
+        return f"\\put({x:.2f},{y:.2f}){{\\includegraphics[{size_options}]{{{path}}}}}"
     return f"\\put({x:.2f},{y:.2f}){{\\framebox({w:.2f},{h:.2f}){{}}}}"  # crop not produced yet
 
 

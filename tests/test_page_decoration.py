@@ -11,11 +11,13 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.core.workspace import Workspace
-from cassiodorus.shared.model import Box, Line, Page, PageImages, Provenance, Region, RegionType, Word, prepend_initial
+from cassiodorus.shared.model import (Box, Line, Page, PageImages, Provenance, Region, RegionType, Word,
+                                      find_enclosing_box, prepend_initial)
 from cassiodorus.stages.assets.crop_assets import AssetCropper
 from cassiodorus.stages.first_read.page_decoration import (_build_layer, _build_picture_regions, _fill_broad_strokes,
-                                                           _find_first_row, _find_letter_areas, _find_shading,
-                                                           _is_misread_cap, _read_letters_beside, decorate_page)
+                                                           _find_first_row, _find_letter_areas, _find_line_above,
+                                                           _find_shading, _is_misread_cap, _part_lines_across_pictures,
+                                                           _read_letters_beside, decorate_page)
 from cassiodorus.stages.first_read.ornaments import (Decoration, _find_frame_corners, _is_read_out_of_corner,
                                                      find_decoration, find_strokes)
 
@@ -109,6 +111,58 @@ class DecorationTest(unittest.TestCase):
             line = Line("l", Box(x, 205, 400, 32), [Word("Unera", Box(x, 205, 110, 32), 0.9)])
             region = Region("r", RegionType.TEXT, line.box, lines=[line])
             self.assertEqual(_find_first_row([region], cap, LH), found)
+
+    def test_the_line_beside_a_cap_is_its_own_columns(self):
+        """The next column's line may stand a little higher; the cap's second line is no line beside it."""
+        def make_region(name: str, x: int, *tops: int) -> Region:
+            boxes = [Box(x, top, 200, 40) for top in tops]
+            return Region(name, RegionType.TEXT, Box(x, tops[0], 200, 200),
+                          [Line(f"{name}{i}", box, [Word("nos", box)]) for i, box in enumerate(boxes)], 0)
+
+        cap = Box(100, 300, 90, 90)
+        for other_top in (290, 300, 315):
+            regions = [make_region("b", 430, other_top, other_top + 50), make_region("a", 210, 304, 354)]
+            self.assertEqual(_find_first_row(regions, cap, LH), (1, 0), other_top)
+        tall_cap = Box(100, 300, 90, 200)
+        self.assertEqual(_find_first_row([make_region("a", 230, 304), make_region("c", 210, 345)], tall_cap, LH), (0, 0))
+
+    def test_a_short_word_of_a_title_is_text(self):
+        img, words = _page()
+        title = [(Box(300, 60, 80, 90), "IN", 0.92), (Box(420, 40, 300, 112), "EPIPHANIA", 0.91)]
+        for x in (300, 345, *range(420, 700, 50)):
+            cv2.rectangle(img, (x, 60), (x + 34, 149), 0, -1)
+
+        def count_title_ink(read_words):
+            mask = find_decoration(img, LH, [*words, *read_words]).mask
+            return [int(np.count_nonzero(mask[60:150, x0:x1])) for x0, x1 in ((300, 380), (420, 720))]
+
+        self.assertEqual(count_title_ink(title), [0, 0])
+        self.assertGreater(count_title_ink(title[:1])[0], 0)  # alone it may be a drop cap, misread
+        for box in (Box(420, 80, 90, 50), Box(420, 125, 300, 112)):  # a word of the text beside it; a title a row lower
+            self.assertGreater(count_title_ink([title[0], (box, "Epiphania", 0.95)])[0], 0, box)
+
+    def test_a_sign_before_a_word_is_text_and_not_the_vine_around_it(self):
+        def measure_sign_ink(sign: tuple[str, float], word_x: int) -> int:
+            img, words = _page()
+            cv2.ellipse(img, (210, 714), (110, 110), 0, 50, 310, 0, 8)  # a vine around it, open to the right
+            cv2.rectangle(img, (180, 700), (205, 728), 0, -1)
+            words += [(Box(180, 698, 34, 32), *sign), (Box(word_x, 698, 110, 32), "Gloria", 0.95)]
+            return int(np.count_nonzero(find_decoration(img, LH, words).mask[700:729, 180:206]))
+
+        self.assertEqual(measure_sign_ink(("V.", 0.8), 240), 0)
+        for sign, word_x in ((("V.", 0.8), 400), (("v", 0.8), 240), (("V.", 0.4), 240)):
+            self.assertGreater(measure_sign_ink(sign, word_x), 0, (sign, word_x))
+
+    def test_the_line_a_little_above_a_cap(self):
+        cap = Box(100, 200, 80, 90)
+        lines = [Line(name, Box(190, y, 400, 32), [Word("Edérunt", Box(190, y, 110, 32), 0.9)])
+                 for name, y in (("heading", 145), ("first", 172), ("second", 217))]
+        region = Region("r", RegionType.TEXT, Box(100, 145, 500, 104), lines=lines)
+        self.assertEqual(_find_line_above([region], cap, LH), "first")
+        region.lines = [lines[0], lines[2]]
+        self.assertNotEqual(_find_line_above([region], cap, LH), "heading")
+        region.lines = [lines[0]]
+        self.assertIsNone(_find_line_above([region], cap, LH))
 
     def test_an_ornament_read_as_a_word_is_still_shown_with_its_ends(self):
         img, words = _page()
@@ -373,6 +427,40 @@ class FrameCornerTest(unittest.TestCase):
             mask = find_decoration(image, LH, [*words, (corner_word, text, 0.96)], []).mask
             area = slice(corner_word.y, corner_word.bottom), slice(corner_word.x, corner_word.right)
             self.assertFalse(np.any((image[area] < 128) & (mask[area] == 0)), text)
+
+
+class LineAcrossPictureTest(unittest.TestCase):
+    def _part(self, picture: Box, last_word_x: int = 500) -> list[Region]:
+        def make_line(name: str, y: int, *words: tuple[str, int]) -> Line:
+            words = [Word(text, Box(x, y, 80, 32)) for text, x in words]
+            return Line(name, find_enclosing_box([w.box for w in words]), words)
+
+        ink = np.zeros((600, 800), bool)
+        ink[picture.y:picture.bottom, picture.x:picture.right] = True
+        block = Region("t", RegionType.TEXT, Box(100, 100, 600, 200), reading_order=1, lines=[
+            make_line("a", 100, ("Introitus.", 100), ("tecum", last_word_x), ("sum", last_word_x + 90)),
+            make_line("b", 150, ("Psal.", 100), ("alleluja", last_word_x)), make_line("c", 200, ("posuisti", 500))])
+        others = [Region("figure", RegionType.FIGURE, picture),
+                  Region("x", RegionType.TEXT, Box(0, 0, 9, 9), reading_order=0),
+                  Region("z", RegionType.TEXT, Box(0, 500, 9, 9), reading_order=2)]
+        return _part_lines_across_pictures([block, *others], ink, LH)
+
+    def test_what_stands_before_the_picture_is_a_block_of_its_own(self):
+        regions = self._part(Box(220, 80, 250, 300))
+        self.assertEqual([(r.id, r.reading_order) for r in regions],
+                         [("x", 0), ("t-before", 1), ("t", 2), ("z", 3), ("figure", None)])
+        self.assertEqual([ln.text for ln in regions[1].lines], ["Introitus.", "Psal."])
+        self.assertEqual(regions[1].box, Box(100, 100, 80, 82))
+        self.assertEqual([ln.text for ln in regions[2].lines], ["tecum sum", "alleluja", "posuisti"])
+        self.assertEqual([ln.box.x for ln in regions[2].lines], [500, 500, 500])
+        ids = [ln.id for r in regions for ln in r.lines]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_rules_edges_and_small_ornaments_part_nothing(self):
+        for name, picture, last_word_x in (("a rule", Box(180, 110, 320, 4), 500),
+                                           ("a frame", Box(300, 0, 6, 600), 500),
+                                           ("a small ornament", Box(185, 100, 60, 82), 250)):
+            self.assertEqual(len(self._part(picture, last_word_x)), 4, name)
 
 
 class SwallowedCapTest(unittest.TestCase):

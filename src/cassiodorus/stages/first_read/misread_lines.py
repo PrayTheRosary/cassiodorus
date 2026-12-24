@@ -28,6 +28,8 @@ USUAL_LETTER_WIDTH_LINE_HEIGHTS = 0.4  # about how many line heights a usual let
 # ...and how many times as wide as such letters the print is, without the spaces
 MIN_MAX_PRINT_TO_TEXT_WIDTH_RATIO = 0.5, 1.4
 MAX_ROW_HEIGHT_LINE_HEIGHTS = 1.6  # line heights that a word is tall at most; a taller box took in two rows
+# share of the width a text needs beyond the line's words that letters among the page's decoration have to fill
+MIN_DECORATION_WIDTH_SHARE = 0.4
 # line heights of a line whose words are lower: signs, or what was seen of its letters
 MIN_PRINT_HEIGHT_LINE_HEIGHTS = 0.6
 
@@ -44,7 +46,7 @@ def reread_line(line: Line, text: str, confidences: list[float], other_texts: It
     line_print = _find_line_print(line, estimate_line_width(text) * letter_width, loose, line_height)
     if line_print is None:
         return None
-    print_box, line_ink = line_print
+    print_box, line_ink, letters_in_decoration = line_print
     needed_width = sum(estimate_line_width(w) for w in text.split()) * letter_width
     if (
         not MIN_MAX_PRINT_TO_TEXT_WIDTH_RATIO[0] * needed_width
@@ -53,13 +55,17 @@ def reread_line(line: Line, text: str, confidences: list[float], other_texts: It
     ):
         return None
     new_line = place_words_by_ink(replace(line, box=print_box), text, confidences, line_ink, line_height)
-    return new_line and replace(new_line, box=line.box.union(find_enclosing_box([w.box for w in new_line.words])))
+    if new_line is None:
+        return None
+    loose.letters_in_decoration.update(letters_in_decoration)
+    return replace(new_line, box=line.box.union(find_enclosing_box([w.box for w in new_line.words])))
 
 
 def _find_line_print(line: Line, needed_width: float, loose: LooseInk,
-                     line_height: float) -> tuple[Box, np.ndarray] | None:
+                     line_height: float) -> tuple[Box, np.ndarray, list[int]] | None:
     """Where the line's print stands, and its ink alone: in the first reading's words, and loose ink beside them when
-    they are less wide than the text needs."""
+    they are less wide than the text needs, or else letters that passed for decoration; and which pieces of the
+    decoration those are."""
     boxes = [w.box for w in line.words if w.box.h <= MAX_ROW_HEIGHT_LINE_HEIGHTS * line_height]
     if not boxes:
         return None
@@ -68,11 +74,18 @@ def _find_line_print(line: Line, needed_width: float, loose: LooseInk,
         print_box = print_box.union(Box(print_box.x,
                                         round(print_box.bottom - MIN_PRINT_HEIGHT_LINE_HEIGHTS * line_height),
                                         print_box.w, 1))
+    letters_in_decoration: list[int] = []
     for is_left in (True, False):
-        if print_box.w < needed_width and (loose_span := loose.beside(print_box,
-                                                                      print_box.x if is_left else print_box.right,
-                                                                      is_left, needed_width - print_box.w, line_height,
-                                                                      True)):
+        if print_box.w >= needed_width:
+            break
+        place = (print_box, print_box.x if is_left else print_box.right, is_left, needed_width - print_box.w,
+                 line_height, True)
+        loose_span = loose.beside(*place)
+        if loose_span is None and (found_letters := loose.find_decoration_beside(
+                *place, MIN_DECORATION_WIDTH_SHARE * (needed_width - print_box.w))):
+            loose_span, piece_idxs = found_letters
+            letters_in_decoration += piece_idxs
+        if loose_span:
             print_box = print_box.union(Box(loose_span[0], print_box.y, loose_span[1] - loose_span[0], print_box.h))
     x, y = max(print_box.x, 0), max(print_box.y, 0)
     print_box = Box(x, y, min(print_box.right, loose.ink.shape[1]) - x, min(print_box.bottom, loose.ink.shape[0]) - y)
@@ -84,7 +97,7 @@ def _find_line_print(line: Line, needed_width: float, loose: LooseInk,
     print_area = np.s_[print_box.y:print_box.bottom, print_box.x:print_box.right]
     line_ink = np.zeros_like(loose.ink)
     line_ink[print_area] = loose.free[print_area] | (in_words[print_area] & loose.ink[print_area])
-    return print_box, line_ink
+    return print_box, line_ink | loose.draw_decoration(letters_in_decoration), letters_in_decoration
 
 
 def _has_all_sure_words(line: Line, text: str) -> bool:

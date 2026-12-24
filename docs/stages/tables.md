@@ -1,0 +1,53 @@
+# Stage 3: Tables
+
+Code: `first_read/table_grid.py`, `first_read/level_ruled_tables.py`, `first_read/broken_level_rules.py`,
+`first_read/table_reading.py`. On by default; `--set first_read.tables=0` turns it off.
+
+Tesseract takes a table's rows for lines and its columns for spaces: figures alone in their column are lost, signs stand
+with the wrong number, a rule is a letter. So tables are found on the page, and each entry is read by itself.
+
+**Finding them.** A table shows itself in one of three ways. By its upright rules: two or more upright lines side by
+side that a level rule meets; stems of figures under each other look like a broken line, but show less ink along their
+length, and stems of letters stand in words. By its numbers: three or more rows with two numbers or more, or with a
+number after other entries, whose print leaves the same upright strips empty. In both, the entries of most columns must
+begin, end or have their middles in line, and few words may reach across. Without rules, most entries after the first
+column must be figures, or all of one column. Its rows are its rows of print, without the crumbs of a thin level rule
+between two groups of rows, which is drawn whole (`broken_level_rules.py`); what stands above is the head, with a first
+row that has a number but nothing in the first column ("2.5 cm.").
+
+A page set in columns of running text is searched column by column, so that a table in one of them does not take in the
+text beside it; a table whose rules cross the space between them is looked for on the whole page. The sides of a frame
+around the page are no rules of a table, and two tables side by side under one rule, such as the months of a calendar, are
+two. Lists of a label and a value, with or without leaders, stay lines of text.
+
+The third way is by its level rules (`level_ruled_tables.py`): one above a head a few lines high, one under it, and one
+of the same length at the foot. A breviary's Easter tables of 1888 have upright rules of which the scan kept a third, and
+its calendar has columns of feasts beside those of numbers. Between such rules at least four columns must be parted by
+strips in which at most 3% of the rows print, and a strip must be wide or have an upright rule in it, or a day and its
+month ("4 Febr.") would be two columns. An upright rule is drawn whole from a quarter of its length on. A table goes on
+over a rule between two groups of rows, but not over a title; and where the columns come twice, as in a calendar with
+two months beside each other, it is two. Where two ways find a table in one place, the one
+that found upright rules is taken, or else the one with more columns. In
+the breviary this finds the calendar's six pages as two tables each and both Easter tables; on the dev pages nothing
+changes.
+
+On 937 dev pages it finds 14 tables on 10 pages, in two books, and nothing that is none. The rules were made on
+these pages, so they do not confirm them: of the tables in 18 other books it finds one and misses at least six.
+
+**Reading them.** Each piece of print goes to the entry it stands in. Dashes, plus signs, ditto marks and leaders' dots
+are known by their shape. Any other entry is cut out on white paper and read three or four times (as a line, as a word,
+by the Latin model, a single letter as such); what most readings say is taken. Full stops alone before a number are
+crumbs of the rule beside it and go. The few figures with another decimal
+mark than the rest of the table get the table's. The head is cut where its rules run, so a heading may stand over
+several columns, in several lines, or be printed sideways (then it is read turned). Then the second reading sees the
+entries as it does lines: signs known by their shape stay, and words beyond the entry's print go. The check for print
+that nothing holds, below, leaves entries alone: it read the end of a rule beside "15" as "115".
+
+Ten of the tables were copied by hand (437 entries beside the names in the first column). All of their numbers are read
+right. What is wrong is μ, 14 times, read as "u" or another letter, and a brace read as "D". Whole and in their row, by a
+measure that knows no columns, are 95% of the entries; without tables 88%, and before the second reading 71%.
+
+**In the document model** a table is a region with lines, and a `Table`: the edges of its columns and rows and, for each
+entry, its row, its column, how many it spans, and its lines. The rules stay the page's. Stage 5 leaves tables whole:
+their figures are no page or line numbers. ALTO has a `ComposedBlock` of type `table`, with a block for each entry named
+after its row and column. For LaTeX see [emit.md](emit.md).
