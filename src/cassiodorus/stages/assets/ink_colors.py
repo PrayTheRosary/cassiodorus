@@ -4,16 +4,19 @@ Each letter's color is measured against the paper of its own line (scans have co
 and compared, by hue and strength alone (Lab a and b), with the ink most of the book is printed in. On 9 pages
 of a missal, 20,571 of 23,097 letters lie within 10 of it, 2,465 at 55 or more (the red ones) and 61 between; of
 about 150,000 letters in 21 one-ink books scanned in color, none reached 30. Letters that stand apart are gathered
-by hue into the book's few other inks, and every word gets exactly one of those, not a shade of its own.
+by hue into the book's few other inks, and every word gets exactly one of those, not a shade of its own. How far the
+hues of one ink spread differs: 20 degrees in the missal, 90 in a breviary of 1888, whose red was cut into a rose and
+an orange. So an ink reaches from its commonest hue to where its letters end or those of the next begin.
 
 Those letters show which inks the book has; the rest of an ink can be paler. In a breviary of 1888 on yellowed
 paper the thin red letters lie 15 to 40 from the black ones, which stay within 10 of their page's own black. So a
 letter is in an ink from halfway between its page's black and that ink.
 
-A word may change ink once, where a letter does ("Deus" with a red D): more changes than that are noise. But a sign in
-another ink that touches the word after it, as a missal's red C before what the chronicler sings, is a word of its own:
-"CRespóndit" is "C Respóndit". The book tells it from a drop cap that was read as a letter ("PAramenta"): "Respóndit"
-is a word that it prints elsewhere.
+A word may change ink once: after its first capitals, signs or figures ("Deus" with a red D), or where two words were
+read as one ("Ps.Beátus"). Any other change is noise: thin letters and full stops show little of their ink. But a sign
+in another ink that touches the word after it, as a missal's red C before what the chronicler sings, is a word of its
+own: "CRespóndit" is "C Respóndit". The book tells it from a drop cap that was read as a letter ("PAramenta"):
+"Respóndit" is a word that it prints elsewhere.
 """
 
 from __future__ import annotations
@@ -33,7 +36,12 @@ from .page_color import load_color_page, scale_to_white
 log = logging.getLogger(__name__)
 
 MIN_INK_DISTANCE_LAB = 30.0  # Lab a-b distance from the usual ink at which a letter shows that the book has another
-MAX_SAME_INK_HUE_DEG = 30.0  # degrees of hue within which letters are in the same ink
+HUE_STEP_DEG = 5  # degrees of hue between those tried as an ink's commonest
+HUE_WINDOW_DEG = 15.0  # degrees of hue to either side within which the letters of one hue are counted
+# degrees of hue from an ink's commonest one to its farthest: at least, and at most
+MIN_MAX_INK_HUE_REACH_DEG = 30.0, 60.0
+MIN_INK_HUE_COUNT_SHARE = 0.03  # share of the letters of an ink's commonest hue that a hue has if it is the ink's too
+MIN_NEXT_INK_RISE = 1.5  # times that letters grow more numerous again where the next ink's hues begin
 # share of the way to an ink from which a letter is in it, if that is less than MIN_INK_DISTANCE_LAB
 MIN_INK_DISTANCE_SHARE = 0.5
 MIN_LETTERS_PER_INK = 20  # letters an ink needs in the whole book, and a page to have a black of its own
@@ -78,6 +86,7 @@ class _OtherInk:
     """An ink of the book besides the usual one."""
 
     hue: float  # degrees in Lab a-b, seen from the usual ink
+    hue_reach: tuple[float, float]  # degrees that its letters' hues go below and above that
     strength: float  # its letters' median distance from the usual ink
     rgb: tuple[int, int, int]
 
@@ -171,30 +180,56 @@ def _group_inks(lab_ab: np.ndarray, rgb: np.ndarray) -> tuple[np.ndarray, list[_
     hues, distances, colors = _compute_hues(offsets[is_far]), distances[is_far], rgb[is_far]
     inks = []
     while len(hues) >= MIN_LETTERS_PER_INK:
-        near_counts = [int((_measure_hue_distances(hues, h) <= MAX_SAME_INK_HUE_DEG / 2).sum())
-                       for h in range(-180, 180, 5)]
-        peak_hue = float(range(-180, 180, 5)[int(np.argmax(near_counts))])
-        is_same_ink = _measure_hue_distances(hues, peak_hue) <= MAX_SAME_INK_HUE_DEG
+        hue, hue_reach = _find_commonest_hue(hues)
+        is_same_ink = _is_within_reach(hues, hue, hue_reach)
         if is_same_ink.sum() < MIN_LETTERS_PER_INK:
             break
-        hue_offsets = (hues[is_same_ink] - peak_hue + 180.0) % 360.0 - 180.0
-        color = np.rint(np.median(colors[is_same_ink], axis=0)).astype(int)
-        inks.append(_OtherInk(peak_hue + float(np.median(hue_offsets)), float(np.median(distances[is_same_ink])),
-                              (int(color[0]), int(color[1]), int(color[2]))))
+        if not any(_is_within_reach(np.array([hue]), ink.hue, ink.hue_reach)[0] for ink in inks):  # else an ink's edge
+            color = np.rint(np.median(colors[is_same_ink], axis=0)).astype(int)
+            inks.append(_OtherInk(hue, hue_reach, float(np.median(distances[is_same_ink])),
+                                  (int(color[0]), int(color[1]), int(color[2]))))
         hues, distances, colors = hues[~is_same_ink], distances[~is_same_ink], colors[~is_same_ink]
     return usual_ab, inks
 
 
+def _find_commonest_hue(hues: np.ndarray) -> tuple[float, tuple[float, float]]:
+    """The hue most letters are near to, and how far below and above it the letters of its ink go."""
+    centers = np.arange(-180, 180, HUE_STEP_DEG)
+    near_counts = np.array([(np.abs(_measure_hue_offsets(hues, hue)) <= HUE_WINDOW_DEG).sum() for hue in centers])
+    peak_idx = int(np.argmax(near_counts))
+    min_reach, max_reach = MIN_MAX_INK_HUE_REACH_DEG
+    reaches = []
+    for direction in (-1, 1):
+        reach, valley_reach, least_count = 0.0, 0.0, int(near_counts[peak_idx])
+        for step in range(1, int(max_reach / HUE_STEP_DEG) + 1):
+            count = int(near_counts[(peak_idx + direction * step) % len(centers)])
+            if count < MIN_INK_HUE_COUNT_SHARE * near_counts[peak_idx]:
+                break
+            if count > MIN_NEXT_INK_RISE * least_count and count - least_count >= MIN_LETTERS_PER_INK:
+                reach = valley_reach  # the next ink's letters begin
+                break
+            reach = float(step * HUE_STEP_DEG)
+            if count < least_count:
+                valley_reach, least_count = reach, count
+        reaches.append(max(reach, min_reach))
+    return float(centers[peak_idx]), (reaches[0], reaches[1])
+
+
 def _color_words(letters: _PageLetters, usual_ab: np.ndarray, inks: list[_OtherInk], ink_ids: list[str]) -> int:
     """Set the ink of the page's words and letters; how many words are not wholly in the usual ink."""
-    letter_inks = _assign_letter_inks(letters.lab_ab, _find_page_black(letters.lab_ab, usual_ab), inks)
+    page_black = _find_page_black(letters.lab_ab, usual_ab)
+    letter_inks = _assign_letter_inks(letters.lab_ab, page_black, inks)
     colored_count = 0
     for word_idx in np.unique(letters.word[letter_inks > 0]):
         rows = np.flatnonzero(letters.word == word_idx)
-        first_ink, change_idx, rest_ink = _choose_word_inks(letter_inks[rows], letters.weight[rows], len(ink_ids))
+        word = letters.words[word_idx]
+        word_ab = np.average(letters.lab_ab[rows], axis=0, weights=letters.weight[rows])
+        whole_ink = int(_assign_letter_inks(word_ab[None], page_black, inks)[0])
+        first_ink, change_idx, rest_ink = _choose_word_inks(letter_inks[rows], letters.weight[rows], len(ink_ids),
+                                                            whole_ink,
+                                                            [word.glyphs[idx].text for idx in letters.index[rows]])
         if first_ink == rest_ink == 0:
             continue
-        word = letters.words[word_idx]
         main_ink = first_ink if change_idx * 2 > len(rows) else rest_ink
         word.ink = ink_ids[main_ink] if main_ink else None
         change_glyph_idx = int(letters.index[rows[change_idx]]) if change_idx < len(rows) else len(word.glyphs)
@@ -241,36 +276,58 @@ def _assign_letter_inks(lab_ab: np.ndarray, usual_ab: np.ndarray, inks: list[_Ot
     offsets = lab_ab - usual_ab
     ink_numbers = np.zeros(len(lab_ab), np.int64)
     if len(lab_ab) and inks:
-        hue_distances = np.stack([_measure_hue_distances(_compute_hues(offsets), ink.hue) for ink in inks], axis=1)
+        distances = np.hypot(offsets[:, 0], offsets[:, 1])
+        hues = _compute_hues(offsets)
+        hue_distances = np.stack([np.where(_is_within_reach(hues, ink.hue, ink.hue_reach),
+                                           np.abs(_measure_hue_offsets(hues, ink.hue)), np.inf)
+                                  for ink in inks], axis=1)
         nearest = hue_distances.argmin(1)
         min_distances = np.array([min(MIN_INK_DISTANCE_LAB, ink.strength * MIN_INK_DISTANCE_SHARE)
                                   for ink in inks])[nearest]
-        is_colored = (np.hypot(offsets[:, 0],
-                               offsets[:, 1]) >= min_distances) & (hue_distances.min(1) <= MAX_SAME_INK_HUE_DEG)
+        is_colored = (distances >= min_distances) & np.isfinite(hue_distances.min(1))
         ink_numbers[is_colored] = nearest[is_colored] + 1
     return ink_numbers
 
 
-def _choose_word_inks(inks: np.ndarray, weight: np.ndarray, ink_count: int) -> tuple[int, int, int]:
-    """(ink of the first letters, letters in it, ink of the rest) for a word, which may change ink once: the
-    choice that leaves the least of its ink unexplained. `inks` and `weight` have a row per letter."""
+def _find_possible_ink_changes(letters: list[str]) -> tuple[int, list[int]]:
+    """How many letters a word begins with that can be in an ink of their own (capitals, signs and figures before a
+    small letter; of a word in capitals the first), and the places after them where another word may begin: after a
+    stop, and at a capital after a small letter."""
+    first_small_idx = next((idx for idx, letter in enumerate(letters) if any(c.islower() for c in letter)), None)
+    lead_length = first_small_idx if first_small_idx is not None else 1 if letters[0][:1].isupper() else 0
+    return lead_length, [idx for idx in range(lead_length + 1, len(letters)) if letters[idx][:1].isalpha() and (
+        not letters[idx - 1][-1:].isalnum() or letters[idx][0].isupper() and letters[idx - 1][-1].islower())]
+
+
+def _choose_word_inks(inks: np.ndarray, weight: np.ndarray, ink_count: int, whole_ink: int,
+                      letters: list[str]) -> tuple[int, int, int]:
+    """(ink of the first letters, letters in it, ink of the rest) for a word, which may change ink once: the choice that
+    leaves the least of its ink unexplained. `inks`, `weight` and `letters` have a row per letter; whole_ink: the word's
+    ink if it does not change."""
     by_ink = np.zeros((len(inks), ink_count))
     by_ink[np.arange(len(inks)), inks] = weight
     weight_before = np.concatenate((np.zeros((1, ink_count)), np.cumsum(by_ink, axis=0)))
     ink_totals = weight_before[-1]
-    main_ink = int(ink_totals.argmax())
-    best, best_explained = (main_ink, len(inks), main_ink), ink_totals[main_ink]
-    for change_idx in range(1, len(inks)):
+    best, best_explained = (whole_ink, len(inks), whole_ink), ink_totals.max()
+    lead_length, word_starts = _find_possible_ink_changes(letters)
+    for change_idx in [*range(1, lead_length + 1), *word_starts]:
         weight_after = ink_totals - weight_before[change_idx]
+        first_ink, rest_ink = int(weight_before[change_idx].argmax()), int(weight_after.argmax())
+        if change_idx <= lead_length and first_ink == 0:
+            continue  # books begin a black word with a red letter, never a red one with a black letter
         explained = weight_before[change_idx].max() + weight_after.max() - INK_CHANGE_COST_SHARE * ink_totals.sum()
         if explained > best_explained:
-            best = (int(weight_before[change_idx].argmax()), change_idx, int(weight_after.argmax()))
-            best_explained = explained
+            best, best_explained = (first_ink, change_idx, rest_ink), explained
     return best
 
 
-def _measure_hue_distances(hues: np.ndarray, hue: float) -> np.ndarray:
-    return np.abs((hues - hue + 180.0) % 360.0 - 180.0)
+def _is_within_reach(hues: np.ndarray, hue: float, hue_reach: tuple[float, float]) -> np.ndarray:
+    offsets = _measure_hue_offsets(hues, hue)
+    return (offsets >= -hue_reach[0]) & (offsets <= hue_reach[1])
+
+
+def _measure_hue_offsets(hues: np.ndarray, hue: float) -> np.ndarray:
+    return (hues - hue + 180.0) % 360.0 - 180.0
 
 
 def _compute_hues(lab_ab: np.ndarray) -> np.ndarray:

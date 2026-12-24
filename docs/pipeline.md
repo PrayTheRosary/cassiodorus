@@ -1151,10 +1151,16 @@ keeps its transparency and gets the page's colors.
   the mean the Missale's red came out paler, (222, 60, 62) for (221, 43, 46).
 - Letters 30 or more away from it are gathered by hue into the book's few other inks; an ink needs 20 letters. All
   words in an ink get exactly the same color, and the usual ink is written as black.
+- An ink reaches from its commonest hue to where its letters end or those of the next ink begin, 30 to 60 degrees to
+  either side. The Missale's red spreads over 20 degrees, a breviary's of 1888 over 90, which a fixed reach of 30 cut
+  into a rose and an orange.
 - The rest of an ink can be paler: a letter is in it from halfway between its own page's black and that ink. On a page
   of thin red print on yellowed paper (a breviary of 1888) this marks 637 letters instead of 271; on 14 pages of
   two missals with strong reds, no letter changed.
-- A word may change ink once, where a letter does ("Deus" with a red D). More changes than that are noise.
+- A word may change ink once: after its first capitals, signs or figures ("Deus" with a red D), or where two words were
+  read as one ("Ps.Beátus"). Else it is in one ink, by the average over its letters: a thin letter or a full stop alone
+  shows too little ink to tell. On 37 pages of the breviary 591 words had letters on both sides of the limit, and
+  107 change ink now, nearly all of them words with a red capital.
 - A sign in another ink that was read into the word after it is a word of its own: in the Passions of a missal a red C, S
   or † says who sings ("CRespóndit" is "C Respóndit"). It is one when what follows begins with a capital and the book
   prints it elsewhere as a word; so "PAramenta", a drop cap read as a letter, stays whole. In the Missale 40 are parted,

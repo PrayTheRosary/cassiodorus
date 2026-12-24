@@ -13,7 +13,7 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Book, Box, Glyph, Ink, Line, Page, PageImages, Region, RegionType, Word,
                                       build_book_from_dict, convert_book_to_dict)
 from cassiodorus.stages.assets.page_color import load_color_page
-from cassiodorus.stages.assets.ink_colors import find_inks
+from cassiodorus.stages.assets.ink_colors import _find_commonest_hue, _group_inks, find_inks
 from cassiodorus.stages.assets.crop_assets import AssetCropper
 from cassiodorus.stages.emit.alto_xml import ALTO_NAMESPACE, convert_page_to_alto
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
@@ -24,7 +24,8 @@ PAPER, BLACK, RED = (190, 220, 232), (45, 50, 55), (50, 45, 190)  # BGR: yellowe
 
 def _draw(root: Path, lines: list[list[list[tuple[int, int, int]]]], gray: bool = False,
           blur: int = 3) -> tuple[Workspace, Page]:
-    """A page of block letters: lines of words of letters' colors."""
+    """A page of block letters: lines of words of letters' colors. A word's first letter in a color of its own is a
+    capital."""
     image = np.full((900, 1000, 3), PAPER, np.uint8)
     out = []
     for n, words in enumerate(lines):
@@ -34,9 +35,11 @@ def _draw(root: Path, lines: list[list[list[tuple[int, int, int]]]], gray: bool 
             for color in letters:
                 image[y + 4:y + 36, x + 3:x + 9] = color
                 image[y + 28:y + 36, x + 3:x + 17] = color
-                glyphs.append(Glyph("l", Box(x, y, 20, 40)))
+                is_red_capital = not glyphs and color != letters[-1]
+                glyphs.append(Glyph("L" if is_red_capital else "l", Box(x, y, 20, 40)))
                 x += 20
-            made.append(Word("l" * len(letters), Box(glyphs[0].box.x, y, 20 * len(letters), 40), glyphs=glyphs))
+            made.append(Word("".join(glyph.text for glyph in glyphs), Box(glyphs[0].box.x, y, 20 * len(letters), 40),
+                             glyphs=glyphs))
             x += 20
         out.append(Line(f"l{n}", Box(60, y, x - 80, 40), made))
     image = cv2.GaussianBlur(image, (blur, blur), 0)
@@ -115,6 +118,14 @@ class InkTest(unittest.TestCase):
         self.assertEqual(_inks(book)[:3], [["b"] * 8, ["r"] * 5, ["r"] * 4])
         self.assertEqual(_inks(book)[3:6], [["b"] * 8, ["b"] * 4, ["r", "b", "b", "b"]])
 
+    def test_a_word_is_in_the_ink_of_its_letters_together(self):
+        """Two letters of three are just far enough from black to count as red, but the word is not."""
+        red, pale = (66, 62, 160), (62, 62, 122)
+        workspace, page = _draw(self.root, [[[BLACK] * 8, [red] * 5, [pale, pale, BLACK]]] * 8)
+        for line in page.regions[0].lines:
+            line.words[2].glyphs[0].text = "l"
+        self.assertEqual(_inks(find_inks(Book("b", "", "", pages=[page]), workspace))[2], ["b"] * 3)
+
     def test_a_pale_color_alone_shows_no_ink(self):
         self.assertEqual(self._find([[[BLACK] * 5, [(62, 62, 122)] * 5]] * 8).inks, [])
 
@@ -122,6 +133,47 @@ class InkTest(unittest.TestCase):
         plain = [BLACK] * 6
         book = self._find([[plain, plain], [[BLACK, BLACK, RED, BLACK, BLACK, BLACK], plain]] * 4)
         self.assertEqual(book.inks, [])
+
+    def test_where_a_word_changes_ink(self):
+        plain, rubric = [BLACK] * 6, [RED] * 6
+        words = {"etllll": [RED] + [BLACK] * 5, "Prid.l": [BLACK] + [RED] * 5, "duplex": [RED] * 2 + [BLACK] * 4,
+                 "Ps.Bea": [RED] * 3 + [BLACK] * 3, "adJoan": [BLACK] * 2 + [RED] * 4,
+                 "IIIull": [RED] * 3 + [BLACK] * 3,
+                 "BEATUS": [RED] + [BLACK] * 5, "DOMINE": [BLACK] * 2 + [RED] + [BLACK] * 3,
+                 "SANCTI": [BLACK] * 2 + [RED] * 4}
+        workspace, page = _draw(self.root, [[word, plain, plain, plain] for word in words.values()] + [[rubric]])
+        for text, line in zip(words, page.regions[0].lines):
+            for glyph, letter in zip(line.words[0].glyphs, text):
+                glyph.text = letter
+        found = _inks(find_inks(Book("b", "", "", pages=[page]), workspace))[:36:4]
+        self.assertEqual(["".join(inks) for inks in found],
+                         ["bbbbbb", "rrrrrr", "bbbbbb", "rrrbbb", "bbrrrr", "rrrbbb", "rbbbbb", "bbbbbb", "rrrrrr"])
+
+    def test_an_ink_whose_hue_wanders_is_one_ink_and_two_reds_apart_are_two(self):
+        def mix(hue: float) -> tuple[int, int, int]:
+            lab = np.float32([[[45, 45 * np.cos(np.radians(hue)), 45 * np.sin(np.radians(hue))]]])
+            b, g, r = np.rint(cv2.cvtColor(lab, cv2.COLOR_Lab2BGR)[0, 0] * 255)
+            return int(b), int(g), int(r)
+        plain = [BLACK] * 6
+        for hues, ink_count in (((-10, 0, 8, 16, 24, 32, 40, 48), 2), ((0, 4, 0, 4, 70, 74, 70, 74), 3)):
+            book = self._find([[plain, [mix(hue)] * 8, plain] for hue in hues])
+            self.assertEqual(len(book.inks), ink_count, hues)
+            self.assertEqual(sum(ink != "b" for word in _inks(book) for ink in word), 8 * len(hues))
+
+    def test_an_ink_ends_where_its_letters_do_or_the_next_ink_begins(self):
+        def spread(low: float, high: float, count: int) -> np.ndarray:
+            return np.linspace(low, high, count)
+        red = spread(-10, 10, 2000)
+        self.assertEqual(_find_commonest_hue(np.concatenate((red, spread(40, 50, 10))))[1], (30.0, 30.0))
+        self.assertEqual(_find_commonest_hue(np.concatenate((red, spread(45, 65, 400))))[1][1], 30.0)
+        wide = np.concatenate((red, spread(10, 60, 1000)))
+        self.assertEqual(_find_commonest_hue(wide)[1][1], 60.0)
+        for hues, ink_count in ((np.concatenate((wide, spread(60, 70, 40))), 1),  # the edge of the same ink
+                                (np.concatenate((red, spread(45, 65, 400))), 2)):
+            hues = np.radians(np.concatenate((hues, hues * 0)))
+            lab_ab = 50 * np.stack((np.cos(hues), np.sin(hues)), axis=1)
+            lab_ab = np.concatenate((lab_ab, np.zeros((len(hues) + 1, 2))))
+            self.assertEqual(len(_group_inks(lab_ab, np.zeros((len(lab_ab), 3)))[1]), ink_count)
 
     def test_a_gray_scan_and_a_one_ink_book_have_no_inks(self):
         self.assertEqual(self._find([[[RED] * 5, [BLACK] * 5]] * 8, gray=True).inks, [])
@@ -131,7 +183,7 @@ class InkTest(unittest.TestCase):
         book = self._find([[[BLACK] * 4, [RED] * 5, [RED] + [BLACK] * 3]] * 8)
         tex = convert_book_to_latex(book, self.root)
         self.assertIn("\\definecolor{ink1}{RGB}", tex)
-        self.assertIn("\\textcolor{ink1}{lllll l}lll", tex)
+        self.assertIn("\\textcolor{ink1}{lllll L}lll", tex)
         alto = convert_page_to_alto(book, book.pages[0]).getroot()
         styles = {s.get("ID"): s.get("FONTCOLOR") for s in alto.iter(f"{{{ALTO_NAMESPACE}}}TextStyle")}
         self.assertEqual(styles["ink1"], "%02X%02X%02X" % book.inks[1].rgb)
