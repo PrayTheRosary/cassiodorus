@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import Box
+from cassiodorus.stages.first_read.find_dividers import find_dividers
 
 MIN_RULE_LENGTH_SHARE = 0.12  # a rule runs at least this share of the page's width (or height)...
 MIN_RULE_LENGTH_LINE_HEIGHTS = 6.0  # ...and at least this many line heights
@@ -41,6 +42,7 @@ MIN_ORNAMENT_SIDE_LINE_HEIGHTS = 0.8  # an ornament is at least this many line h
 # a large letter in a line is at most this many times as tall as the words beside it (a primer's capitals: 3.2; the
 # corners of a page's frame: 4 to 6)
 MAX_LARGE_LETTER_HEIGHT_RATIO = 3.6
+MIN_RULE_END_DEPTH_SHARE = 0.1  # share of a blob's height by which a rule that ends in it is away from its edge
 # a blob thinner than this many line heights is a rule's ragged edge, not an ornament
 MIN_BLOB_THICKNESS_LINE_HEIGHTS = 0.25
 MAX_TEXT_HEIGHT_LINE_HEIGHTS = 1.5  # a word of two letters is at most this many line heights tall, but in a title...
@@ -81,13 +83,14 @@ class Decoration:
 
 
 def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[Box, str, float]],
-                    lines: list[tuple[Box, int]] = ()) -> Decoration:
+                    lines: list[tuple[Box, int]] = (), broad_strokes: np.ndarray | None = None) -> Decoration:
     """Rules, ornaments and drop caps on a page.
 
     bilevel: the page in black (0) and white (255); line_height: the median height of its text lines in
     pixels; words: every word read on the page as (box, text, confidence), which tells text from
     decoration: ink mostly inside well-read words is text; lines: every line read as (box, number of
-    words): a blob inside a line of three or more words may be a large letter of that line (handwriting).
+    words): a blob inside a line of three or more words may be a large letter of that line (handwriting);
+    broad_strokes: where the page has strokes broader than the text's, of which `bilevel` may lack the inside.
     """
     ink = np.where(bilevel < 128, 255, 0).astype(np.uint8)
     rule_mask, rules, strokes = find_strokes(ink, line_height)
@@ -95,7 +98,9 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
     piece_count, labels, stats, _ = cv2.connectedComponentsWithStats(other_ink, connectivity=8)
     corners = _find_frame_corners(rules, ink.shape, line_height)
     corner_boxes = {b for b, _, _ in words if _is_read_out_of_corner(b, corners, line_height, ink, labels, stats)}
-    words = [word for word in words if word[0] not in corner_boxes]
+    dividers = find_dividers(ink > 0, words, line_height)
+    words = [word for word in words if word[0] not in corner_boxes and not any(_is_mostly_in(word[0], divider)
+                                                                               for divider in dividers)]
     text_mask = _mask_text(ink.shape, words, line_height)
     large_boxes, large_pieces, caps = [], [], []
     for piece_idx in range(1, piece_count):
@@ -120,7 +125,7 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
         large_boxes.append(box)
         large_pieces.append(piece_idx)
     blobs = _merge_boxes(large_boxes, MAX_MERGE_GAP_LINE_HEIGHTS * line_height)
-    ornaments = []
+    ornaments = dividers.copy()
     for blob in blobs:
         if max(blob.w, blob.h) < MIN_ORNAMENT_SIDE_LINE_HEIGHTS * line_height:
             continue
@@ -136,7 +141,7 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
                                           MAX_MERGE_GAP_LINE_HEIGHTS * line_height)
                 continue
         if cap is None and any(n >= 3 and _measure_overlap_area(b, blob) >= 0.6 * blob.w * blob.h for b, n in lines) \
-                and _is_large_letter(blob, words):
+                and _is_large_letter(blob, words) and not _has_rule_end(blob, rules):
             continue
         if ornament_above is not None:
             ornaments.append(ornament_above)
@@ -144,6 +149,8 @@ def find_decoration(bilevel: np.ndarray, line_height: float, words: list[tuple[B
             caps.append(cap)
         elif ornament_above is None:
             ornaments.append(blob)
+    if broad_strokes is not None:
+        caps += _find_broken_caps(other_ink, broad_strokes, caps + ornaments, line_height, words, text_mask, rule_mask)
     shown = np.zeros(piece_count, bool)
     shown[[i for i in large_pieces if any(_is_inside(stats[i], b) for b in caps + ornaments)]] = True
     shown[[i for box in corner_boxes for i in np.unique(labels[box.y:box.bottom, box.x:box.right])
@@ -258,6 +265,24 @@ def _split_cap(blob: Box, line_height: float, words, ink: np.ndarray,
         if _is_cap(lower, line_height, words, ink, rule_mask):
             return Box(blob.x, blob.y, blob.w, y), lower
     return None, blob if _is_cap(blob, line_height, words, ink, rule_mask) else None
+
+
+def _find_broken_caps(ink: np.ndarray, broad_strokes: np.ndarray, found_boxes: list[Box], line_height: float,
+                      words: list[tuple[Box, str, float]], text_mask: np.ndarray, rule_mask: np.ndarray) -> list[Box]:
+    """Drop caps that are in pieces, none as tall as one, until the inside of their strokes is black too."""
+    whole_ink = np.where(broad_strokes, 255, ink).astype(np.uint8)
+    piece_count, labels, stats, _ = cv2.connectedComponentsWithStats(whole_ink, connectivity=8)
+    caps = []
+    for piece_idx in np.flatnonzero(stats[:, cv2.CC_STAT_HEIGHT] >= MIN_BLOB_HEIGHT_LINE_HEIGHTS * line_height):
+        x, y, w, h, area = stats[piece_idx]
+        box = _to_box(x, y, w, h)
+        if piece_idx == 0 or any(_measure_overlap_area(box, b) for b in found_boxes):
+            continue
+        own_pixels = labels[y:y + h, x:x + w] == piece_idx
+        if (np.count_nonzero(text_mask[y:y + h, x:x + w][own_pixels]) < MIN_TEXT_INK_SHARE * area
+                and _is_cap(box, line_height, words, whole_ink, rule_mask)):
+            caps.append(box)
+    return caps
 
 
 def _is_cap(blob: Box, line_height: float, words: list[tuple[Box, str, float]], ink: np.ndarray,
@@ -523,9 +548,30 @@ def _is_large_letter(blob: Box, words: list[tuple[Box, str, float]]) -> bool:
     return len(row_boxes) >= 2 and blob.h <= MAX_LARGE_LETTER_HEIGHT_RATIO * float(np.median([b.h for b in row_boxes]))
 
 
+def _has_rule_end(blob: Box, rules: list[Box]) -> bool:
+    """Whether a rule comes from outside the blob and ends well within it: the ornament at the end of a rule. A letter
+    has none, and one written over a ruled line has that on both sides."""
+    margin = MIN_RULE_END_DEPTH_SHARE * blob.h
+    for rule in rules:
+        if rule.w >= rule.h:
+            is_level_inside = blob.y + margin <= rule.y + rule.h / 2 <= blob.bottom - margin
+            ends = [blob.x < x < blob.right for x in (rule.x, rule.right)]
+        else:
+            is_level_inside = blob.x + margin <= rule.x + rule.w / 2 <= blob.right - margin
+            ends = [blob.y < y < blob.bottom for y in (rule.y, rule.bottom)]
+        if is_level_inside and ends[0] != ends[1]:
+            return True
+    return False
+
+
 def _is_inside(stat, box: Box) -> bool:
     x, y, w, h, _ = stat
     return x >= box.x and y >= box.y and x + w <= box.right and y + h <= box.bottom
+
+
+def _is_mostly_in(word: Box, box: Box) -> bool:
+    """Whether a word's middle is in a box: the word is often read taller than the low ornament it was read out of."""
+    return box.x <= word.x + word.w / 2 <= box.right and box.y <= word.y + word.h / 2 <= box.bottom
 
 
 def _is_in_text(stat, text: np.ndarray) -> bool:

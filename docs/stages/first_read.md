@@ -28,6 +28,17 @@ The estimate comes from the letters alone, so a Cyrillic word that a Latin-only 
 letters is not caught here; the font loop is meant to catch it, since it will match no Latin
 font well.
 
+**Specks of dirt** that were read as text go before decoration is looked for (`read_dirt.py`): lines of one word that is
+less than 0.22 line heights high and 0.6 wide, and marks alone that are less than 0.12 both ways, smaller than a full
+stop. A speck of five pixels stood as a large "A" at the foot of a page. The smallest letters and figures that stand
+alone are the raised figures of sheet marks ("e²"), 0.27 line heights high. In the finished text of the 1888 Breviary
+that was 12 lines, in the Missale 34 and in the dev books 2; on the scans none of the 48 is a word or a mark of its own.
+Marks that small also go at both ends of a line, where one kept a drop cap from being the line's. Full stops stay there,
+and every mark inside a line: they are the dots of leaders. Letters and tall marks ("|") lower than 0.1 line heights
+are scraps of a rule, however wide ("iail", 204 pixels by 4), and go in the same places. Tesseract's box for a printed
+word is now and then as low ("Thả-đức,", 178 pixels by 2): two letters or more run through that one in the
+scan, and it stays. What is as large as a letter and was no word is read again or kept as an image later on (see "Print that nothing holds").
+
 **Second reading** (`first_read/second_reading.py`, on by default when fête is installed; `--set second_reader=none` turns it
 off). [Fête](https://zenodo.org/records/24602222) is a transformer that sees the whole page and is asked for the lines
 Tesseract found, one after another, by their boxes. It makes 28% fewer errors than Tesseract on the dev books,
@@ -89,6 +100,12 @@ Then words that were read twice go (`double_reads.py`): beside a picture, the ar
 overlap, and a line that lies in two of them was in the book twice, one over the other. Of two words at one place that
 read alike, or of which one is a piece of the other, the one in the longer line stays. In the Missale that is 49 words on
 29 pages. Two words at one place that read differently both stay: their boxes may be wrong.
+Within a line, a word goes when it is the head or the tail of the one it stands on ("Dómine," and "e,"; "R" and "R.").
+So does a line that was read out of the tops of another line's letters: its area was cut too low, and the ascenders, accents
+and dots in it read as "aefa" or ". . . r.", which were printed over the line itself. At least 0.3 of its words' area lies in
+that line's words, and it is at most 0.3 times as high as the page's usual line, or half its ink belongs to letters
+that reach out of it (a sheet number under the last line is as low, but whole). 53 such lines were in the Missale and 7 in
+the 1888 Breviary (#26).
 
 **Kraken as second reader** (optional, `second_reader=kraken`): Kraken re-reads every Latin-script line that
 Tesseract found, using CATMuS-Print Large for Antiqua and Austrian Newspapers for Fraktur. Where the

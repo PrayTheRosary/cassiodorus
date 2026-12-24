@@ -136,8 +136,9 @@ largest first, so that a wrong correction shows.
 
 A column's leading is the middle of many pairs of lines far from each
 other, and its place is fitted to all its lines, not to the first alone. Columns above each other whose edges differ by less
-than 0.2 em share those of the longest. Lines of columns side by side are not brought to one level: they miss it by 0.3 pt
-in the middle, as far as can be told in the print too.
+than 0.2 em share those of the longest. So does a column with a line that reaches such an edge: in a block of three lines
+the two short ones may end at one place by chance, and the full line was squeezed into their width. Lines of columns side by
+side are not brought to one level: they miss it by 0.3 pt in the middle, as far as can be told in the print too.
 
 ## Corrections: page size and margins (`stages/emit/page_margins.py`)
 

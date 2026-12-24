@@ -1,6 +1,6 @@
 # Stage 3: Printed decoration and drop caps
 
-Code: `first_read/ornaments.py`, `first_read/rule_measurement.py`, `first_read/page_decoration.py`,
+Code: `first_read/ornaments.py`, `first_read/find_dividers.py`, `first_read/rule_measurement.py`, `first_read/page_decoration.py`,
 `first_read/find_initials.py`.
 
 Tesseract's layout sees only text. On a decorated page (a missal's frames, a chapter's initial) it
@@ -19,6 +19,9 @@ than 10 lines; pages with fewer than 5 are skipped):
   strokes of a drawing (but not those inside a frame that runs around the page's text) and shadows: an upright stroke to one side of all text that leans by more than 1.2%, or meets no
   other rule and has no counterpart on the other side. Of 1,581 strokes inside the pages of 40 dev books and 40 pages of
   the Missale, 1,455 are drawn; the rest looked at are drawings, dark bars and shadows, and a few rules.
+  Where the page bent its print, a strip of a rule lies beside the straight line that is drawn for it. It is the rule's
+  own ink and no ornament when it is a line height long or more, reaches no farther out than 1.5 times the rule's
+  thickness, touches it over half its length, and does not go on past its end, where a frame's rounded corners begin.
 - **Blobs**: what remains, in connected pieces at least 1.7 line heights tall (or 4 wide), leaving
   out thin slivers along the rules and pieces mostly inside words read with confidence 0.6 or more.
 - **Drop caps**: blobs of a letter's proportions, 1.7 to 9 line heights tall, with two or more rows
@@ -27,6 +30,11 @@ than 10 lines; pages with fewer than 5 are skipped):
   unless a vertical rule separates it, or a strip of paper that no word crosses in the six lines above and below.
   A fleuron touching the initial below it is cut off at the
   narrow waist between them.
+  An initial in pale red comes out of the black-and-white image as an outline in pieces, since the threshold there follows
+  the brightness around each pixel, and no piece is as tall as an initial. So where nothing was found, strokes at least
+  0.3 line heights broad (a bold stem has 0.2) and nearer in tone to the ink than to the paper are filled, and a whole
+  piece that then stands like an initial is one. This only adds initials: with the strokes filled from the start, the
+  flowers in the corners of the Missale's frames ran together with its thick rules into one ornament on 25 pages or more.
   A word beside or under an initial is sometimes read with a box that reaches over it ("cum" beside an S), and the
   ink in a well-read word is no decoration, so the initial was lost. Such a word first gets the box of its own letters:
   those right of a piece of ink at its start that is 1.8 line heights tall or more and stands with two fifths of its
@@ -42,7 +50,8 @@ than 10 lines; pages with fewer than 5 are skipped):
   of large ornaments and stay in the image, in three a letter touches another line's.
 - **Ornaments**: the other blobs, except those inside a line of three or more words and at most 3.6 times as tall as the
   words beside them (handwriting, a primer's capitals; a frame's corner that was read as "C" is 4 to 6 times as tall as
-  the title beside it, and on 34 pages of the Missale it was lost to such a letter) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
+  the title beside it, and on 34 pages of the Missale it was lost to such a letter; a flower only 3.2 times as tall is
+  told by the rule that ends in it, which no letter has) and those that run off the scan (the table under a photographed book, the gutter's shadow). Ends that thin strokes left apart join their ornament when they are level with it, near,
   and wider than a letter.
 - **Frame corners**: the rings and strokes where the lines of a frame around the page meet read as "N", "Z", "IIN" or "C".
   A word at such a corner (within 1.5 line heights of where an upright and a level line longer than half the page end
@@ -55,6 +64,15 @@ than 10 lines; pages with fewer than 5 are skipped):
 - **Signs before a word**: a single letter counts as no text, for a drop cap may be read as one; but one with a full
   stop, as tall as the text and right before a word ("V. Glória", as ℣ is read), is text and not a leaf of the vine
   beside it. On 110 pages of the Missale that brings back 9 of 565 such signs.
+- **Dividers** (`find_dividers.py`): a line with a small ornament in its middle, between two offices or chapters. It is
+  lower than a line of text, so its size does not tell, and Tesseract reads it as letters ("3E", "Lop", "REEE"); 38 of
+  the 1888 Breviary's were printed so, in place of the ornament. Its shape tells: both ends are thin (0.2 line heights),
+  0.8 line heights long or more, level, unbroken, and together 40% of its width, with something taller between them, over
+  and under their line, and the shorter end is half the longer or more. A worn rule is lower than a divider (0.4 line
+  heights) or wider (20): without these limits the Missale's frame was taken for one on every third page, with the
+  heading beside it. Pieces up to 0.4 line heights apart are one divider. Where a word was read with a confidence of 0.9 or more it is text
+  ("— 12 —"). Measured on every line read in both liturgical books and the dev pages (2,728 pages): no line of
+  text has that shape. On half of both books it finds 72 dividers and four pieces of a chant's staves. (#24)
 - **Pictures**: ornaments at least 4 line heights both ways with at most one well-read word in them, 2% of the page or
   more from its edges (on dev, pictures hold 0 or 1 such words, framed newspaper notices 16 to 90). A picture takes in the
   dots, lines and frame within a line height of it, up to the next line of text. A drop cap inside one is part of it.
@@ -108,8 +126,16 @@ The second reader sees the cap with the line and often reads the whole word ("Qu
 Such a capital has no ink of its own: its box is a pixel or two wide, or lies in the next letters' boxes. It names the cap,
 also one whose design says nothing, and leaves the line, or it would be printed twice. Or it got half the ink of the next
 letter: then it is much narrower than the book prints that capital elsewhere (at most 0.6 of its width for its height).
-That holds only where the printer set a small letter after a cap: where a capital follows ("PRæsta"), a narrow one is the
-line's own, which touched the cap. In the 1888 Breviary some 750 initials had been printed twice so, on hundreds of pages.
+Half an "u" is as wide as a "J", though; so the capital and the next letter are measured together too, and are one
+letter's ink when they are no wider than the next letter usually is and half the capital. Or the capital's box lies in the
+drop cap's own. All this holds only where the printer set a small letter after a cap: where a capital follows ("PRæsta"),
+a single one is the line's own, which touched the cap. In the 1888 Breviary some 750 initials had been printed
+twice so, on hundreds of pages.
+As long as such words are taken for whole, they also speak against the letter of their cap, and a design whose words are
+whole is an ornament. On 109 pages of the Breviary with 343 caps, the last two rules brought the caps of known letter from
+259 to 326; framed initials that had been set as B got their own L, P, F and A. (#26)
+Where no word settles a cap's letter, it is the one read into the word beside it; but if that makes no word, and two reads
+of the cap itself agree on another, it is that one ("Tructávit" beside an E).
 
 Ornate initials in frames alike are taken for one design, whatever letter stands in them: the Breviary's E, F, L, P and B
 were, and all were set as E. Where four or more different words beside a design's prints, and a quarter of those that say

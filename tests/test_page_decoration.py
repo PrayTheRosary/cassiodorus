@@ -14,12 +14,12 @@ from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Box, Line, Page, PageImages, Provenance, Region, RegionType, Word,
                                       find_enclosing_box, prepend_initial)
 from cassiodorus.stages.assets.crop_assets import AssetCropper
-from cassiodorus.stages.first_read.page_decoration import (_build_layer, _build_picture_regions, _fill_broad_strokes,
-                                                           _find_first_row, _find_letter_areas, _find_line_above,
+from cassiodorus.stages.first_read.page_decoration import (_build_layer, _build_picture_regions,
+                                                           _fill_broad_strokes, _find_broad_strokes, _find_first_row, _find_letter_areas, _find_line_above,
                                                            _find_shading, _is_misread_cap, _part_lines_across_pictures,
                                                            _read_letters_beside, decorate_page)
-from cassiodorus.stages.first_read.ornaments import (Decoration, _find_frame_corners, _is_read_out_of_corner,
-                                                     find_decoration, find_strokes)
+from cassiodorus.stages.first_read.ornaments import (Decoration, _find_frame_corners, _has_rule_end,
+                                                     _is_read_out_of_corner, find_decoration, find_strokes)
 
 LH = 40  # line height of the synthetic page
 
@@ -175,6 +175,17 @@ class DecorationTest(unittest.TestCase):
         ink = img[464:536, 290:680] < 128
         self.assertTrue((deco.mask[464:536, 290:680][ink] > 0).all())
 
+    def test_a_low_divider_read_as_a_word_is_an_ornament(self):
+        """It is lower than a line of text, so its size does not tell."""
+        img, words = _page()
+        cv2.line(img, (330, 500), (570, 500), 0, 3)
+        cv2.ellipse(img, (450, 500), (24, 9), 0, 0, 360, 0, -1)
+        strip = Box(325, 480, 250, 40)
+        for confidence, is_ornament in ((0.7, True), (0.97, False)):
+            deco = find_decoration(img, LH, [*words, (strip, "3Eo", confidence)], [(strip, 1)])
+            self.assertEqual(len(deco.ornaments), is_ornament)
+            self.assertEqual((deco.mask[480:520, 325:575][img[480:520, 325:575] < 128] > 0).all(), is_ornament)
+
     def test_an_ornament_read_into_the_line_beside_it_is_no_letter_of_it(self):
         for tall, letter in ((140, False),
                              (100, True)):  # the frame's corner beside the page's title; a primer's capital
@@ -186,6 +197,24 @@ class DecorationTest(unittest.TestCase):
                 line = Box(105, blob.y, 585, tall)
                 deco = find_decoration(img, LH, [*words, (blob, "C", 0.3), *title], [(line, 4)])
                 self.assertEqual(any(b.x < 200 and b.y < 180 for b in deco.ornaments), not letter)
+
+    def test_an_ornament_that_a_rule_ends_in_is_no_letter_of_the_line(self):
+        """The flower in a frame's corner, at the end of the rule under the page's title."""
+        for name, rule, is_ornament in (("ends in it", (150, 150, 840, 154), True),
+                                        ("begins beside it", (215, 150, 840, 154), False),
+                                        ("runs through it", (60, 150, 840, 154), False),
+                                        ("ends at its foot", (150, 166, 840, 170), False),
+                                        ("comes down into it", (148, 120, 152, 600), True)):
+            with self.subTest(name):
+                img, words = _page()
+                img[195:1100, 95:180] = 255  # no cap
+                words = [word for word in words if word[0].x > 180]
+                cv2.ellipse(img, (150, 120), (45, 50), 0, 0, 360, 0, 6)
+                cv2.rectangle(img, rule[:2], rule[2:], 0, -1)
+                title = [(Box(x, 104, 110, 32), "Festa", 0.95) for x in (300, 440, 580)]
+                deco = find_decoration(img, LH, [*words, *title], [(Box(105, 70, 585, 100), 4)])
+                self.assertEqual(any(b.x < 200 and b.y < 180 for b in deco.ornaments), is_ornament)
+        self.assertFalse(_has_rule_end(Box(100, 100, 400, 120), [Box(120, 150, 360, 4)]))  # a stroke of the letter
 
     def test_a_rubric_beside_an_ornament_stays_text(self):
         img, words = _page()
@@ -461,6 +490,75 @@ class LineAcrossPictureTest(unittest.TestCase):
                                            ("a frame", Box(300, 0, 6, 600), 500),
                                            ("a small ornament", Box(185, 100, 60, 82), 250)):
             self.assertEqual(len(self._part(picture, last_word_x)), 4, name)
+
+
+class PaleCapTest(unittest.TestCase):
+    """An initial in pale red, of which the black-and-white page has only parts of the outline."""
+
+    def _find_caps(self, cap_tone: int, has_broad_strokes: bool = True) -> list[Box]:
+        bilevel, words = _page()
+        gray = np.where(bilevel == 0, 40, 235).astype(np.uint8)
+        bilevel[195:295, 95:180] = 255
+        gray[195:295, 95:180] = 235
+        width = 24 if has_broad_strokes else 6
+        gray[200:291, 100:100 + width] = gray[200:200 + width, 100:176] = gray[291 - width:291, 100:176] = cap_tone
+        is_cap = gray == cap_tone
+        bilevel[is_cap] = 0
+        bilevel[cv2.erode(is_cap.view(np.uint8), np.ones((5, 5), np.uint8)) > 0] = 255
+        bilevel[235:250, 95:180] = 255  # the outline is in two pieces
+        lines = [Line(f"l{y}", Box(100, y, 700, 32), [Word(t, b, c) for b, t, c in words if b.y == y])
+                 for y in (205, 250, 300)]
+        lines += [Line(f"k{k}", Box(100, 700 + 40 * k, 110, 32), [Word("verba", Box(100, 700 + 40 * k, 110, 32), 0.9)])
+                  for k in range(3)]
+        with tempfile.TemporaryDirectory() as tmp:
+            cv2.imwrite(str(Path(tmp) / "gray.png"), gray)
+            cv2.imwrite(str(Path(tmp) / "bilevel.png"), bilevel)
+            page = Page(0, 900, 1200, 300.0, PageImages("gray.png", "gray.png", "bilevel.png"),
+                        regions=[Region("text", RegionType.TEXT, Box(100, 200, 700, 620), lines=lines)])
+            _, caps, _ = decorate_page(page, LH, SimpleNamespace(read=lambda *_: None, candidates=lambda _: []),
+                                       Workspace(Path(tmp)))
+        return [cap.box for cap in caps]
+
+    def test_its_pieces_are_one_cap(self):
+        self.assertEqual(self._find_caps(110), [Box(100, 200, 76, 91)])
+
+    def test_the_inside_of_a_broad_stroke_is_found_where_it_stands(self):
+        gray = np.full((400, 900), 235, np.uint8)
+        gray[200:240, 50:90] = 110
+        gray[300:306, 50:850] = 110  # a thin rule
+        bilevel = np.where(gray == 110, 0, 255).astype(np.uint8)
+        bilevel[210:230, 60:80] = 255
+        rows, columns = np.nonzero(_find_broad_strokes(bilevel, gray, LH))
+        self.assertEqual((rows.min(), rows.max(), columns.min(), columns.max()), (200, 239, 50, 89))
+
+    def test_what_was_found_without_them_stays_as_it_was(self):
+        """A flower that a filled rule would join to the frame, and the drop cap beside it."""
+        img, words = _page()
+        cv2.circle(img, (700, 700), 45, 0, 5)
+        broad_strokes = np.zeros(img.shape, bool)
+        broad_strokes[36:1164, 36:60] = broad_strokes[690:710, 40:900] = broad_strokes[195:296, 90:180] = True
+        plain, filled = find_decoration(img, LH, words, []), find_decoration(img, LH, words, [], broad_strokes)
+        self.assertEqual((len(plain.ornaments), len(plain.caps)), (1, 1))
+        self.assertEqual((filled.ornaments, filled.caps), (plain.ornaments, plain.caps))
+        self.assertTrue((filled.mask == plain.mask).all())
+
+    def test_broad_strokes_that_are_no_initial_add_nothing(self):
+        img, words = _page()
+        img[200:291, 100:176] = 255
+        for rows, columns in ((slice(200, 600), slice(100, 176)),  # taller than an initial
+                              (slice(200, 220), slice(100, 176)),  # lower
+                              (slice(205, 290), slice(190, 260)),  # the ink of two words
+                              (slice(800, 891), slice(500, 576))):  # with no lines beside it
+            broad_strokes = np.zeros(img.shape, bool)
+            broad_strokes[rows, columns] = True
+            self.assertEqual(find_decoration(img, LH, words, [], broad_strokes).caps, [], (rows, columns))
+        broad_strokes = np.zeros(img.shape, bool)
+        broad_strokes[200:291, 100:176] = True
+        self.assertEqual(find_decoration(img, LH, words, [], broad_strokes).caps, [Box(100, 200, 76, 91)])
+
+    def test_a_faint_stain_and_thin_strokes_are_left(self):
+        self.assertEqual(self._find_caps(190), [])  # nearer to the paper than to the ink
+        self.assertEqual(self._find_caps(110, has_broad_strokes=False), [])
 
 
 class SwallowedCapTest(unittest.TestCase):

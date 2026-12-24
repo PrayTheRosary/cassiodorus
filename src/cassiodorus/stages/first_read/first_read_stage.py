@@ -34,13 +34,14 @@ from .letter_columns import read_letter_columns
 from .unclaimed_print import claim_leftovers, flag_leftovers
 from .unread_pages import LOW_CONFIDENCE_REASON, keep_unread_pages_whole
 from .reader_routing import Router
+from .read_dirt import drop_read_dirt
 from .second_reading import read_again
 from .table_reading import read_tables, build_table_flags
 
 log = logging.getLogger(__name__)
 
 
-@stage(3, "first_read", "7", slots=("recognizers", "second_reader"),
+@stage(3, "first_read", "9", slots=("recognizers", "second_reader"),
        reads=("tesseract", "first_read", "kraken", "fete"))
 def read_text(book: Book, environment: RunEnvironment) -> Book:
     router = build_router(book, environment)
@@ -51,6 +52,7 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
     book = replace(book, pages=[page for page, _, _ in page_results])
     doubtful = {i: region for _, _, unsure in page_results for i, region in unsure.items()}
     book, flags = _settle_doubtful_blocks(book, doubtful, flags)
+    book = drop_read_dirt(book, environment.workspace)
     is_decorated, caps, dropped_count = environment.tools.settings.get("first_read.decoration", "1") == "1", [], 0
     if is_decorated:
         book, caps, dropped_count = _decorate_pages(book, router, environment)
@@ -58,7 +60,7 @@ def read_text(book: Book, environment: RunEnvironment) -> Book:
             book, more_flags = _read_book_tables(book, router, environment, doubtful)
             flags += more_flags
     book, flags = _read_book_again(book, environment, doubtful, flags)
-    book, line_heirs, more_flags = drop_double_reads(book)
+    book, line_heirs, more_flags = drop_double_reads(book, environment.workspace.root)
     caps = [_move_to_heirs(cap, line_heirs) for cap in caps]
     book, unread_page_flags = keep_unread_pages_whole(book)
     flags += more_flags + unread_page_flags

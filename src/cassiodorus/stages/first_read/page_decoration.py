@@ -30,7 +30,7 @@ from cassiodorus.shared.engines.music_staves import Staff, find_staves, remove_s
 from cassiodorus.shared.engines.unread_print import keep_confident_lines, find_unread_areas
 from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType, Rule, Word,
                                       find_enclosing_box)
-from cassiodorus.shared.model.ink_claims import MAX_SPECK_INK_SQUARE_LINE_HEIGHTS, draw_rules, compute_rule_edge_px
+from cassiodorus.shared.model.ink_claims import MAX_SPECK_INK_SQUARE_LINE_HEIGHTS, compute_rule_edge_px, find_rule_area
 from cassiodorus.shared.model.line_measures import measure_page_line_height
 from .script_boundaries import label_from_text
 from .find_initials import Cap, make_cap_picture
@@ -57,6 +57,7 @@ MIN_PICTURE_GAP_INK_SHARE = 0.5  # ...with ink in at least this share of the gap
 BEFORE_PICTURE_ID_TAG = "-before"  # in the ids of lines, and their region, that end at a picture
 BESIDE_ID_TAG = "-beside"  # in the id of a region made of the letters beside decoration
 PAPER_BRIGHTNESS_PERCENTILE = 90  # percentile of a page's brightness that is its paper
+MIN_BROAD_STROKE_LINE_HEIGHTS = 0.3  # a stroke this broad is no letter's of the text (a bold stem: 0.2)
 # share of the paper's brightness that what is around a printed word has at least...
 MIN_BRIGHTNESS_AROUND_WORD_SHARE = 0.7
 PAPER_SEARCH_REACH_LINE_HEIGHTS = 6  # ...the paper being the brightest spot within this many line heights...
@@ -117,9 +118,10 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
     line_height = measure_page_line_height(page, book_height)
     if len(lines) < MIN_LINES_ON_PAGE or line_height <= 0:
         return page, [], 0
+    gray = cv2.imread(str(workspace.to_absolute(page.images.gray)), cv2.IMREAD_GRAYSCALE) if page.images.gray else None
+    broad_strokes = _find_broad_strokes(bilevel, gray, line_height) if gray is not None else None
     ink = bilevel < 128
     words = [(w.box, w.text, w.confidence) for ln in lines for w in ln.words]
-    gray = cv2.imread(str(workspace.to_absolute(page.images.gray)), cv2.IMREAD_GRAYSCALE) if page.images.gray else None
     shading = _find_shading(words, gray, line_height) if gray is not None else [False] * len(words)
 
     def count_printed_words(page: Page) -> list[tuple[Box, int]]:
@@ -131,7 +133,7 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
         words = [(w.box, w.text, w.confidence) for r in page.regions if r.type in TEXT_REGIONS for ln in r.lines
                  for w in ln.words]
         return find_decoration(bilevel, line_height, [w for w, no in zip(words, shading) if not no],
-                               count_printed_words(page))
+                               count_printed_words(page), broad_strokes)
 
     whole_page = page
     page, decoration = _cut_caps_off_words(page, ink, line_height, find_page_decoration)
@@ -194,6 +196,18 @@ def _remove_decoration(page: Page, bilevel: np.ndarray, book_height: float, rout
                    or _find_letter_areas(ink & ~shown, r.box, line_height)]
         regions += [*pictures, *([layer[0]] if layer is not None else [])]
     return replace(page, regions=regions, rules=rules), caps, dropped_count
+
+
+def _find_broad_strokes(bilevel: np.ndarray, gray: np.ndarray, line_height: float) -> np.ndarray | None:
+    """Strokes broader than the text's, true where there is one. The black-and-white page keeps only their outline, for its
+    threshold follows the brightness around each pixel, and an initial in pale red is in pieces there."""
+    page_sample, is_ink = gray[::4, ::4], bilevel[::4, ::4] < 128
+    if not is_ink.any():
+        return None
+    ink_tone, paper_tone = np.median(page_sample[is_ink]), np.percentile(page_sample, PAPER_BRIGHTNESS_PERCENTILE)
+    is_dark = (gray < (ink_tone + paper_tone) / 2).view(np.uint8)
+    kernel_size = max(3, round(MIN_BROAD_STROKE_LINE_HEIGHTS * line_height) | 1)  # odd, or the opening shifts them
+    return cv2.morphologyEx(is_dark, cv2.MORPH_OPEN, np.ones((kernel_size, kernel_size), np.uint8)) > 0
 
 
 def _find_shading(words: list[tuple[Box, str, float]], gray: np.ndarray, line_height: float) -> list[bool]:
@@ -492,15 +506,14 @@ def _remove_drawn_rules(mask: np.ndarray, rules: list[Rule], line_height: float)
     """The decoration's ink without that of the rules that are drawn, and where those are. What stands out from a rule,
     such as an ornament in its middle, stays whole."""
     edge = compute_rule_edge_px(line_height)
-    drawn = np.zeros(mask.shape, np.uint8)
-    draw_rules(drawn, rules, edge)
-    rest_ink = cv2.bitwise_and(mask, cv2.bitwise_not(drawn))
+    drawn = find_rule_area(mask > 0, rules, line_height)
+    rest_ink = np.where(drawn, 0, mask).astype(np.uint8)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(rest_ink, connectivity=8)
     large = stats[:, 4] >= MAX_SPECK_INK_SQUARE_LINE_HEIGHTS * line_height ** 2
     large[0] = False
     kernel_size = 2 * round(edge + 1) + 1
     near_large = cv2.dilate(large[labels].astype(np.uint8), np.ones((kernel_size, kernel_size), np.uint8)) > 0
-    return np.where(near_large, mask, np.where(large[labels], rest_ink, 0)).astype(np.uint8), drawn > 0
+    return np.where(near_large, mask, np.where(large[labels], rest_ink, 0)).astype(np.uint8), drawn
 
 
 def _build_layer(page: Page, mask: np.ndarray, decoration: Decoration, workspace: Workspace,

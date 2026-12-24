@@ -102,9 +102,16 @@ class BlocksTest(unittest.TestCase):
         self.assertRegex(tex, r"%\n\\cehang\{(24\.9|25\.0|25\.1)\}\{2\}\\cedrop\{-[\d.]+\}\{12\.0\}\{.*d\}nnos ")
         self.assertEqual(tex.count("\\put"), 1)
 
+    def test_a_first_line_measured_into_its_drop_cap_begins_beside_it(self):
+        letter = Glyph("d", Box(200, 330, 200, 190), origin=200.0, baseline=520.0, style_id="initials0")
+        tex = self.tex(self.full(0, "nnos matrum mens", 37), self.full(1, "nnos matrum mens", 45), self.full(2),
+                       self.full(3), initials=(Initial(letter, "l0"),))
+        self.assertIn("\\cehang", tex)
+        self.assertNotIn("\\ceindent", tex)
+
     def boxes(self, tex: str) -> list[tuple[float, float, float]]:
         """Of each box its left edge, its first baseline (down from the page's top) and its right edge."""
-        found = re.findall(r"\\put\(([\d.]+),([\d.]+)\)\{[^%\n]*?\\cebox\{([\d.]+)\}", tex)
+        found = re.findall(r"\\put\(([\d.]+),(-?[\d.]+)\)\{[^%\n]*?\\cebox\{([\d.]+)\}", tex)
         return [(float(x), 2000 / K - float(y), float(x) + float(w)) for x, y, w in found]
 
     def test_a_first_line_measured_a_little_off_does_not_move_its_column(self):
@@ -124,6 +131,39 @@ class BlocksTest(unittest.TestCase):
         first, second = self.boxes(self.tex(*above, *below))
         self.assertAlmostEqual(first[0], second[0], delta=0.01)
         self.assertAlmostEqual(first[2], second[2], delta=0.06)
+
+    def test_a_full_line_makes_its_column_as_wide_as_the_one_above(self):
+        """Its two short lines end, or begin, at one place by chance."""
+        above = [self.full(n) for n in range(6)]
+        for name, begin, end in (("short at the right", 20, 62), ("short at the left", 78, 120)):
+            with self.subTest(name):
+                below = [line("m0", "annos dominorum mensi", 20, 200, 120), line("m1", "annos", begin, 212, end),
+                         line("m2", "mensi", begin + 0.3, 224, end + 0.3)]
+                tex = self.tex(*above, *below)
+                first, second = self.boxes(tex)
+                self.assertAlmostEqual(first[0], second[0], delta=0.01)
+                self.assertAlmostEqual(first[2], second[2], delta=0.06)
+                self.assertNotIn("\\cefit", tex)
+
+    def test_a_verse_set_far_in_keeps_its_place_before_lines_set_in_less(self):
+        """The second line of a hymn, beside the foot of a wide drop cap."""
+        rows = [self.full(0), self.full(1), self.full(2, "nnos matrum men", 49), self.full(3, "nnos matrum mens", 29),
+                self.full(4, "nnos matrum mens", 29), self.full(5)]
+        tex = self.tex(*rows)
+        self.assertRegex(tex, r"\\cehang\{(8\.9|9\.0|9\.1)\}\{3\}\\ceindent\{(19\.9|20\.0|20\.1)\}nnos matrum men\\")
+
+    def test_a_line_too_long_makes_no_column_wider(self):
+        rows = [self.full(n) for n in range(6)] + [line("l6", "annos dominorum mensi", 20, 112, 127)]
+        (_, _, right), = self.boxes(self.tex(*rows))
+        self.assertAlmostEqual(right, 120, delta=1)
+
+    def test_a_centered_column_stays_about_its_middle(self):
+        above = [self.full(n) for n in range(14)]
+        half_widths = (24, 31, 38, 27, 35, 22, 40, 29, 33, 25, 37)
+        rows = [line(f"m{n}", "annos dominorum", 60 - half, 240 + 12 * n, 60 + half)
+                for n, half in enumerate(half_widths)] + [line("m11", "annos dominorum mensi", 25, 372, 120)]
+        _, (left, _, right) = self.boxes(self.tex(*above, *rows))
+        self.assertAlmostEqual((left + right) / 2, 60, delta=2)
 
     def test_a_column_set_in_keeps_its_own_edges(self):
         above = [self.full(n) for n in range(6)]

@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import TEXT_REGIONS, Box, Page, Region, Word
-from cassiodorus.shared.model.ink_claims import draw_rules, compute_rule_edge_px, find_area_shown_by_images
+from cassiodorus.shared.model.ink_claims import find_area_shown_by_images, find_rule_area
 
 MAX_LETTER_GAP_LINE_HEIGHTS = 0.35  # line heights between two letters of a word, at most...
 MAX_WORD_GAP_LINE_HEIGHTS = 1.0  # ...and between two words of a line
@@ -127,11 +127,10 @@ def find_loose_ink(page: Page, ink: np.ndarray, root: Path, line_height: float) 
     """The page's ink that no letter, drop cap, image or rule holds, and that of its decoration. A block that is still
     unread holds none."""
     held_boxes = [g.box for r in page.regions for ln in r.lines for w in ln.words for g in w.glyphs]
-    rule_ink = np.zeros(ink.shape, np.uint8)
-    draw_rules(rule_ink, page.rules, compute_rule_edge_px(line_height))
     read_page = replace(page, regions=[r for r in page.regions if r.type not in TEXT_REGIONS or r.fallback_image != ""])
     decoration_page = replace(page, regions=[r for r in page.regions if is_decoration(r)])
-    return LooseInk(ink & ~find_area_shown_by_images(read_page, root, ink.shape, False) & (rule_ink == 0),
+    return LooseInk(ink & ~find_area_shown_by_images(read_page, root, ink.shape, False)
+                    & ~find_rule_area(ink, page.rules, line_height),
                     held_boxes + [i.letter.box for i in page.initials],
                     ink & find_area_shown_by_images(decoration_page, root, ink.shape, True), line_height)
 
