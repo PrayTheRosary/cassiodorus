@@ -25,6 +25,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Container
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import numpy as np
 
@@ -45,12 +46,19 @@ MAX_SAME_TYPE_DIFFERENCE_SHARE = 0.06  # share by which sizes differ at most in 
 MIN_PAGE_SCALE_CHANGE_SHARE, MIN_LINES_FOR_PAGE_SCALE = 0.01, 5
 SIZE_AGREEMENT_SHARE = 0.015  # share within which the lines that agree on a type's size are counted
 WORD_SPACE_EM, MIN_WORD_SPACE_EM = 0.3, 0.13  # em between words, and at least in a full line
-# em by which a line's letters stand apart to be letterspaced, and how many tell...
-MIN_LINE_LETTERSPACING_EM, MIN_LETTERS_FOR_LETTERSPACING = 0.03, 6
+# em by which a line's letters stand apart to be letterspaced, and how many steps from letter to letter tell...
+MIN_LINE_LETTERSPACING_EM, MIN_STEPS_FOR_LETTERSPACING = 0.03, 6
 MIN_LETTER_ADVANCE_EM, MAX_STEP_MISFIT_EM = 0.1, 0.3  # bounds, so that a misread letter does not outweigh the others
 # times its printed width that a line by itself is wide in its font when it is a narrow cut of it
 MIN_NARROW_CUT_WIDTH_RATIO = 1.06
-MIN_WORD_LETTERSPACING_EM, MIN_LETTERS_IN_SPACED_WORD = 0.07, 4  # ...and those of a word in a line that is not
+MIN_WORD_LETTERSPACING_EM, MIN_STEPS_IN_SPACED_WORD = 0.07, 2  # ...and those of a word in a line that is not
+# letterspacing parts all letters alike: at least this share of the steps differ from its middle value by at most so
+# many em, or that share of it. Gaps between syllables under chant do not, nor letters measured in wrong places
+MIN_EVEN_STEPS_SHARE, MAX_UNEVENNESS_EM, MAX_UNEVENNESS_SHARE = 0.75, 0.06, 0.4
+# ...or, in a word of so many steps, fewer than this share are no wider than this and none is wider than that: a font
+# that was cast from spaced and from ordinary print has the spacing in the width of some of its letters
+MIN_STEPS_OF_UNEVEN_WORD, MAX_CLOSE_STEPS_SHARE, MAX_CLOSE_STEP_EM, MAX_SPACED_STEP_EM = 4, 0.25, 0.04, 0.5
+MAX_LETTERSPACING_EM = 0.8  # em; what stands farther apart is no word, but a frame or a signature read as letters
 EDGE_TOLERANCE_EM = 0.35  # em within which lines begin or end at one edge...
 MAX_OFF_GRID_LEADINGS = 0.12  # leadings by which a line may miss its place in its column by chance
 SHARED_EDGE_TOLERANCE_EM = 0.2  # em by which two columns may miss a common edge by chance
@@ -143,9 +151,9 @@ def measure_type_sizes(book: Book, font_commands: FontCommands,
                 size = sizes_by_height[line.id]
                 steps = [s for w in line.words if not _find_own_size(w, styles)
                          for s in _measure_letter_steps(w, page.dpi, font_commands)]
-                letters_em = sum(s[1] for s in steps)
+                letters_em = sum(s.em for s in steps)
                 if (letters_em >= MIN_WIDTH_FOR_SIZE_EM
-                    and abs((size_by_width := sum(s[0] for s in steps) / letters_em) / size - 1)
+                    and abs((size_by_width := sum(s.measured for s in steps) / letters_em) / size - 1)
                     <= MAX_SIZE_DISAGREEMENT_SHARE):
                     size = size_by_width
                 measured_sizes.append(size if letters_em >= MIN_WIDTH_FOR_SIZE_EM else np.nan)
@@ -197,6 +205,14 @@ def choose_nominal_size(book: Book, sizes: dict[tuple[int, str], float], font_co
                    MIN_NOMINAL_SIZE_SHARE), 1.0)
 
 
+class _LetterStep(NamedTuple):
+    """How far a letter stands from the one before."""
+
+    measured: float  # bp on the page
+    em: float  # in its font
+    is_between_letters: bool  # rather than to or from a punctuation mark
+
+
 @dataclass
 class _Row:
     """A line of a block, in bp on the page."""
@@ -208,7 +224,7 @@ class _Row:
     y: float  # its baseline, down from the page's top
     size: float
     letters: float | None = None  # bp that its letters are wide in their fonts; None when some are not rebuilt
-    spacing: float = 0.0  # em by which its letters stand apart
+    letterspacings: list[float] = field(default_factory=list)  # em by which each word's letters stand apart
     wide: float = 1.0  # times as wide as their font has them
     first_word_right: float = 0.0
     first_word_letters: float | None = None  # bp that those of its first word are wide
@@ -319,8 +335,9 @@ def _build_row_tex(row: _Row, room: float, is_filled: bool, word_space: float, b
     word_space = own_space or word_space
     gaps = [" "] * (len(row.words) - 1) if own_space else _choose_gaps(row, dpi, is_filled, word_space, font_commands)
     space_count = len(gaps) + sum(gap.startswith("\\cegap") for gap in gaps)
-    for word, gap in zip(row.words, ["", *gaps]):
-        for piece_idx, (key, ink, piece) in enumerate(_split_word(word, row, base_command, font_commands, styles, dpi)):
+    for word, letterspacing, gap in zip(row.words, row.letterspacings, ["", *gaps]):
+        for piece_idx, (key, ink, piece) in enumerate(
+                _split_word(word, row, letterspacing, base_command, font_commands, styles)):
             gap_before = gap if piece_idx == 0 else ""
             if (key, ink) != current_style or gap_before.startswith("\\"):
                 close()
@@ -394,8 +411,8 @@ def _choose_gaps(row: _Row, dpi: float, is_filled: bool, word_space: float, font
     return [f"\\hspace{{{g / row.wide:.1f}bp}}" if w else space for g, w, space in zip(gaps, wide_gaps, spaces)]
 
 
-def _split_word(word: Word, row: _Row, base_command: str, font_commands: FontCommands, styles: dict[str, TextStyle],
-                dpi: float) -> list[tuple[tuple, str | None, str]]:
+def _split_word(word: Word, row: _Row, letterspacing: float, base_command: str, font_commands: FontCommands,
+                styles: dict[str, TextStyle]) -> list[tuple[tuple, str | None, str]]:
     """A word's text by font, size, language and direction, and ink."""
     script_direction = get_script_info(word.script).direction if word.script else Direction.LTR
     if (not has_one_style(word) or script_direction != Direction.LTR
@@ -403,12 +420,8 @@ def _split_word(word: Word, row: _Row, base_command: str, font_commands: FontCom
         return [((), None, build_word_tex(word, font_commands, styles))]
     command = find_run_font(word, split_style_runs(word)[0].style_id, font_commands)
     own_size = _find_own_size(word, styles)
-    spacing = row.spacing
-    if not spacing and row.wide == 1.0 and len(word.text) >= MIN_LETTERS_IN_SPACED_WORD:
-        letterspacing = _measure_letterspacing(_measure_letter_steps(word, dpi, font_commands), own_size or row.size)
-        spacing = letterspacing if letterspacing >= MIN_WORD_LETTERSPACING_EM else 0.0
     font_path = font_commands.get("@" + command, "")
-    face = font_commands.get_spaced_command(command, round(spacing / LETTER_SPACING_STEP_EM))
+    face = font_commands.get_spaced_command(command, round(letterspacing / LETTER_SPACING_STEP_EM))
     part_key = ("" if face == base_command else face, own_size if own_size
                 and abs(own_size / row.size - 1) > 0.02 else None, find_language(word),
                 Direction.LTR)
@@ -458,27 +471,30 @@ def _build_row(page: Page, line: Line, size: float, font_commands: FontCommands,
     row = _Row(line, words, to_points(left, dpi), to_points(words[-1].box.right, dpi), to_points(y, dpi), size,
                first_word_right=to_points(first_box.right, dpi))
     row.wide = measure_width_ratio(line, size, dpi, font_commands)
-    steps = [s for w in words if not _find_own_size(w, styles) for s in _measure_letter_steps(w, dpi, font_commands)]
-    if row.wide > 1.0 and len(steps) >= MIN_LETTERS_FOR_LETTERSPACING:
+    own_sizes = [_find_own_size(w, styles) for w in words]
+    steps_by_word = [_measure_letter_steps(w, dpi, font_commands) for w in words]
+    steps = [s for own_size, word_steps in zip(own_sizes, steps_by_word) if not own_size for s in word_steps]
+    if row.wide > 1.0 and len(steps) >= MIN_STEPS_FOR_LETTERSPACING:
         row.wide = _fit_width_ratio(steps, size)
+    row.letterspacings = [0.0] * len(words)
     if row.wide == 1.0:
-        spacing = _measure_letterspacing(steps, size) if len(steps) >= MIN_LETTERS_FOR_LETTERSPACING else 0.0
-        row.spacing = spacing if spacing >= MIN_LINE_LETTERSPACING_EM else 0.0
+        row.letterspacings = _measure_letterspacings(steps_by_word, [own_size or size for own_size in own_sizes],
+                                                     line.text.isupper())
     elif font_path := find_word_fonts(words[0],
                                       font_commands)[0]:  # their origins are those of letters as wide as the font's
         row.left = to_points(first_box.x, dpi) - load_metrics(font_path).left(words[0].text) * size * row.wide
     font_paths = [find_word_fonts(w, font_commands)[0] for w in words]
     if all(font_paths):
         texts = ["".join(map(_choose_character, w.glyphs)) if w.glyphs else w.text for w in words]
-        ems = [load_metrics(path).advance(text) + row.spacing * len(text) for path, text in zip(font_paths, texts)]
-        word_letters = [row.wide * em * (_find_own_size(w, styles) or size) for em, w in zip(ems, words)]
+        ems = [load_metrics(path).advance(text) + letterspacing * len(text)
+               for path, text, letterspacing in zip(font_paths, texts, row.letterspacings)]
+        word_letters = [row.wide * em * (own_size or size) for em, own_size in zip(ems, own_sizes)]
         row.letters, row.first_word_letters = sum(word_letters), word_letters[0]
     return row
 
 
-def _measure_letter_steps(word: Word, dpi: float, font_commands: FontCommands) -> list[tuple[float, float]]:
-    """How far each letter of a word stands from the one before: measured (bp), and in its font (em). Empty where stage
-    4 did not measure it."""
+def _measure_letter_steps(word: Word, dpi: float, font_commands: FontCommands) -> list[_LetterStep]:
+    """How far each letter of a word stands from the one before. Empty where stage 4 did not measure it."""
     font_path, _ = find_word_fonts(word, font_commands)
     if not font_path or not has_one_style(word) or "".join(g.text for g in word.glyphs) != word.text:
         return []
@@ -486,8 +502,10 @@ def _measure_letter_steps(word: Word, dpi: float, font_commands: FontCommands) -
     for first, second in zip(word.glyphs, word.glyphs[1:]):
         if first.origin is not None and second.origin is not None:
             first_character, second_character = _choose_character(first), _choose_character(second)
-            steps.append((to_points(second.origin - first.origin, dpi),
-                          font.advance(first_character + second_character) - font.advance(second_character)))
+            steps.append(_LetterStep(
+                to_points(second.origin - first.origin, dpi),
+                font.advance(first_character + second_character) - font.advance(second_character),
+                first.text[-1:].isalnum() and second.text[:1].isalnum()))
     return steps
 
 
@@ -738,21 +756,61 @@ def _choose_character(glyph: Glyph) -> str:
     return (glyph.variant and to_alternate_character(text)) or text
 
 
-def _fit_width_ratio(steps: list[tuple[float, float]], size: float) -> float:
+def _fit_width_ratio(steps: list[_LetterStep], size: float) -> float:
     """How many times as wide as in their font the letters of a line are that take more room: 1 where they are only set
     apart. A wide cut widens an M more than an I; letterspacing adds the same to both."""
-    measured_em, font_em = np.array([(measured / size, em) for measured, em in steps]).T
+    measured_em, font_em = np.array([(step.measured / size, step.em) for step in steps]).T
     width_ratio = float(np.median(measured_em / np.maximum(font_em, MIN_LETTER_ADVANCE_EM)))
     if width_ratio <= STRETCHED_WIDTH_RATIOS[1]:
         return 1.0
     misfits = [float(np.mean(np.minimum(np.abs(measured_em - expected_em), MAX_STEP_MISFIT_EM)))
-               for expected_em in (font_em * width_ratio, font_em + _measure_letterspacing(steps, size))]
+               for expected_em in (font_em * width_ratio, font_em + np.median(measured_em - font_em))]
     return width_ratio if misfits[0] < misfits[1] else 1.0
 
 
-def _measure_letterspacing(steps: list[tuple[float, float]], size: float) -> float:
-    """How much farther apart than in their font letters stand, in em."""
-    return statistics.median(measured / size - em for measured, em in steps) if steps else 0.0
+def _measure_letterspacings(steps_by_word: list[list[_LetterStep]], sizes: list[float],
+                            is_in_capitals: bool) -> list[float]:
+    """How much farther apart than in their font the letters of each word of a line were set, in em. `sizes` are the
+    words' type sizes. Punctuation does not tell: many printers left it close to the word."""
+    gaps_by_word = [[step.measured / size - step.em for step in steps if step.is_between_letters]
+                    for steps, size in zip(steps_by_word, sizes)]
+    line_gaps = [gap for gaps in gaps_by_word for gap in gaps]
+    if len(line_gaps) >= MIN_STEPS_FOR_LETTERSPACING:
+        letterspacing = statistics.median(line_gaps)
+        # a heading in capitals, which are of many widths, never measures evenly
+        if (MIN_LINE_LETTERSPACING_EM <= letterspacing <= MAX_LETTERSPACING_EM
+            and (is_in_capitals or _is_even(line_gaps, letterspacing))):
+            return [letterspacing] * len(sizes)
+    letterspacings = [_find_word_letterspacing(gaps) for gaps in gaps_by_word]
+    # two letters alone tell little, but beside a spaced word they are spaced when they stand as far apart
+    return [next((neighbor for neighbor in (*letterspacings[max(word_idx - 1, 0):word_idx],
+                                            *letterspacings[word_idx + 1:word_idx + 2])
+                  if neighbor and abs(gaps[0] - neighbor) <= _get_unevenness_limit(neighbor)), 0.0)
+            if 1 <= len(gaps) < MIN_STEPS_IN_SPACED_WORD else letterspacing
+            for word_idx, (gaps, letterspacing) in enumerate(zip(gaps_by_word, letterspacings))]
+
+
+def _find_word_letterspacing(gaps: list[float]) -> float:
+    """The em by which a word's letters were set apart that stand `gaps` farther from each other than in their font: 0
+    where that is little, or where they do not all stand apart."""
+    if len(gaps) < MIN_STEPS_IN_SPACED_WORD:
+        return 0.0
+    letterspacing = statistics.median(gaps)
+    if not MIN_WORD_LETTERSPACING_EM <= letterspacing <= MAX_LETTERSPACING_EM:
+        return 0.0
+    close_count = sum(gap <= MAX_CLOSE_STEP_EM for gap in gaps)
+    is_apart_throughout = (len(gaps) >= MIN_STEPS_OF_UNEVEN_WORD and max(gaps) <= MAX_SPACED_STEP_EM
+                           and close_count < MAX_CLOSE_STEPS_SHARE * len(gaps))
+    return letterspacing if is_apart_throughout or _is_even(gaps, letterspacing) else 0.0
+
+
+def _is_even(gaps: list[float], letterspacing: float) -> bool:
+    even_count = sum(abs(gap - letterspacing) <= _get_unevenness_limit(letterspacing) for gap in gaps)
+    return even_count >= MIN_EVEN_STEPS_SHARE * len(gaps)
+
+
+def _get_unevenness_limit(letterspacing: float) -> float:
+    return max(MAX_UNEVENNESS_EM, MAX_UNEVENNESS_SHARE * letterspacing)
 
 
 def _measure_reach(rows: list[_Row]) -> tuple[float, float]:

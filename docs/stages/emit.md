@@ -27,7 +27,18 @@
   chant stand under their notes. Words printed with their letters apart have a wider face of their font,
   capitals in a narrower or wider cut (less than 0.85 or more than 1.2 times the width) are scaled. Which of the two a wide
   line is, its letters' places tell: a wide cut widens an M more than an I, spacing adds the same to both. Of 112 lines of
-  the 1852 Missale that were scaled wider, 97 are spaced or as wide as their font. A line that would not
+  the 1852 Missale that were scaled wider, 97 are spaced or as wide as their font. Letters count as set apart
+  when at least three quarters of a word's (or a whole line's) steps agree to within 0.06 em, or 0.4 of the spacing,
+  and the spacing is no more than 0.8 em: the gaps between syllables under chant ("fi dé li um"), a word measured from
+  inside a drop cap, or a piece of frame read as letters had been spread over every letter of a word. A word of five
+  letters or more also counts when fewer than a quarter of its steps are the font's own and none is more than 0.5 em too
+  wide: a heading's font cast from spaced and from ordinary print has the spacing in the width of some letters
+  ("S a b b a t o" in the Breviary measures 0.12 to 0.48). Punctuation does not tell, since a period stands close even to
+  a spaced word (as in German emphasis, "e n d e m i s c h."); a word of two letters is spaced as the word beside it when
+  it agrees with it. Lines in capitals, whose widths differ much, need not be even. Against the gaps between the letters'
+  ink, in ten books, 374 of 1,574 spaced words are more than 0.06 em off instead of 402, and 240 of 25,810 ordinary ones
+  instead of 491; in 18 books that were not used to choose the rule 162 instead of 158, and 222 instead of 255.
+  A line that would not
   fit even with narrow spaces is scaled to its width (`\cefit`), as is all text in a font that was not rebuilt.
 
   *The type's size* comes from how far the letters of its words stand from each other, compared with the font: on 115
