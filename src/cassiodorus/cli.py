@@ -59,6 +59,23 @@ def _build_parser() -> argparse.ArgumentParser:
     typeset.add_argument("work", help="the book's working directory, once `cassiodorus run` is done")
     typeset.add_argument("--workers", type=int, default=max(1, _count_usable_cpus() - 2), help="pages compared at once")
     typeset.set_defaults(func=_typeset_book)
+    review = add_command("review", help="have a vision model compare finished pages with their scans, and write up "
+                                        "the faults (sends pages to Google's Gemini)")
+    review.add_argument("work", help="the book's working directory, once `cassiodorus typeset` is done")
+    review.add_argument("--book", default="", help="the book's name in the issues (default: the source file's name)")
+    review.add_argument("--public-domain", action="store_true",
+                        help="state that the book may be sent to an outside service; nothing is sent without it")
+    review.add_argument("--pages", type=int, default=20, help="pages to look at: the worst of each kind of anomaly")
+    review.add_argument("--random-pages", type=int, default=4, help="how many of them are drawn at random")
+    review.add_argument("--only", type=int, nargs="+", metavar="PAGE", help="look at these pages of the PDF instead")
+    review.add_argument("--max-dollars", type=float, default=1.0, help="ask no more once this could be passed")
+    review.add_argument("--model", default="", help="another Gemini model")
+    review.add_argument("--rank-only", action="store_true", help="only rank and choose pages; sends nothing")
+    review.add_argument("--publish", default="", metavar="OWNER/REPO",
+                        help="open the faults as GitHub issues there (with gh), instead of only drafting them")
+    review.add_argument("--out", default="", help="folder for the results (default: WORK/review)")
+    review.add_argument("--workers", type=int, default=max(1, _count_usable_cpus() - 2))
+    review.set_defaults(func=_review_book)
     bench = add_command("bench", help="score the pipeline on gold pages of corpus books")
     bench.add_argument("--name", required=True, help="run name: results go to RUNS/NAME")
     bench.add_argument("--split", default="dev", choices=["dev", "test", "train"])
@@ -181,6 +198,40 @@ def _typeset_book(args: argparse.Namespace) -> int:
         print(f"  {meaning} on {len(pages)}: {', '.join(pages[:10])}{', ...' if pages[10:] else ''}")
     print(f"  see {summary_file}")
     return 3 if summary["missing"] else 0
+
+
+def _review_book(args: argparse.Namespace) -> int:
+    _share_threads(args.workers)  # before numpy is imported
+    from cassiodorus.offline.page_review.book_review import review_book
+    from cassiodorus.offline.page_review.fault_issues import publish_issues
+    from cassiodorus.offline.page_review.visual_reviewer import DEFAULT_MODEL, VisualReviewer
+
+    work_folder = Path(args.work)
+    if not (work_folder / "out" / "latex" / "book.pdf").exists():
+        print(f"cassiodorus: no finished PDF in {work_folder}: run `cassiodorus typeset` first", file=sys.stderr)
+        return 2
+    if not (args.rank_only or args.public_domain):
+        print("cassiodorus: review sends pages to an outside service: state that the book is in the public domain with "
+              "--public-domain, or only rank the pages with --rank-only", file=sys.stderr)
+        return 2
+    out_folder = Path(args.out) if args.out else work_folder / "review"
+    book_name = args.book or next((p.stem for p in work_folder.glob("source.*")), work_folder.name)
+    reviewer = None if args.rank_only else VisualReviewer(out_folder / "answers", args.max_dollars,
+                                                          args.model or DEFAULT_MODEL)
+    review = review_book(work_folder, book_name, out_folder, reviewer, args.pages, args.random_pages, args.workers,
+                         [number - 1 for number in args.only] if args.only else None)
+    for choice in review.chosen:
+        failure = review.failures.get(choice.page)
+        faults = sum(finding.page == choice.page for finding in review.findings)
+        result = failure or f"{faults} faults" if reviewer else ""
+        print(f"  page {choice.page + 1:4d}  {choice.reason:22}{result}")
+    if reviewer is None:
+        return 0
+    print(f"{len(review.reviewed_pages)} pages reviewed for ${reviewer.spent_dollars:.2f}; "
+          f"drafts of {len(review.issues)} issues in {out_folder / 'issues'}")
+    if args.publish:
+        print("\n".join(publish_issues(review.issues, args.publish)))
+    return 1 if review.failures else 0
 
 
 def _add_run_log(work_folder: Path) -> None:
