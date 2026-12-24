@@ -106,7 +106,16 @@ capital after a cap may touch it and go with it into its image: where the word b
 ("D" + "lléctus"). Ten were restored, nine rightly.
 The second reader sees the cap with the line and often reads the whole word ("Quod"), though the line prints "uod" only.
 Such a capital has no ink of its own: its box is a pixel or two wide, or lies in the next letters' boxes. It names the cap,
-also one whose design says nothing, and leaves the line, or it would be printed twice.
+also one whose design says nothing, and leaves the line, or it would be printed twice. Or it got half the ink of the next
+letter: then it is much narrower than the book prints that capital elsewhere (at most 0.6 of its width for its height).
+That holds only where the printer set a small letter after a cap: where a capital follows ("PRæsta"), a narrow one is the
+line's own, which touched the cap. In the 1888 Breviary some 750 initials had been printed twice so, on hundreds of pages.
+
+Ornate initials in frames alike are taken for one design, whatever letter stands in them: the Breviary's E, F, L, P and B
+were, and all were set as E. Where four or more different words beside a design's prints, and a quarter of those that say
+anything, make a word with another letter only, the design is mixed, and each print gets the letter its own word gives.
+(One word misread alike at every print is no such sign: "Ec" for "Hæc" in the Missale.) With both rules 2,251 of the
+Breviary's 2,690 initials have a letter, 1,223 before; none of the Missale's 3,985 changed.
 
 The letter is stored as the line's `initial`: the line's text, ALTO and the benchmark read the whole word, while the
 LaTeX sets the words as printed beside the cap. The prints of a design with a letter and at least three of them are
