@@ -42,7 +42,7 @@ class PageExtractor(Protocol):
 
     name: str
 
-    def extract(self, source: Path, workspace: Workspace) -> list[ExtractedPage]: ...
+    def extract(self, source: Path, workspace: Workspace, workers: int = 1) -> list[ExtractedPage]: ...
 
 
 class Preprocessor(Protocol):

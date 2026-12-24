@@ -161,7 +161,9 @@ use and stops them when the run ends.
 `stages/ingest/page_sources.py` turns the source into one master image per page, at native resolution where
 possible. pikepdf reads the PDF in process: the page count, and the images each page draws with
 their resolution, from the page's content stream. When a page draws exactly one image (at least 500
-pixels wide), `pdfimages` copies it out unchanged; otherwise `pdftoppm` renders the page at 400 dpi.
+pixels wide), `pdfimages` copies it out unchanged; otherwise `pdftoppm` renders the page at 400 dpi, in color if it has
+any. (Until 2026-12-23 it rendered in gray. The Internet Archive's PDFs lay the print over a picture of the paper, two
+images a page, so a breviary of 1888 lost its red.) Pages are extracted several at once.
 DjVu pages are decoded with `ddjvu`, and each page's resolution comes from its own INFO chunk
 (`djvused`). A folder of images is taken in name order.
 

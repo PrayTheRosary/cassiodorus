@@ -4,18 +4,16 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import TypeVar
 
-from cassiodorus.shared.model import Page
-
 log = logging.getLogger(__name__)
-T = TypeVar("T")
+P, T = TypeVar("P"), TypeVar("T")  # a page, or its number; what comes of the work on it
 PROGRESS_LINES_PER_STAGE = 20  # page-progress log lines per stage
 
 
-def map_pages(workers: int, label: str, pages: list[Page], work: Callable[[Page], T]) -> list[T]:
+def map_pages(workers: int, label: str, pages: Sequence[P], work: Callable[[P], T]) -> list[T]:
     """`work` on every page, `workers` at a time (threads: the tools run outside Python); results in page
     order, whatever order they finish in."""
     start = time.monotonic()

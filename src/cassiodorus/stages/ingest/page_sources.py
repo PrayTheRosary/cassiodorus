@@ -1,9 +1,9 @@
 """Stage 0 tools: page images out of a PDF (pikepdf, Poppler), a DjVu file (DjVuLibre) or a folder of images.
 
 Scans are copied out at their native resolution whenever the page is exactly one image; pages that
-are not (vector text, several images) are rendered at RENDER_DPI. pikepdf reads the PDF's structure
-in process (page count, the images each page draws and their resolution); Poppler's and DjVuLibre's
-programs decode and render.
+are not (vector text, several images) are rendered at RENDER_DPI, in color if they have any. pikepdf
+reads the PDF's structure in process (page count, the images each page draws and their resolution);
+Poppler's and DjVuLibre's programs decode and render.
 """
 
 from __future__ import annotations
@@ -14,11 +14,13 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pikepdf
 from PIL import Image
 
+from cassiodorus.shared.core.page_workers import map_pages
 from cassiodorus.shared.core.workspace import Workspace
-
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".jp2", ".bmp", ".pgm", ".ppm", ".pbm", ".webp"}
 RENDER_DPI = 400
@@ -52,7 +54,7 @@ class SourceExtractor:
 
     name = "poppler+djvulibre"
 
-    def extract(self, source: Path, workspace: Workspace) -> list[ExtractedPage]:
+    def extract(self, source: Path, workspace: Workspace, workers: int = 1) -> list[ExtractedPage]:
         if source.is_dir():
             pages = []
             for page_idx, image in enumerate(list_folder_images(source)):
@@ -65,13 +67,13 @@ class SourceExtractor:
             return pages
         suffix = source.suffix.lower()
         if suffix == ".pdf":
-            return [extract_pdf_page(source, n, workspace.make_page_folder(n - 1))
-                    for n in range(1, count_pdf_pages(source) + 1)]
+            return map_pages(workers, "ingest", range(1, count_pdf_pages(source) + 1),
+                             lambda n: extract_pdf_page(source, n, workspace.make_page_folder(n - 1)))
         if suffix == ".djvu":
             if shutil.which("ddjvu") is None:
                 raise RuntimeError("DjVu source but DjVuLibre (ddjvu) is not installed")
-            return [extract_djvu_page(source, n, workspace.make_page_folder(n - 1))
-                    for n in range(1, count_djvu_pages(source) + 1)]
+            return map_pages(workers, "ingest", range(1, count_djvu_pages(source) + 1),
+                             lambda n: extract_djvu_page(source, n, workspace.make_page_folder(n - 1)))
         raise RuntimeError(f"unsupported source {source.name}: expected a PDF, a DjVu file or a folder of images")
 
 
@@ -110,10 +112,7 @@ def extract_pdf_page(pdf: Path, page_number: int, page_folder: Path) -> Extracte
             return _build_extracted_page(master_path, images[0].ppi or None)
         for extracted_file in extracted_files:
             extracted_file.unlink()
-    prefix = page_folder / "master"
-    _run_program(["pdftoppm", "-f", str(page_number), "-l", str(page_number), "-r", str(RENDER_DPI), "-gray", "-png",
-                  "-singlefile", str(pdf), str(prefix)])
-    return _build_extracted_page(page_folder / "master.png", float(RENDER_DPI))
+    return _render_pdf_page(pdf, page_number, page_folder)
 
 
 def find_page_images(pdf: pikepdf.Pdf, page_number: int) -> list[PdfImage]:
@@ -187,6 +186,22 @@ def _find_inherited_resources(node):
             return node.Resources
         node = node.get("/Parent")
     return None
+
+
+def _render_pdf_page(pdf: Path, page_number: int, page_folder: Path) -> ExtractedPage:
+    """The page drawn at RENDER_DPI: in color, for the rubrics of a liturgical book, or in gray if it has none."""
+    rendered_path, master_path = page_folder / "rendered.ppm", page_folder / "master.png"
+    _run_program(["pdftoppm", "-f", str(page_number), "-l", str(page_number), "-r", str(RENDER_DPI), "-singlefile",
+                  str(pdf), str(rendered_path.with_suffix(""))])  # Poppler itself takes seconds to write a PNG
+    image = cv2.imread(str(rendered_path), cv2.IMREAD_COLOR)
+    rendered_path.unlink()
+    if image is None:
+        raise RuntimeError(f"pdftoppm drew no page {page_number} of {pdf.name}")
+    blue, green, red = cv2.split(image)
+    if np.array_equal(blue, green) and np.array_equal(green, red):
+        image = green
+    cv2.imwrite(str(master_path), image)
+    return _build_extracted_page(master_path, float(RENDER_DPI))
 
 
 def _multiply_matrices(m: tuple, n: tuple) -> tuple:

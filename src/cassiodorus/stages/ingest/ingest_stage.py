@@ -20,6 +20,6 @@ def extract_pages(book: Book, environment: RunEnvironment) -> Book:
     log.info("ingest: extracting page images from %s", workspace.source.name)
     pages = [Page(index=i, width=p.width, height=p.height, dpi=p.dpi,
                   images=PageImages(master=workspace.to_relative(p.image)))
-             for i, p in enumerate(extractor.extract(workspace.source, workspace))]
+             for i, p in enumerate(extractor.extract(workspace.source, workspace, environment.workers))]
     log.info("ingest: %d pages", len(pages))
     return replace(book, pages=pages)

@@ -30,7 +30,7 @@ class FakeExtractor:
     def __init__(self, pages: int = 2):
         self.pages = pages
 
-    def extract(self, pdf: Path, workspace: Workspace) -> list[ExtractedPage]:
+    def extract(self, pdf: Path, workspace: Workspace, workers: int = 1) -> list[ExtractedPage]:
         out = []
         for i in range(self.pages):
             p = workspace.make_page_folder(i) / "master.png"
