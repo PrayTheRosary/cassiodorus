@@ -28,6 +28,7 @@ from cassiodorus.shared.engines.hocr_parser import compute_mean_confidence
 from cassiodorus.shared.model import (TEXT_REGIONS, Baseline, Box, Cell, Flag, Glyph, Line, Page, Region, RegionType,
                                       Rule, Table, Word, find_enclosing_box)
 from cassiodorus.shared.model.line_measures import measure_page_line_height
+from .broken_level_rules import part_broken_level_rules
 from .script_boundaries import label_from_text
 from .level_ruled_tables import add_level_ruled_tables
 from .table_grid import (
@@ -94,11 +95,12 @@ def read_tables(page: Page, book_line_height: float, reader, root: Path,
     for table_idx, grid in enumerate(sorted(grids, key=lambda g: g.box.y)):
         script = next((r.script for r in text_regions if r.script), None)
         short_rules = _find_short_rules(ink, grid, lines, line_height)
-        table = _read_table(ink, gray, grid, rule_boxes, short_rules, reader, line_height,
+        grid, remains, broken_rules = part_broken_level_rules(grid, ink, rule_boxes + short_rules, line_height)
+        table = _read_table(ink, gray, grid, rule_boxes + remains, short_rules, reader, line_height,
                             f"p{page.index:04d}-table{table_idx}", script)
         if table is not None:
             regions, count = _insert_table(regions, table), count + 1
-            rules += _find_missing_rules(ink, grid.strokes + short_rules, rules, line_height)
+            rules += _find_missing_rules(ink, grid.strokes + short_rules, rules, line_height) + broken_rules
     if not count:
         return page, 0
     order = iter(range(len(regions)))

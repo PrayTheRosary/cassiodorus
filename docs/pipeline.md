@@ -567,13 +567,14 @@ among them, got a letter (227 before). Still missing:
 Tesseract takes a table's rows for lines and its columns for spaces: figures alone in their column are lost, signs stand
 with the wrong number, a rule is a letter. So tables are found on the page, and each entry is read by itself.
 
-**Finding them.** A table shows itself in one of three ways. By its upright rules: two or more upright lines side by side that a
-level rule meets; stems of figures under each other look like a broken line, but show less ink along their length, and
-stems of letters stand in words. By its numbers: three or more rows with two numbers or more, or with a number after
-other entries, whose print leaves the same upright strips empty. In both, the entries of most columns must begin, end or
-have their middles in line, and few words may reach across. Without rules, most entries after the first column must be
-figures, or all of one column. Its rows are its rows of print; what stands above is the head, with a first row that has a
-number but nothing in the first column ("2.5 cm.").
+**Finding them.** A table shows itself in one of three ways. By its upright rules: two or more upright lines side by
+side that a level rule meets; stems of figures under each other look like a broken line, but show less ink along their
+length, and stems of letters stand in words. By its numbers: three or more rows with two numbers or more, or with a
+number after other entries, whose print leaves the same upright strips empty. In both, the entries of most columns must
+begin, end or have their middles in line, and few words may reach across. Without rules, most entries after the first
+column must be figures, or all of one column. Its rows are its rows of print, without the crumbs of a thin level rule
+between two groups of rows, which is drawn whole (`broken_level_rules.py`); what stands above is the head, with a first
+row that has a number but nothing in the first column ("2.5 cm.").
 
 A page set in columns of running text is searched column by column, so that a table in one of them does not take in the
 text beside it; a table whose rules cross the space between them is looked for on the whole page. The sides of a frame
