@@ -111,8 +111,16 @@ The second reader sees the cap with the line and often reads the whole word ("Qu
 Such a capital has no ink of its own: its box is a pixel or two wide, or lies in the next letters' boxes. It names the cap,
 also one whose design says nothing, and leaves the line, or it would be printed twice. Or it got half the ink of the next
 letter: then it is much narrower than the book prints that capital elsewhere (at most 0.6 of its width for its height).
-That holds only where the printer set a small letter after a cap: where a capital follows ("PRæsta"), a narrow one is the
-line's own, which touched the cap. In the 1888 Breviary some 750 initials had been printed twice so, on hundreds of pages.
+Half an "u" is as wide as a "J", though; so the capital and the next letter are measured together too, and are one
+letter's ink when they are no wider than the next letter usually is and half the capital. Or the capital's box lies in the
+drop cap's own. The two rules by width hold only where the printer set a small letter after a cap: where a capital follows
+("PRæsta"), a narrow one is the line's own, which touched the cap. In the 1888 Breviary some 750 initials had been printed
+twice so, on hundreds of pages.
+As long as such words are taken for whole, they also speak against the letter of their cap, and a design whose words are
+whole is an ornament. On 109 pages of the Breviary with 343 caps, the last two rules brought the caps of known letter from
+259 to 326; framed initials that had been set as B got their own L, P, F and A. (#26)
+Where no word settles a cap's letter, it is the one read into the word beside it; but if that makes no word, and two reads
+of the cap itself agree on another, it is that one ("Tructávit" beside an E).
 
 Ornate initials in frames alike are taken for one design, whatever letter stands in them: the Breviary's E, F, L, P and B
 were, and all were set as E. Where four or more different words beside a design's prints, and a quarter of those that say

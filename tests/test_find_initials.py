@@ -139,6 +139,20 @@ class BookTest(unittest.TestCase):
         got = assign_cap_letters(book, caps, LEXICONS)[0].pages[0].regions[0].lines[:2]
         self.assertEqual([(ln.initial, ln.words[0].text) for ln in got], [("D", "Eus"), ("", "Meus")])
 
+    def test_reads_of_the_cap_that_agree_say_more_than_the_letter_in_the_word(self):
+        """ "TRuctávit", which the book prints nowhere else, beside an ornate E."""
+        rng = np.random.default_rng(3)
+        for hints, lexicon, letter in ((("E", "I", "E"), (), "E"), (("E", "I"), (), "T"), ((), (), "T"),
+                                       (("Ə", "Ə"), (), "T"), (("E", "E"), ("tructavit",), "T")):
+            box = Box(200, 0, 160, 30)
+            word = Word("TRuctávit", box, glyphs=[Glyph(c, Box(200 + 18 * k, 0, 18, 30))
+                                                  for k, c in enumerate("TRuctávit")])
+            region = Region("r", RegionType.TEXT, Box(0, 0, 800, 900), lines=[Line("l", box, [word])])
+            book = Book("b", "b", "b", pages=[Page(7, 800, 900, 300.0, PageImages("", "", ""), regions=[region])])
+            cap = Cap(7, Box(100, 0, 80, 90), "l", hints, 2.2, make_cap_picture(_print("E", rng)))
+            line = assign_cap_letters(book, [cap], [frozenset(lexicon)])[0].pages[0].regions[0].lines[0]
+            self.assertEqual((line.initial, line.words[0].text), (letter, "Ructávit"), hints)
+
     def test_a_capital_without_ink_in_the_line_is_the_caps(self):
         """The second reader reads the whole word beside a cap, whose letter then gets a sliver or shared ink."""
         rng = np.random.default_rng(3)
@@ -190,6 +204,34 @@ class BookTest(unittest.TestCase):
         self.assertEqual(letter((14,) * 9)[0], ("", "Dico"))  # the book's D is as narrow
         self.assertEqual(letter((26,) * 4)[0], ("", "Dico"))  # too few to know how wide it is
 
+    def test_a_capital_that_shares_the_next_letters_width_or_lies_in_the_cap_is_the_caps(self):
+        """Narrow letters: half an "a" is as wide as a "J"."""
+        rng = np.random.default_rng(3)
+
+        def build_line(line_id: str, y: int, text: str, x: int, widths: tuple[int, ...]) -> Line:
+            glyphs = []
+            for letter, width in zip(text, widths):
+                glyphs.append(Glyph(letter, Box(x, y, width, 30)))
+                x += width
+            box = Box(glyphs[0].box.x, y, x - glyphs[0].box.x, 30)
+            return Line(line_id, box, [Word(text, box, glyphs=glyphs)])
+
+        def letter(text: str, x: int, widths: tuple[int, ...]) -> tuple[str, str]:
+            beside = [build_line("l0", 0, text, x, widths),
+                      *(build_line(f"l{n}", 100 * n, "am", 200, (24, 36)) for n in (1, 2, 3))]
+            elsewhere = [build_line(f"t{n}", 500 + 40 * n, "Jam", 200, (15, 24, 36)) for n in range(9)]
+            region = Region("r", RegionType.TEXT, Box(0, 0, 800, 1000), lines=[*beside, *elsewhere])
+            book = Book("b", "b", "b", pages=[Page(7, 800, 1000, 300.0, PageImages("", "", ""), regions=[region])])
+            caps = [Cap(7, Box(100, 100 * i, 80, 90), f"l{i}", (), 2.2, make_cap_picture(_print(shape, rng)))
+                    for i, shape in enumerate("JMMM")]
+            line = assign_cap_letters(book, caps, [])[0].pages[0].regions[0].lines[0]
+            return line.initial, line.words[0].text
+
+        self.assertEqual(letter("Jam", 200, (12, 12, 36)), ("J", "am"))
+        self.assertEqual(letter("Jam", 200, (15, 24, 36)), ("", "Jam"))  # both have their own width
+        self.assertEqual(letter("Jam", 158, (40, 24, 36)), ("J", "am"))  # drawn in the cap's own box
+        self.assertEqual(letter("Jam", 178, (40, 24, 36)), ("", "Jam"))  # it only reaches into it
+
     def test_a_narrow_capital_is_the_lines_where_the_book_sets_one_after_a_cap(self):
         """ "PRæsta": the cap touched the R and took some of its ink with it."""
         widths = {"R": 0.9}
@@ -201,7 +243,7 @@ class BookTest(unittest.TestCase):
             region = Region("r", RegionType.TEXT, Box(0, 0, 800, 900), lines=lines)
             return Book("b", "b", "b", pages=[Page(7, 800, 900, 300.0, PageImages("", "", ""), regions=[region])])
 
-        beside = {(7, f"l{i}") for i in range(4)}
+        beside = {(7, f"l{i}"): Box(100, 100 * i, 80, 90) for i in range(4)}
         for first_words, expected in (([("Ræsta", 12), ("Reces", 27), ("Regem", 26)], True),
                                       ([("Regem", 12), ("Rogo", 13), ("eus", 14)], False)):
             self.assertEqual(_has_capital_after_caps(build_book(first_words), beside, widths), expected)
