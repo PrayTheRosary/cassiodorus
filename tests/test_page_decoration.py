@@ -112,6 +112,20 @@ class DecorationTest(unittest.TestCase):
             region = Region("r", RegionType.TEXT, line.box, lines=[line])
             self.assertEqual(_find_first_row([region], cap, LH), found)
 
+    def test_the_line_beside_a_cap_is_its_own_columns(self):
+        """The next column's line may stand a little higher; the cap's second line is no line beside it."""
+        def make_region(name: str, x: int, *tops: int) -> Region:
+            boxes = [Box(x, top, 200, 40) for top in tops]
+            return Region(name, RegionType.TEXT, Box(x, tops[0], 200, 200),
+                          [Line(f"{name}{i}", box, [Word("nos", box)]) for i, box in enumerate(boxes)], 0)
+
+        cap = Box(100, 300, 90, 90)
+        for other_top in (290, 300, 315):
+            regions = [make_region("b", 430, other_top, other_top + 50), make_region("a", 210, 304, 354)]
+            self.assertEqual(_find_first_row(regions, cap, LH), (1, 0), other_top)
+        tall_cap = Box(100, 300, 90, 200)
+        self.assertEqual(_find_first_row([make_region("a", 230, 304), make_region("c", 210, 345)], tall_cap, LH), (0, 0))
+
     def test_a_short_word_of_a_title_is_text(self):
         img, words = _page()
         title = [(Box(300, 60, 80, 90), "IN", 0.92), (Box(420, 40, 300, 112), "EPIPHANIA", 0.91)]

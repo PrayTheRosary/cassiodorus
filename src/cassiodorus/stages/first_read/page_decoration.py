@@ -49,6 +49,7 @@ MIN_LETTER_HEIGHT_LINE_HEIGHTS = 0.3  # line heights: pieces of ink lower than t
 # ...and so is one that starts inside it with this share (the cap and the word beside it)
 MIN_WORD_START_IN_CAP_SHARE = 0.2
 CAP_READING_HEIGHT_PX = 64  # a cap is read alone at this height in pixels, which Tesseract reads best
+MAX_LEVEL_DISTANCE_LINE_HEIGHTS = 0.6  # line heights between the middles of two lines that are level with each other
 MAX_CAP_FOOT_SHARE = 0.35  # share of a drop cap's width over which the next letter may stand
 MAX_FIRST_LINE_RISE_LINE_HEIGHTS = 0.4  # line heights above a cap that the middle of its first line may stand
 MIN_PICTURE_GAP_LINE_HEIGHTS = 4  # line heights between two words that a picture may stand between...
@@ -387,8 +388,9 @@ def _find_line_above(regions: list[Region], cap: Box, line_height: float) -> str
 
 
 def _find_first_row(regions: list[Region], cap: Box, line_height: float) -> tuple[int, int] | None:
-    """(region, line) indexes of the line level with the top of a drop cap, just right of it."""
-    highest = None
+    """(region, line) indexes of the line level with the top of a drop cap, just right of it: the highest, and of lines
+    level with each other the nearest, since the next column's may stand a little higher."""
+    rows = []
     for region_idx, region in enumerate(regions):
         if region.type not in TEXT_REGIONS:
             continue
@@ -403,9 +405,11 @@ def _find_first_row(regions: list[Region], cap: Box, line_height: float) -> tupl
             min_x = cap.right - max(0.5 * line_height, MAX_CAP_FOOT_SHARE * cap.w)
             if not min_x <= first_box.x <= cap.right + 8 * line_height:
                 continue
-            if highest is None or center_y < highest[0]:
-                highest = (center_y, region_idx, line_idx)
-    return None if highest is None else (highest[1], highest[2])
+            rows.append((center_y, first_box.x, region_idx, line_idx))
+    if not rows:
+        return None
+    level_rows = [row for row in rows if row[0] <= min(rows)[0] + MAX_LEVEL_DISTANCE_LINE_HEIGHTS * line_height]
+    return min(level_rows, key=lambda row: (row[1], row[0]))[2:]
 
 
 def _has_unread_ink(cap: Box, line: Line, ink: np.ndarray, line_height: float) -> bool:
