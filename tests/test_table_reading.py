@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from cassiodorus.shared.model import (Book, Box, Cell, Glyph, Ink, Line, Page, PageImages, Region, RegionType, Rule,
-                                      Table, Word, build_book_from_dict, convert_book_to_dict)
+                                      Table, Word, build_book_from_dict, convert_book_to_dict, find_enclosing_box)
 from cassiodorus.stages.emit.alto_xml import ALTO_NAMESPACE, convert_page_to_alto
 from cassiodorus.stages.emit.table_csv import write_tables
 from cassiodorus.stages.emit.latex_page import convert_book_to_latex
@@ -25,7 +25,8 @@ from cassiodorus.stages.first_read.table_grid import (Grid, _are_aligned, _check
                                                find_tables, extract_print, drop_letter_stems)
 from cassiodorus.stages.first_read.rule_measurement import find_printed_rules
 from cassiodorus.stages.first_read.table_reading import (_drop_stops_before_number, _find_short_rules, _merge_hyphens,
-                                                         _split_head, read_tables)
+                                                         _read_heading, _split_head, _TablePrint, _turn_back,
+                                                         read_tables)
 from cassiodorus.stages.structure.page_furniture import mark_furniture
 from cassiodorus.stages.structure.reading_order import cut_apart, order_columns
 
@@ -368,6 +369,29 @@ class GridTest(unittest.TestCase):
         self.assertEqual(find_tables(image < 128, lines, [r.box for r in _rules(image, lines)],
                                      [Box(50, 250, 850, 450)], SIZE), [])
 
+    def test_letters_beside_a_rule_that_leans_stay_whole(self):
+        for is_upright in (True, False):
+            ink = np.zeros((1000, 200), np.uint8)
+            cv2.line(ink, (88, 0), (104, 999), 1, 3)  # it leans by 16 pixels
+            # letters beside it, inside its box; and one where the rule is broken
+            letters = [Box(94, 30, 16, 20), Box(80, 940, 16, 20), Box(140, 500, 16, 20)]
+            for b in letters:
+                ink[b.y:b.bottom, b.x:b.right] = 1
+            rule = Box(86, 0, 21, 1000)
+            if not is_upright:
+                ink, rule = ink.T, Box(0, 86, 1000, 21)
+                letters = [Box(b.y, b.x, b.h, b.w) for b in letters]
+            _, pieces, _, _ = extract_print(ink > 0, Box(0, 0, ink.shape[1], ink.shape[0]), [rule], [], SIZE)
+            self.assertEqual(sorted(pieces[1:, :4].tolist()), sorted([b.x, b.y, b.w, b.h] for b in letters))
+
+    def test_a_worn_rule_that_leans_leaves_no_crumbs(self):
+        ink = np.zeros((1000, 200), np.uint8)
+        cv2.line(ink, (88, 0), (104, 999), 1, 3)
+        for y in range(0, 1000, 20):
+            ink[y:y + 12] = 0
+        _, pieces, _, _ = extract_print(ink > 0, Box(0, 0, 200, 1000), [Box(86, 0, 21, 1000)], [], SIZE)
+        self.assertEqual(len(pieces), 1)
+
     def test_a_leaders_dots_are_told_from_full_stops(self):
         ink = np.zeros((200, 600), bool)
         ink[50:75, 20:40] = ink[69:75, 46:52] = True  # a letter and its full stop
@@ -378,7 +402,42 @@ class GridTest(unittest.TestCase):
         self.assertEqual(sorted(pieces[entry, 0].tolist()), [20, 46, 130])
 
 
+class _LevelHeadingReader:
+    """Reads "L. D." where a narrow letter stands before a wide one, and mostly signs in any other image."""
+
+    def read_entry(self, image, x, y, block=False):
+        _, _, stats, _ = cv2.connectedComponentsWithStats((image < 128).astype(np.uint8))
+        first, second = sorted((Box(*map(int, piece[:4])) for piece in stats[1:]), key=lambda b: (b.x, b.y))
+        is_level = first.w < second.w and second.x > first.right
+        words = [Word(text, Box(x + b.x, y + b.y, b.w, b.h), confidence=confidence) for b, text, confidence in
+                 zip((first, second), ("L.", "D.") if is_level else ("t—=", ":-—"), [0.9 if is_level else 0.8] * 2)]
+        return [[Line("", find_enclosing_box([w.box for w in words]), words)]]
+
+
 class ReadTest(unittest.TestCase):
+    def test_what_is_read_from_a_turned_image_stands_where_it_was_printed(self):
+        printed = np.zeros((60, 30), bool)
+        printed[7:19, 4:23] = True
+        for degrees in (90, 270):
+            rows, columns = np.nonzero(np.rot90(printed, -degrees // 90))
+            box = Box(int(columns.min()), int(rows.min()), int(np.ptp(columns)) + 1, int(np.ptp(rows)) + 1)
+            line = _turn_back(Line("", box, [Word("a", box)]), degrees, printed.shape, 100, 200)
+            self.assertEqual((line.box, line.words[0].box), (Box(104, 207, 19, 12),) * 2)
+
+    def test_headings_printed_sideways_are_read_upwards_and_downwards(self):
+        level = np.full((26, 70), 255, np.uint8)
+        level[5:21, 6:18] = level[5:21, 36:60] = 0
+        for degrees, first, second in ((90, Box(205, 352, 16, 12), Box(205, 310, 16, 24)),
+                                       (270, Box(205, 306, 16, 12), Box(205, 336, 16, 24))):
+            gray = np.full((500, 500), 255, np.uint8)
+            gray[300:370, 200:226] = np.rot90(level, degrees // 90)
+            area = Box(190, 290, 50, 90)
+            table_print = _TablePrint(*extract_print(gray < 128, area, [], [], 30), area)
+            line, = _read_heading(table_print, table_print.find_within(190, 240, 290, 380, table_print.is_entry), gray,
+                                  _LevelHeadingReader(), 30)
+            self.assertEqual((line.text, line.turned), ("L. D.", degrees))
+            self.assertEqual([w.box for w in line.words], [first, second])
+
     def _read(self, ruled: bool, unsure: bool = False) -> tuple[Page, int]:
         image, lines = _draw(ruled)
         with tempfile.TemporaryDirectory() as tmp:
@@ -474,6 +533,34 @@ class SetTest(unittest.TestCase):
         self.assertIn(r"\multicolumn{2}{E{216.00bp}}", tex)
         self.assertEqual(tex.split(r"\begin{document}")[1].count(r"\celevel{"), 2)
         self.assertEqual(tex.count("\\Line("), 1)  # the rule elsewhere on the page is the page's
+
+    @unittest.skipUnless(shutil.which("lualatex") and shutil.which("pdftoppm"), "lualatex or Poppler missing")
+    def test_headings_printed_sideways_stand_in_their_place(self):
+        page = _table_page()
+        table, = page.regions
+        upward = Line("u", Box(220, 102, 14, 46), [Word("I", Box(220, 140, 14, 8), 1.0),
+                                                   Word("MMM", Box(220, 102, 14, 32), 1.0)], turned=90)
+        downward = Line("d2", Box(450, 102, 14, 46), [Word("MMM", Box(450, 116, 14, 32), 1.0),
+                                                      Word("I", Box(450, 102, 14, 8), 1.0)], turned=270)
+        cells = [Cell(0, 0, ["u"]), Cell(0, 1, ["d2"]), *table.table.cells[1:]]
+        page = replace(page, rules=[], regions=[replace(table, lines=[upward, downward, *table.lines[1:]],
+                                                        table=replace(table.table, cells=cells))])
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "t.tex").write_text(convert_book_to_latex(_book(page), Path(".")), encoding="utf-8")
+            run = subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error", "t.tex"], cwd=tmp,
+                                 capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout[-2000:])
+            subprocess.run(["pdftoppm", "-r", "400", "-gray", "-singlefile", "t.pdf", "t"], cwd=tmp, check=True)
+            ink = cv2.imread(f"{tmp}/t.pgm", 0) < 128
+        for x, is_upward in ((220, True), (450, False)):
+            ys, xs = np.nonzero(ink[4 * 90:4 * 158, 4 * (x - 12):4 * (x + 26)])
+            top, bottom = 90 + ys.min() / 4, 90 + ys.max() / 4
+            self.assertTrue(abs(top - 102) <= 4 and abs(bottom - 148) <= 4, (x, top, bottom))
+            self.assertTrue(abs(x - 12 + xs.min() / 4 - x) <= 4, (x, xs.min()))
+            # the "I" that begins the line stands apart from the rest
+            inked_rows = np.flatnonzero(np.bincount(ys))
+            gap = int(np.argmax(np.diff(inked_rows)))
+            self.assertEqual(gap > len(inked_rows) / 2, is_upward, (x, gap, len(inked_rows)))
 
     def test_colored_rules(self):
         tex = convert_book_to_latex(_red_ruled(), Path("."))

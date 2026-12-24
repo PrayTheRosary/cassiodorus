@@ -19,6 +19,7 @@ decoration is found, every piece of ink larger than a speck is accounted for (sh
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
@@ -30,8 +31,8 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.engines.hocr_parser import compute_mean_confidence
 from cassiodorus.shared.engines.unread_print import add_lines
-from cassiodorus.shared.model import (TEXT_REGIONS, Box, Flag, Line, Page, Provenance, Region, RegionType, Word,
-                                      find_enclosing_box)
+from cassiodorus.shared.model import (TEXT_REGIONS, Box, Cell, Flag, Line, Page, Provenance, Region, RegionType, Table,
+                                      Word, find_enclosing_box)
 from cassiodorus.shared.model.ink_claims import (
     InkPieces,
     find_crowded_words,
@@ -252,7 +253,10 @@ def _find_line_beside(box: Box, regions: list[Region], line_height: float) -> tu
     nearest, line_over = None, None
     for region in regions:
         is_inside = region.box.x <= box.x + box.w / 2 < region.box.right
+        other_heading_ids = _collect_other_heading_ids(region, box)
         for line in region.lines:
+            if line.turned or line.id in other_heading_ids:
+                continue
             row_boxes = [w.box for w in line.words if w.box.h <= MAX_ROW_HEIGHT_LINE_HEIGHTS * line_height
                          and _measure_row_overlap(w.box, box) >= MIN_ROW_OVERLAP_SHARE]
             if not _can_stand_on_baseline(box, line, line_height):
@@ -402,15 +406,24 @@ def _replace_words(page: Page, changes: dict[int, tuple[Line, list[Word], list[W
 
 
 def _insert_lines(page: Page, found_lines: list[Line], script: str | None) -> Page:
-    """The page with lines read where no line was: put between the lines of a region, or in a region of their own."""
+    """The page with lines read where no line was: put in an entry of a table, between the lines of a region, or in a
+    region of their own."""
     ordered_regions = sorted(page.regions, key=lambda r: (r.reading_order is None, r.reading_order or 0))
+    text_regions = [r for r in ordered_regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.lines]
+    loose_lines = []
+    for line in _merge_lines_by_row(found_lines, text_regions):
+        table_idx = next((n for n, r in enumerate(ordered_regions) if r.table is not None
+                          and _is_middle_inside(line.box, r.box)), None)
+        if table_idx is None:
+            loose_lines.append(line)
+        else:
+            ordered_regions[table_idx] = _seat_line(ordered_regions[table_idx], line)
     text_regions = [r for r in ordered_regions if r.type in TEXT_REGIONS and r.fallback_image is None and r.lines]
     region_by_line = {ln.id: r for r in text_regions for ln in r.lines}
     changed_regions, new_before = {}, {}
     waiting_regions: list[Region] = []
     blocks = [(r.box, r.type, list(r.lines)) for r in text_regions]
-    for box, region_type, lines in add_lines(blocks,
-                                             [[line] for line in _merge_lines_by_row(found_lines, text_regions)]):
+    for box, region_type, lines in add_lines(blocks, [[line] for line in loose_lines]):
         region = next((region_by_line[ln.id] for ln in lines if ln.id in region_by_line), None)
         if region is None:
             region = Region(f"p{page.index:04d}-left{len(waiting_regions) + sum(map(len, new_before.values()))}",
@@ -427,12 +440,33 @@ def _insert_lines(page: Page, found_lines: list[Line], script: str | None) -> Pa
                                   else replace(r, reading_order=n) for n, r in enumerate(all_regions)])
 
 
+def _seat_line(region: Region, line: Line) -> Region:
+    """A table with a line that was found later: it joins the entry in its place, or makes one."""
+    row, column = _find_place_in_table(region.table, line.box)
+    cells, region_lines = list(region.table.cells), [*region.lines, line]
+    cell_idx = next((n for n, c in enumerate(cells) if c.row <= row < c.row + c.rows
+                     and c.column <= column < c.column + c.columns), None)
+    if cell_idx is None:
+        cells = sorted([*cells, Cell(row, column, [line.id])], key=lambda c: (c.row, c.column))
+    else:
+        middles = {ln.id: ln.box.y + ln.box.h / 2 for ln in region_lines}
+        line_ids = sorted([*cells[cell_idx].line_ids, line.id], key=lambda i: middles[i])
+        cells[cell_idx] = replace(cells[cell_idx], line_ids=line_ids)
+    return replace(region, lines=region_lines, table=replace(region.table, cells=cells))
+
+
+def _find_place_in_table(table: Table, box: Box) -> tuple[int, int]:
+    """The row and the column that the middle of a box is in."""
+    return tuple(min(max(bisect_right(edges, middle) - 1, 0), len(edges) - 2) for edges, middle in
+                 ((table.rows, box.y + box.h / 2), (table.columns, box.x + box.w / 2)))
+
+
 def _merge_lines_by_row(found_lines: list[Line], regions: list[Region]) -> list[Line]:
-    """The lines found, those in one row of a region made one."""
-    merged_lines: list[tuple[Line, str | None]] = []
+    """The lines found, those in one row of a region, or of a table's entry, made one."""
+    merged_lines: list[tuple[Line, tuple[str, tuple[int, int] | None] | None]] = []
     for new_line in sorted(found_lines, key=lambda ln: ln.box.x):
-        region_id = next((r.id for r in regions if r.box.x <= new_line.box.x + new_line.box.w / 2 < r.box.right
-                          and r.box.y <= new_line.box.y + new_line.box.h / 2 < r.box.bottom), None)
+        region = next((r for r in regions if _is_middle_inside(new_line.box, r.box)), None)
+        region_id = region and (region.id, region.table and _find_place_in_table(region.table, new_line.box))
         merged_idx = next((i for i, (line, where) in enumerate(merged_lines)
                            if region_id and where == region_id
                            and _measure_row_overlap(line.box, new_line.box) >= MIN_ROW_OVERLAP_SHARE), None)
@@ -611,6 +645,15 @@ def _can_stand_on_baseline(box: Box, line: Line, line_height: float) -> bool:
     return box.y < baseline_y and box.bottom > baseline_y - MAX_RISE_ABOVE_BASELINE_LINE_HEIGHTS * line_height
 
 
+def _collect_other_heading_ids(region: Region, box: Box) -> set[str]:
+    """The lines of a table's headings in which the box does not stand: a rule or a space parts them from it."""
+    if region.table is None:
+        return set()
+    _, column = _find_place_in_table(region.table, box)
+    return {i for c in region.table.cells if c.row < region.table.head
+            and not c.column <= column < c.column + c.columns for i in c.line_ids}
+
+
 def _collect_entry_line_ids(regions: list[Region]) -> set[str]:
     """The lines of the entries in tables' bodies. Each was read with all of its print and nothing else
     (table_reading.py), so what is left beside it, the end of a rule say, is no letter of it."""
@@ -681,6 +724,10 @@ def _measure_gap(a: Box, b: Box) -> int:
 
 def _measure_row_overlap(a: Box, b: Box) -> float:
     return (min(a.bottom, b.bottom) - max(a.y, b.y)) / max(min(a.h, b.h), 1)
+
+
+def _is_middle_inside(box: Box, area: Box) -> bool:
+    return area.x <= box.x + box.w / 2 < area.right and area.y <= box.y + box.h / 2 < area.bottom
 
 
 def _is_overlapping(a: Box, b: Box) -> bool:

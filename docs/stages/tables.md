@@ -42,7 +42,10 @@ are known by their shape. Any other entry is cut out on white paper and read thr
 by the Latin model, a single letter as such); what most readings say is taken. Full stops alone before a number are
 crumbs of the rule beside it and go. The few figures with another decimal
 mark than the rest of the table get the table's. The head is cut where its rules run, so a heading may stand over
-several columns, in several lines, or be printed sideways (then it is read turned). Then the second reading sees the
+several columns, in several lines, or be printed sideways, upwards or downwards (it is read level and turned both ways). A rule
+that leans or bends is taken out band by band where it runs, not with its whole box: beside one that leaned by 14 pixels
+45 entries of a page had lost a full stop or part of a letter. Print of the head that nothing held is read later and
+joins the heading it stands in, never one across a rule. Then the second reading sees the
 entries as it does lines: signs known by their shape stay, and words beyond the entry's print go. The check for print
 that nothing holds, below, leaves entries alone: it read the end of a rule beside "15" as "115".
 

@@ -82,6 +82,9 @@ MAX_STROKE_IN_WORDS_SHARE = 0.5  # share of a stroke that stands in words, of wh
 MIN_FRAME_SIDE_SHARE = 0.8  # share of the height of the page's text that the side of a frame around it runs along
 MIN_COLUMN_WIDTH_LINE_HEIGHTS = 0.9  # a column is at least this wide...
 MIN_COLUMN_WIDTH_LETTER_HEIGHTS = 1.3  # ...or this many times its table's usual letter height, where that is less
+# a rule whose box is wider than this leans or bends, and has letters in it too: it is followed in bands so high...
+MAX_STRAIGHT_RULE_WIDTH_LINE_HEIGHTS, RULE_BAND_HEIGHT_LINE_HEIGHTS = 0.2, 2.0
+MIN_RULE_BAND_INK_SHARE = 0.6  # ...by the columns of which it fills this share; a broken one goes with its whole box
 MIN_DRAWING_SIZE_LINE_HEIGHTS = 2.5  # a shape this wide and high is a drawing's
 # a line of running text: share of the page's width, words,
 MIN_PROSE_LINE_WIDTH_SHARE, MIN_PROSE_LINE_WORDS, MIN_PROSE_LETTER_SHARE = 0.2, 4, 0.8
@@ -187,8 +190,10 @@ def extract_print(ink: np.ndarray, area: Box, strokes: list[Box], rules: list[Bo
     crop = ink[area.y:area.bottom, area.x:area.right].astype(np.uint8).copy()
     margin = max(1, round(0.06 * line_height))
     for rule in strokes + rules:
-        crop[max(rule.y - margin - area.y, 0):max(rule.bottom + margin - area.y, 0),
-             max(rule.x - margin - area.x, 0):max(rule.right + margin - area.x, 0)] = 0
+        is_upright = rule.h > rule.w
+        x, y, w, h = rule.x - area.x, rule.y - area.y, rule.w, rule.h
+        _erase_rule(crop if is_upright else crop.T, Box(x, y, w, h) if is_upright else Box(y, x, h, w), margin,
+                    line_height)
     _, labels, pieces, _ = cv2.connectedComponentsWithStats(crop, connectivity=8)
     pieces = pieces.astype(np.int64)
     pieces[:, 0] += area.x
@@ -971,6 +976,22 @@ def _are_side_by_side(a: Box, b: Box) -> bool:
 
 def _has_overlap(a: Box, b: Box) -> bool:
     return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
+
+
+def _erase_rule(ink: np.ndarray, rule: Box, margin: int, line_height: float) -> None:
+    """An upright rule taken out of the ink, with so many pixels beside it. One that leans or bends has letters in its
+    box: it is followed from band to band, by the columns that it fills there."""
+    band_height = max(round(RULE_BAND_HEIGHT_LINE_HEIGHTS * line_height), 1)
+    left, right = max(rule.x, 0), max(rule.right, 0)
+    top, bottom = max(rule.y - margin, 0), max(rule.bottom + margin, 0)
+    if rule.w <= MAX_STRAIGHT_RULE_WIDTH_LINE_HEIGHTS * line_height or rule.h < 2 * band_height:
+        ink[top:bottom, max(left - margin, 0):right + margin] = 0
+        return
+    for band_top in range(top, bottom, band_height):
+        band = ink[band_top:min(band_top + band_height, bottom), left:right]
+        filled_columns = np.flatnonzero(band.mean(axis=0) >= MIN_RULE_BAND_INK_SHARE) if band.size else []
+        start, end = (left + filled_columns[0], left + filled_columns[-1] + 1) if len(filled_columns) else (left, right)
+        ink[band_top:min(band_top + band_height, bottom), max(start - margin, 0):end + margin] = 0
 
 
 def _find_entry_pieces(ink: np.ndarray, area: Box, strokes: list[Box], rules: list[Box],

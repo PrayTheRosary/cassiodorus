@@ -161,13 +161,15 @@ def _build_table(page: Page, region: Region, font_commands: FontCommands,
 
 def _build_turned_line(page: Page, line: Line, size: float, font_commands: FontCommands,
                        styles: dict[str, TextStyle]) -> tuple[float, float, str] | None:
-    """A line printed sideways, that reads upwards: its TeX, turned, with its lower left corner's place."""
-    words = [w for w in sorted(line.words, key=lambda w: -w.box.bottom) if w.text]
+    """A line printed sideways: its TeX, turned, with the place of its left corner where it begins: the lower one of a
+    line that reads upwards, the upper one of one that reads downwards."""
+    is_downward = line.turned == 270
+    words = [w for w in sorted(line.words, key=lambda w: w.box.y if is_downward else -w.box.bottom) if w.text]
     if not words:
         return None
     font = find_run_font(words[0], split_style_runs(words[0])[0].style_id, font_commands)
     text = " ".join(build_word_tex(word, font_commands, styles) for word in words)
-    return to_points(line.box.x, page.dpi), line.box.bottom, (
+    return to_points(line.box.x, page.dpi), line.box.y if is_downward else line.box.bottom, (
         f"{font}\\cesize{{{size:.2f}}}{{{size * 1.2:.2f}}}"
         f"\\rotatebox{{{line.turned}}}{{\\cefit{{{max(to_points(line.box.h, page.dpi), 0.5):.1f}}}{{{text}}}}}")
 
