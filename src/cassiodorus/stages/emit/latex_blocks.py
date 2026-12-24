@@ -344,7 +344,8 @@ def _build_row_tex(row: _Row, room: float, is_filled: bool, word_space: float, b
 
 def _measure_own_space(row: _Row, dpi: float, word_space: float, font_commands: FontCommands) -> float | None:
     """The space between a line's words, in em of its font, where they stand evenly apart but clearly farther or closer
-    than those of its column: what the line's letters leave of its width."""
+    than those of its column: what the line's letters leave of its width. Where that is far more than the gaps between
+    the words, the line's end is dirt, and the gaps tell."""
     if row.letters is None or len(row.words) < 2:
         return None
     gaps = _measure_word_gaps(row, dpi, font_commands)
@@ -352,6 +353,8 @@ def _measure_own_space(row: _Row, dpi: float, word_space: float, font_commands: 
     paper_after = (load_metrics(find_word_fonts(last_word, font_commands)[0]).right(last_word.text)
                    * row.size * row.wide)  # the line's right end is its ink's
     space = (row.right + paper_after - row.left - row.letters) / len(gaps) / row.size / row.wide
+    if space * row.size * row.wide > MAX_EVEN_GAPS_RATIO * max(gaps):
+        space = sum(gaps) / len(gaps) / row.size / row.wide
     if (min(gaps) <= 0 or max(gaps) > MAX_EVEN_GAPS_RATIO * min(gaps)
             or not MIN_WORD_SPACE_EM < space < MAX_OWN_SPACE_EM):
         return None
