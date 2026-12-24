@@ -198,8 +198,22 @@ class BlocksTest(unittest.TestCase):
             tex = self.tex(*lines)
             self.assertNotIn("\\cefit", tex)
             self.assertIn((45, 40, 188), [tuple(map(round, box)) for box in self.boxes(tex)])
+        lower_title = line("u", "annos dominorum mensi nono", 45, 136, 188)  # and one between two pairs of columns
+        lower_left = [self.full(n) for n in range(9, 14)]
+        lower_beside = [line(f"s{n}", "annos mensi", 130, 40 + 12 * n, 190) for n in range(9, 14)]
+        for lines in ([title, *left, lower_title, *lower_left, *beside, *lower_beside],
+                      [*beside, *lower_beside, title, *left, lower_title, *lower_left]):
+            boxes = [tuple(map(round, box)) for box in self.boxes(self.tex(*lines))]
+            self.assertIn((45, 40, 188), boxes)
+            self.assertIn((45, 136, 188), boxes)
         alone = self.boxes(self.tex(title, *left))  # no column beside: a long line of the same one
         self.assertEqual(len(alone), 1)
+
+    def test_a_line_read_too_wide_beside_another_column_stays_in_its_own(self):
+        left = [self.full(n) for n in range(12)]
+        left[0] = line("l0", "annos dominorum mensi annos", 20, 40, 160)  # over the first letters of the line beside
+        beside = [line(f"r{n}", "annos mensi", 130, 40 + 12 * n, 190) for n in range(12)]
+        self.assertEqual(len(self.boxes(self.tex(*left, *beside))), 2)
 
     def test_a_line_above_a_drop_cap_keeps_its_place(self):
         letter = Glyph("d", Box(200, 450, 200, 190), origin=200.0, baseline=640.0, style_id="initials0")

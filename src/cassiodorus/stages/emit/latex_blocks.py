@@ -488,23 +488,23 @@ def _group_columns(rows: list[tuple[_Row, bool]]) -> list[_Column]:
 
 
 def _part_spanning_lines(columns: list[_Column]) -> list[_Column]:
-    """Parts the lines that run over the column beside theirs, as a title over both does, from what follows them in one
-    column: its box would be too narrow for them."""
-    edges = [_find_edges(column.rows) for column in columns]
+    """Parts the lines that run over the column beside theirs, as a title over both does, from the lines above and
+    below them in one column: its box would be too narrow for them."""
+    reaches = [_measure_reach(column.rows) for column in columns]
     parted_columns = []
     for column in columns:
-        rows, spanning_count = column.rows, 0
-        beside = [(other.rows[0].y, *other_edges) for other, other_edges in zip(columns, edges)
-                  if other is not column and len(other.rows) >= MIN_LINES_BESIDE and other.rows[0].y < rows[-1].y]
-        for row_idx, row in enumerate(rows[:-1] if beside else []):
-            rest_left, rest_right = _find_edges(rows[row_idx + 1:])
-            em = rows[-1].size
-            if any(top > row.y and row.left < right - em and row.right > left + em
-                   and (rest_right < left + em or rest_left > right - em) for top, left, right in beside):
-                spanning_count = row_idx + 1
-        if spanning_count:
-            parted_columns.append(_Column(rows[:spanning_count]))
-        parted_columns.append(_Column(rows[spanning_count:]))
+        rows, em = column.rows, column.rows[-1].size
+        beside = [(other.rows, *reach) for other, reach in zip(columns, reaches)
+                  if other is not column and len(other.rows) >= MIN_LINES_BESIDE
+                  and other.rows[0].y < rows[-1].y and other.rows[-1].y > rows[0].y]
+        spans_others = [any(row.left < right - em and row.right > left + em
+                            and all(abs(other.y - row.y) > MIN_LINE_STEP_FONT_SIZES * em for other in others)
+                            for others, left, right in beside) for row in rows]
+        if all(spans_others):
+            parted_columns.append(column)
+            continue
+        for _, run in itertools.groupby(zip(rows, spans_others), key=lambda pair: pair[1]):
+            parted_columns.append(_Column([row for row, _ in run]))
     return parted_columns
 
 

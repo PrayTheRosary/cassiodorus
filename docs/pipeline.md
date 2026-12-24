@@ -597,7 +597,8 @@ these pages, so they do not confirm them: of the tables in 18 other books it fin
 
 **Reading them.** Each piece of print goes to the entry it stands in. Dashes, plus signs, ditto marks and leaders' dots
 are known by their shape. Any other entry is cut out on white paper and read three or four times (as a line, as a word,
-by the Latin model, a single letter as such); what most readings say is taken. The few figures with another decimal
+by the Latin model, a single letter as such); what most readings say is taken. Full stops alone before a number are
+crumbs of the rule beside it and go. The few figures with another decimal
 mark than the rest of the table get the table's. The head is cut where its rules run, so a heading may stand over
 several columns, in several lines, or be printed sideways (then it is read turned). Then the second reading sees the
 entries as it does lines: signs known by their shape stay, and words beyond the entry's print go. The check for print
