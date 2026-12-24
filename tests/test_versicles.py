@@ -9,7 +9,7 @@ import numpy as np
 from cassiodorus.shared.core.workspace import Workspace
 from cassiodorus.shared.model import (Baseline, Book, Box, Glyph, Line, Page, PageImages, Reading, Region, RegionType,
                                       TextStyle, Word)
-from cassiodorus.stages.typography.versicles import VersicleReader
+from cassiodorus.stages.font_loop.versicles import VersicleReader
 
 XH, PER_LINE = 20, 10  # pixels per x-height; words in a line
 
