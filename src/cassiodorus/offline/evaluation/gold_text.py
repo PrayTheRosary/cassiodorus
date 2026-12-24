@@ -147,6 +147,7 @@ class _HtmlTextParser(HTMLParser):
         self.has_foreign_passage = self.has_foreign_passage or _ELSEWHERE_CLASS in class_names.split()
         style = (attributes.get("style") or "").replace(" ", "").lower()
         is_skipped = (any(c in class_names.split() for c in _SKIPPED_CLASSES) or "display:none" in style
+                      or "visibility:hidden" in style  # a blank as wide as the words, before a divided line of verse
                       or tag in ("style", "script") or attributes.get("id") in self.unprinted)
         is_small_caps = "font-variant:small-caps" in style or bool(_SMALL_CAPS_CLASSES & set(class_names.split()))
         if tag in _BLOCK_TAGS:

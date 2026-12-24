@@ -91,6 +91,11 @@ class GoldTest(unittest.TestCase):
                                               '<div class="error mw-ext-cite-error">Cite error: no list</div>'),
                          "Fig. 1.")
 
+    def test_words_hidden_to_leave_a_blank_are_not_print(self):
+        page_html = ('<p>Viens me venger.<br/><span style="visibility:hidden;">Viens me venger.</span>'
+                     'De quoi ?</p>')
+        self.assertEqual(convert_html_to_text(page_html), "Viens me venger.\nDe quoi ?")
+
     def test_html_text_and_furniture_split(self):
         full = ('<div class="prp-page-qualityheader">validated</div><div><p>116</p><p>Hamilton.</p></div>'
                 '<p>Erste<br/>Zweite <i>Zeile</i></p>')
