@@ -9,8 +9,9 @@ compared with the scan. The word changes when another reading comes clearly near
 Neither half is enough alone (15 dev books, 45,060 words): by its shape, nearly one correct word in ten would lose
 to some other word, and going by counts breaks more words than it mends. The more confident the recognizer was, the
 clearer the font's answer has to be; near certainty is left alone, because a book prints rare words too. One fault
-is the exception, "e" read for "c" or "c" for "e" where a scan lost the hairline ("elassis"): the ink cannot tell and
-the reader is sure, so there the words decide (LikelierReadings.is_lost_hairline).
+is the exception, "e" read for "c" or "c" for "e" where a scan lost the hairline or its PDF shows one for the other
+(stages/ingest/reused_letters.py): the ink cannot tell and the reader is sure, so there the words decide
+(LikelierReadings.is_lost_hairline).
 
 Where the two readers of stage 3 disagree, the second one's word stands (Word.first keeps the other): it is right seven
 times in eight. But it drops accents ("venc" for "venç"), takes a digit for a letter, and now and then makes a word that

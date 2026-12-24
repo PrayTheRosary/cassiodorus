@@ -47,6 +47,13 @@ Ten of the tables were copied by hand (437 entries beside the names in the first
 right. What is wrong is μ, 14 times, read as "u" or another letter, and a brace read as "D". Whole and in their row, by a
 measure that knows no columns, are 95% of the entries; without tables 88%, and before the second reading 71%.
 
+**Columns of letters** (`first_read/letter_columns.py`). A calendar has a column of the week's letters, one to a row, and
+both readers take a "g" that stands alone for an "8" or a "B". In a column where most entries are one letter, an "8" that
+hangs below its row's baseline by a tenth of its height or more is a "g": all 31 of them did on 37 pages of the breviary,
+and two of those in other columns. Where at least half of a column's neighbours follow each other in the week, a letter
+goes by the ones above and below it, but only from what is taken for it: "c" and "e" for each other, "8", "B" and "p"
+for "g". That put 37 more right; the "c" and "e" were wrong in the PDF itself ([ingest.md](ingest.md)).
+
 **In the document model** a table is a region with lines, and a `Table`: the edges of its columns and rows and, for each
 entry, its row, its column, how many it spans, and its lines. The rules stay the page's. Stage 5 leaves tables whole:
 their figures are no page or line numbers. ALTO has a `ComposedBlock` of type `table`, with a block for each entry named
