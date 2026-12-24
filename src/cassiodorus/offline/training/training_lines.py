@@ -69,7 +69,7 @@ def build_lines(corpus: Path, out_dir: Path, split: str, strata: set[str] | None
 def cut_book_lines(book: BenchmarkBook, out_dir: Path, options: dict[str, str]) -> list[dict]:
     """Line pairs for one book; writes the crops and texts, returns one record per kept line."""
     work = out_dir / "_work" / book.key
-    book_model, page_numbers, problems = run_sample(book, work, options)
+    book_model, page_numbers, problems, _ = run_sample(book, work, options)
     if book_model is None:
         return [{"book": book.key, "error": "; ".join(problems)}]
     book_dir = out_dir / book.key

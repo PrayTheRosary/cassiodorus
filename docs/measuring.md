@@ -14,7 +14,8 @@ Corpus, Training and Scoring sections.
 
 The page images are extracted from the books' scans once by each version of ingest and kept with the book, so a change to
 stage 0 is measured too. `--same-as RUN` alone scores RUN's books with every stage run anew; use `--from` only for
-quick trials of a later stage, never for the figures of a finished change.
+quick trials of a later stage, never for the figures of a finished change. A run that keeps stages its own code would
+have done otherwise says so in its summary, and so does `cassiodorus compare`: a fault in such a stage does not show.
 
 Every `cassiodorus run` writes each stage's time and peak memory to `run.log` in its work folder. Run a
 change to stages 3-7 on a whole book as well as on the benchmark's 12-40 page samples: memory and time

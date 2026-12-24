@@ -39,6 +39,17 @@ class RerunTest(unittest.TestCase):
             run_benchmark(Path("corpus"), Path("unused"), "dev", None, 0, 12, 1, {}, first_stage=4)
 
 
+    def test_figures_on_stages_that_other_code_made_carry_a_warning(self):
+        page = {"book": "a", "page": 1, "role": "core", "body": {"chars": 100, "errors": 4}}
+        with tempfile.TemporaryDirectory() as tmp:
+            for run, stages in (("fresh", []), ("kept", ["layout"])):
+                (Path(tmp) / run).mkdir()
+                (Path(tmp) / run / "results.jsonl").write_text(json.dumps({**page, "outdated_stages": stages}) + "\n")
+            text = compare_runs(Path(tmp) / "fresh", Path(tmp) / "kept")
+            self.assertIn("kept kept layout from an earlier run", text)
+            self.assertNotIn("Not what the code does now", compare_runs(Path(tmp) / "fresh", Path(tmp) / "fresh"))
+
+
 class ArchiveScanTest(unittest.TestCase):
     """A DTA book whose page images come from an Internet Archive scan."""
 

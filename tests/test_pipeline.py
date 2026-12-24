@@ -478,6 +478,21 @@ class PipelineTest(unittest.TestCase):
             outcomes = run_pipeline(work / "source", work, get_profile("local"), tools)
         self.assertEqual([o.status for o in outcomes], ["cached"] * 7 + ["ran"])
 
+    def test_a_kept_stage_that_other_code_made_is_named(self):
+        """A benchmark on kept stages would not show what has changed in them."""
+        from unittest import mock
+
+        from cassiodorus.shared.core import stage_runner as run_module
+
+        recognizer = FakeRecognizer("local", BackendKind.LOCAL, 0.95)
+        work, _ = self.run_fake("local", [recognizer])
+        tools = self.choose_tools([recognizer])
+        real = run_module.hash_stage_code
+        with mock.patch.object(run_module, "hash_stage_code", lambda p,
+                               tools=(): real(p, tools) + ("-new" if p == "layout" else "")):
+            outcomes = run_pipeline(work / "source", work, get_profile("local"), tools, first_stage=7)
+        self.assertEqual([(o.number, o.status) for o in outcomes], [(2, "outdated"), (7, "cached")])
+
     def test_a_section_is_known_by_its_stages_old_name(self):
         chosen = parse_settings({"typography.fonts": "0", "recognize.tables": "0", "engine": "kraken"})
         self.assertEqual(chosen.to_dict(), {"font_loop.fonts": "0", "first_read.tables": "0",
