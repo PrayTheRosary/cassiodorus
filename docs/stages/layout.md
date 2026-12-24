@@ -52,7 +52,8 @@ lines, baselines and text in one pass. This is done around it:
   as the columns' tall ones stand level and near each other across its line, with no rule printed between them (titles
   on 12 of 825 pages of the Missale; none on 937 dev pages). Letters no larger than the columns' own end it when they
   stand nearer to each other than 0.6 of the space between the columns ("EJUSDEM PRO SANCTIS AD LIBITUM." in a breviary
-  of 1888); where the columns are less than 1.5 letter heights apart, as in many newspapers, this tells nothing, since a
+  of 1888). Level means that their heads or their feet are, as a J goes below the line; and a letter between the two is
+  no rule unless it stands where the rule would ("Duplex 1. classis", with the line through the figure). Where the columns are less than 1.5 letter heights apart, as in many newspapers, this tells nothing, since a
   word space is as narrow. The cut is moved into the nearest blank row; lines of a frame around the page do not count
   there. A printed line across all columns ends them too: under it a newspaper's serial story starts again at the left.
   Rules close together, or one beside a picture or at a frame,

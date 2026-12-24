@@ -41,7 +41,7 @@ TITLE_SEARCH_WIDTH_SHARE = 0.15  # share of the page's width on each side of a r
 MIN_TITLE_LETTER_RATIO = 1.8  # times the height of the columns' tall letters that a title's are at least...
 MIN_MAX_TITLE_LETTER_ASPECT_RATIO = 0.2, 2.0  # ...with a width in this range, as a share of their height
 MAX_TITLE_GAP_HEIGHTS = 2.5  # ...at most so many of their own heights apart
-MAX_TITLE_STEP_HEIGHTS = 0.15  # ...and heads and feet within this share of it on one level
+MAX_TITLE_STEP_HEIGHTS = 0.15  # ...and heads or feet within this share of it on one level (a J goes below the line)
 # ...or a title's letters are as high as the columns' small ones, and this share of the space between the columns apart
 MAX_NEAR_TITLE_GAP_SHARE = 0.6
 MIN_TELLING_COLUMN_GAP_HEIGHTS = 1.5  # ...where that space is as many tall letters wide: else a word space is as near
@@ -320,6 +320,7 @@ def _find_title_rows(ink: np.ndarray, rule: Rule) -> np.ndarray:
     height, width = ink.shape
     is_title = np.zeros(height, bool)
     middle = float(rule.middle(np.array([rule.box.y + rule.box.h // 2]))[0])
+    rule_reach = MAX_SAME_RULE_DISTANCE_SHARE * width
     x0, x1 = (int(middle + side * TITLE_SEARCH_WIDTH_SHARE * width) for side in (-1, 1))
     x0 = max(x0, 0)
     letter_heights = _measure_letter_heights(ink[rule.box.y:rule.box.bottom, x0:x1])
@@ -339,13 +340,14 @@ def _find_title_rows(ink: np.ndarray, rule: Rule) -> np.ndarray:
         return gap < max_near_gap or is_large and gap <= MAX_TITLE_GAP_HEIGHTS * left.h
 
     def has_rule_between(left: Box, right: Box) -> bool:
-        gap = ink[left.y:left.bottom, left.right:right.x]
+        """Ink in the gap where the rule would stand; farther off it is another letter."""
+        gap = ink[left.y:left.bottom, max(left.right, int(middle - rule_reach)):min(right.x, int(middle + rule_reach))]
         return gap.any(axis=1).mean() > MIN_CROSSED_ROWS_SHARE if gap.size else False
 
     for left in letters:
         for right in letters:
             if (left.x < middle < right.right and left.right <= right.x and is_near(left, right)
-                    and max(abs(left.y - right.y), abs(left.bottom - right.bottom)) <= MAX_TITLE_STEP_HEIGHTS * left.h
+                    and min(abs(left.y - right.y), abs(left.bottom - right.bottom)) <= MAX_TITLE_STEP_HEIGHTS * left.h
                     and not has_rule_between(left, right)):
                 is_title[min(left.y, right.y):max(left.bottom, right.bottom)] = True
     return is_title
