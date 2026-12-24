@@ -110,12 +110,6 @@ MIN_BARE_PAPER_BRIGHTNESS_SHARE = 0.88  # share of the paper's brightness from w
 MAX_HIDDEN_PAPER_SHARE = 0.6  # share of the page under pictures from which its paper is not known
 MIN_SHADOW_SPREAD_GRAY_LEVELS = 40  # gray levels of background variation above which the page lies in shadow (dev:
 # one photographed Vietnamese book at 68; all other books 34 or less)
-MAX_GHOST_BRIGHTNESS_SHARE = 0.96  # share of the white paper's brightness under which something shows on it
-# ...and under which it is ink of this side: print from the back of the leaf stays lighter
-MAX_INK_BRIGHTNESS_SHARE = 0.68
-# share of a picture up to which one faint mark is print from the back (dev, 20 pictures: 0.009 at most); a larger one
-# is a cloud or a pale wash
-MAX_GHOST_MARK_SHARE = 0.015
 # rows of a page worked on at a time where a step needs several numbers per pixel: large pages have
 ROWS_PER_BATCH = 256
 # 30 million pixels, and several are cleaned at once
@@ -568,18 +562,6 @@ def estimate_paper_tone(image: np.ndarray) -> np.ndarray | None:
     if len(bare_paper):
         paper_tone *= np.minimum(np.median(bare_paper, axis=0), 1).astype(np.float32)
     return paper_tone
-
-
-def find_show_through(tone: np.ndarray) -> np.ndarray:
-    """Where the back of the leaf shows through beside a picture (gray, its paper white): faint marks that are nowhere
-    joined to real ink. What touches ink is left as it is, since soft shading does too, and so is a large pale area."""
-    ink = tone < MAX_INK_BRIGHTNESS_SHARE * 255
-    marks = ink | (cv2.GaussianBlur(tone, (0, 0), 0.8) < MAX_GHOST_BRIGHTNESS_SHARE * 255)
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(marks.astype(np.uint8), connectivity=8)
-    is_print = stats[:, cv2.CC_STAT_AREA] > MAX_GHOST_MARK_SHARE * tone.size
-    is_print[np.unique(labels[ink])] = True
-    is_print[0] = False  # the paper
-    return cv2.dilate(is_print[labels].astype(np.uint8), np.ones((3, 3), np.uint8)) == 0
 
 
 def _find_hidden_paper(page_tone: np.ndarray) -> np.ndarray:

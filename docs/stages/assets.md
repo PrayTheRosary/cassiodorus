@@ -6,6 +6,20 @@ cleaned grayscale image. The page's paper is made white as in stage 1, channel b
 stained or in shadow, except on a page that shows none (a dark plate to its edges). The decoration layer of stage 3
 keeps its transparency and gets the page's colors.
 
+**Print showing through** (`stages/assets/leaf_back.py`) from the leaf's other side is taken out of pictures. Its
+tone does not tell it from an engraving's fine hatching: a rule by tone cleared the letters around ornaments, but not
+those touching them, and took hatching with it. What tells it is the page printed on that side, the one before or after:
+
+- The page's faint marks are compared with both neighbors, mirrored, turned by up to 1° and shifted, then fitted
+  closely. A neighbor is the back when the paper is darker on its print than right beside that print in 45% of the
+  places looked at. In a breviary of 1888 this finds the right side for 34 of 35 pages with pictures and leaves one
+  alone. In the Missale it finds 30 of 40 and leaves seven with little to see alone; on three it takes the side that
+  the leaves around them speak against. Where the true back is found it shows in 48 to 98% of the places, the wrong
+  side in 52% at most. On 11 sample pages whose neighbors are missing, a false one never passes 34%.
+- Faint marks on the back's print become white. Ink of this side stays with its soft edge (0.35 mm), and so does
+  shading, which goes on beside the letters.
+- Only pages with pictures are searched, about 1.3 s each. Layers of ink alone and text set in type have no such marks.
+
 **Inks** (`stages/assets/ink_colors.py`). Rubrics are red in liturgical books, and the finished book has to show it:
 
 - Each letter's color is measured against the paper of its own line, since scans have color casts and paper
