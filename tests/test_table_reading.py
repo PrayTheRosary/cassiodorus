@@ -166,7 +166,7 @@ class GridTest(unittest.TestCase):
             for line_top in (top, top + 35):
                 for x in range(200, 600, 20):
                     ink[line_top:line_top + 26, x:x + 14] = True
-            ink[top + 26:top + 35, 206:210] = entry_idx % 5 > 0  # a tail that touches the line below, but for two entries
+            ink[top + 26:top + 35, 206:210] = entry_idx % 5 > 0  # tails touch the line below, but for two entries
         _, _, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
         rows = _find_rows(stats[1:], [(90, 150), (150, 640)], 40, ink)
         line_tops = [top + y for top in entry_tops for y in (0, 35)]

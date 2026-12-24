@@ -135,4 +135,4 @@ holds all ink; it cannot see what LaTeX makes of that. `cassiodorus typeset` mak
 the scan moved as the page was for its margins. What has no counterpart within 2.4 pt is *displaced* when the same print stands
 up to 14 pt aside or 9 pt above or below, else *missing* from the page or *added* to it; dirt and pieces smaller than half a
 letter of a heading do not count. `out/report/finished-pages.json` lists the pages by kind, the worst first, with boxes in
-points. It takes about a minute for 825 pages, after LuaLaTeX's six. The exit code is 3 when print is missing.
+points; it counts them from 0, as all reports do, while the terminal names pages of the PDF, from 1. It takes about a minute for 825 pages, after LuaLaTeX's six. The exit code is 3 when print is missing.
